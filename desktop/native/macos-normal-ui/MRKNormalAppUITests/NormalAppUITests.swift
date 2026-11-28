@@ -5723,6 +5723,11 @@ final class NormalAppUITests: XCTestCase {
         return (url, account)
     }
 
+    @MainActor private func currentProjectFolderControls(_ renderer: XCUIElement) -> XCUIElementQuery {
+        let choices = ["Choose project folder", "Choose another project"]
+        return renderer.buttons.matching(NSPredicate(format: "label IN %@ OR title IN %@", choices, choices))
+    }
+
     @MainActor private func launchForJourney(profile: SourceProfile = .sameBuild,
                                              guided: Bool = false,
                                              diagnosticOrdinal: UInt8? = nil) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
@@ -5755,7 +5760,9 @@ final class NormalAppUITests: XCTestCase {
             try require(profile == .currentCandidateOrdinary, "guided observation requires the current signed candidate")
             let label = projectRequireDiagnosticMethod == .prepareToQuit ? "Build tools" : "Choose project folder"
             do {
-                _ = try waitElement(controls(renderer, [.button], label: label), in: renderer, enabled: true,
+                let opener = projectRequireDiagnosticMethod == .persistentCredentials
+                    ? currentProjectFolderControls(renderer) : controls(renderer, [.button], label: label)
+                _ = try waitElement(opener, in: renderer, enabled: true,
                                     timeout: 24, failures: Self.guidedWorkspaceFailures)
             } catch {
                 if projectRequireDiagnosticMethod == .guidedRecovery {
@@ -6077,28 +6084,47 @@ final class NormalAppUITests: XCTestCase {
         continueAfterFailure = false
         executionTimeAllowance = 300
         try beginCase(seconds: 300)
+        let profile = try normalJourneyProfile(for: "persistence-test.xcresult")
+        let guided = profile == .currentCandidateOrdinary
         let fixture = LocalFixture()
         ownedFixture = fixture
         try stage("persistence-admission") {
-            _ = try admittedJourneyApplication(profile: normalJourneyProfile(for: "persistence-test.xcresult"))
+            _ = try admittedJourneyApplication(profile: profile)
             try fixture.admitDefaultVault() // Before any application launch.
             try fixture.prepare(.persistentCredentials)
+        }
+        @MainActor func selectOriginalProject(_ window: XCUIElement, renderer: XCUIElement) throws {
+            if guided {
+                let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true, timeout: 24)
+                try reveal(opener, in: renderer)
+                opener.click()
+                let project = try waitForGuidedProjectPicker(window)
+                try goToFolder(project, path: fixture.projectPath)
+                try nativeOpen(project)
+                if renderer.staticTexts.matching(identifier: fixture.projectPath).count == 0 {
+                    try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+                }
+            } else {
+                try press(renderer, "Open project folder", renderer: renderer)
+                let project = try nativeSheet(window, title: "Choose a mobile project folder")
+                try goToFolder(project, path: fixture.projectPath)
+                try nativeOpen(project)
+                let ready = renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready."))
+                _ = try waitElement(ready, in: renderer,
+                                    failures: ["Static observation unavailable", "Only a partial static observation is available"])
+            }
+            _ = try waitElement(renderer.staticTexts.matching(identifier: fixture.projectPath), in: renderer)
+            try press(renderer, guided ? "Signing & accounts" : "Credentials", renderer: renderer)
         }
         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
         try stage("persistence-launch") {
             try fixture.assertDefaultVaultAbsent()
-            launched = try launchForJourney(profile: normalJourneyProfile(for: "persistence-test.xcresult"))
+            launched = try launchForJourney(profile: profile, guided: guided)
         }
         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
         var selectedStorage: XCUIElement?
         try stage("persistence-project-and-initialize") {
-            try press(renderer, "Open project folder", renderer: renderer)
-            let project = try nativeSheet(window, title: "Choose a mobile project folder")
-            try goToFolder(project, path: fixture.projectPath); try nativeOpen(project)
-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "selected persistence project differs")
-            try press(renderer, "Credentials", renderer: renderer)
+            try selectOriginalProject(window, renderer: renderer)
             let storage = try waitElement(named(renderer, "Private-input storage controls"), in: renderer)
             selectedStorage = storage
             try select(storage, label: "Platform", value: "iOS", renderer: renderer)
@@ -6208,7 +6234,7 @@ final class NormalAppUITests: XCTestCase {
         var restarted: (XCUIApplication, XCUIElement, XCUIElement)?
         try stage("persistence-restart-launch") {
             try retainPersistenceLifetimeForRestart(app, fixture: fixture)
-            restarted = try launchForJourney(profile: normalJourneyProfile(for: "persistence-test.xcresult"))
+            restarted = try launchForJourney(profile: profile, guided: guided)
         }
         guard let (restartedApp, restartedWindow, restartedRenderer) = restarted else {
             throw Refusal.condition("second ordinary launch returned no original")
@@ -6216,13 +6242,7 @@ final class NormalAppUITests: XCTestCase {
         var restartedStorage: XCUIElement?
         try stage("persistence-restart-unlock") {
             try fixture.assertStoreUnchanged()
-            try press(restartedRenderer, "Open project folder", renderer: restartedRenderer)
-            let project = try nativeSheet(restartedWindow, title: "Choose a mobile project folder")
-            try goToFolder(project, path: fixture.projectPath); try nativeOpen(project)
-            _ = try waitElement(restartedRenderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: restartedRenderer,
-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
-            _ = try unique(restartedRenderer.staticTexts.matching(identifier: fixture.projectPath), "restarted persistence project differs")
-            try press(restartedRenderer, "Credentials", renderer: restartedRenderer)
+            try selectOriginalProject(restartedWindow, renderer: restartedRenderer)
             let storage = try waitElement(named(restartedRenderer, "Private-input storage controls"), in: restartedRenderer)
             restartedStorage = storage
             _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
@@ -6751,6 +6771,69 @@ final class NormalAppUITests: XCTestCase {
             try require(try Data(contentsOf: destination) == Data(contentsOf: source), "copied bytes differ from their original")
         }
         try stage("current-listing-normal-quit") {
+            let sheet = try quitSheet(app, window)
+            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
+            try completeNormalQuit(app)
+            try acceptFinalScenario()
+        }
+    }
+
+    @MainActor func testCurrentArtifactByteInspection() throws {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        try beginCase(seconds: 300)
+        guard let project = ProcessInfo.processInfo.environment["MRK_CURRENT_ARTIFACT_PROJECT"],
+              project.range(of: #"^/Users/runner/work/_temp/mrk-native-xctest\.[A-Za-z0-9]+/MRK Verification Android$"#,
+                            options: .regularExpression) != nil else {
+            throw Refusal.condition("no admitted disposable artifact project")
+        }
+        let inputs = URL(fileURLWithPath: project).deletingLastPathComponent().appendingPathComponent("artifact-sources")
+        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        try stage("current-artifact-open-project") {
+            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let picker = try waitForGuidedProjectPicker(window)
+            try goToFolder(picker, path: project)
+            try nativeOpen(picker)
+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+            _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer)
+            try press(renderer, "Build files", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+        }
+        for (stageName, file, structure) in [
+            ("current-artifact-signed-bytes", "fixture-signed.aab", "Passed this check"),
+            ("current-artifact-truncated-refusal", "fixture-truncated.aab", "Failed this check"),
+        ] {
+            try stage(stageName) {
+                let source = inputs.appendingPathComponent(file)
+                let bytes = try Data(contentsOf: source)
+                try require(!bytes.isEmpty && bytes.count <= 128 * 1024, "artifact fixture exceeds the admitted size")
+                let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                try press(renderer, "Choose AAB", renderer: renderer, timeout: 24)
+                let picker = try nativeSheet(window, title: "Choose an Android App Bundle to inspect")
+                try goToFolder(picker, path: source.path)
+                try nativeOpen(picker)
+                _ = try waitElement(renderer.staticTexts.matching(identifier: file), in: renderer, timeout: 24)
+                try press(renderer, "Review artifact inspection", renderer: renderer, timeout: 24)
+                let review = try waitElement(named(renderer, "Confirm selected artifact inspection"), in: renderer, timeout: 24)
+                let inspect = try unique(review.buttons.matching(identifier: "Inspect selected bytes"), "artifact inspection Start is ambiguous")
+                try require(!inspect.isEnabled, "artifact inspection failed to wait for explicit consent")
+                let checkbox = try waitElement(controls(review, [.checkBox], label: "I understand this inspects only the selected bytes", prefix: true),
+                                               in: review, enabled: true)
+                try reveal(checkbox, in: renderer)
+                checkbox.click()
+                try press(review, "Inspect selected bytes", renderer: renderer, timeout: 24)
+                let result = try waitElement(named(renderer, "Artifact byte inspection result"), in: renderer, timeout: 55)
+                _ = try waitElement(result.staticTexts.matching(identifier: "Recorded artifact checks"), in: result, timeout: 24)
+                let shownDigest = result.staticTexts.matching(NSPredicate(format: "title CONTAINS %@ OR label CONTAINS %@", digest, digest))
+                _ = try waitElement(shownDigest, in: result, timeout: 24)
+                let rows = result.descendants(matching: .tableRow).containing(.staticText, identifier: "Package or archive structure")
+                let structureRow = try waitElement(rows,
+                                                   in: result, timeout: 24)
+                _ = try waitElement(structureRow.staticTexts.matching(identifier: structure), in: structureRow)
+                try require(try Data(contentsOf: source) == bytes, "artifact inspection altered the selected bytes")
+                try press(renderer, "Discard selection and review", renderer: renderer, timeout: 24)
+            }
+        }
+        try stage("current-artifact-normal-quit") {
             let sheet = try quitSheet(app, window)
             try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
             try completeNormalQuit(app)
