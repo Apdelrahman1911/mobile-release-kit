@@ -1257,15 +1257,26 @@ def observe(work, action, media, suite):
                 capacity = os.statvfs(mounted)
                 fact["availableBytesWhenSubmitting"] = capacity.f_bavail * capacity.f_frsize
                 save()
+                helper = work / "original-reviewed-save.swift"
+                helper.write_text('import AppKit\nimport ApplicationServices\n\nfunc attribute(_ node: AXUIElement, _ name: String) -> CFTypeRef? {\n    var value: CFTypeRef?\n    return AXUIElementCopyAttributeValue(node, name as CFString, &value) == .success ? value : nil\n}\nfunc nodes(_ root: AXUIElement, limit: Int) -> [AXUIElement]? {\n    var pending = [root]\n    var seen = [AXUIElement]()\n    while let node = pending.popLast() {\n        if seen.contains(where: { CFEqual($0, node) }) { continue }\n        guard seen.count + pending.count < limit else { return nil }\n        seen.append(node)\n        pending.append(contentsOf: attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? [])\n    }\n    return seen\n}\nfunc named(_ node: AXUIElement, _ name: String) -> Bool {\n    [kAXTitleAttribute, kAXDescriptionAttribute].contains { (attribute(node, $0) as? String) == name }\n}\nfunc press() -> String {\n    let args = CommandLine.arguments\n    guard args.count == 3, let pid = Int32(args[1]), pid > 0, AXIsProcessTrusted(),\n          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return "admission" }\n    let app = AXUIElementCreateApplication(pid)\n    guard AXUIElementSetMessagingTimeout(app, 2) == .success,\n          let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement], windows.count == 1,\n          let all = nodes(windows[0], limit: 1700) else { return "window" }\n    let submission = args[2] == "save"\n    guard submission || args[2] == "status" else { return "admission" }\n    let parent = submission ? "Save the new version?" : "Retained version operation"\n    let title = submission ? "Save version values" : "Check version status"\n    guard all.contains(where: { named($0, parent) || (attribute($0, kAXValueAttribute) as? String) == parent }) else {\n        return "region"\n    }\n    let controls = all.filter { attribute($0, kAXRoleAttribute) as? String == "AXButton" && named($0, title) }\n    guard controls.count == 1 else { return "control" }\n    guard (attribute(controls[0], kAXEnabledAttribute) as? NSNumber)?.boolValue == true,\n          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return "disabled" }\n    return AXUIElementPerformAction(controls[0], kAXPressAction as CFString) == .success ? "pressed" : "refused"\n}\nprint(press())\n')
+                def original_control(which):
+                    value = call("/usr/bin/swift",str(helper),str(ui.payload_pid()),which,timeout=32).stdout.decode("ascii").strip()
+                    need(value in {"admission","window","region","control","disabled","pressed","refused"},
+                         "unknown-version-control-witness")
+                    return value
                 submission_returned = False
                 try:
-                    ui.click("Save version values", category="button")
-                    submission_returned = True
-                    fact["originalApplyControlReturned"] = True
+                    fact["nativeReviewedSave"] = original_control("save")
+                    submission_returned = fact["nativeReviewedSave"] == "pressed"
+                    fact["originalApplyControlReturned"] = submission_returned
+                    save()
+                    need(submission_returned, "apfs-original-native-save-control-not-pressed")
+                    time.sleep(2)
+                    fact["nativeOriginalStatusRead"] = original_control("status")
                     save()
                     needles = {"Version operation settled — no success assumed", "Version outcome or cleanup is unverified",
                                "Submitted version values saved", "This review is no longer eligible."}
-                    seen = until(lambda: {label for node in ui.command("tree.snapshot", limit=800)["nodes"] if node["visible"]
+                    seen = until(lambda: {label for node in ui.command("tree.snapshot", limit=800)["nodes"]
                                           for label in (node["name"], node["text"]) if label in needles or
                                           label.startswith("This review is no longer eligible.")},
                                  55, "no-visible-result-from-original-no-space-save")
