@@ -6575,6 +6575,15 @@ final class NormalAppUITests: XCTestCase {
                     "original version command did not return bounded JSON")
         let reply = try JSONSerialization.jsonObject(with: raw) as? [String: Any]
         try require(reply?["version"] as? Int == 1, "original version command protocol differed")
+        let envelope = reply?["response"] as? [String: Any]
+        let state = envelope?["value"] as? [String: Any]
+        let knownKinds = ["info", "projects", "version-edit-preparation", "version-edit-request", "error"]
+        let knownPhases = ["queued", "opening", "opened", "preparing", "reviewing", "applying", "stopping", "final", "unknown"]
+        let knownErrors = ["access_denied", "state_unknown", "invalid_request", "unavailable", "operation_busy"]
+        let kind = knownKinds.first { $0 == envelope?["kind"] as? String } ?? "other"
+        let phase = knownPhases.first { $0 == state?["phase"] as? String } ?? "none"
+        let error = knownErrors.first { $0 == reply?["error"] as? String } ?? "none"
+        print("MRK_NORMAL_CLI_VERSION=cut=\(arguments[0]);exit=\(child.terminationStatus);kind=\(kind);phase=\(phase);error=\(error)")
         return (child.terminationStatus, reply ?? [:])
     }
 
@@ -6623,15 +6632,18 @@ final class NormalAppUITests: XCTestCase {
                 try require(payload?["kind"] as? String == kind, "original CLI response kind differs")
                 return payload?["value"]
             }
+            journeyStage = "manual-version-status"
             let (statusCode, status) = try installedVersionCommand(["status"])
             try require(statusCode == 0, "scoped CLI status failed before Prepare")
             _ = try response(status, kind: "info")
             let instance = try identifier(status["serviceInstance"])
+            journeyStage = "manual-version-project-scope"
             let (projectCode, listed) = try installedVersionCommand(["projects"])
             let projects = try response(listed, kind: "projects") as? [[String: Any]] ?? []
             try require(projectCode == 0 && projects.count == 1 && projects[0]["registeredInCurrentHost"] as? Bool == true,
                         "the original scoped project is unavailable")
             let project = try identifier(projects[0]["projectId"])
+            journeyStage = "manual-version-prepare"
             let (prepared, reply) = try installedVersionCommand(["version-edit-prepare", project, instance, "--manual", "1.4.9", "29"])
             try require(prepared == 0, "the original manual Prepare was refused")
             let opened = try response(reply, kind: "version-edit-preparation") as? [String: Any]
@@ -6640,6 +6652,7 @@ final class NormalAppUITests: XCTestCase {
             // This regression deliberately leaves the first ten seconds free of all CLI and AX observations.
             Thread.sleep(forTimeInterval: 10)
 
+            journeyStage = "manual-version-status-readback"
             guard let clock = caseClock else { throw Refusal.condition("original Prepare clock is unavailable") }
             let end = try clock.end(within: 50)
             while true {
