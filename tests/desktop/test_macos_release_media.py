@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from desktop.tools import macos_release_media as media
 from desktop.tools import macos_release_ui as ui
@@ -93,6 +93,7 @@ class FrozenMediaTests(unittest.TestCase):
         result = {key: self.manifest[key] for key in ("sourceCommit", "sourceTree", "buildRun", "carrierRun")}
         result.update(manifestSha256=ui.file_hash(self.root / media.MANIFEST),
                       packageSha256=self.package["sha256"], removeSha256=self.package["sha256"],
+                      uiTestActionsRevision=ui.UI_TEST_ACTION_REVISION,
                       suite="metadata", scenarios={name: {"status": "Passed"} for name in ui.SUITE_SCENARIOS["metadata"]})
 
         def verify(value, suite="metadata"):
@@ -101,6 +102,8 @@ class FrozenMediaTests(unittest.TestCase):
                 ui.verify_observation(self.root, self.root, suite)
 
         verify(result)
+        with self.assertRaisesRegex(AssertionError, "observation-driver-identity"):
+            verify(dict(result, uiTestActionsRevision="0" * 40))
         with self.assertRaisesRegex(AssertionError, "observation-suite-identity"):
             verify(result, "projects")
         with self.assertRaisesRegex(AssertionError, "observation-scenario-roster"):
@@ -130,20 +133,56 @@ class FrozenMediaTests(unittest.TestCase):
         class DriverError(Exception):
             def __init__(self, status, code):
                 self.status = status
+                self.code = code
                 self.payload = {"error": {"code": code}}
 
         drive = ui.UI(None, self.root, {})
+        compact = {"snapshot_id": "snapshot", "nodes": [
+            {"id": "mac:123:0.2", "pinned_ref": "@e1-s1", "label": "Original target"}
+        ]}
+        target = ("prior", {"id": "mac:123:0.2"})
         stale = DriverError(409, "stale_snapshot")
-        with patch.object(drive, "reveal", return_value=("snapshot", {"id": "node"})) as reveal, \
-                patch.object(drive, "command", side_effect=[stale, None]) as command, patch.object(ui.time, "sleep"):
+        with patch.object(drive, "payload_pid", return_value=123), \
+                patch.object(drive, "reveal", return_value=target), \
+                patch.object(drive, "command", side_effect=[compact, stale, compact, None]) as command:
             drive.click("Original target", category="button")
-            self.assertEqual(reveal.call_count, 2)
-            self.assertEqual(command.call_count, 2)
+            self.assertEqual([call.args[0] for call in command.call_args_list],
+                             ["tree.snapshot", "element.click"] * 2)
+            self.assertEqual(command.call_args.kwargs, {
+                "ref": "@e1-s1", "settle": "fast", "settle_timeout_ms": 2000, "return_diff": True
+            })
         for failure in (DriverError(409, "replay_unavailable"), DriverError(504, "driver_timeout")):
-            with self.subTest(failure=failure.payload), patch.object(drive, "reveal", return_value=("snapshot", {"id": "node"})), \
-                    patch.object(drive, "command", side_effect=failure) as command, self.assertRaises(DriverError):
+            with self.subTest(failure=failure.payload), patch.object(drive, "payload_pid", return_value=123), \
+                    patch.object(drive, "reveal", return_value=target), \
+                    patch.object(drive, "command", side_effect=[compact, failure]) as command, self.assertRaises(DriverError):
                 drive.click("Original target", category="button")
-            command.assert_called_once()
+            self.assertEqual(command.call_count, 2)
+
+    def test_ui_does_not_click_an_unscoped_match_with_the_same_label(self):
+        drive = ui.UI(None, self.root, {})
+        compact = {"snapshot_id": "snapshot", "nodes": [
+            {"id": "mac:123:0.8", "pinned_ref": "@e7-s1", "label": "Save"}
+        ]}
+        with patch.object(drive, "reveal", return_value=("prior", {"id": "mac:123:0.2"})), \
+                patch.object(drive, "command", return_value=compact) as command, \
+                self.assertRaisesRegex(AssertionError, "missing-or-ambiguous-element-Save"):
+            drive.click("Save", category="button", region="Original review")
+        self.assertEqual(command.call_count, 1)
+        self.assertEqual(command.call_args.kwargs["scope_selector"]["id"], "mac:123:0.2")
+
+    def test_ui_does_not_mutate_after_takeover_or_ownership_conflict(self):
+        for status, code in ((423, "human_takeover_active"), (409, "device_in_use")):
+            error = RuntimeError(code)
+            error.status = status
+            error.payload = {"error": {"code": code}}
+            client = Mock()
+            client.command.side_effect = error
+            drive = ui.UI(client, self.root, {})
+            with self.subTest(code=code), self.assertRaisesRegex(ui.Blocked, code):
+                drive.command("element.click", ref="@e1-s1")
+            with self.assertRaisesRegex(ui.Blocked, code):
+                drive.command("keyboard.press", keys=["return"])
+            client.command.assert_called_once()
 
     def test_remove_producer_must_link_the_exact_install(self):
         source = "a" * 40

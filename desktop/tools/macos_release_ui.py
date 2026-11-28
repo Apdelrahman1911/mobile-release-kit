@@ -15,6 +15,8 @@ import subprocess
 import time
 
 
+UI_TEST_ACTION_REVISION = "e22f6c35fe6ca50a83890f54e4a6ec29ef0e2951"  # v4.1.0
+
 APP = Path("/Applications/Mobile Release Kit.app")
 PRODUCT = Path("/Library/Application Support/MobileReleaseKit")
 CLI = PRODUCT / "Mobile Release Kit.app/Contents/MacOS/mrk"
@@ -96,7 +98,8 @@ def verify_observation(work, media, suite):
                    scenarios=statuses, extraScenarioCount=len(scenarios.keys() - expected_scenarios),
                    suite=suite,
                    resultSha256=file_hash(result_path) if result_path.is_file() else None,
-                   sourceCommit=result.get("sourceCommit"), harnessCommit=os.environ["GITHUB_SHA"])
+                   sourceCommit=result.get("sourceCommit"), harnessCommit=os.environ["GITHUB_SHA"],
+                   uiTestActionsRevision=result.get("uiTestActionsRevision"))
     trace = evidence / "trace.jsonl"
     summary["traceSha256"] = file_hash(trace) if trace.is_file() else None
     payload = json.dumps(summary, sort_keys=True)
@@ -110,6 +113,7 @@ def verify_observation(work, media, suite):
                     removeSha256=manifest["packages"]["Remove.pkg"]["sha256"])
     need(all(result.get(key) == value for key, value in expected.items()), "observation-release-identity")
     need(result.get("suite") == suite, "observation-suite-identity")
+    need(result.get("uiTestActionsRevision") == UI_TEST_ACTION_REVISION, "observation-driver-identity")
     need(status == "0", "observer-exit-status")
     need(scenarios.keys() == expected_scenarios, "observation-scenario-roster")
     need(all(state == "Passed" for state in statuses.values()), "observation-scenario-failure")
@@ -194,119 +198,166 @@ class UI:
         self.screen = screen
         self.count = 0
         self.project_name = None
+        self.ownership_conflict = None
+        self.mac_path_scoping = False
 
     def command(self, name, **params):
+        observations = {"tree.snapshot", "tree.diff", "element.find", "element.wait", "element.assert",
+                        "windows.list", "ui.active_window", "ui.active_application", "screenshot.capture"}
+        if self.ownership_conflict and name not in observations:
+            raise Blocked(f"UI control is paused after {self.ownership_conflict}")
         self.count += 1
+        started = time.monotonic_ns()
         event = dict(sequence=self.count, timeNs=time.time_ns(), command=name, passed=False)
         if "selector" in params:
             event["selector"] = params["selector"]
+        if name == "tree.snapshot":
+            event["format"] = params.get("format", "full")
         if name in ("element.click", "pointer.click", "pointer.scroll"):
-            event["target"] = {key: params[key] for key in ("id", "x", "y", "dy") if key in params}
+            event["target"] = {key: params[key] for key in ("id", "ref", "x", "y", "dy") if key in params}
         try:
-            result = self.client.command(name, params)
+            if name == "batch":
+                result = self.client.batch(params["steps"], policy="stop_on_error")
+            else:
+                result = self.client.command(name, params)
             event.update(passed=result["ok"], error=(result.get("error") or {}).get("code"))
+            event["responseBytes"] = len(json.dumps(result, ensure_ascii=False).encode())
+            payload = result.get("result")
+            if isinstance(payload, dict):
+                for key in ("settle", "diff"):
+                    metric = payload.get(key)
+                    if isinstance(metric, dict):
+                        event[key] = {field: metric[field] for field in ("mode", "settled", "elapsed_ms") if field in metric}
         except Exception as error:
             event.update(error=type(error).__name__, httpStatus=getattr(error, "status", None))
             payload = getattr(error, "payload", None)
             if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
                 event["errorCode"] = payload["error"].get("code")
+            elif name == "batch" and isinstance(payload, dict):
+                failed = [step for step in payload.get("steps", []) if step.get("ok") is False]
+                if len(failed) == 1:
+                    event["errorCode"] = (failed[0].get("error") or {}).get("code")
+            code = event.get("errorCode")
+            if (event["httpStatus"], code) in {(423, "human_takeover_active"), (409, "device_in_use")}:
+                self.ownership_conflict = code
+                raise Blocked(f"UI control is paused after {code}") from None
             raise
         finally:
+            event["elapsedMs"] = round((time.monotonic_ns() - started) / 1_000_000, 2)
             with (self.evidence / "trace.jsonl").open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(event) + "\n")
         need(result["ok"], f"{name}-{event['error']}")
+        if name == "batch":
+            need(result["completed"] == len(params["steps"]), "ui-batch-incomplete")
+            return result["steps"]
         return result["result"]
 
-    def node(self, name, *, category=None, contains=False, enabled=False, actionable=False, region=None):
-        selector = {"text_contains": name, "visible": True}
+    def selector(self, name, *, category=None, contains=False, enabled=False, region=None):
+        selector = {"label_contains" if contains else "label": name}
         if category:
             selector["role"] = category
         if enabled:
             selector["enabled"] = True
-        if region is None:
-            found = self.command("element.wait", selector=selector, state="present", timeout_ms=10000)
-            nodes = found["nodes"]
-        else:
-            found = self.command("tree.snapshot", limit=300)
-            parents = [row for row in found["nodes"] if row["name"] == region and row["visible"]]
-            need(len(parents) == 1, f"missing-or-ambiguous-region-{region}")
-            prefix = parents[0]["id"] + "."
-            nodes = [row for row in found["nodes"] if row["id"].startswith(prefix) and row["visible"]
-                     and (not enabled or row["enabled"]) and (category is None or row["role"] == category)]
-        if not contains:
-            nodes = [node for node in nodes if name in (node.get("name"), node.get("text"))]
-        if actionable and not category:
-            nodes = [node for node in nodes if node["role"] in ("button", "disclosuretriangle")]
+        if region:
+            if not self.mac_path_scoping:
+                selector["within"] = {"label": region}
+            else:
+                # UI Test Actions #4. macOS paths describe ancestry while parent_id is absent.
+                tree = self.command("tree.snapshot", format="full", limit=300)
+                groups = [row for row in tree["nodes"] if region in (row.get("name"), row.get("text"))]
+                need(len(groups) == 1, f"missing-or-ambiguous-region-{region}")
+                candidates = []
+                for row in tree["nodes"]:
+                    if not row["id"].startswith(groups[0]["id"] + "."):
+                        continue
+                    if category and row["role"] != category or enabled and not row["enabled"]:
+                        continue
+                    labels = (row.get("name", ""), row.get("text", ""))
+                    matched = any(name in label for label in labels) if contains else name in labels
+                    if matched:
+                        candidates.append(row)
+                need(len(candidates) == 1, f"missing-or-ambiguous-element-{name}")
+                selector["id"] = candidates[0]["id"]
+        return selector
+
+    def original_node(self, name, found):
+        nodes = found["nodes"]
         need(len(nodes) == 1, f"missing-or-ambiguous-element-{name}")
-        return found["snapshot_id"], nodes[0]
+        node = nodes[0]
+        root = f"mac:{self.payload_pid()}:0"
+        need(node["id"] == root or node["id"].startswith(root + "."), "original-focused-app-window-or-sheet")
+        return found["snapshot_id"], node
 
-    def reveal(self, name, **selectors):
-        # The action retains one snapshot. Read the window first so the
-        # subsequent element observation is the one eligible for a click.
-        pid = self.payload_pid()
+    def node(self, name, *, category=None, contains=False, enabled=False, actionable=False, region=None):
+        selector = self.selector(name, category=category, contains=contains, enabled=enabled, region=region)
+        found = self.command("element.wait", selector=selector, state="actionable" if actionable else "visible",
+                             timeout_ms=10000)
+        return self.original_node(name, found)
 
-        def focused_root():
-            nodes = self.command("tree.snapshot", limit=1)["nodes"]
-            if len(nodes) == 1 and nodes[0]["id"] == f"mac:{pid}:0" and nodes[0]["role"] in ("window", "sheet"):
-                return nodes[0] if nodes[0]["bounds"] else None
-            return None
-
-        root = until(focused_root, 4, "original-focused-app-window-or-sheet")
-        snapshot, node = self.node(name, **selectors)
-        need(node["id"].startswith(root["id"] + "."), "original-focused-app-window-or-sheet")
-        window = root["bounds"]
-        top = max(0, window["y"] + (35 if root["role"] == "window" else 3))
-        bottom = min(self.screen["height"] - 65, window["y"] + window["height"] - 8)
-        left = max(0, window["x"] + 3)
-        right = min(self.screen["width"], window["x"] + window["width"]) - 3
-        for _ in range(16):
-            box = node["bounds"]
-            x, y = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
-            need(left <= x <= right, f"target-outside-window-width-{name}")
-            if top <= y <= bottom:
-                return snapshot, node
-            # Keep the pointer in the target's own column. The sidebar and
-            # document can move independently. Never click through the Dock.
-            distance = y - (top + bottom) // 2
-            dy = min(15, max(2, abs(distance) // 70)) * (1 if distance > 0 else -1)
-            self.command("pointer.scroll", x=x, y=(top + bottom) // 2, dy=dy)
-            snapshot, node = self.node(name, **selectors)
-        raise AssertionError(f"target-not-reachable-in-app-viewport-{name}")
+    def reveal(self, name, *, category=None, contains=False, enabled=False, actionable=False, region=None):
+        selector = self.selector(name, category=category, contains=contains, enabled=enabled, region=region)
+        found = self.command("element.find", selector=selector)
+        if len(found["nodes"]) == 1:
+            node = found["nodes"][0]
+            bounds = node.get("bounds") or {}
+            if (node["visible"] and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0
+                    and (not actionable or node["enabled"])):
+                return self.original_node(name, found)
+        found = self.command("element.scroll_into_view", selector=selector, max_scrolls=12)
+        return self.original_node(name, found)
 
     def click(self, name, *, category=None, contains=False, region=None):
-        for attempt in range(4):
-            snapshot, node = self.reveal(name, category=category, contains=contains, region=region,
-                                         enabled=True, actionable=True)
+        for attempt in range(2):
+            _, target = self.reveal(name, category=category, contains=contains, enabled=True,
+                                    actionable=True, region=region)
+            selector = self.selector(name, category=category, contains=contains, enabled=True)
+            # UI Test Actions #5. A missing scope may return the whole tree.
+            compact = self.command("tree.snapshot", format="compact", scope_selector={**selector, "id": target["id"]},
+                                   visible_only=True, limit=1200, ref_all=True, force_refresh=True)
+            matches = []
+            for row in compact["nodes"]:
+                label = row.get("label", "")
+                matched = name in label if contains else name == label
+                if row["id"] == target["id"] and row.get("pinned_ref") and matched:
+                    matches.append(row)
+            _, node = self.original_node(name, {**compact, "nodes": matches})
             try:
-                self.command("element.click", snapshot_id=snapshot, id=node["id"])
+                self.command("element.click", ref=node["pinned_ref"], settle="fast",
+                             settle_timeout_ms=2000, return_diff=True)
                 return
             except Exception as error:
-                # The pinned action rejects a stale snapshot before sending
-                # any pointer event. Let the AX tree settle and resolve the
-                # exact same target again. Never repeat an uncertain click.
-                payload = getattr(error, "payload", None)
-                if (attempt == 3 or getattr(error, "status", None) != 409 or not isinstance(payload, dict) or
-                    (payload.get("error") or {}).get("code") != "stale_snapshot"):
+                status = (getattr(error, "status", None), getattr(error, "code", None))
+                details = getattr(error, "details", None)
+                if attempt:
                     raise
-                time.sleep(0.75)
+                if status == (422, "element_not_actionable") and details and details.get("reason") == "offscreen":
+                    self.command("element.scroll_into_view", selector={**selector, "id": target["id"]}, max_scrolls=12)
+                elif status != (409, "stale_snapshot"):
+                    raise
 
-    def edit(self, name, text):
-        self.click(name, category="textfield", contains=True)
-        self.keys("command", "a")
-        self.command("text.insert", text=text)
+    def edit(self, name, text, *, region=None):
+        self.click(name, category="textfield", contains=True, region=region)
+        self.command("batch", steps=[
+            {"command": "keyboard.press", "params": {"keys": ["command", "a"]}},
+            {"command": "text.insert", "params": {"text": text}},
+        ])
 
     def keys(self, *keys):
         self.command("keyboard.press", keys=keys)
 
     def image(self, name):
-        frame = self.client.fetch("/v1/screenshot")
-        need(frame.startswith(b"\x89PNG\r\n\x1a\n"), "ui-screenshot-png")
+        metadata = self.command("screenshot.capture", bind_snapshot=True, timeout_ms=4500)
+        frame = self.client.fetch("/v2/screenshot/latest")
+        need(frame.startswith(b"\x89PNG\r\n\x1a\n") and metadata["snapshot_id"] and
+             hashlib.sha256(frame).hexdigest() == metadata["sha256"], "ui-screenshot-binding")
         path = self.evidence / f"{name}.png"
         path.write_bytes(frame)
+        path.with_suffix(".json").write_text(json.dumps(metadata, sort_keys=True) + "\n")
         return path
 
     def snapshot(self, name):
-        tree = self.command("tree.snapshot", limit=160)
+        observation_format = "full" if name.endswith("-failure") else "compact"
+        tree = self.command("tree.snapshot", format=observation_format, limit=160)
         (self.evidence / f"{name}-tree.json").write_text(json.dumps(tree, indent=2) + "\n")
 
     def local_network_decision(self, capabilities):
@@ -423,6 +474,35 @@ class UI:
         need(len(active) == 1, "exact-original-payload")
         return int(active[0])
 
+    def attach_original_window(self):
+        pid = self.payload_pid()
+
+        def window():
+            choices = [row for row in self.command("windows.list")["windows"]
+                       if row["process_id"] == pid and row["title"] == "Mobile Release Kit"]
+            need(len(choices) <= 1, "ambiguous-original-app-window")
+            return next(iter(choices), None)
+
+        original = until(window, 20, "the-installed-app-did-not-open-its-window")
+        self.command("windows.focus", id=original["id"])
+
+        def focused():
+            tree = self.command("tree.snapshot", format="full", limit=20)
+            nodes = tree["nodes"]
+            return tree if nodes and nodes[0]["id"] == f"mac:{pid}:0" and nodes[0]["role"] == "window" else None
+
+        tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+        self.mac_path_scoping = not any(isinstance(node.get("parent_id"), str) for node in tree["nodes"][1:])
+        scope = {"label": "Overview", "role": "button"}
+        parents = self.command("element.find", selector={"label": "Workspace navigation"})["nodes"]
+        contents = self.command("element.find", selector=scope)["nodes"]
+        scoped = self.command("element.find", selector={**scope, "within": {"label": "Workspace navigation"}})["nodes"]
+        return {"focusedOriginalPayload": True, "nativeParentLinksAvailable": not self.mac_path_scoping,
+                "navigationRegions": len(parents), "directOverviewMatches": len(contents),
+                "scopedOverviewMatches": len(scoped),
+                "overviewUnderOriginalNavigation": any(
+                    child["id"].startswith(parent["id"] + ".") for child in contents for parent in parents)}
+
     def reopened_payload_pid(self, prior_pid):
         reply = call("/usr/bin/pgrep", "-f", PAYLOAD_PATTERN, check=False)
         need(reply.returncode in (0, 1), "reopened-payload-process-observation")
@@ -467,6 +547,8 @@ def open_session(work, action, *, previous=None, token_name="token"):
     if previous is None:
         previous = set(json.loads((work / "previous-sessions.json").read_bytes()))
     path = until(new_connection, 260, "ui-action-never-ready")
+    revision = call("/usr/bin/git", "-C", str(action), "rev-parse", "HEAD").stdout.decode().strip()
+    need(revision == UI_TEST_ACTION_REVISION, "unexpected-ui-test-actions-client")
     spec = importlib.util.spec_from_file_location("pinned_ui_client", action / "agent.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -501,7 +583,6 @@ def observe(work, action, media, suite):
     def scenario(name, exercise):
         try:
             exercise()
-            ui.image(name)
             scenarios[name] = dict(status="Passed")
         except Blocked as error:
             scenarios[name] = dict(status="Blocked", reason=str(error))
@@ -521,8 +602,12 @@ def observe(work, action, media, suite):
 
     def start_observation():
         results["commands"] = sorted(capabilities["commands"])
-        if not {"element.wait", "element.click", "tree.snapshot"} <= set(capabilities["commands"]):
-            raise Blocked("macOS Accessibility is unavailable to the action on this runner")
+        required = {"element.wait", "element.find", "element.scroll_into_view", "element.click", "windows.focus",
+                    "tree.snapshot", "tree.diff", "ui.settle", "screenshot.capture"}
+        if not required <= set(capabilities["commands"]):
+            raise Blocked("The live macOS driver did not advertise the required v4.1.0 capabilities")
+        results["uiTestActionsRevision"] = UI_TEST_ACTION_REVISION
+        results["macosAccessibility"] = ui.attach_original_window()
         ui.local_network_decision(capabilities)
         ui.snapshot("first-window")
 
@@ -545,7 +630,7 @@ def observe(work, action, media, suite):
         ui.node(str(project), category="statictext")
         ui.node("org.mrk.fixture", contains=True)
         if check_version:
-            ui.click("Edit version & build number")
+            ui.click("Edit version & build number", category="disclosuretriangle")
             ui.click("Open saved version editor", category="button")
             ui.node("Values: 1.0.0 · Build 1.", category="statictext", contains=True)
         need(all(file_hash(project / name) == digest for name, digest in original.items()), "project-originals")
@@ -782,7 +867,7 @@ def observe(work, action, media, suite):
             buttons = [node for node in tree["nodes"] if node["role"] == "button" and
                        node["name"] == "Open saved version editor" and node["visible"]]
             if not buttons:
-                ui.click("Edit version & build number")
+                ui.click("Edit version & build number", category="disclosuretriangle")
             ui.click("Open saved version editor", category="button")
             ui.node(expected, category="statictext", contains=True)
 
@@ -892,7 +977,7 @@ def observe(work, action, media, suite):
         if until(reopened_overview, end - time.monotonic(), "reopened-overview-not-rendered") == empty:
             ui.project_name = None
             ui.pick(project)
-        ui.click("Edit version & build number")
+        ui.click("Edit version & build number", category="disclosuretriangle")
         editor = "Open saved version editor"
         pending = "An original saved-file check is still pending. Wait for it to settle before starting another task."
         recovery = "A saved-file check needs attention"
