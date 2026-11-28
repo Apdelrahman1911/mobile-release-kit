@@ -6530,6 +6530,122 @@ final class NormalAppUITests: XCTestCase {
         }
     }
 
+    @MainActor private func installedVersionCommand(_ arguments: [String]) throws -> (Int32, [String: Any]) {
+        guard let clock = caseClock else { throw Refusal.condition("version command requires the original case clock") }
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("mrk-version-" + UUID().uuidString)
+        try require(FileManager.default.createFile(atPath: path.path, contents: nil,
+                                                   attributes: [.posixPermissions: 0o600]), "version command output unavailable")
+        defer { try? FileManager.default.removeItem(at: path) }
+        let output = try FileHandle(forUpdating: path)
+        defer { try? output.close() }
+        let child = Process()
+        child.executableURL = OrdinaryLaunch.outerURL.appendingPathComponent("Contents/MacOS/mrk")
+        child.arguments = arguments + ["--json"]
+        child.standardOutput = output
+        child.standardError = output
+        let end = try clock.end(within: 12)
+        try child.run()
+        defer { if child.isRunning { child.terminate() } }
+        while child.isRunning { try clock.progress(until: end) }
+        try output.seek(toOffset: 0)
+        let raw = try output.read(upToCount: 16385) ?? Data()
+        try require(child.terminationReason == .exit && !raw.isEmpty && raw.count <= 16384,
+                    "original version command did not return bounded JSON")
+        let reply = try JSONSerialization.jsonObject(with: raw) as? [String: Any]
+        try require(reply?["version"] as? Int == 1, "original version command protocol differed")
+        return (child.terminationStatus, reply ?? [:])
+    }
+
+    @MainActor func testCurrentManualVersionPrepare() throws {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        try beginCase(seconds: 300)
+        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        let fixture = LocalFixture()
+        ownedFixture = fixture
+        try fixture.prepare(.projectEdits)
+        try stage("manual-version-open-and-grant") {
+            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let picker = try waitForGuidedProjectPicker(window)
+            try goToFolder(picker, path: fixture.projectPath)
+            try nativeOpen(picker)
+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+            _ = try waitElement(renderer.staticTexts.matching(identifier: fixture.projectPath), in: renderer)
+            try press(renderer, "Open all project settings", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            try expand(renderer, prefix: "Advanced · CLI / AI access", renderer: renderer)
+            try press(renderer, "Check access", renderer: renderer)
+            try press(renderer, "Allow selected project for 1 hour", renderer: renderer)
+            _ = try waitElement(renderer.staticTexts.matching(identifier: "1 project was allowed at last check"),
+                                in: renderer, timeout: 24)
+            try press(renderer, "Overview", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+        }
+
+        try stage("manual-version-original-review") {
+            func identifier(_ value: Any?) throws -> String {
+                guard let text = value as? String, text != String(repeating: "0", count: 32),
+                      text.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil else {
+                    throw Refusal.condition("original CLI identifier differs")
+                }
+                return text
+            }
+            @MainActor func response(_ reply: [String: Any], kind: String) throws -> Any? {
+                let payload = reply["response"] as? [String: Any]
+                try require(payload?["kind"] as? String == kind, "original CLI response kind differs")
+                return payload?["value"]
+            }
+            let (statusCode, status) = try installedVersionCommand(["status"])
+            try require(statusCode == 0, "scoped CLI status failed before Prepare")
+            _ = try response(status, kind: "info")
+            let instance = try identifier(status["serviceInstance"])
+            let (projectCode, listed) = try installedVersionCommand(["projects"])
+            let projects = try response(listed, kind: "projects") as? [[String: Any]] ?? []
+            try require(projectCode == 0 && projects.count == 1 && projects[0]["registeredInCurrentHost"] as? Bool == true,
+                        "the original scoped project is unavailable")
+            let project = try identifier(projects[0]["projectId"])
+            let (prepared, reply) = try installedVersionCommand(["version-edit-prepare", project, instance, "--manual", "1.4.9", "29"])
+            try require(prepared == 0, "the original manual Prepare was refused")
+            let opened = try response(reply, kind: "version-edit-preparation") as? [String: Any]
+            let started = opened?["origin"] as? [String: Any]
+            let request = try identifier(started?["requestId"])
+            // This regression deliberately leaves the first ten seconds free of all CLI and AX observations.
+            Thread.sleep(forTimeInterval: 10)
+
+            guard let clock = caseClock else { throw Refusal.condition("original Prepare clock is unavailable") }
+            let end = try clock.end(within: 50)
+            while true {
+                let (code, value) = try installedVersionCommand(["version-edit-status", project, instance, request])
+                let envelope = value["response"] as? [String: Any]
+                let state = envelope?["value"] as? [String: Any]
+                let original = (state?["origin"] ?? value["request"]) as? [String: Any]
+                try require(original?["requestId"] as? String == request && original?["projectId"] as? String == project &&
+                            original?["serviceInstance"] as? String == instance, "Prepare status escaped its original request")
+                if code == 0, let review = state?["review"] as? [String: Any] {
+                    let before = Data(try fixture.text(LocalFixture.version).utf8)
+                    let digest = SHA256.hash(data: before).map { String(format: "%02x", $0) }.joined()
+                    try require(review["name"] as? String == "1.4.9" && review["build"] as? String == "29" &&
+                                review["source"] as? String == String(LocalFixture.version.dropFirst("project/".count)) &&
+                                review["beforeSha256"] as? String == digest, "Prepare review did not bind the exact original bytes")
+                    try fixture.assertUnchanged()
+                    break
+                }
+                if code == 6 && value["error"] as? String == "access_denied" {
+                    try fixture.assertUnchanged()
+                    throw Refusal.condition("the original manual Prepare returned access_denied")
+                }
+                try require([0, 5, 6].contains(code) && state?["phase"] as? String != "final",
+                            "the original manual Prepare settled without a review")
+                try clock.progress(until: end)
+            }
+        }
+        try stage("manual-version-unapproved-quit") {
+            let sheet = try quitSheet(app, window)
+            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
+            try completeNormalQuit(app)
+            try fixture.assertUnchanged()
+            try acceptFinalScenario()
+        }
+    }
+
     @MainActor func testCurrentPrepareToQuit() throws {
         projectRequireDiagnosticMethod = .prepareToQuit
         defer { projectRequireDiagnosticMethod = nil }
