@@ -6814,6 +6814,127 @@ final class NormalAppUITests: XCTestCase {
         }
     }
 
+    @MainActor func testCurrentReleaseInitialization() throws {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        try beginCase(seconds: 300)
+        let env = ProcessInfo.processInfo.environment
+        guard let projectPath = env["MRK_CURRENT_INITIALIZATION_PROJECT"],
+              projectPath.range(of: #"^/Users/runner/work/_temp/mrk-native-xctest\.[A-Za-z0-9]+/MRK Verification Android$"#,
+                                options: .regularExpression) != nil,
+              let pin = env["MRK_NORMAL_UI_APPLICATION_SOURCE"],
+              pin.range(of: #"^[0-9a-f]{40}$"#, options: .regularExpression) != nil else {
+            throw Refusal.condition("no admitted disposable initialization project")
+        }
+        let project = URL(fileURLWithPath: projectPath, isDirectory: true)
+        let config = project.appendingPathComponent("release/mobile-release.json")
+        let saved = project.deletingLastPathComponent().appendingPathComponent("original-initialization-config.json")
+        let caller = project.appendingPathComponent(".github/workflows/mobile-preflight.yml")
+        let files = FileManager.default
+        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
+                                                           guided: true, acceptsCurrentProjectPicker: true)
+        try stage("current-initialization-project") {
+            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+                                         failures: Self.guidedWorkspaceFailures)
+            opener.click()
+            let picker = try waitForGuidedProjectPicker(window)
+            try goToFolder(picker, path: projectPath)
+            try nativeOpen(picker)
+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+            _ = try waitElement(renderer.staticTexts.matching(identifier: projectPath), in: renderer)
+            try expand(renderer, prefix: "Advanced: prepare release files together", renderer: renderer)
+            try require(files.fileExists(atPath: config.path) && !files.fileExists(atPath: saved.path)
+                        && !files.fileExists(atPath: caller.path), "the existing initialization fixture differs")
+            try files.moveItem(at: config, to: saved)
+        }
+        let section = try waitElement(named(renderer, "Project initialization"), in: renderer)
+        let repoField = try field(section, "Toolkit repository (owner/repo)")
+        let pinField = try field(section, "Full toolkit commit (40 hexadecimal characters)")
+        let review = section.buttons.matching(identifier: "Review initialization")
+        let apply = section.buttons.matching(identifier: "Initialize project")
+        let checkbox = section.checkBoxes.matching(identifier: "I reviewed the complete plan above and confirm these local file creations and ignore additions.")
+
+        @MainActor func observe(_ text: String, prefix: Bool = false) throws {
+            let predicate = prefix ? NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", text, text)
+                                   : NSPredicate(format: "label == %@ OR title == %@", text, text)
+            let target = section.staticTexts.matching(predicate)
+            guard let clock = caseClock else { throw Refusal.condition("initialization observation has no clock") }
+            let deadline = try clock.end(within: 40)
+            while true {
+                let candidate = target.element(boundBy: 0)
+                let wait = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: candidate)
+                if XCTWaiter.wait(for: [wait], timeout: try clock.remaining(3, before: deadline)) == .completed {
+                    _ = try unique(target, "ambiguous original initialization observation")
+                    return
+                }
+                try press(section, "Check status", renderer: renderer)
+            }
+        }
+        @MainActor func prepareReview() throws -> XCUIElement {
+            try press(section, "Review initialization", renderer: renderer, timeout: 24)
+            try observe("Complete local file plan")
+            let action = try unique(apply, "initialization Apply is ambiguous")
+            try require(!action.isEnabled, "initialization Apply was enabled before consent")
+            return action
+        }
+        @MainActor func initialize(result: String) throws {
+            let action = try prepareReview()
+            let consent = try unique(checkbox, "named initialization consent is ambiguous")
+            consent.click()
+            try require(action.isEnabled, "explicit consent did not enable the original operation")
+            action.click()
+            try observe(result, prefix: true)
+        }
+
+        try stage("current-initialization-invalid-pins") {
+            try replace(repoField, with: "Apdelrahman1911/mobile-release-kit", renderer: renderer)
+            for invalid in [String(pin.prefix(7)), String(repeating: "z", count: 40)] {
+                try replace(pinField, with: invalid, renderer: renderer)
+                let button = try unique(review, "original initialization review button is ambiguous")
+                if button.isEnabled {
+                    button.click()
+                    try observe("This attempt did not confirm initialization.", prefix: true)
+                }
+                try require(apply.count == 0 && !files.fileExists(atPath: config.path) && !files.fileExists(atPath: caller.path),
+                            "invalid PIN wrote an initialization target")
+            }
+        }
+        try stage("current-initialization-cancel-review") {
+            try replace(pinField, with: pin, renderer: renderer)
+            _ = try prepareReview()
+            try require(!files.fileExists(atPath: config.path) && !files.fileExists(atPath: caller.path),
+                        "review itself wrote an initialization target")
+            try press(section, "Cancel review", renderer: renderer)
+            let original = try waitElement(review, in: section, enabled: true, timeout: 12)
+            try require(original.isEnabled && apply.count == 0 && !files.fileExists(atPath: caller.path),
+                        "review cancellation did not preserve original targets")
+        }
+        try stage("current-initialization-consented-create") {
+            try initialize(result: "Initialization confirmed.")
+            try require(files.fileExists(atPath: config.path) && files.fileExists(atPath: caller.path),
+                        "initialized project or original caller is absent")
+        }
+        try stage("current-initialization-noop") {
+            try initialize(result: "All target files already matched and were preserved.")
+        }
+        try stage("current-initialization-customized-refusal") {
+            let token = Data("\n# Preserved disposable customization.\n".utf8)
+            let original = try Data(contentsOf: caller)
+            try (original + token).write(to: caller)
+            try press(section, "Review initialization", renderer: renderer, timeout: 24)
+            try observe("Existing targets differ — nothing overwritten")
+            let preserved = try Data(contentsOf: caller)
+            try require(apply.count == 0 && preserved == original + token,
+                        "customized caller was not preserved")
+        }
+        try stage("current-initialization-quit") {
+            let sheet = try quitSheet(app, window)
+            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
+            try completeNormalQuit(app)
+            try acceptFinalScenario()
+        }
+    }
+
     @MainActor func testCurrentArtifactByteInspection() throws {
         continueAfterFailure = false
         executionTimeAllowance = 300
