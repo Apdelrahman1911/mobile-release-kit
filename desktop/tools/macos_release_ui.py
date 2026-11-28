@@ -485,13 +485,25 @@ class UI:
 
         original = until(window, 20, "the-installed-app-did-not-open-its-window")
         self.command("windows.focus", id=original["id"])
+        focus_evidence = {"originalWindowLocated": True}
+        target = self.evidence / "macos-focus.json"
 
         def focused():
             tree = self.command("tree.snapshot", format="full", limit=20)
             nodes = tree["nodes"]
-            return tree if nodes and nodes[0]["id"] == f"mac:{pid}:0" and nodes[0]["role"] == "window" else None
+            root = nodes[0] if nodes else {}
+            role = root.get("role")
+            focus_evidence.update(
+                observedOriginalPid=root.get("id") == f"mac:{pid}:0",
+                rootRole=role if role in {"application", "window", "sheet", "dialog"} else "unrecognized",
+                observedAppWindowTitle=root.get("name") == "Mobile Release Kit",
+            )
+            return tree if focus_evidence["observedOriginalPid"] and role == "window" else None
 
-        tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+        try:
+            tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+        finally:
+            target.write_text(json.dumps(focus_evidence, sort_keys=True) + "\n")
         self.mac_path_scoping = not any(isinstance(node.get("parent_id"), str) for node in tree["nodes"][1:])
         scope = {"label": "Overview", "role": "button"}
         parents = self.command("element.find", selector={"label": "Workspace navigation"})["nodes"]
@@ -607,8 +619,8 @@ def observe(work, action, media, suite):
         if not required <= set(capabilities["commands"]):
             raise Blocked("The live macOS driver did not advertise the required v4.1.0 capabilities")
         results["uiTestActionsRevision"] = UI_TEST_ACTION_REVISION
-        results["macosAccessibility"] = ui.attach_original_window()
         ui.local_network_decision(capabilities)
+        results["macosAccessibility"] = ui.attach_original_window()
         ui.snapshot("first-window")
 
     def startup():
