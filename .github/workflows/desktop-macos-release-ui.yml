@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ui-test-actions/ui-test-actions
-          ref: 371119186671e0a714e77f295b170df9cb5f51c3 # v4.1.1
+          ref: 92b60e169c5a5b4919c57cc5f83b00e5992e9167 # v4.2.0
           path: ui-action-source
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -175,7 +175,7 @@ jobs:
               --action "$GITHUB_WORKSPACE/ui-action-source" --suite "$MRK_UI_SUITE"
             printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
           ) > "$MRK_UI_WORK/evidence/observer.log" 2>&1 &
-      - uses: ui-test-actions/ui-test-actions@371119186671e0a714e77f295b170df9cb5f51c3 # v4.1.1
+      - uses: ui-test-actions/ui-test-actions@92b60e169c5a5b4919c57cc5f83b00e5992e9167 # v4.2.0
         with:
           target: macos
           transport: local
@@ -193,7 +193,7 @@ jobs:
             [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
             printf 'token-digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
           fi
-      - uses: ui-test-actions/ui-test-actions@371119186671e0a714e77f295b170df9cb5f51c3 # v4.1.1
+      - uses: ui-test-actions/ui-test-actions@92b60e169c5a5b4919c57cc5f83b00e5992e9167 # v4.2.0
         if: ${{ !cancelled() && steps.reopen.outputs.token-digest != '' }}
         with:
           target: macos

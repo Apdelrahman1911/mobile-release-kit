@@ -15,7 +15,7 @@ import subprocess
 import time
 
 
-UI_TEST_ACTION_REVISION = "371119186671e0a714e77f295b170df9cb5f51c3"  # v4.1.1
+UI_TEST_ACTION_REVISION = "92b60e169c5a5b4919c57cc5f83b00e5992e9167"  # v4.2.0
 
 APP = Path("/Applications/Mobile Release Kit.app")
 PRODUCT = Path("/Library/Application Support/MobileReleaseKit")
@@ -597,7 +597,12 @@ def observe(work, action, media, suite):
     scenarios = results["scenarios"]
     (evidence / "RESULT.json").write_text(json.dumps(results, indent=2) + "\n")
     connection, client = open_session(work, action)
-    capabilities = json.loads(client.fetch("/v2/capabilities"))
+    try:
+        capabilities = json.loads(client.fetch("/v2/capabilities"))
+    except Exception:
+        client.close()
+        (connection.parent / "stop").touch()
+        raise
     ui = UI(client, evidence, capabilities["screen"])
     project = work / "MRK Verification Android"
     original = {path.relative_to(project): file_hash(path) for path in project.rglob("*")
@@ -633,7 +638,7 @@ def observe(work, action, media, suite):
         required = {"element.wait", "element.find", "element.scroll_into_view", "element.click", "windows.focus",
                     "tree.snapshot", "tree.diff", "ui.settle", "screenshot.capture"}
         if not required <= set(capabilities["commands"]):
-            raise Blocked("The live macOS driver did not advertise the required v4.1.1 capabilities")
+            raise Blocked("The live macOS driver did not advertise the required UI commands")
         results["uiTestActionsRevision"] = UI_TEST_ACTION_REVISION
         ui.local_network_decision(capabilities)
         results["macosAccessibility"] = ui.attach_original_window()
@@ -989,6 +994,7 @@ def observe(work, action, media, suite):
         request = work / "reopen-request.next"
         request.write_text(hashlib.sha256(token.encode("ascii")).hexdigest() + "\n")
         request.replace(work / "reopen-token-digest")
+        ui.client.close()
         (connection.parent / "stop").touch()
         connection, ui.client = open_session(work, action, previous=previous, token_name="reopen-token")
 
@@ -1158,8 +1164,11 @@ def observe(work, action, media, suite):
                          "version-cancel-save-quit-reopen", "window-layouts", "git-local-diff-and-no-side-effects"):
                 scenarios[name] = dict(status="Blocked", reason="Original UI session or initialization did not pass")
     finally:
-        save()
-        (connection.parent / "stop").touch()
+        try:
+            save()
+        finally:
+            ui.client.close()
+            (connection.parent / "stop").touch()
     return 0 if scenarios and all(row["status"] == "Passed" for row in scenarios.values()) else 1
 
 
