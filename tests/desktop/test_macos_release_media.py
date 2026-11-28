@@ -195,19 +195,19 @@ class FrozenMediaTests(unittest.TestCase):
             ui.need(result, reason)
             return result
 
-        for reserved in (False, True):
-            with self.subTest(reserved=reserved):
+        for takeover, lease in ((False, None), (True, None), (False, {"owner": "another"})):
+            with self.subTest(takeover=takeover, lease=lease):
                 drive = ui.UI(Mock(), self.root, {})
                 results = [
                     {"windows": [original]}, foreign, {}, foreign,
-                    {"human_takeover": {"active": True} if reserved else None, "lease": None},
+                    {"human_takeover": {"active": takeover}, "lease": lease},
                     focused, {"windows": [original]}, *([{"nodes": []}] * 3),
                 ]
                 with patch.object(drive, "payload_pid", return_value=123), \
                      patch.object(drive, "command", side_effect=results), \
                      patch.object(drive, "image") as screenshot, \
                      patch.object(ui, "until", side_effect=once), patch.object(ui, "call") as reopen:
-                    if reserved:
+                    if takeover or lease is not None:
                         with self.assertRaises(ui.Blocked):
                             drive.attach_original_window()
                         reopen.assert_not_called()
@@ -216,7 +216,9 @@ class FrozenMediaTests(unittest.TestCase):
                         reopen.assert_called_once_with("/usr/bin/open", "-a", str(ui.APP), timeout=15)
                 evidence = json.loads((self.root / "macos-focus.json").read_text())
                 self.assertFalse(evidence["windowFocusSettled"])
-                self.assertEqual(evidence["observedOriginalPid"], not reserved)
+                self.assertEqual(evidence["observedOriginalPid"], not takeover and lease is None)
+                self.assertIs(evidence["activeHumanTakeover"], takeover)
+                self.assertEqual(evidence["deviceLeasePresent"], lease is not None)
                 screenshot.assert_called_once_with("after-unverified-window-focus")
 
     def test_remove_producer_must_link_the_exact_install(self):
