@@ -522,7 +522,32 @@ class UI:
                         raise Blocked("The macOS console is reserved or under human control")
                     focus_evidence["focusMethod"] = "launch-services-reopen"
                     call("/usr/bin/open", "-a", str(APP), timeout=15)
-                    tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+                    try:
+                        tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+                    except AssertionError:
+                        # Distinguish the driver observation from the window server's
+                        # state. Emit only comparisons with the original payload.
+                        probe = r"""
+import AppKit
+import CoreGraphics
+let expected = Int32(CommandLine.arguments[1])!
+let foreground = NSWorkspace.shared.frontmostApplication
+let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    as? [[String: Any]] ?? []
+let mainWindow = rows.first { ($0[kCGWindowLayer as String] as? Int) == 0 }
+let checked = [
+    "workspaceReportsPayload": foreground?.processIdentifier == expected,
+    "workspaceReportsProductName": foreground?.localizedName == "Mobile Release Kit",
+    "windowServerTopWindowMatchesPayload": mainWindow?[kCGWindowOwnerPID as String] as? Int == Int(expected)
+]
+FileHandle.standardOutput.write(try JSONEncoder().encode(checked))
+"""
+                        try:
+                            focus_evidence["nativeReadback"] = json.loads(
+                                call("/usr/bin/swift", "-e", probe, str(pid), timeout=22).stdout)
+                        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
+                            focus_evidence["nativeReadbackUnavailable"] = True
+                        raise
                     resumed = window()
                     need(self.payload_pid() == pid and resumed and resumed["id"] == original["id"],
                          "launch-services-did-not-retain-the-original-window")
