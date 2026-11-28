@@ -15,7 +15,7 @@ import subprocess
 import time
 
 
-UI_TEST_ACTION_REVISION = "e22f6c35fe6ca50a83890f54e4a6ec29ef0e2951"  # v4.1.0
+UI_TEST_ACTION_REVISION = "371119186671e0a714e77f295b170df9cb5f51c3"  # v4.1.1
 
 APP = Path("/Applications/Mobile Release Kit.app")
 PRODUCT = Path("/Library/Application Support/MobileReleaseKit")
@@ -199,7 +199,6 @@ class UI:
         self.count = 0
         self.project_name = None
         self.ownership_conflict = None
-        self.mac_path_scoping = False
 
     def command(self, name, **params):
         observations = {"tree.snapshot", "tree.diff", "element.find", "element.wait", "element.assert", "takeover.status",
@@ -259,25 +258,7 @@ class UI:
         if enabled:
             selector["enabled"] = True
         if region:
-            if not self.mac_path_scoping:
-                selector["within"] = {"label": region}
-            else:
-                # UI Test Actions #4. macOS paths describe ancestry while parent_id is absent.
-                tree = self.command("tree.snapshot", format="full", limit=300)
-                groups = [row for row in tree["nodes"] if region in (row.get("name"), row.get("text"))]
-                need(len(groups) == 1, f"missing-or-ambiguous-region-{region}")
-                candidates = []
-                for row in tree["nodes"]:
-                    if not row["id"].startswith(groups[0]["id"] + "."):
-                        continue
-                    if category and row["role"] != category or enabled and not row["enabled"]:
-                        continue
-                    labels = (row.get("name", ""), row.get("text", ""))
-                    matched = any(name in label for label in labels) if contains else name in labels
-                    if matched:
-                        candidates.append(row)
-                need(len(candidates) == 1, f"missing-or-ambiguous-element-{name}")
-                selector["id"] = candidates[0]["id"]
+            selector["within"] = {"label": region}
         return selector
 
     def original_node(self, name, found):
@@ -311,9 +292,9 @@ class UI:
             _, target = self.reveal(name, category=category, contains=contains, enabled=True,
                                     actionable=True, region=region)
             selector = self.selector(name, category=category, contains=contains, enabled=True)
-            # UI Test Actions #5. A missing scope may return the whole tree.
             compact = self.command("tree.snapshot", format="compact", scope_selector={**selector, "id": target["id"]},
                                    visible_only=True, limit=1200, ref_all=True, force_refresh=True)
+            need(compact.get("scope_matched") is True, f"missing-compact-scope-{name}")
             matches = []
             for row in compact["nodes"]:
                 label = row.get("label", "")
@@ -488,7 +469,7 @@ class UI:
         target = self.evidence / "macos-focus.json"
 
         def focused():
-            tree = self.command("tree.snapshot", format="full", limit=20)
+            tree = self.command("tree.snapshot", format="full", limit=20, force_refresh=True)
             nodes = tree["nodes"]
             root = nodes[0] if nodes else {}
             role = root.get("role")
@@ -504,30 +485,19 @@ class UI:
             tree = focused()
             if tree is None:
                 focus_evidence["focusMethod"] = "windows.focus"
-                self.command("windows.focus", id=original["id"])
-                try:
-                    tree = until(focused, 5, "the-driver-did-not-focus-the-original-window")
-                except AssertionError as error:
-                    if str(error) != "the-driver-did-not-focus-the-original-window":
-                        raise
-                    focus_evidence["windowFocusSettled"] = False
-                    self.image("after-unverified-window-focus")
-                    # Use the OS's normal reopen event and retain the driver failure.
-                    # A different process or window cannot admit the journey.
-                    ownership = self.command("takeover.status")
-                    takeover = ownership["human_takeover"]
-                    focus_evidence["activeHumanTakeover"] = takeover["active"] is True
-                    focus_evidence["deviceLeasePresent"] = ownership["lease"] is not None
-                    if takeover["active"] is not False or ownership["lease"] is not None:
-                        raise Blocked("The macOS console is reserved or under human control")
-                    focus_evidence["focusMethod"] = "launch-services-reopen"
-                    call("/usr/bin/open", "-a", str(APP), timeout=15)
-                    try:
-                        tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
-                    except AssertionError:
-                        # Distinguish the driver observation from the window server's
-                        # state. Emit only comparisons with the original payload.
-                        probe = r"""
+                receipt = self.command("windows.focus", id=original["id"])
+                focus_evidence["verifiedFocusReceipt"] = (
+                    receipt.get("focused") is True and receipt.get("verified") is True
+                    and receipt.get("window_id") == original["id"]
+                    and receipt.get("process_id") == receipt.get("frontmost_pid") == pid
+                )
+                need(focus_evidence["verifiedFocusReceipt"], "unverified-original-window-focus-receipt")
+                tree = until(focused, 10, "the-driver-did-not-observe-the-original-window")
+            focus_evidence["windowFocusSettled"] = True
+        except Exception:
+            focus_evidence["windowFocusSettled"] = False
+            # Cross-check the original target independently without sending any input.
+            probe = r"""
 import AppKit
 import CoreGraphics
 let expected = Int32(CommandLine.arguments[1])!
@@ -542,25 +512,20 @@ let checked = [
 ]
 FileHandle.standardOutput.write(try JSONEncoder().encode(checked))
 """
-                        try:
-                            focus_evidence["nativeReadback"] = json.loads(
-                                call("/usr/bin/swift", "-e", probe, str(pid), timeout=22).stdout)
-                        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
-                            focus_evidence["nativeReadbackUnavailable"] = True
-                        raise
-                    resumed = window()
-                    need(self.payload_pid() == pid and resumed and resumed["id"] == original["id"],
-                         "launch-services-did-not-retain-the-original-window")
-                else:
-                    focus_evidence["windowFocusSettled"] = True
+            try:
+                focus_evidence["nativeReadback"] = json.loads(
+                    call("/usr/bin/swift", "-e", probe, str(pid), timeout=22).stdout)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
+                focus_evidence["nativeReadbackUnavailable"] = True
+            raise
         finally:
             target.write_text(json.dumps(focus_evidence, sort_keys=True) + "\n")
-        self.mac_path_scoping = not any(isinstance(node.get("parent_id"), str) for node in tree["nodes"][1:])
+        native_parent_links = any(isinstance(node.get("parent_id"), str) for node in tree["nodes"][1:])
         scope = {"label": "Overview", "role": "button"}
         parents = self.command("element.find", selector={"label": "Workspace navigation"})["nodes"]
         contents = self.command("element.find", selector=scope)["nodes"]
         scoped = self.command("element.find", selector={**scope, "within": {"label": "Workspace navigation"}})["nodes"]
-        return {"focusedOriginalPayload": True, "nativeParentLinksAvailable": not self.mac_path_scoping,
+        return {"focusedOriginalPayload": True, "nativeParentLinksAvailable": native_parent_links,
                 "navigationRegions": len(parents), "directOverviewMatches": len(contents),
                 "scopedOverviewMatches": len(scoped),
                 "overviewUnderOriginalNavigation": any(
@@ -668,7 +633,7 @@ def observe(work, action, media, suite):
         required = {"element.wait", "element.find", "element.scroll_into_view", "element.click", "windows.focus",
                     "tree.snapshot", "tree.diff", "ui.settle", "screenshot.capture"}
         if not required <= set(capabilities["commands"]):
-            raise Blocked("The live macOS driver did not advertise the required v4.1.0 capabilities")
+            raise Blocked("The live macOS driver did not advertise the required v4.1.1 capabilities")
         results["uiTestActionsRevision"] = UI_TEST_ACTION_REVISION
         ui.local_network_decision(capabilities)
         results["macosAccessibility"] = ui.attach_original_window()

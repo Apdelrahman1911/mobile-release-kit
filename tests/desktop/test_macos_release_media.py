@@ -138,7 +138,7 @@ class FrozenMediaTests(unittest.TestCase):
                 self.payload = {"error": {"code": code}}
 
         drive = ui.UI(None, self.root, {})
-        compact = {"snapshot_id": "snapshot", "nodes": [
+        compact = {"snapshot_id": "snapshot", "scope_matched": True, "nodes": [
             {"id": "mac:123:0.2", "pinned_ref": "@e1-s1", "label": "Original target"}
         ]}
         target = ("prior", {"id": "mac:123:0.2"})
@@ -161,7 +161,7 @@ class FrozenMediaTests(unittest.TestCase):
 
     def test_ui_does_not_click_an_unscoped_match_with_the_same_label(self):
         drive = ui.UI(None, self.root, {})
-        compact = {"snapshot_id": "snapshot", "nodes": [
+        compact = {"snapshot_id": "snapshot", "scope_matched": True, "nodes": [
             {"id": "mac:123:0.8", "pinned_ref": "@e7-s1", "label": "Save"}
         ]}
         with patch.object(drive, "reveal", return_value=("prior", {"id": "mac:123:0.2"})), \
@@ -185,41 +185,46 @@ class FrozenMediaTests(unittest.TestCase):
                 drive.command("keyboard.press", keys=["return"])
             client.command.assert_called_once()
 
-    def test_unverified_window_focus_keeps_failure_evidence_during_native_reopen(self):
+    def test_window_focus_requires_the_original_receipt_and_live_tree(self):
         original = {"id": "original", "title": "Mobile Release Kit", "process_id": 123}
         foreign = {"nodes": [{"id": "mac:321:0", "role": "application"}]}
-        focused = {"nodes": [{"id": "mac:123:0", "role": "window", "name": "Mobile Release Kit"}]}
+        focused = {"nodes": [
+            {"id": "mac:123:0", "role": "window", "name": "Mobile Release Kit"},
+            {"id": "mac:123:0.2", "parent_id": "mac:123:0"},
+        ]}
+        verified = {"focused": True, "verified": True, "process_id": 123, "frontmost_pid": 123, "window_id": "original"}
 
         def once(operation, timeout, reason):
             result = operation()
             ui.need(result, reason)
             return result
 
-        for takeover, lease in ((False, None), (True, None), (False, {"owner": "another"})):
-            with self.subTest(takeover=takeover, lease=lease):
+        for receipt, tree, reason in (
+            (verified, focused, None),
+            ({**verified, "frontmost_pid": 321}, focused, "unverified-original-window-focus-receipt"),
+            (verified, foreign, "the-driver-did-not-observe-the-original-window"),
+        ):
+            with self.subTest(receipt=receipt, tree=tree):
                 drive = ui.UI(Mock(), self.root, {})
-                results = [
-                    {"windows": [original]}, foreign, {}, foreign,
-                    {"human_takeover": {"active": takeover}, "lease": lease},
-                    focused, {"windows": [original]}, *([{"nodes": []}] * 3),
-                ]
+                replies = [{"windows": [original]}, foreign, receipt, tree, *([{"nodes": []}] * 3)]
+                probe = Mock(stdout=b'{"workspaceReportsPayload":true}')
                 with patch.object(drive, "payload_pid", return_value=123), \
-                     patch.object(drive, "command", side_effect=results), \
-                     patch.object(drive, "image") as screenshot, \
-                     patch.object(ui, "until", side_effect=once), patch.object(ui, "call") as reopen:
-                    if takeover or lease is not None:
-                        with self.assertRaises(ui.Blocked):
-                            drive.attach_original_window()
-                        reopen.assert_not_called()
+                     patch.object(drive, "command", side_effect=replies), \
+                     patch.object(ui, "until", side_effect=once), patch.object(ui, "call", return_value=probe) as native:
+                    if reason is None:
+                        result = drive.attach_original_window()
+                        self.assertTrue(result["focusedOriginalPayload"])
+                        self.assertTrue(result["nativeParentLinksAvailable"])
+                        native.assert_not_called()
                     else:
-                        self.assertTrue(drive.attach_original_window()["focusedOriginalPayload"])
-                        reopen.assert_called_once_with("/usr/bin/open", "-a", str(ui.APP), timeout=15)
+                        with self.assertRaisesRegex(AssertionError, reason):
+                            drive.attach_original_window()
+                        native.assert_called_once()
                 evidence = json.loads((self.root / "macos-focus.json").read_text())
-                self.assertFalse(evidence["windowFocusSettled"])
-                self.assertEqual(evidence["observedOriginalPid"], not takeover and lease is None)
-                self.assertIs(evidence["activeHumanTakeover"], takeover)
-                self.assertEqual(evidence["deviceLeasePresent"], lease is not None)
-                screenshot.assert_called_once_with("after-unverified-window-focus")
+                self.assertEqual(evidence["windowFocusSettled"], reason is None)
+                self.assertEqual(evidence["verifiedFocusReceipt"], receipt == verified)
+                if reason:
+                    self.assertTrue(evidence["nativeReadback"]["workspaceReportsPayload"])
 
     def test_remove_producer_must_link_the_exact_install(self):
         source = "a" * 40
