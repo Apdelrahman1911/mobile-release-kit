@@ -6646,6 +6646,118 @@ final class NormalAppUITests: XCTestCase {
         }
     }
 
+    @MainActor func testCurrentWorkspaceNavigation() throws {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        try beginCase(seconds: 300)
+        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        let fixture = LocalFixture()
+        ownedFixture = fixture
+        try fixture.prepare(.projectEdits)
+        try stage("current-navigation-project") {
+            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let picker = try waitForGuidedProjectPicker(window)
+            try goToFolder(picker, path: fixture.projectPath)
+            try nativeOpen(picker)
+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+            _ = try waitElement(renderer.staticTexts.matching(identifier: fixture.projectPath), in: renderer)
+            try fixture.assertUnchanged()
+        }
+        let projectTitle = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
+        let pages = [
+            ("overview", "Overview", projectTitle),
+            ("build-release", "Build & release", "Build and release your app"),
+            ("store-listing", "Store listing", "Write your Store listing"),
+            ("signing", "Signing & accounts", "Signing and Store accounts"),
+            ("project-settings", "Project settings", "Set up your project"),
+            ("build-tools", "Build tools", "Check your build tools"),
+            ("github", "GitHub", "Connect GitHub"),
+            ("build-files", "Build files", "Inspect a build"),
+            ("recover-work", "Recover work", "Check interrupted work safely"),
+            ("automation", "Automation", "Let a command-line tool help"),
+        ]
+        for (key, button, title) in pages {
+            try stage("current-navigation-" + key) {
+                let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
+                try press(navigation, button, renderer: renderer, failures: Self.guidedWorkspaceFailures)
+                let heading = renderer.staticTexts.matching(NSPredicate(format: "title == %@ OR label == %@", title, title))
+                _ = try waitElement(heading, in: renderer, failures: Self.guidedWorkspaceFailures)
+            }
+        }
+        try stage("current-navigation-unchanged-and-quit") {
+            try fixture.assertUnchanged()
+            let sheet = try quitSheet(app, window)
+            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
+            try completeNormalQuit(app)
+            try fixture.assertUnchanged()
+            try acceptFinalScenario()
+        }
+    }
+
+    @MainActor func testCurrentListingImageCopy() throws {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        try beginCase(seconds: 300)
+        guard let project = ProcessInfo.processInfo.environment["MRK_CURRENT_LISTING_PROJECT"],
+              project.range(of: #"^/Users/runner/work/_temp/mrk-native-xctest\.[A-Za-z0-9]+/MRK Verification Android$"#,
+                            options: .regularExpression) != nil else {
+            throw Refusal.condition("no admitted disposable listing project")
+        }
+        let source = URL(fileURLWithPath: project).deletingLastPathComponent().appendingPathComponent("listing-source/01.png")
+        let target = "public/store/android/fr-FR/images/phoneScreenshots/01.png"
+        let sheetTitle = "Choose up to 10 public PNG or JPEG listing images"
+        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        try stage("current-listing-open-project") {
+            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let picker = try waitForGuidedProjectPicker(window)
+            try goToFolder(picker, path: project)
+            try nativeOpen(picker)
+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+            _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer)
+            try press(renderer, "Store listing", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+        }
+        let panel = try waitElement(named(renderer, "Localized screenshot and image import"), in: renderer)
+        let destination = URL(fileURLWithPath: project).appendingPathComponent(target)
+        try stage("current-listing-cancel") {
+            try select(panel, label: "Listing language / locale", value: "fr-FR", renderer: renderer)
+            try select(panel, label: "Image slot / Apple device size", value: "Phone screenshots", renderer: renderer)
+            try press(panel, "Choose image files…", renderer: renderer, failures: Self.imageFailures)
+            let picker = try nativeSheet(window, title: sheetTitle)
+            try click(picker.buttons.matching(identifier: "Cancel"), "the original image Cancel was unavailable")
+            try waitGone(picker)
+            let choices = ["Image selection cancelled", "Original image selection cancelled"]
+            let closed = renderer.staticTexts.matching(NSPredicate(format: "title IN %@ OR label IN %@", choices, choices))
+            _ = try waitElement(closed, in: renderer, timeout: 40, failures: Self.imageFailures)
+            try require(!FileManager.default.fileExists(atPath: destination.path), "picker cancellation wrote its destination")
+        }
+        try stage("current-listing-reviewed-copy") {
+            try press(panel, "Choose image files…", renderer: renderer, failures: Self.imageFailures, timeout: 24)
+            let picker = try nativeSheet(window, title: sheetTitle)
+            try goToFolder(picker, path: source.path)
+            try nativeOpen(picker)
+            let review = try waitElement(named(renderer, "Localized-image operation"), in: renderer, timeout: 40)
+            try press(review, "Review exact copy choices", renderer: renderer, failures: Self.imageFailures, timeout: 48)
+            _ = try waitElement(review.staticTexts.matching(identifier: target), in: review, timeout: 24)
+            let consent = try waitElement(named(review, "Fresh local action confirmation"), in: review, timeout: 24)
+            let apply = try unique(consent.buttons.matching(identifier: "Confirm local image copy"), "image Apply is ambiguous")
+            let checkbox = try unique(consent.checkBoxes, "image consent is ambiguous")
+            try require(!apply.isEnabled && !FileManager.default.fileExists(atPath: destination.path),
+                        "the image copy failed to wait for explicit consent")
+            try reveal(checkbox, in: renderer)
+            checkbox.click()
+            try press(consent, "Confirm local image copy", renderer: renderer, failures: Self.imageFailures)
+            _ = try waitElement(review.staticTexts.matching(identifier: "Reviewed public images copied locally"),
+                                in: review, timeout: 48, failures: Self.imageFailures)
+            try require(try Data(contentsOf: destination) == Data(contentsOf: source), "copied bytes differ from their original")
+        }
+        try stage("current-listing-normal-quit") {
+            let sheet = try quitSheet(app, window)
+            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
+            try completeNormalQuit(app)
+            try acceptFinalScenario()
+        }
+    }
+
     @MainActor func testCurrentPrepareToQuit() throws {
         projectRequireDiagnosticMethod = .prepareToQuit
         defer { projectRequireDiagnosticMethod = nil }
