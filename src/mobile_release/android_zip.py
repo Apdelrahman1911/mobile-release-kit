@@ -132,6 +132,33 @@ def _check_plan(plan: ZipDirectoryPlan) -> None:
         _reject("directory")
 
 
+def zip_end_index(tail: bytes) -> int:
+    """Locate the single ending whose declared ZIP comment ends at EOF."""
+    if type(tail) is not bytes:
+        _reject("input")
+    if not EOCD_BYTES <= len(tail) <= MAX_TAIL_BYTES:
+        _reject("end")
+    # Match ZipFile's no-comment fast path before its last-signature search.
+    # A valid size/offset field can itself contain the EOCD signature bytes.
+    index = (len(tail) - EOCD_BYTES
+             if tail[-EOCD_BYTES:-EOCD_BYTES + 4] == _EOCD and tail[-2:] == b"\0\0"
+             else tail.rfind(_EOCD))
+    if index < 0 or index + EOCD_BYTES > len(tail):
+        _reject("end")
+    comment_length = struct.unpack_from("<H", tail, index + 20)[0]
+    if index + EOCD_BYTES + comment_length != len(tail):
+        _reject("end")  # No trailing bytes, truncated comment or signature fallback.
+    # Refuse two end records whose declared comments both terminate at EOF.
+    # The finite tail bounds this scan; no candidate list or arbitrary search.
+    earlier = tail.find(_EOCD, 0, index)
+    while earlier >= 0:
+        if (earlier + EOCD_BYTES <= len(tail)
+                and earlier + EOCD_BYTES + struct.unpack_from("<H", tail, earlier + 20)[0] == len(tail)):
+            _reject("end")
+        earlier = tail.find(_EOCD, earlier + 4, index)
+    return index
+
+
 def plan_zip_directory(archive_bytes: int, tail: bytes) -> ZipDirectoryPlan:
     """Admit EOCD/layout bounds, then propose the one exact central-directory read.
 
@@ -143,24 +170,8 @@ def plan_zip_directory(archive_bytes: int, tail: bytes) -> ZipDirectoryPlan:
         _reject("input")
     if len(tail) != requested.length:
         _reject("end")
-    # Match ZipFile's no-comment fast path before its last-signature search.
-    # A valid size/offset field can itself contain the EOCD signature bytes.
-    index = (len(tail) - EOCD_BYTES
-             if tail[-EOCD_BYTES:-EOCD_BYTES + 4] == _EOCD and tail[-2:] == b"\0\0"
-             else tail.rfind(_EOCD))
-    if index < 0 or index + EOCD_BYTES > len(tail):
-        _reject("end")
+    index = zip_end_index(tail)
     end = struct.unpack_from("<4s4H2IH", tail, index)
-    if index + EOCD_BYTES + end[7] != len(tail):
-        _reject("end")  # No trailing bytes, truncated comment or signature fallback.
-    # Refuse two end records whose declared comments both terminate at EOF.
-    # The finite tail bounds this scan; no candidate list or arbitrary search.
-    earlier = tail.find(_EOCD, 0, index)
-    while earlier >= 0:
-        if (earlier + EOCD_BYTES <= len(tail)
-                and earlier + EOCD_BYTES + struct.unpack_from("<H", tail, earlier + 20)[0] == len(tail)):
-            _reject("end")
-        earlier = tail.find(_EOCD, earlier + 4, index)
     if index >= 20 and tail[index - 20:index - 16] == _ZIP64_LOCATOR:
         _reject("zip64")
     if end[3] == 0xFFFF or end[4] == 0xFFFF or end[5] == 0xFFFFFFFF or end[6] == 0xFFFFFFFF:
