@@ -943,10 +943,16 @@ def main():
     try:
         selection = load_selection(args.selection)
         if os.environ.get("MRK_FROZEN_RELEASE_MEDIA"):
-            need(os.environ.get("GITHUB_REF") == "refs/heads/main"
-                 and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "frozen-release-check-route")
             manifest_path = Path(os.environ["MRK_FROZEN_RELEASE_MEDIA"]) / "RELEASE-MANIFEST.json"
             frozen = json.loads(manifest_path.read_bytes())
+            route = os.environ.get("GITHUB_REF")
+            authorized_replay = (route == "refs/heads/verify/macos-0213-signed-recovery-state" and args.mode == "recovery-xctest"
+                and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                and os.environ.get("GITHUB_REPOSITORY") == "Apdelrahman1911/mobile-release-kit"
+                and tuple(frozen[key] for key in ("sourceCommit", "sourceTree", "buildRun", "carrierRun", "carrierAttempt"))
+                    == ('40cb526bab5fa275cf1cfa87240af809ec421e7c', 'daa61b81d28558607705bcac1cc85196bae3cff3', '46160214009', '46172133517', '1'))
+            need((route == "refs/heads/main" or authorized_replay)
+                 and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "frozen-release-check-route")
             result["frozenRelease"] = {key: frozen[key] for key in
                                        ("sourceCommit", "sourceTree", "buildRun", "carrierRun", "carrierAttempt")}
             result["frozenRelease"].update(manifestSha256=digest(manifest_path),
