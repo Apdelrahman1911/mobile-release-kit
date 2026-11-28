@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -183,6 +184,40 @@ class FrozenMediaTests(unittest.TestCase):
             with self.assertRaisesRegex(ui.Blocked, code):
                 drive.command("keyboard.press", keys=["return"])
             client.command.assert_called_once()
+
+    def test_unverified_window_focus_keeps_failure_evidence_during_native_reopen(self):
+        original = {"id": "original", "title": "Mobile Release Kit", "process_id": 123}
+        foreign = {"nodes": [{"id": "mac:321:0", "role": "application"}]}
+        focused = {"nodes": [{"id": "mac:123:0", "role": "window", "name": "Mobile Release Kit"}]}
+
+        def once(operation, timeout, reason):
+            result = operation()
+            ui.need(result, reason)
+            return result
+
+        for reserved in (False, True):
+            with self.subTest(reserved=reserved):
+                drive = ui.UI(Mock(), self.root, {})
+                results = [
+                    {"windows": [original]}, foreign, {}, foreign,
+                    {"human_takeover": {"active": True} if reserved else None, "lease": None},
+                    focused, {"windows": [original]}, *([{"nodes": []}] * 3),
+                ]
+                with patch.object(drive, "payload_pid", return_value=123), \
+                     patch.object(drive, "command", side_effect=results), \
+                     patch.object(drive, "image") as screenshot, \
+                     patch.object(ui, "until", side_effect=once), patch.object(ui, "call") as reopen:
+                    if reserved:
+                        with self.assertRaises(ui.Blocked):
+                            drive.attach_original_window()
+                        reopen.assert_not_called()
+                    else:
+                        self.assertTrue(drive.attach_original_window()["focusedOriginalPayload"])
+                        reopen.assert_called_once_with("/usr/bin/open", "-a", str(ui.APP), timeout=15)
+                evidence = json.loads((self.root / "macos-focus.json").read_text())
+                self.assertFalse(evidence["windowFocusSettled"])
+                self.assertEqual(evidence["observedOriginalPid"], not reserved)
+                screenshot.assert_called_once_with("after-unverified-window-focus")
 
     def test_remove_producer_must_link_the_exact_install(self):
         source = "a" * 40
