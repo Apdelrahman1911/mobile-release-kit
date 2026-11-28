@@ -33,7 +33,9 @@ class OwnedReadTests(unittest.TestCase):
         self.calls = 0
         self.end = time.monotonic() + 120
         self.repositories = []
-        self.base = Path(tempfile.mkdtemp(prefix="mrk-git-read-owned-"))
+        # Match the admitted repository and scratch paths on hosts that expose
+        # the temporary directory through a system alias such as /var.
+        self.base = Path(tempfile.mkdtemp(prefix="mrk-git-read-owned-")).resolve(strict=True)
         self.base.chmod(0o700)
         self.home, self.root = self.base / "home", self.base / "repo"
         self.home.mkdir(mode=0o700); self.root.mkdir(mode=0o700)
