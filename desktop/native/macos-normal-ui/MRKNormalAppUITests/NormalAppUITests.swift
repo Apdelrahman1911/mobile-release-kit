@@ -6814,6 +6814,89 @@ final class NormalAppUITests: XCTestCase {
         }
     }
 
+    @MainActor func testCurrentLocalBranchCreation() throws {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        try beginCase(seconds: 300)
+        guard let project = ProcessInfo.processInfo.environment["MRK_CURRENT_GIT_PROJECT"],
+              project.range(of: #"^/Users/runner/work/_temp/mrk-native-xctest\.[A-Za-z0-9]+/MRK Verification Android$"#,
+                            options: .regularExpression) != nil else {
+            throw Refusal.condition("no admitted disposable Git project")
+        }
+        let target = "mrk-created-fixture"
+        let ref = URL(fileURLWithPath: project).appendingPathComponent(".git/refs/heads/" + target)
+        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
+                                                           guided: true, acceptsCurrentProjectPicker: true)
+        try stage("current-git-project") {
+            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+                                         failures: Self.guidedWorkspaceFailures)
+            opener.click()
+            let picker = try waitForGuidedProjectPicker(window)
+            try goToFolder(picker, path: project)
+            try nativeOpen(picker)
+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+            _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer)
+            try press(renderer, "GitHub", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+        }
+        try stage("current-git-connect-tab") {
+            let tasks = try waitElement(named(renderer, "GitHub tasks"), in: renderer)
+            let connect = controls(tasks, [.radioButton, .button], label: "Connect")
+            let tab = try waitElement(connect, in: tasks, enabled: true)
+            tab.click()
+        }
+        let changes = try waitElement(named(renderer, "Local Git changes"), in: renderer)
+        let reads = try waitElement(named(renderer, "Local Git read status"), in: renderer)
+        let writes = try waitElement(named(renderer, "Local Git action status"), in: renderer)
+        try stage("current-git-read-two-refs") {
+            let available = reads.buttons.matching(identifier: "Check local Git access")
+            if available.count == 1 && available.element(boundBy: 0).isEnabled { available.element(boundBy: 0).click() }
+            try press(changes, "Refresh changes", renderer: renderer, timeout: 24)
+            let readDone = reads.staticTexts.matching(identifier: "Local Git read finished")
+            _ = try waitElement(readDone, in: reads, timeout: 32)
+            if changes.buttons.matching(identifier: "Read local branches").count == 0 {
+                try expand(changes, prefix: "Local branches", renderer: renderer)
+            }
+            try press(changes, "Read local branches", renderer: renderer, timeout: 20)
+            _ = try waitElement(changes.staticTexts.matching(identifier: "mrk-switch-fixture"), in: changes, timeout: 32)
+            try require(!FileManager.default.fileExists(atPath: ref.path), "branch read wrote the create target")
+        }
+        try stage("current-git-create-review") {
+            try press(writes, "Check local Git actions", renderer: renderer, timeout: 20)
+            let namedFields = changes.textFields.matching(identifier: "New local branch name")
+            let renameGroups = named(changes, "Rename current local branch")
+            try require(renameGroups.count <= 1, "ambiguous branch rename scope")
+            var expected: [XCUIElement] = []
+            for item in namedFields.allElementsBoundByIndex {
+                // Create and rename can expose the same AX label. The create
+                // control has the fixed placeholder from the original form.
+                if item.placeholderValue == "release-1.2" { expected.append(item) }
+            }
+            try require(expected.count == 1, "ambiguous original branch creation field")
+            try replace(expected[0], with: target, renderer: renderer)
+            try press(changes, "Review new local branch", renderer: renderer, timeout: 24)
+        }
+        try stage("current-git-create-and-settle") {
+            let groups = changes.descendants(matching: .other).matching(identifier: "Review new local branch")
+            let review = try waitElement(groups, in: changes, timeout: 40)
+            let apply = try unique(review.buttons.matching(identifier: "Create this local branch"), "branch Apply is ambiguous")
+            let consent = try unique(review.checkBoxes, "branch consent is ambiguous")
+            try require(!apply.isEnabled && !FileManager.default.fileExists(atPath: ref.path),
+                        "the branch Apply did not wait for explicit consent")
+            consent.click()
+            try require(apply.isEnabled, "branch consent did not enable Apply")
+            apply.click()
+            let done = writes.staticTexts.matching(identifier: "Local branch created")
+            _ = try waitElement(done, in: writes, timeout: 40)
+            try require(FileManager.default.fileExists(atPath: ref.path), "the reviewed branch ref is absent")
+        }
+        try stage("current-git-quit") {
+            let sheet = try quitSheet(app, window)
+            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
+            try completeNormalQuit(app)
+            try acceptFinalScenario()
+        }
+    }
+
     @MainActor func testCurrentReleaseInitialization() throws {
         continueAfterFailure = false
         executionTimeAllowance = 300
