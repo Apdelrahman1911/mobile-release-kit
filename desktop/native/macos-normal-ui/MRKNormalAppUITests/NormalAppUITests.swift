@@ -5730,6 +5730,7 @@ final class NormalAppUITests: XCTestCase {
 
     @MainActor private func launchForJourney(profile: SourceProfile = .sameBuild,
                                              guided: Bool = false,
+                                             acceptsCurrentProjectPicker: Bool = false,
                                              diagnosticOrdinal: UInt8? = nil) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
         _ = try admittedJourneyApplication(profile: profile) // Defaults remain exact same-build.
         let app = try launchOrdinaryApplication()
@@ -5760,7 +5761,7 @@ final class NormalAppUITests: XCTestCase {
             try require(profile == .currentCandidateOrdinary, "guided observation requires the current signed candidate")
             let label = projectRequireDiagnosticMethod == .prepareToQuit ? "Build tools" : "Choose project folder"
             do {
-                let usesCurrentPicker = projectRequireDiagnosticMethod == .persistentCredentials || projectRequireDiagnosticMethod == .guidedRecovery
+                let usesCurrentPicker = acceptsCurrentProjectPicker || projectRequireDiagnosticMethod == .persistentCredentials || projectRequireDiagnosticMethod == .guidedRecovery
                 let opener = usesCurrentPicker
                     ? currentProjectFolderControls(renderer) : controls(renderer, [.button], label: label)
                 _ = try waitElement(opener, in: renderer, enabled: true,
@@ -6581,12 +6582,20 @@ final class NormalAppUITests: XCTestCase {
         continueAfterFailure = false
         executionTimeAllowance = 300
         try beginCase(seconds: 300)
-        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+        try stage("manual-version-launch") {
+            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
+        }
+        guard let (app, window, renderer) = launched else {
+            throw Refusal.condition("original current workspace did not launch")
+        }
         let fixture = LocalFixture()
         ownedFixture = fixture
         try fixture.prepare(.projectEdits)
         try stage("manual-version-open-and-grant") {
-            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+                                         failures: Self.guidedWorkspaceFailures)
+            opener.click()
             let picker = try waitForGuidedProjectPicker(window)
             try goToFolder(picker, path: fixture.projectPath)
             try nativeOpen(picker)
@@ -6671,12 +6680,20 @@ final class NormalAppUITests: XCTestCase {
         continueAfterFailure = false
         executionTimeAllowance = 300
         try beginCase(seconds: 300)
-        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+        try stage("current-navigation-launch") {
+            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
+        }
+        guard let (app, window, renderer) = launched else {
+            throw Refusal.condition("original current workspace did not launch")
+        }
         let fixture = LocalFixture()
         ownedFixture = fixture
         try fixture.prepare(.projectEdits)
         try stage("current-navigation-project") {
-            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+                                         failures: Self.guidedWorkspaceFailures)
+            opener.click()
             let picker = try waitForGuidedProjectPicker(window)
             try goToFolder(picker, path: fixture.projectPath)
             try nativeOpen(picker)
@@ -6700,7 +6717,13 @@ final class NormalAppUITests: XCTestCase {
         for (key, button, title) in pages {
             try stage("current-navigation-" + key) {
                 let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
-                try press(navigation, button, renderer: renderer, failures: Self.guidedWorkspaceFailures)
+                try stage("current-navigation-select-" + key) {
+                    let destination = try waitElement(navigation.buttons.matching(identifier: button), in: navigation,
+                                                      enabled: true, failures: Self.guidedWorkspaceFailures)
+                    // The sidebar and content scroll independently. Let the native
+                    // action reveal its fixed sidebar item instead of scrolling content.
+                    destination.click()
+                }
                 let heading = renderer.staticTexts.matching(NSPredicate(format: "title == %@ OR label == %@", title, title))
                 _ = try waitElement(heading, in: renderer, failures: Self.guidedWorkspaceFailures)
             }
@@ -6727,14 +6750,26 @@ final class NormalAppUITests: XCTestCase {
         let source = URL(fileURLWithPath: project).deletingLastPathComponent().appendingPathComponent("listing-source/01.png")
         let target = "public/store/android/fr-FR/images/phoneScreenshots/01.png"
         let sheetTitle = "Choose up to 10 public PNG or JPEG listing images"
-        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+        try stage("current-listing-launch") {
+            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
+        }
+        guard let (app, window, renderer) = launched else {
+            throw Refusal.condition("original current workspace did not launch")
+        }
         try stage("current-listing-open-project") {
-            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+                                         failures: Self.guidedWorkspaceFailures)
+            opener.click()
             let picker = try waitForGuidedProjectPicker(window)
             try goToFolder(picker, path: project)
             try nativeOpen(picker)
+        }
+        try stage("current-listing-project-readback") {
             try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
             _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer)
+        }
+        try stage("current-listing-navigate") {
             try press(renderer, "Store listing", renderer: renderer, failures: Self.guidedWorkspaceFailures)
         }
         let panel = try waitElement(named(renderer, "Localized screenshot and image import"), in: renderer)
@@ -6789,9 +6824,17 @@ final class NormalAppUITests: XCTestCase {
             throw Refusal.condition("no admitted disposable artifact project")
         }
         let inputs = URL(fileURLWithPath: project).deletingLastPathComponent().appendingPathComponent("artifact-sources")
-        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true)
+        var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+        try stage("current-artifact-launch") {
+            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
+        }
+        guard let (app, window, renderer) = launched else {
+            throw Refusal.condition("original current workspace did not launch")
+        }
         try stage("current-artifact-open-project") {
-            try press(renderer, "Choose project folder", renderer: renderer, failures: Self.guidedWorkspaceFailures)
+            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+                                         failures: Self.guidedWorkspaceFailures)
+            opener.click()
             let picker = try waitForGuidedProjectPicker(window)
             try goToFolder(picker, path: project)
             try nativeOpen(picker)
