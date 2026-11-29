@@ -9427,12 +9427,12 @@ final class NormalAppUITests: XCTestCase {
                                 in: review, timeout: 48, failures: Self.configurationFailures)
             try fixture.accept("android-public-certificate")
             } else {
-                try press(renderer,"Project settings",renderer:renderer)
-                let settings=try waitElement(named(renderer,"Settings section"),in:renderer)
-                try settingsTab(settings,"General",renderer:renderer)
-                // Optional booleans preserve the unset state through a select, not a checkbox.
-                let local=try waitElement(controls(renderer, [.popUpButton, .comboBox], label: "Allow local Store release preparation", prefix: true),in:renderer)
-                try require(local.value as? String == "Enabled / Yes","candidate saved local policy not enabled")
+                // The project remains owned by the signed native app. Confirm the
+                // original saved fixture policy without relying on retired setup tabs.
+                let saved = try JSONSerialization.jsonObject(with: Data(fixture.text(LocalFixture.config).utf8)) as? [String: Any]
+                let policy = saved?["source"] as? [String: Any]
+                try require(policy?["localStoreEnabled"] as? Bool == true, "candidate saved local policy not enabled")
+                try fixture.assertUnchanged()
                 try fixture.prepareCandidateJournalObservation {_ = try self.remaining(5)}
                 let enrolled=try candidateHistoryAction(renderer,action:"enroll",checkpoint:1)
                 try require(try androidPublicText(enrolled).contains("No release operations recorded."),"candidate enrollment not empty")
@@ -9453,6 +9453,7 @@ final class NormalAppUITests: XCTestCase {
         var vendorAcknowledgementAutomated = false, sourceRegistrationObserved = false
         var protectedCopyInstance = ""
         try stage("android-separate-installed-service-setup") {
+            if currentConsumer { try expand(renderer, prefix: "Android build tools", renderer: renderer) }
             let service = try waitElement(named(renderer, "Android system service setup"), in: renderer)
             let failures = ["Service action refused.", "Service cleanup is unconfirmed.", "No new service outcome was confirmed"]
             try press(service, "Check installed service", renderer: renderer, failures: failures, timeout: 48)
