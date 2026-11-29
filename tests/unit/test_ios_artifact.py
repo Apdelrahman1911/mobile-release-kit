@@ -25,6 +25,7 @@ from mobile_release.ios import (
     ipa_signing_evidence,
     validate_ipa,
     validate_ipa_current_signing,
+    validate_ipa_structure,
     validate_preparation_signing_time,
 )
 from mobile_release.reporting import FAILING_STATUSES
@@ -93,8 +94,12 @@ class IosArtifactTests(unittest.TestCase):
                         self.assertEqual([(row.code, row.status.value) for row in result], [("ios.ipa.structure", "FAIL")])
                         with self.assertRaises(ValidationError):
                             ipa_signing_evidence(ipa)
+                        with self.assertRaises(ValidationError):
+                            validate_ipa_structure(ipa)
                         self.assertEqual(ipa.read_bytes(), data)
                 read_profile.assert_not_called()
+            ipa.write_bytes(original)
+            validate_ipa_structure(ipa)
 
     def test_final_ipa_requires_beta_profile_and_actual_signer_membership(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

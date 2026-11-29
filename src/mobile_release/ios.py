@@ -676,6 +676,12 @@ def _validated_ipa_entries(path: Path, *, deadline: InspectionDeadline,
     return archive, entries
 
 
+def validate_ipa_structure(path: Path, *, cancellation: DefaultCancellation | None = None) -> None:
+    """Check archive layout and member integrity without revalidating signing policy."""
+    with first_primary_context(ExitStack(), cancellation=cancellation) as resources:
+        _validated_ipa_entries(path, deadline=InspectionDeadline(), resources=resources)
+
+
 def _profile_details(path: Path, *, deadline: InspectionDeadline | None = None, cancellation=None) -> dict[str, Any] | None:
     if sys.platform != "darwin":
         return None
