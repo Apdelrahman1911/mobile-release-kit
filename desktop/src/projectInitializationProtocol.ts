@@ -11,6 +11,11 @@ const coreReasons = ['ignore_conflict', 'none', 'invalid_params', 'invalid_confi
 const availability = ['available', 'unsupported_platform', 'runtime_unqualified', 'cleanup_unknown', 'shutdown', 'other_edit_active'];
 const repository = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 
+export function initializationToolingCoordinateValid(repo: unknown, pin: unknown): boolean {
+  return text(repo, 140) && repository.test(repo) &&
+    typeof pin === 'string' && pin.length === 40 && /^[0-9a-f]{40}$/.test(pin);
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
@@ -116,7 +121,7 @@ function roster(rows: unknown): rows is Record<string, unknown>[] {
 }
 function tuple(template: unknown, tooling: unknown): boolean {
   return keys(template, ['coreVersion', 'resourceVersion', 'resourceSha256']) && text(template.coreVersion, 32) && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(template.coreVersion) && template.resourceVersion === 1 && digest(template.resourceSha256) &&
-    keys(tooling, ['repository','sha','schemaReference','state']) && text(tooling.repository,140) && repository.test(tooling.repository) && typeof tooling.sha === 'string' && /^[0-9a-f]{40}$/.test(tooling.sha) && tooling.state === 'format-only' &&
+    keys(tooling, ['repository','sha','schemaReference','state']) && initializationToolingCoordinateValid(tooling.repository, tooling.sha) && tooling.state === 'format-only' &&
     tooling.schemaReference === `https://raw.githubusercontent.com/${tooling.repository}/${tooling.sha}/schemas/project.schema.json`;
 }
 const ignoreLines = ['.mobile-release/', '.mobile-release-init-prepare/', '.mobile-release-init/', '.mobile-release-init-cleanup/', '.mobile-release-metadata-text-prepare/', '.mobile-release-metadata-text/', '.mobile-release-metadata-text-cleanup/', '.mobile-release-version-prepare/', '.mobile-release-version/', '.mobile-release-version-cleanup/', '.mobile-release-metadata-images-prepare/', '.mobile-release-metadata-images/', '.mobile-release-metadata-images-cleanup/'];

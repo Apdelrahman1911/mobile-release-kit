@@ -3,7 +3,7 @@
 import { sameJson } from './catalog.ts';
 import { isU32, U32_MAX } from './configEditProtocol.ts';
 import { githubSetupRequestFits } from './githubSetupProtocol.ts';
-import { normalInitializationRecovery, normalInitializationResult, initializationProjectionProgress, initializationStatusProgress } from './projectInitializationProtocol.ts';
+import { normalInitializationRecovery, normalInitializationResult, initializationProjectionProgress, initializationStatusProgress, initializationToolingCoordinateValid } from './projectInitializationProtocol.ts';
 import type { ProjectSession } from './drafts.ts';
 import type { GitHubSetupState } from './githubSetupController.ts';
 import type { BridgeMode, EditAvailability, JsonObject } from './types.ts';
@@ -279,6 +279,7 @@ export function initializationStartReason(state: ProjectInitializationState, ses
   if (setup.project?.projectId !== session.project.id || setup.project.draftRevision !== session.revision || setup.project.baselineGeneration !== session.baselineGeneration || !setup.project.hasDraft) return 'The selected draft context is changing. Wait for its synchronous binding before opening a native review.';
   if (![session.revision, session.baselineGeneration, setup.serviceGeneration, setup.selectionGeneration, setup.coordinateGeneration].every((counter) => isU32(counter) && counter < U32_MAX)) return 'An in-memory binding counter is exhausted. No review or generation will be reused.';
   if (!setup.inputs.toolingRepository || !setup.inputs.toolingSha) return 'Enter the toolkit repository and full toolkit commit above. The native core validates both; there is no default pin.';
+  if (!initializationToolingCoordinateValid(setup.inputs.toolingRepository, setup.inputs.toolingSha)) return 'Enter a valid toolkit repository and its full 40-character lowercase hexadecimal commit SHA.';
   if (!githubSetupRequestFits({ draft: session.draft, toolingRepository: setup.inputs.toolingRepository, toolingSha: setup.inputs.toolingSha, suppliedSnapshot: null })) return 'The draft or toolkit inputs exceed the bounded JSON/text contract. No values were truncated or submitted.';
   return null;
 }
