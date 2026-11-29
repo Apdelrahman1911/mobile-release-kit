@@ -5815,7 +5815,7 @@ final class NormalAppUITests: XCTestCase {
     }
     @MainActor private func privateStatus(_ storage: XCUIElement, action: String,
                                          phase: String = "idle", mutation: Bool = false) throws {
-        let original = try waitElement(named(storage, "Original private-input operation"), in: storage,
+        let original = try waitElement(named(storage, "Private-input operation"), in: storage,
                                        timeout: 48, failures: Self.privateInputFailures)
         try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
         try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
@@ -9404,9 +9404,27 @@ final class NormalAppUITests: XCTestCase {
                 let sheet = try waitForGuidedProjectPicker(window, timeout: 22)
                 try goToFolder(sheet, path: fixture.projectPath)
                 try nativeOpen(sheet)
-                try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
-                _ = try waitElement(renderer.staticTexts.matching(identifier: fixture.projectPath), in: renderer, timeout: 35)
-                _ = try waitStaticText(renderer, matching: .contains("org.example.saved"))
+                let expectedName = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
+                let heading = renderer.staticTexts.matching(NSPredicate(
+                    format: "label == %@ OR title == %@ OR value == %@", expectedName, expectedName, expectedName))
+                try require(heading.firstMatch.waitForExistence(timeout: try remaining(25)),
+                            "the selected Android project heading did not settle")
+                let identity = renderer.descendants(matching: .any).matching(NSPredicate(
+                    format: "elementType IN %@ AND (label == %@ OR title == %@ OR value == %@)",
+                    [NSNumber(value: XCUIElement.ElementType.staticText.rawValue),
+                     NSNumber(value: XCUIElement.ElementType.textView.rawValue),
+                     NSNumber(value: XCUIElement.ElementType.other.rawValue)],
+                    fixture.projectPath, fixture.projectPath, fixture.projectPath))
+                if !identity.firstMatch.exists {
+                    try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+                }
+                let observed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in identity.firstMatch.exists },
+                                                         object: renderer)
+                try require(XCTWaiter.wait(for: [observed], timeout: try remaining(35)) == .completed,
+                            "the original Android fixture path was not observed")
+                try checkOriginalOwners()
+                try require((1...3).contains(identity.count), "the original Android fixture path was ambiguous")
+                try fixture.assertUnchanged()
             } else {
                 try press(renderer, "Open project folder", renderer: renderer)
                 let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
@@ -9606,7 +9624,12 @@ final class NormalAppUITests: XCTestCase {
             try select(storage, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
             try select(storage, label: "Input purpose", value: "Build / signing only", renderer: renderer)
             try press(storage, "Start session — keep inputs in memory", renderer: renderer, failures: Self.privateInputFailures)
-            try privateStatus(storage, action: "open")
+            if currentConsumer {
+                _ = try waitElement(storage.buttons.matching(identifier: "Discard session…"), in: storage,
+                                    enabled: true, timeout: 30)
+            } else {
+                try privateStatus(storage, action: "open")
+            }
             try privateContext(storage, renderer: renderer)
             try privateRecordCount(storage, count: 0, assigned: 0)
             try select(storage, label: "What would you like to provide?", value: "Android upload keystore", renderer: renderer)
