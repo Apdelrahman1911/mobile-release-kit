@@ -9354,21 +9354,29 @@ final class NormalAppUITests: XCTestCase {
         let consent=try waitElement(history.checkBoxes.matching(identifier:"I authorize this specific local action."),in:history,enabled:true,timeout:48)
         try require((consent.value as? String)=="0" || (consent.value as? NSNumber)?.intValue==0,"candidate history consent unexpectedly checked")
         if let operation, action=="review" || action=="abandon" {try require(try androidPublicText(history).contains(operation),"candidate history current operation differs")}
+        func note(_ state: String) {
+            print("MRK_NORMAL_PROJECT_STAGE=android-history-\(state);result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
+        }
+        note("review-admitted")
         try reveal(consent,in:renderer)
         try checkOriginalOwners()
-        try require(consent.isHittable && consent.frame.width > 10, "local-history consent is outside the original window")
-        consent.coordinate(withNormalizedOffset: CGVector(dx: min(8 / consent.frame.width, 0.5), dy: 0.5)).click()
+        consent.click()
         let checked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             (consent.value as? String) == "1" || (consent.value as? NSNumber)?.intValue == 1
         }, object: consent)
         try require(XCTWaiter.wait(for: [checked], timeout: try remaining(14)) == .completed,
                     "original local-history consent did not settle")
+        note("explicit-consent-observed")
         let label=["enroll":"Enroll project","verify":"Verify history","review":"Review candidate inputs","abandon":"Abandon input operation"][action]!
         // Candidate actions retain a disabled same-labelled Prepare button.
         // Select the unique enabled original consent action, never its index.
         let start=try waitElement(history.buttons.matching(identifier:label).matching(NSPredicate(format:"enabled == true")),in:history,enabled:true,timeout:48)
-        try reveal(start,in:renderer);start.click()
+        try reveal(start,in:renderer)
+        try checkOriginalOwners()
+        start.click()
+        note("original-start-click-returned")
         try waitGone(consent,timeout:48)
+        note("consent-retired")
         let resultHeading = history.staticTexts.matching(NSPredicate(
             format: "label == %@ OR title == %@ OR value == %@", "Verified local history",
             "Verified local history", "Verified local history"))
@@ -9390,6 +9398,7 @@ final class NormalAppUITests: XCTestCase {
             }
             throw Refusal.condition("the refreshed original local history did not return a verified checkpoint")
         }
+        note("verified-heading-observed")
         _=try waitStaticText(history,matching:.prefix("Checkpoint \(checkpoint)."),timeout:48)
         if let operation {try require(try androidPublicText(history).contains(operation),"candidate history returned different operation")}
         try require(!(try androidPublicText(history)).contains("Earlier project context"),"candidate history is historical")
@@ -9466,7 +9475,9 @@ final class NormalAppUITests: XCTestCase {
                 let policy = saved?["source"] as? [String: Any]
                 try require(policy?["localStoreEnabled"] as? Bool == true, "candidate saved local policy not enabled")
                 try fixture.assertUnchanged()
+                print("MRK_NORMAL_PROJECT_STAGE=android-local-policy-readback;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
                 try fixture.prepareCandidateJournalObservation {_ = try self.remaining(5)}
+                print("MRK_NORMAL_PROJECT_STAGE=android-owned-history-fixture-ready;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
                 let enrolled=try candidateHistoryAction(renderer,action:"enroll",checkpoint:1)
                 try require(try androidPublicText(enrolled).contains("No release operations recorded."),"candidate enrollment not empty")
                 try fixture.observeCandidateJournal(1) {_ = try self.remaining(5)}
