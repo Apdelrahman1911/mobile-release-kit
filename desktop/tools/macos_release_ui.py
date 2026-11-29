@@ -473,16 +473,18 @@ import AppKit
 import CoreGraphics
 let pid = Int32(CommandLine.arguments[1])!
 let app = NSRunningApplication(processIdentifier: pid)
+let foreground = NSWorkspace.shared.frontmostApplication
 let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
     as? [[String: Any]] ?? []
 let owned = windows.filter {
     $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == 0
 }
-let observed = [
+let observed: [String: Bool] = [
     "nativeOriginalRunning": app.map { !$0.isTerminated } ?? false,
-    "workspaceReportsPayload": NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+    "workspaceReportsPayload": foreground?.processIdentifier == pid,
     "nativeOriginalOnScreen": !owned.isEmpty,
-    "workspaceReportsProductName": NSWorkspace.shared.frontmostApplication?.localizedName == "Mobile Release Kit",
+    "workspaceReportsProductName": foreground?.localizedName == "Mobile Release Kit",
+    "systemAgentInForeground": foreground?.bundleIdentifier?.hasPrefix("com.apple.") == true,
     "windowServerTopWindowMatchesPayload": windows.first {
         ($0[kCGWindowLayer as String] as? Int) == 0
     }?[kCGWindowOwnerPID as String] as? Int == Int(pid)
@@ -503,6 +505,10 @@ FileHandle.standardOutput.write(try JSONEncoder().encode(observed))
         state["driverRootRole"] = root.get("role") if root.get("role") in {
             "application", "window", "sheet", "dialog"
         } else "unrecognized"
+        if state["driverRootRole"] in {"sheet", "dialog"}:
+            names = {node.get("name") for node in nodes}
+            state["driverPresentedProjectPicker"] = "Choose a mobile project folder" in names
+            state["driverPresentedQuit"] = "Quit Mobile Release Kit?" in names
         return state
 
     def attach_original_window(self):
