@@ -77,14 +77,22 @@ fn reviewing_data(e: &Entry) {
     r.calls[1] = Returned::Returned;
     r.claimed = true;
 }
+
+fn assert_same_live_request(first: p::Status, mut repeated: p::Status) {
+    assert!(repeated.remaining_ms > 0 && repeated.remaining_ms <= first.remaining_ms);
+    // The countdown is sampled again on each read. Every other field is retained.
+    repeated.remaining_ms = first.remaining_ms;
+    assert_eq!(repeated, first);
+}
+
 #[test]
 fn same_initialization_rows_and_all_return_cuts_remain_in_the_original_book() {
     let (book, read, e) = setup();
     let first = e.status().unwrap();
-    assert_eq!(
+    assert_same_live_request(
+        first,
         book.initialization_prepare(input(3), source(), read.clone())
             .unwrap(),
-        first
     );
     assert!(book
         .initialization_prepare(input(8), source(), read.clone())
@@ -159,8 +167,8 @@ fn check_revision_is_consumed_before_wait_and_revoke_or_duplicate_cannot_rearm()
     reviewing_data(&e);
     let args = allow(&e);
     let ticket = e.reserve_allow(&args).unwrap();
-    e.allow(ticket, Instant::now() + Duration::from_secs(30))
-        .unwrap();
+    let apply_end = Instant::now() + Duration::from_secs(30);
+    e.allow(ticket, apply_end).unwrap();
     let apply = p::Apply {
         origin: e.input.origin.clone(),
         original: original(),
@@ -172,7 +180,8 @@ fn check_revision_is_consumed_before_wait_and_revoke_or_duplicate_cannot_rearm()
     assert!(e.apply(wrong).is_err());
     let first = e.apply(apply.clone()).unwrap();
     assert!(first.permission_consumed && !first.permission_available);
-    assert_eq!(e.apply(apply.clone()).unwrap(), first);
+    assert_same_live_request(first, e.apply(apply.clone()).unwrap());
+    assert_eq!(e.lock().unwrap().apply_end, Some(apply_end));
     assert!(e.reserve_allow(&args).is_err());
     e.unknown();
     assert_eq!(e.apply(apply).unwrap().phase, p::Phase::Unknown);
