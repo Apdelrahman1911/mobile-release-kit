@@ -190,6 +190,26 @@ impl Link {
                 .bound(&a.session.id, &a.projection.owner_generation)
             && self.reserved() == a.session.reserved_version.is_some()
     }
+    pub(crate) fn prepare_admission(&self) -> Result<(u64, Instant), BridgeError> {
+        let owner = self.owner.upgrade().ok_or_else(invalid_owner)?;
+        let registry = owner.lock();
+        let active = registry.active.as_ref().filter(|a| {
+            self.active(a)
+                && a.projection.phase == Phase::Editing
+                && !a.unknown
+                && !a.terminal
+                && a.cleanup_start.is_none()
+        }).ok_or_else(invalid_owner)?;
+        if !self.entry.admitting(Kind::Prepare) || !self.permission() {
+            return Err(invalid_owner());
+        }
+        let chain = self.chain()?;
+        if chain.failed || chain.pending.is_some() || chain.stage != Stage::Editing {
+            return Err(invalid_owner());
+        }
+        let end = active.review_end.min(self.entry.scope.read.end()).min(Instant::now() + ACTIVE);
+        Ok((chain.epoch, end))
+    }
     pub(crate) fn epoch_ready(
         &self,
         p: Option<&RegistrationPublisher>,

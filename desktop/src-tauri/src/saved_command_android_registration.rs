@@ -155,13 +155,42 @@ impl ControlSlot {
     /// Check and reserve under the SAME ControlBook lock, before Document.
     /// Actual mutation/lock/quit/cancel reservations keep their original policy.
     pub(crate) fn reserve_reconciliation(self: &Arc<Self>) -> Result<Publisher, BridgeError> {
+        self.reserve_idle_publication(None)
+    }
+
+    /// Prepare may wait for an unfinished projection, but it cannot inherit a
+    /// new epoch or acquire a publisher after its original deadline.
+    pub(crate) fn reserve_version_prepare(self: &Arc<Self>, epoch: u64, end: Instant) -> Result<Publisher, BridgeError> {
+        self.reserve_idle_publication(Some((epoch, end)))
+    }
+
+    fn reserve_idle_publication(self: &Arc<Self>, continuation: Option<(u64, Instant)>) -> Result<Publisher, BridgeError> {
         let mut book = match self.book.lock() {
             Ok(book) => book,
             Err(error) => { drop(error.into_inner()); self.poisoned(); return Err(BridgeError::cleanup_unknown()); },
         };
-        if self.is_unknown() { return Err(BridgeError::cleanup_unknown()); }
-        if Self::pending(&book) || book.admission.is_some() {
-            return Err(BridgeError::new("busy", "Wait for the original lifecycle projection."));
+        loop {
+            if self.is_unknown() { return Err(BridgeError::cleanup_unknown()); }
+            let pending = Self::pending(&book) || book.admission.is_some();
+            let Some((epoch, end)) = continuation else {
+                if pending {
+                    return Err(BridgeError::new("busy", "Wait for the original lifecycle projection."));
+                }
+                break;
+            };
+            let remaining = end.saturating_duration_since(Instant::now());
+            if book.epoch != epoch || remaining.is_zero() {
+                return Err(BridgeError::new("cli_access_changed", "Keep the original version request and READ permission."));
+            }
+            if !pending { break; }
+            #[cfg(test)] {
+                self.wait_entries.fetch_add(1, Ordering::SeqCst);
+                self.wait_observed.notify_all();
+            }
+            book = match self.wake.wait_timeout(book, remaining) {
+                Ok((book, _)) => book,
+                Err(error) => { drop(error.into_inner()); self.poisoned(); return Err(BridgeError::cleanup_unknown()); },
+            };
         }
         // All ten publisher records and the dedicated cancel lane are empty.
         // This is the same bounded General record, with no new owner or slot.
@@ -2428,6 +2457,43 @@ mod lifecycle_book_tests {
         assert_eq!(publisher.version_prepare_publication().unwrap(), (1, publisher.serial));
         publisher.finish();
         assert_eq!(slot.epoch().unwrap(), 1);
+    }
+
+    #[test]
+    fn delegated_version_prepare_waits_for_reconciliation_without_adopting_a_new_epoch() {
+        for changes_context in [false, true] {
+            let slot = Arc::new(ControlSlot::default());
+            std::thread::scope(|scope| {
+                let mut reconciliation = slot.reserve_reconciliation().unwrap();
+                assert!(matches!(slot.epoch(), Err(error) if error.code == "busy"));
+                let prepare_slot = &slot;
+                let end = Instant::now() + Duration::from_secs(5);
+                let worker = scope.spawn(move || prepare_slot.reserve_version_prepare(0, end));
+                let waiting = observed_real_wait(&slot);
+                if changes_context {
+                    reconciliation.accept(wire::Reason::ContextChanged).unwrap();
+                    reconciliation.finish();
+                } else {
+                    reconciliation.reject();
+                }
+                let result = worker.join().unwrap();
+                if changes_context {
+                    assert!(matches!(result, Err(error) if error.code == "cli_access_changed"));
+                    assert_eq!(slot.epoch().unwrap(), 1);
+                } else {
+                    let mut publisher = result.unwrap();
+                    assert!(matches!(slot.reserve_reconciliation(), Err(error) if error.code == "busy"));
+                    assert_eq!(publisher.version_prepare_publication().unwrap(), (0, publisher.serial));
+                    publisher.accept(wire::Reason::ContextChanged).unwrap();
+                    publisher.finish();
+                    assert_eq!(slot.epoch().unwrap(), 1);
+                }
+                assert!(waiting);
+            });
+        }
+        let slot = Arc::new(ControlSlot::default());
+        assert!(matches!(slot.reserve_version_prepare(0, Instant::now()), Err(error) if error.code == "cli_access_changed"));
+        assert_eq!(slot.book.lock().unwrap().next, 0);
     }
 
     #[test]
