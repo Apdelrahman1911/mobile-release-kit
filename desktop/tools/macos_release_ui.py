@@ -467,6 +467,44 @@ class UI:
         need(len(active) == 1, "exact-original-payload")
         return int(active[0])
 
+    def native_window_readback(self, pid):
+        probe = r"""
+import AppKit
+import CoreGraphics
+let pid = Int32(CommandLine.arguments[1])!
+let app = NSRunningApplication(processIdentifier: pid)
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    as? [[String: Any]] ?? []
+let owned = windows.filter {
+    $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == 0
+}
+let observed = [
+    "nativeOriginalRunning": app.map { !$0.isTerminated } ?? false,
+    "workspaceReportsPayload": NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+    "nativeOriginalOnScreen": !owned.isEmpty,
+    "workspaceReportsProductName": NSWorkspace.shared.frontmostApplication?.localizedName == "Mobile Release Kit",
+    "windowServerTopWindowMatchesPayload": windows.first {
+        ($0[kCGWindowLayer as String] as? Int) == 0
+    }?[kCGWindowOwnerPID as String] as? Int == Int(pid)
+]
+FileHandle.standardOutput.write(try JSONEncoder().encode(observed))
+"""
+        return json.loads(call("/usr/bin/swift", "-e", probe, str(pid), timeout=22).stdout)
+
+    def original_window_readback(self, pid):
+        state = self.native_window_readback(pid)
+        windows = self.command("windows.list")["windows"]
+        state["driverOriginalWindowCount"] = sum(
+            window["process_id"] == pid and window.get("title") == "Mobile Release Kit" for window in windows
+        )
+        nodes = self.command("tree.snapshot", format="full", limit=12, force_refresh=True)["nodes"]
+        root = nodes[0] if nodes else {}
+        state["driverOriginalRoot"] = root.get("id") == f"mac:{pid}:0"
+        state["driverRootRole"] = root.get("role") if root.get("role") in {
+            "application", "window", "sheet", "dialog"
+        } else "unrecognized"
+        return state
+
     def attach_original_window(self):
         pid = self.payload_pid()
 
@@ -509,24 +547,8 @@ class UI:
         except Exception:
             focus_evidence["windowFocusSettled"] = False
             # Cross-check the original target independently without sending any input.
-            probe = r"""
-import AppKit
-import CoreGraphics
-let expected = Int32(CommandLine.arguments[1])!
-let foreground = NSWorkspace.shared.frontmostApplication
-let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-    as? [[String: Any]] ?? []
-let mainWindow = rows.first { ($0[kCGWindowLayer as String] as? Int) == 0 }
-let checked = [
-    "workspaceReportsPayload": foreground?.processIdentifier == expected,
-    "workspaceReportsProductName": foreground?.localizedName == "Mobile Release Kit",
-    "windowServerTopWindowMatchesPayload": mainWindow?[kCGWindowOwnerPID as String] as? Int == Int(expected)
-]
-FileHandle.standardOutput.write(try JSONEncoder().encode(checked))
-"""
             try:
-                focus_evidence["nativeReadback"] = json.loads(
-                    call("/usr/bin/swift", "-e", probe, str(pid), timeout=22).stdout)
+                focus_evidence["nativeReadback"] = self.native_window_readback(pid)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
                 focus_evidence["nativeReadbackUnavailable"] = True
             raise
@@ -671,8 +693,16 @@ def observe(work, action, media, suite):
     def select_project(*, check_version=True):
         ui.page("Overview")
         ui.pick(project)
+        pid = ui.payload_pid()
         ui.click("Project details & saved observations", category="disclosuretriangle", contains=True)
-        ui.node(str(project), category="statictext")
+        try:
+            ui.node(str(project), category="statictext")
+        except Exception:
+            try:
+                results["projectReadbackWindow"] = ui.original_window_readback(pid)
+            except Exception:
+                results["projectReadbackWindow"] = {"probeUnavailable": True}
+            raise
         ui.node("org.mrk.fixture", contains=True)
         if check_version:
             ui.click("Edit version & build number", category="disclosuretriangle")
