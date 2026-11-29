@@ -1256,7 +1256,9 @@ class OfflineNativeCIContracts(unittest.TestCase):
             self.assertIn(text, owner)
         self.assertIn('feature = "development-runtime", not(feature = "desktop-shell")', fixture)
         self.assertIn('target_os = "linux", target_arch = "x86_64", target_env = "gnu"', fixture)
-        self.assertIn('target_os = "macos", target_arch = "aarch64"', fixture)
+        self.assertIn(
+            'all(target_os = "macos", target_pointer_width = "64", '
+            'any(target_arch = "aarch64", target_arch = "x86_64"))', fixture)
         self.assertIn("pub(in crate::saved_command_owner) struct Permit", fixture)
         self.assertIn('runtime.bootstrap == d.cwd.join("offline_preflight_bootstrap.py")', fixture)
         self.assertIn('"PF05a", "PF05b", "PF06", "PF07"];', fixture)
