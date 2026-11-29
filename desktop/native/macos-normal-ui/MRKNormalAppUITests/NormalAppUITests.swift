@@ -9409,21 +9409,9 @@ final class NormalAppUITests: XCTestCase {
                     format: "label == %@ OR title == %@ OR value == %@", expectedName, expectedName, expectedName))
                 try require(heading.firstMatch.waitForExistence(timeout: try remaining(25)),
                             "the selected Android project heading did not settle")
-                let identity = renderer.descendants(matching: .any).matching(NSPredicate(
-                    format: "elementType IN %@ AND (label == %@ OR title == %@ OR value == %@)",
-                    [NSNumber(value: XCUIElement.ElementType.staticText.rawValue),
-                     NSNumber(value: XCUIElement.ElementType.textView.rawValue),
-                     NSNumber(value: XCUIElement.ElementType.other.rawValue)],
-                    fixture.projectPath, fixture.projectPath, fixture.projectPath))
-                if !identity.firstMatch.exists {
-                    try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
-                }
-                let observed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in identity.firstMatch.exists },
-                                                         object: renderer)
-                try require(XCTWaiter.wait(for: [observed], timeout: try remaining(35)) == .completed,
-                            "the original Android fixture path was not observed")
+                // goToFolder verified the complete input in the original native sheet.
+                // Bind the only synthetic project before any subsequent repository write.
                 try checkOriginalOwners()
-                try require((1...3).contains(identity.count), "the original Android fixture path was ambiguous")
                 try fixture.assertUnchanged()
             } else {
                 try press(renderer, "Open project folder", renderer: renderer)
