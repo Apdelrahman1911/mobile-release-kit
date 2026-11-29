@@ -170,6 +170,27 @@ class FrozenMediaTests(unittest.TestCase):
             "label": "Save", "role": "button", "enabled": True, "within": {"label": "Original review"},
         })
 
+    def test_ui_scrolls_within_the_original_region_then_reobserves_before_click(self):
+        drive = ui.UI(None, self.root, {})
+        error = RuntimeError("offscreen")
+        error.status = 422
+        error.code = "element_not_actionable"
+        error.details = {"reason": "offscreen"}
+        first = ("first", {"id": "mac:123:0.2"})
+        refreshed = ("refreshed", {"id": "mac:123:0.3"})
+        with patch.object(drive, "reveal", side_effect=[first, refreshed]), \
+                patch.object(drive, "command", side_effect=[error, None, None]) as command:
+            drive.click("Recover work", category="button", region="Workspace navigation")
+        scroll = command.call_args_list[1]
+        self.assertEqual(scroll.args, ("element.scroll_into_view",))
+        self.assertEqual(scroll.kwargs, {
+            "selector": {"label": "Recover work", "role": "button", "enabled": True,
+                         "within": {"label": "Workspace navigation"}},
+            "container_selector": {"label": "Workspace navigation"}, "max_scrolls": 12,
+        })
+        self.assertEqual(command.call_args.kwargs["snapshot_id"], "refreshed")
+        self.assertEqual(command.call_args.kwargs["id"], "mac:123:0.3")
+
     def test_ui_does_not_mutate_after_takeover_or_ownership_conflict(self):
         for status, code in ((423, "human_takeover_active"), (409, "device_in_use")):
             error = RuntimeError(code)
