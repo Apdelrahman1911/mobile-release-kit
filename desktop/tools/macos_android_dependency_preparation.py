@@ -27,7 +27,7 @@ import xml.etree.ElementTree as ET
 SOURCE = Path('/Users/runner/work/mobile-release-kit/mobile-release-kit')
 REF = 'refs/heads/verify/desktop-macos-android-dependencies'
 WORKFLOW = '.github/workflows/desktop-macos-android-dependencies.yml'
-RUN_SCOPE = 'prepare-b'  # Fixed locked replay; reviewed A does not assert B success.
+RUN_SCOPE = 'prepare-consumer-ui-inputs'
 # Exact public A originals and distinct source-bound DATA review, not a B receipt.
 B_DATA = {'schemaVersion': 1,
  'source': 'e4106b69437c55ffa16dada025f334f7fa47854b',
