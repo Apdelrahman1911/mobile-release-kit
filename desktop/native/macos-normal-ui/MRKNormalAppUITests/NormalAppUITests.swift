@@ -5462,12 +5462,12 @@ final class NormalAppUITests: XCTestCase {
         try reveal(ready, in: renderer, line: line); ready.click() // Exactly one Apply.
         try waitGone(dialog)
     }
-    @MainActor private func waitForGuidedProjectPicker(_ window: XCUIElement) throws -> XCUIElement {
+    @MainActor private func waitForGuidedProjectPicker(_ window: XCUIElement,
+        title: String = "Choose a mobile project folder", timeout: TimeInterval = 5) throws -> XCUIElement {
         guard let clock = caseClock, let journeyDeadline else {
             throw Refusal.condition("original project picker deadline missing")
         }
-        let end = min(try clock.end(within: 5), journeyDeadline)
-        let title = "Choose a mobile project folder"
+        let end = min(try clock.end(within: timeout), journeyDeadline)
         // XCTest's predicate waiter can report timeout even when the original
         // window has one matching sheet. Observe that sheet directly and
         // check the same deadline again after the original AX calls return.
@@ -9371,15 +9371,27 @@ final class NormalAppUITests: XCTestCase {
         }
         guard let initialInputs = inputs else { throw Refusal.condition("Android private input admission absent") }
         let currentConsumer = try Self.androidConsumerContext(ProcessInfo.processInfo.environment, candidate: candidateInputs)
-        let (app, window, renderer) = try launchForJourney(profile: currentConsumer ? .currentCandidateAndroid : .sameBuild)
+        let (app, window, renderer) = try launchForJourney(profile: currentConsumer ? .currentCandidateAndroid : .sameBuild,
+            guided: currentConsumer, acceptsCurrentProjectPicker: currentConsumer)
         try stage("android-public-project-and-certificate") {
-            try press(renderer, "Open project folder", renderer: renderer)
-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
-            try goToFolder(sheet, path: fixture.projectPath); try nativeOpen(sheet)
-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")),
-                                in: renderer, failures: ["Static observation unavailable", "Only a partial static observation is available"])
-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "Android project selection differs")
-            _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.example.saved"), in: renderer)
+            if currentConsumer {
+                let open = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
+                open.click()
+                let sheet = try waitForGuidedProjectPicker(window, timeout: 22)
+                try goToFolder(sheet, path: fixture.projectPath)
+                try nativeOpen(sheet)
+                try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+                _ = try waitElement(renderer.staticTexts.matching(identifier: fixture.projectPath), in: renderer, timeout: 35)
+                _ = try waitStaticText(renderer, matching: .contains("org.example.saved"))
+            } else {
+                try press(renderer, "Open project folder", renderer: renderer)
+                let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
+                try goToFolder(sheet, path: fixture.projectPath); try nativeOpen(sheet)
+                _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")),
+                                    in: renderer, failures: ["Static observation unavailable", "Only a partial static observation is available"])
+                _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "Android project selection differs")
+                _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.example.saved"), in: renderer)
+            }
             if !candidateInputs {
             try press(renderer, "Project settings", renderer: renderer)
             let settings = try waitElement(named(renderer, "Settings section"), in: renderer)
