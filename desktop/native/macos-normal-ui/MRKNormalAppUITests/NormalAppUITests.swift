@@ -5758,7 +5758,8 @@ final class NormalAppUITests: XCTestCase {
         // End shared journey bounded renderer readiness.
         projectLaunchStage(.dashboard)
         if guided {
-            try require(profile == .currentCandidateOrdinary, "guided observation requires the current signed candidate")
+            try require(profile == .currentCandidateOrdinary || (profile == .currentCandidateAndroid && acceptsCurrentProjectPicker),
+                        "guided observation requires the current signed candidate")
             let label = projectRequireDiagnosticMethod == .prepareToQuit ? "Build tools" : "Choose project folder"
             do {
                 let usesCurrentPicker = acceptsCurrentProjectPicker || projectRequireDiagnosticMethod == .persistentCredentials || projectRequireDiagnosticMethod == .guidedRecovery
@@ -9325,8 +9326,23 @@ final class NormalAppUITests: XCTestCase {
         defer { projectRequireDiagnosticMethod = nil }
         try syntheticAndroidBuild(candidateInputs:true)
     }
+    @MainActor private func showAndroidReleaseTask(_ renderer: XCUIElement, tab: String, current: Bool) throws {
+        if !current {
+            try press(renderer, "Releases", renderer: renderer)
+            return
+        }
+        let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
+        try press(nav, "Build & release", renderer: renderer)
+        let tabs = try waitElement(named(renderer, "Release tasks"), in: renderer)
+        let selected = try waitElement(controls(tabs, [.radioButton, .button], label: tab, prefix: true),
+                                       in: tabs, enabled: true, timeout: 22)
+        try reveal(selected, in: renderer)
+        selected.click()
+    }
+
     @MainActor private func candidateHistoryAction(_ renderer:XCUIElement,action:String,checkpoint:Int,operation:String?=nil)throws->XCUIElement {
-        try press(renderer,"Releases",renderer:renderer)
+        try showAndroidReleaseTask(renderer, tab: "Store delivery",
+            current: ProcessInfo.processInfo.environment["MRK_NORMAL_UI_CURRENT_ANDROID_CANDIDATE"] != nil)
         let history=try waitElement(named(renderer,"Local release history"),in:renderer)
         if action=="enroll" || action=="verify" {
             try select(history,label:"History action",value:action=="enroll" ? "Enroll this project for the first time" : "Verify existing history",renderer:renderer)
@@ -9425,7 +9441,7 @@ final class NormalAppUITests: XCTestCase {
             try initialInputs.post { _ = try self.remaining(5) }
         }
         try stage("android-saved-input-read") {
-            try press(renderer, "Releases", renderer: renderer)
+            try showAndroidReleaseTask(renderer, tab: "Android build", current: currentConsumer)
             try press(renderer, "Refresh saved configuration", renderer: renderer, timeout: 48)
             try press(renderer, "Read saved version", renderer: renderer, timeout: 48)
             _ = try waitElement(renderer.buttons.matching(identifier: "Review saved inputs"), in: renderer, timeout: 48)
@@ -9575,7 +9591,7 @@ final class NormalAppUITests: XCTestCase {
             try fixture.assertUnchanged()
         }
         try stage("android-memory-input-assignment") {
-            try press(renderer, "Credentials", renderer: renderer)
+            try press(renderer, currentConsumer ? "Signing & accounts" : "Credentials", renderer: renderer)
             let storage = try waitElement(named(renderer, "Private-input storage controls"), in: renderer)
             try select(storage, label: "Platform", value: "Android", renderer: renderer)
             try select(storage, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
@@ -9615,7 +9631,7 @@ final class NormalAppUITests: XCTestCase {
         }
         var identity: LocalFixture.AndroidBuildIdentity?
         try stage("android-one-signed-build-original") {
-            try press(renderer, "Releases", renderer: renderer)
+            try showAndroidReleaseTask(renderer, tab: "Android build", current: currentConsumer)
             let signing = try waitElement(renderer.checkBoxes.matching(identifier: "Sign locally with my upload key"), in: renderer, enabled: true)
             try require((signing.value as? String) == "0" || (signing.value as? NSNumber)?.intValue == 0,
                         "Android signing must start opt-in")
@@ -9674,7 +9690,7 @@ final class NormalAppUITests: XCTestCase {
             try initialInputs.finish { _ = try self.remaining(5) }
             try require(initialInputs.terminalClose, "Android private original close unconfirmed")
             ownedAndroidInputs = nil; inputs = nil
-            try press(renderer, "Credentials", renderer: renderer)
+            try press(renderer, currentConsumer ? "Signing & accounts" : "Credentials", renderer: renderer)
             let storage = try waitElement(named(renderer, "Private-input storage controls"), in: renderer)
             try press(storage, "Discard session…", renderer: renderer, failures: Self.privateInputFailures)
             let discard = try waitElement(named(storage, "Confirm private-input lock"), in: storage, failures: Self.privateInputFailures)
