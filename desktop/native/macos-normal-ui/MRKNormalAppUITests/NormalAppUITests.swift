@@ -9369,8 +9369,27 @@ final class NormalAppUITests: XCTestCase {
         let start=try waitElement(history.buttons.matching(identifier:label).matching(NSPredicate(format:"enabled == true")),in:history,enabled:true,timeout:48)
         try reveal(start,in:renderer);start.click()
         try waitGone(consent,timeout:48)
-        _=try waitElement(history.staticTexts.matching(identifier:"Verified local history"),in:history,timeout:48,
-            failures:["journal unavailable","recovery required","cleanup unknown","runtime unavailable"])
+        let resultHeading = history.staticTexts.matching(NSPredicate(
+            format: "label == %@ OR title == %@ OR value == %@", "Verified local history",
+            "Verified local history", "Verified local history"))
+        if !resultHeading.firstMatch.waitForExistence(timeout: try remaining(15)) {
+            try press(history, "Refresh history status", renderer: renderer, timeout: 20)
+        }
+        guard resultHeading.firstMatch.waitForExistence(timeout: try remaining(38)) else {
+            let phrases = [
+                ("journal unavailable", "history-journal-unavailable"), ("recovery required", "history-recovery-required"),
+                ("cleanup unknown", "history-cleanup-unknown"), ("runtime unavailable", "history-runtime-unavailable"),
+                ("previously enrolled", "history-existing-enrollment"), ("Keep the application open", "history-retained-operation")
+            ]
+            for (phrase, code) in phrases {
+                let signal = history.staticTexts.matching(NSPredicate(
+                    format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR value CONTAINS[c] %@", phrase, phrase, phrase))
+                if signal.firstMatch.exists {
+                    print("MRK_NORMAL_PROJECT_STAGE=android-\(code);result=failed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
+                }
+            }
+            throw Refusal.condition("the refreshed original local history did not return a verified checkpoint")
+        }
         _=try waitStaticText(history,matching:.prefix("Checkpoint \(checkpoint)."),timeout:48)
         if let operation {try require(try androidPublicText(history).contains(operation),"candidate history returned different operation")}
         try require(!(try androidPublicText(history)).contains("Earlier project context"),"candidate history is historical")
