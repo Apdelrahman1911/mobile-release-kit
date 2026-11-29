@@ -393,13 +393,17 @@ impl DocumentBinding {
         let result = (|| {
             let link = {
                 let state = self.lock();
-                self.version_prepare_peers(&state, false)?;
                 let link = self
                     .inner
                     .bridge
                     .edits
                     .version_prepare_access(window, &entry)?;
-                self.version_prepare_current_locked(&state, &link)?;
+                if link.reserved() {
+                    self.version_prepare_peers(&state, false)?;
+                    self.version_prepare_current_locked(&state, &link)?;
+                } else {
+                    self.version_prepare_root(&state, &link.project)?;
+                }
                 link
             };
             service
@@ -436,14 +440,22 @@ impl DocumentBinding {
         {
             return Err(refused());
         }
-        let mut publisher = self
-            .inner
-            .android_registration_control
-            .reserve(RegistrationPublisherKind::General, false)?;
+        let control = &self.inner.android_registration_control;
+        let (mut publisher, prepare_end) = if step == VersionPrepareStep::Prepare {
+            // The status relay may be projecting the same epoch. Wait before
+            // taking Document or Edit locks, then perform every original check.
+            let (epoch, end) = link.prepare_admission()?;
+            (control.reserve_version_prepare(epoch, end)?, Some(end))
+        } else {
+            (control.reserve(RegistrationPublisherKind::General, false)?, None)
+        };
         let result = (|| {
             let mut state = self.lock();
             self.version_prepare_peers(&state, false)?;
             self.version_prepare_root(&state, &link.project)?;
+            if prepare_end.is_some_and(|end| Instant::now() >= end) {
+                return Err(refused());
+            }
             link.begin(&publisher, step)?;
             let root = self.registered_edit_root_locked_published(
                 &mut state,

@@ -15,7 +15,7 @@ import subprocess
 import time
 
 
-UI_TEST_ACTION_REVISION = "b26ae05859d24b771ccc52aaaa2c38e434bc3870"  # v4.2.2
+UI_TEST_ACTION_REVISION = "ba613cfd496c4bac706ce012fa6f0672e6cb7890"  # v4.2.4
 
 APP = Path("/Applications/Mobile Release Kit.app")
 PRODUCT = Path("/Library/Application Support/MobileReleaseKit")
@@ -223,12 +223,26 @@ class UI:
             event["responseBytes"] = len(json.dumps(result, ensure_ascii=False).encode())
             payload = result.get("result")
             if isinstance(payload, dict):
+                if name in {"element.find", "element.wait", "element.scroll_into_view"}:
+                    nodes = payload.get("nodes")
+                    if isinstance(nodes, list):
+                        event["matchedNodes"] = len(nodes)
+                    if name == "element.scroll_into_view":
+                        event["scrolls"] = payload.get("scrolls")
                 for key in ("settle", "diff"):
                     metric = payload.get(key)
                     if isinstance(metric, dict):
                         event[key] = {field: metric[field] for field in ("mode", "settled", "elapsed_ms") if field in metric}
         except Exception as error:
             event.update(error=type(error).__name__, httpStatus=getattr(error, "status", None))
+            details = getattr(error, "details", None)
+            if isinstance(details, dict):
+                event["errorDetails"] = {
+                    key: details[key] for key in ("reason", "scrolls", "matched_hidden", "reached_boundary")
+                    if type(details.get(key)) in {int, bool} or details.get(key) in (
+                        "offscreen", "not_found", "disabled", "hidden", "occluded",
+                    )
+                }
             payload = getattr(error, "payload", None)
             if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
                 event["errorCode"] = payload["error"].get("code")
@@ -275,6 +289,12 @@ class UI:
                              timeout_ms=10000)
         return self.original_node(name, found)
 
+    def scroll_to(self, selector, region):
+        params = {"selector": selector, "max_scrolls": 12}
+        if region:
+            params["container_selector"] = {"label": region}
+        return self.command("element.scroll_into_view", **params)
+
     def reveal(self, name, *, category=None, contains=False, enabled=False, actionable=False, region=None):
         selector = self.selector(name, category=category, contains=contains, enabled=enabled, region=region)
         found = self.command("element.find", selector=selector)
@@ -284,26 +304,17 @@ class UI:
             if (node["visible"] and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0
                     and (not actionable or node["enabled"])):
                 return self.original_node(name, found)
-        found = self.command("element.scroll_into_view", selector=selector, max_scrolls=12)
+        found = self.scroll_to(selector, region)
         return self.original_node(name, found)
 
     def click(self, name, *, category=None, contains=False, region=None):
         for attempt in range(2):
-            _, target = self.reveal(name, category=category, contains=contains, enabled=True,
-                                    actionable=True, region=region)
-            selector = self.selector(name, category=category, contains=contains, enabled=True)
-            compact = self.command("tree.snapshot", format="compact", scope_selector={**selector, "id": target["id"]},
-                                   visible_only=True, limit=1200, ref_all=True, force_refresh=True)
-            need(compact.get("scope_matched") is True, f"missing-compact-scope-{name}")
-            matches = []
-            for row in compact["nodes"]:
-                label = row.get("label", "")
-                matched = name in label if contains else name == label
-                if row["id"] == target["id"] and row.get("pinned_ref") and matched:
-                    matches.append(row)
-            _, node = self.original_node(name, {**compact, "nodes": matches})
+            snapshot, target = self.reveal(name, category=category, contains=contains, enabled=True,
+                                           actionable=True, region=region)
+            # The driver revalidates this unique, owner-checked target against the
+            # live tree. Compact rendering may fold or change a control's label.
             try:
-                self.command("element.click", ref=node["pinned_ref"], settle="fast",
+                self.command("element.click", snapshot_id=snapshot, id=target["id"], settle="fast",
                              settle_timeout_ms=2000, return_diff=True)
                 return
             except Exception as error:
@@ -312,7 +323,8 @@ class UI:
                 if attempt:
                     raise
                 if status == (422, "element_not_actionable") and details and details.get("reason") == "offscreen":
-                    self.command("element.scroll_into_view", selector={**selector, "id": target["id"]}, max_scrolls=12)
+                    selector = self.selector(name, category=category, contains=contains, enabled=True, region=region)
+                    self.scroll_to(selector, region)
                 elif status != (409, "stale_snapshot"):
                     raise
 
@@ -381,7 +393,7 @@ class UI:
     def page(self, title):
         self.click(title, category="button", region="Workspace navigation")
         heading = self.project_name if title == "Overview" and self.project_name else PAGE_HEADINGS[title]
-        self.reveal(heading, category="heading")
+        self.node(heading, category="heading")
 
     def pick(self, project, *, cancel=False):
         self.click("Open another project folder" if self.project_name else "Choose project folder", category="button")
@@ -455,6 +467,50 @@ class UI:
         need(len(active) == 1, "exact-original-payload")
         return int(active[0])
 
+    def native_window_readback(self, pid):
+        probe = r"""
+import AppKit
+import CoreGraphics
+let pid = Int32(CommandLine.arguments[1])!
+let app = NSRunningApplication(processIdentifier: pid)
+let foreground = NSWorkspace.shared.frontmostApplication
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    as? [[String: Any]] ?? []
+let owned = windows.filter {
+    $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == 0
+}
+let observed: [String: Bool] = [
+    "nativeOriginalRunning": app.map { !$0.isTerminated } ?? false,
+    "workspaceReportsPayload": foreground?.processIdentifier == pid,
+    "nativeOriginalOnScreen": !owned.isEmpty,
+    "workspaceReportsProductName": foreground?.localizedName == "Mobile Release Kit",
+    "systemAgentInForeground": foreground?.bundleIdentifier?.hasPrefix("com.apple.") == true,
+    "windowServerTopWindowMatchesPayload": windows.first {
+        ($0[kCGWindowLayer as String] as? Int) == 0
+    }?[kCGWindowOwnerPID as String] as? Int == Int(pid)
+]
+FileHandle.standardOutput.write(try JSONEncoder().encode(observed))
+"""
+        return json.loads(call("/usr/bin/swift", "-e", probe, str(pid), timeout=22).stdout)
+
+    def original_window_readback(self, pid):
+        state = self.native_window_readback(pid)
+        windows = self.command("windows.list")["windows"]
+        state["driverOriginalWindowCount"] = sum(
+            window["process_id"] == pid and window.get("title") == "Mobile Release Kit" for window in windows
+        )
+        nodes = self.command("tree.snapshot", format="full", limit=12, force_refresh=True)["nodes"]
+        root = nodes[0] if nodes else {}
+        state["driverOriginalRoot"] = root.get("id") == f"mac:{pid}:0"
+        state["driverRootRole"] = root.get("role") if root.get("role") in {
+            "application", "window", "sheet", "dialog"
+        } else "unrecognized"
+        if state["driverRootRole"] in {"sheet", "dialog"}:
+            names = {node.get("name") for node in nodes}
+            state["driverPresentedProjectPicker"] = "Choose a mobile project folder" in names
+            state["driverPresentedQuit"] = "Quit Mobile Release Kit?" in names
+        return state
+
     def attach_original_window(self):
         pid = self.payload_pid()
 
@@ -497,24 +553,8 @@ class UI:
         except Exception:
             focus_evidence["windowFocusSettled"] = False
             # Cross-check the original target independently without sending any input.
-            probe = r"""
-import AppKit
-import CoreGraphics
-let expected = Int32(CommandLine.arguments[1])!
-let foreground = NSWorkspace.shared.frontmostApplication
-let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-    as? [[String: Any]] ?? []
-let mainWindow = rows.first { ($0[kCGWindowLayer as String] as? Int) == 0 }
-let checked = [
-    "workspaceReportsPayload": foreground?.processIdentifier == expected,
-    "workspaceReportsProductName": foreground?.localizedName == "Mobile Release Kit",
-    "windowServerTopWindowMatchesPayload": mainWindow?[kCGWindowOwnerPID as String] as? Int == Int(expected)
-]
-FileHandle.standardOutput.write(try JSONEncoder().encode(checked))
-"""
             try:
-                focus_evidence["nativeReadback"] = json.loads(
-                    call("/usr/bin/swift", "-e", probe, str(pid), timeout=22).stdout)
+                focus_evidence["nativeReadback"] = self.native_window_readback(pid)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
                 focus_evidence["nativeReadbackUnavailable"] = True
             raise
@@ -646,7 +686,7 @@ def observe(work, action, media, suite):
 
     def startup():
         ui.page("Build tools")
-        ui.click("Advanced · app connection details", contains=True)
+        ui.click("Advanced · app connection details", category="disclosuretriangle", contains=True)
         ui.node("Bundled runtime", category="heading")
         need(call(str(CLI), "status", "--json", check=False).returncode == 3, "initial-cli-denial")
 
@@ -659,8 +699,16 @@ def observe(work, action, media, suite):
     def select_project(*, check_version=True):
         ui.page("Overview")
         ui.pick(project)
-        ui.click("Project details & saved observations", contains=True)
-        ui.node(str(project), category="statictext")
+        pid = ui.payload_pid()
+        ui.click("Project details & saved observations", category="disclosuretriangle", contains=True)
+        try:
+            ui.node(str(project), category="statictext")
+        except Exception:
+            try:
+                results["projectReadbackWindow"] = ui.original_window_readback(pid)
+            except Exception:
+                results["projectReadbackWindow"] = {"probeUnavailable": True}
+            raise
         ui.node("org.mrk.fixture", contains=True)
         if check_version:
             ui.click("Edit version & build number", category="disclosuretriangle")
@@ -1144,9 +1192,9 @@ def observe(work, action, media, suite):
                     save()
             return 0 if scenarios.keys() == SUITE_SCENARIOS[suite] and all(row["status"] == "Passed" for row in scenarios.values()) else 1
         if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-            scenario("cold-runtime-and-cli-denial", startup)
             scenario("cancel-native-project-picker", cancel_picker)
             selected = scenario("project-picker-and-saved-config", select_project)
+            scenario("cold-runtime-and-cli-denial", startup)
             for label, page in NAVIGATION_SCENARIOS.items():
                 scenario(label, lambda page=page: ui.page(page))
             if selected:

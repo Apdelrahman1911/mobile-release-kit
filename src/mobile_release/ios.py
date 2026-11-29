@@ -9,7 +9,8 @@ import subprocess
 import sys
 import unicodedata
 import zipfile
-from contextlib import contextmanager
+import zlib
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -598,9 +599,11 @@ def _native_scratch(*, prefix: str, directory: Path | None = None,
         raise
 
 
-def _validated_ipa_entries(path: Path, *, deadline: InspectionDeadline | None = None) -> tuple[zipfile.ZipFile, list[zipfile.ZipInfo]]:
-    if deadline is not None:
-        deadline.check()
+def _validated_ipa_entries(path: Path, *, deadline: InspectionDeadline,
+                           resources: ExitStack) -> tuple[zipfile.ZipFile, list[zipfile.ZipInfo]]:
+    from .ios_artifacts import _zip_directory_bound
+
+    deadline.check()
     if path.is_symlink() or not path.is_file():
         raise ValidationError(f"IPA must be a regular non-symlink file: {path}")
     try:
@@ -608,25 +611,29 @@ def _validated_ipa_entries(path: Path, *, deadline: InspectionDeadline | None = 
         if current is not None:
             if current.policy_source is None or path != current.snapshot.paths['ios-ipa']:
                 raise ValidationError('current IPA requires its held prequoted ZIP source')
-            archive = zipfile.ZipFile(current.policy_source)
+            # The protected current-signing owner preflights this exact stream.
+            source = current.policy_source
         else:
-            archive = zipfile.ZipFile(path)
-    except zipfile.BadZipFile as error:
+            def open_original(name, flags):
+                return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+            source = resources.enter_context(open(path, "rb", opener=open_original))
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValidationError("IPA must be a regular file")
+            _zip_directory_bound(path, deadline=deadline, held_source=source)
+        archive = resources.enter_context(zipfile.ZipFile(source))
+    except (zipfile.BadZipFile, UnicodeDecodeError) as error:
         raise ValidationError("IPA is not a valid ZIP archive") from error
+    except OSError as error:
+        raise ValidationError("IPA could not be read") from error
     entries = archive.infolist()
     if len(entries) > 100_000:
-        archive.close()
         raise ValidationError("IPA contains an unreasonable number of ZIP entries")
     seen: set[str] = set()
     portable_seen: set[str] = set()
     total = 0
     for entry in entries:
-        if deadline is not None:
-            try:
-                deadline.check()
-            except ValidationError:
-                archive.close()
-                raise
+        deadline.check()
         raw_name = entry.filename
         portable_name = unicodedata.normalize("NFC", raw_name).casefold().rstrip("/")
         pure = PurePosixPath(raw_name)
@@ -635,42 +642,44 @@ def _validated_ipa_entries(path: Path, *, deadline: InspectionDeadline | None = 
         mode = (entry.external_attr >> 16) & 0o170000
         if (
             not raw_name
+            or entry.orig_filename != raw_name
             or raw_name.startswith("/")
             or "\\" in raw_name
             or pure.is_absolute()
             or any(part in {"", ".", ".."} for part in path_parts)
             or (mode and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)))
             or entry.flag_bits & 0x1
+            or entry.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
             or any(ord(character) < 32 or ord(character) == 127 for character in raw_name)
         ):
-            archive.close()
             raise ValidationError(f"unsafe IPA entry path: {entry.filename}")
         if entry.filename in seen:
-            archive.close()
             raise ValidationError(f"duplicate IPA entry: {entry.filename}")
         seen.add(entry.filename)
         if portable_name in portable_seen:
-            archive.close()
             raise ValidationError(
                 f"IPA has a case/Unicode-normalizing path collision: {entry.filename}"
             )
         portable_seen.add(portable_name)
         if entry.file_size > MAX_ENTRY_SIZE:
-            archive.close()
             raise ValidationError(f"oversized IPA entry: {entry.filename}")
         total += entry.file_size
         if total > MAX_TOTAL_SIZE:
-            archive.close()
             raise ValidationError("IPA uncompressed content exceeds safety limit")
     try:
-        if archive.testzip() is not None:
-            raise ValidationError("IPA contains a corrupt entry")
-        if deadline is not None:
-            deadline.check()
-    except BaseException:
-        archive.close()
-        raise
+        corrupt_member = archive.testzip()
+    except (EOFError, zlib.error) as error:
+        raise ValidationError("IPA contains a corrupt entry") from error
+    if corrupt_member is not None:
+        raise ValidationError("IPA contains a corrupt entry")
+    deadline.check()
     return archive, entries
+
+
+def validate_ipa_structure(path: Path, *, cancellation: DefaultCancellation | None = None) -> None:
+    """Check archive layout and member integrity without revalidating signing policy."""
+    with first_primary_context(ExitStack(), cancellation=cancellation) as resources:
+        _validated_ipa_entries(path, deadline=InspectionDeadline(), resources=resources)
 
 
 def _profile_details(path: Path, *, deadline: InspectionDeadline | None = None, cancellation=None) -> dict[str, Any] | None:
@@ -1179,11 +1188,11 @@ def _validate_ipa(
 
     findings: list[Finding] = []
     deadline = deadline if deadline is not None else InspectionDeadline()
-    try:
-        archive, entries = _validated_ipa_entries(path, deadline=deadline)
-    except ValidationError as error:
-        return [Finding("ios.ipa.structure", Status.FAIL, str(error), category="ios-artifact")]
-    with first_primary_context(archive, cancellation=cancellation, expose_owner=True) as (_archive, cancellation):
+    with first_primary_context(ExitStack(), cancellation=cancellation, expose_owner=True) as (resources, cancellation):
+        try:
+            archive, entries = _validated_ipa_entries(path, deadline=deadline, resources=resources)
+        except ValidationError as error:
+            return [Finding("ios.ipa.structure", Status.FAIL, str(error), category="ios-artifact")]
         try:
             plist_entries = [
                 entry
@@ -1430,8 +1439,8 @@ def ipa_signing_evidence(path: Path, *, deadline: InspectionDeadline | None = No
     """Extract public signing/profile identity from a previously validated IPA."""
 
     deadline = deadline if deadline is not None else InspectionDeadline()
-    archive, entries = _validated_ipa_entries(path, deadline=deadline)
-    with first_primary_context(archive, cancellation=cancellation, expose_owner=True) as (_archive, cancellation):
+    with first_primary_context(ExitStack(), cancellation=cancellation, expose_owner=True) as (resources, cancellation):
+        archive, entries = _validated_ipa_entries(path, deadline=deadline, resources=resources)
         profile_entries = [
             item
             for item in entries

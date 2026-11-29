@@ -25,6 +25,7 @@ from mobile_release.ios import (
     ipa_signing_evidence,
     validate_ipa,
     validate_ipa_current_signing,
+    validate_ipa_structure,
     validate_preparation_signing_time,
 )
 from mobile_release.reporting import FAILING_STATUSES
@@ -70,6 +71,35 @@ class IosArtifactTests(unittest.TestCase):
         }
         value.update(overrides)
         return value
+
+    def test_standalone_ipa_readers_reject_bytes_outside_the_zip_and_corrupt_members(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            ipa = Path(temporary) / "Reader.ipa"
+            self._ipa(ipa)
+            original = ipa.read_bytes()
+            damaged = {
+                "trailing bytes": original + b"extra data",
+                "leading bytes": b"extra data" + original,
+                "truncated end record": original[:-1],
+                "corrupt member": original.replace(b"signature", b"tampering", 1),
+            }
+            with patch("mobile_release.ios._profile_details") as read_profile:
+                for name, data in damaged.items():
+                    with self.subTest(name=name):
+                        ipa.write_bytes(data)
+                        result = validate_ipa(
+                            ipa, expected_bundle_id="com.example.reader", expected_team_id="ABCDE12345",
+                            expected_fingerprint=None, release=ReleaseVersion("1.2.3", 42), require_tools=True,
+                        )
+                        self.assertEqual([(row.code, row.status.value) for row in result], [("ios.ipa.structure", "FAIL")])
+                        with self.assertRaises(ValidationError):
+                            ipa_signing_evidence(ipa)
+                        with self.assertRaises(ValidationError):
+                            validate_ipa_structure(ipa)
+                        self.assertEqual(ipa.read_bytes(), data)
+                read_profile.assert_not_called()
+            ipa.write_bytes(original)
+            validate_ipa_structure(ipa)
 
     def test_final_ipa_requires_beta_profile_and_actual_signer_membership(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

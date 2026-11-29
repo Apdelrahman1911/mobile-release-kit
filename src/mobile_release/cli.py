@@ -22,8 +22,8 @@ from .discovery import discover_project, git_context
 from .errors import MobileReleaseError, ValidationError
 from ._profile_callers import first_primary_context
 from .ios import (
-    SigningValidityInterval, _validated_ipa_entries, ipa_signing_evidence,
-    validate_ipa_current_signing, validate_preparation_signing_time,
+    SigningValidityInterval, ipa_signing_evidence, validate_ipa_current_signing,
+    validate_ipa_structure, validate_preparation_signing_time,
 )
 from .ios_artifacts import inspect_ios_artifact_set, snapshot_ios_artifacts
 from .init_transaction import IGNORE_LINES, InitInterrupted, InitWorkspace, validate_paths
@@ -955,8 +955,7 @@ def _ci_operation(args: argparse.Namespace, *, config, request: StoreRequest, re
             if platform == "android":
                 validate_aab_structure(artifacts[primary])
             else:
-                archive, _entries = _validated_ipa_entries(artifacts[primary])
-                archive.close()
+                validate_ipa_structure(artifacts[primary], cancellation=cancellation)
             findings = []
             signing_evidence = dict(authenticated_intent["signing"][0])
         elif platform == "android":

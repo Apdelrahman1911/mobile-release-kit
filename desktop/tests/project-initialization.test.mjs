@@ -102,6 +102,25 @@ test('initialization closed requests and complete inventory preserve limits, int
  for(const mutate of [p=>p.domain='github_workflows',p=>p.intent='recover',p=>p.prepared.baselineGeneration++,p=>p.applySubmitted=true,p=>p.nativeFinality='settled']){const p=owner('reviewing');mutate(p);assert.equal(parseProjectInitializationStatus(status(2,p)),null);}
 });
 
+test('initialization refuses malformed coordinates before opening a native owner', async () => {
+ const h = await harness();
+ try {
+  for (const pin of ['main', 'a'.repeat(7), 'z'.repeat(40), 'A'.repeat(40), 'a'.repeat(40) + '\n']) {
+   h.setup.inputs.toolingSha = pin;
+   assert.match(h.controller.startReason(), /full 40-character lowercase hexadecimal commit SHA/);
+   assert.equal(h.controller.start(), false);
+  }
+  h.setup.inputs.toolingSha = sha;
+  h.setup.inputs.toolingRepository = 'https://github.com/example/toolkit';
+  assert.equal(h.controller.start(), false);
+  assert.equal(h.calls.some(([kind]) => kind === 'open'), false);
+  assert.equal(h.controller.getSnapshot().attempt, null);
+  h.setup.inputs.toolingRepository = repository;
+  assert.equal(h.controller.start(), true);
+  assert.equal(h.calls.filter(([kind]) => kind === 'open').length, 1);
+ } finally { h.dispose(); }
+});
+
 test('initialization original controller freezes Open, sends one Apply, and never fabricates a saved baseline',async()=>{
  const h=await harness();try{
  assert.deepEqual(h.calls.slice(0,2).map(x=>x[0]),['subscribe','status']);await reviewed(h);

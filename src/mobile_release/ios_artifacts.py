@@ -16,7 +16,7 @@ import threading
 import unicodedata
 import zipfile
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, Mapping
@@ -1321,15 +1321,18 @@ def _zip_entry_offset(header: tuple[Any, ...], extra: bytes, *, deadline: Inspec
     return offset
 
 
-def _zip_directory_bound(archive: Path, *, deadline: InspectionDeadline, owner=None) -> int:
+def _zip_directory_bound(archive: Path, *, deadline: InspectionDeadline, owner=None, held_source=None) -> int:
     """Bound the directory *before* stdlib's unbounded ZipInfo allocation.
 
     This is an allocation/layout gate, not a substitute for ZipFile's member
     validation, CRCs, complete inventory or authenticated evidence. The normalized iOS ZIP profile supports one disk, no prefix/trailer, and standard
-    56-byte ZIP64 end records. Payload bytes are never read here.
+    56-byte ZIP64 end records. Payload bytes are never read here. A caller with
+    a held source can hand the same stream to ZipFile after this check.
     """
     deadline.check()
-    with _source_file(archive, owner=owner, deadline=deadline) as source:
+    source_context = (nullcontext(held_source) if held_source is not None
+                      else _source_file(archive, owner=owner, deadline=deadline))
+    with source_context as source:
         size = os.fstat(source.fileno()).st_size
         _require(22 <= size <= MAX_FILE_BYTES, "artifact ZIP end record is missing")
         tail_size = min(size, 22 + 65535)

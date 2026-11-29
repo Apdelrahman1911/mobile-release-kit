@@ -138,38 +138,58 @@ class FrozenMediaTests(unittest.TestCase):
                 self.payload = {"error": {"code": code}}
 
         drive = ui.UI(None, self.root, {})
-        compact = {"snapshot_id": "snapshot", "scope_matched": True, "nodes": [
-            {"id": "mac:123:0.2", "pinned_ref": "@e1-s1", "label": "Original target"}
-        ]}
-        target = ("prior", {"id": "mac:123:0.2"})
+        first = ("first", {"id": "mac:123:0.2"})
+        refreshed = ("refreshed", {"id": "mac:123:0.3"})
         stale = DriverError(409, "stale_snapshot")
-        with patch.object(drive, "payload_pid", return_value=123), \
-                patch.object(drive, "reveal", return_value=target), \
-                patch.object(drive, "command", side_effect=[compact, stale, compact, None]) as command:
+        with patch.object(drive, "reveal", side_effect=[first, refreshed]), \
+                patch.object(drive, "command", side_effect=[stale, None]) as command:
             drive.click("Original target", category="button")
-            self.assertEqual([call.args[0] for call in command.call_args_list],
-                             ["tree.snapshot", "element.click"] * 2)
+            self.assertEqual([call.args[0] for call in command.call_args_list], ["element.click"] * 2)
+            self.assertEqual(command.call_args_list[0].kwargs["snapshot_id"], "first")
             self.assertEqual(command.call_args.kwargs, {
-                "ref": "@e1-s1", "settle": "fast", "settle_timeout_ms": 2000, "return_diff": True
+                "id": "mac:123:0.3", "snapshot_id": "refreshed", "settle": "fast",
+                "settle_timeout_ms": 2000, "return_diff": True,
             })
         for failure in (DriverError(409, "replay_unavailable"), DriverError(504, "driver_timeout")):
-            with self.subTest(failure=failure.payload), patch.object(drive, "payload_pid", return_value=123), \
-                    patch.object(drive, "reveal", return_value=target), \
-                    patch.object(drive, "command", side_effect=[compact, failure]) as command, self.assertRaises(DriverError):
+            with self.subTest(failure=failure.payload), patch.object(drive, "reveal", return_value=first), \
+                    patch.object(drive, "command", side_effect=failure) as command, self.assertRaises(DriverError):
                 drive.click("Original target", category="button")
-            self.assertEqual(command.call_count, 2)
+            self.assertEqual(command.call_count, 1)
 
     def test_ui_does_not_click_an_unscoped_match_with_the_same_label(self):
         drive = ui.UI(None, self.root, {})
-        compact = {"snapshot_id": "snapshot", "scope_matched": True, "nodes": [
-            {"id": "mac:123:0.8", "pinned_ref": "@e7-s1", "label": "Save"}
+        other_window = {"snapshot_id": "snapshot", "nodes": [
+            {"id": "mac:321:0.8", "label": "Save", "visible": True, "enabled": True,
+             "bounds": {"width": 80, "height": 24}}
         ]}
-        with patch.object(drive, "reveal", return_value=("prior", {"id": "mac:123:0.2"})), \
-                patch.object(drive, "command", return_value=compact) as command, \
-                self.assertRaisesRegex(AssertionError, "missing-or-ambiguous-element-Save"):
+        with patch.object(drive, "payload_pid", return_value=123), \
+                patch.object(drive, "command", return_value=other_window) as command, \
+                self.assertRaisesRegex(AssertionError, "original-focused-app-window-or-sheet"):
             drive.click("Save", category="button", region="Original review")
-        self.assertEqual(command.call_count, 1)
-        self.assertEqual(command.call_args.kwargs["scope_selector"]["id"], "mac:123:0.2")
+        command.assert_called_once_with("element.find", selector={
+            "label": "Save", "role": "button", "enabled": True, "within": {"label": "Original review"},
+        })
+
+    def test_ui_scrolls_within_the_original_region_then_reobserves_before_click(self):
+        drive = ui.UI(None, self.root, {})
+        error = RuntimeError("offscreen")
+        error.status = 422
+        error.code = "element_not_actionable"
+        error.details = {"reason": "offscreen"}
+        first = ("first", {"id": "mac:123:0.2"})
+        refreshed = ("refreshed", {"id": "mac:123:0.3"})
+        with patch.object(drive, "reveal", side_effect=[first, refreshed]), \
+                patch.object(drive, "command", side_effect=[error, None, None]) as command:
+            drive.click("Recover work", category="button", region="Workspace navigation")
+        scroll = command.call_args_list[1]
+        self.assertEqual(scroll.args, ("element.scroll_into_view",))
+        self.assertEqual(scroll.kwargs, {
+            "selector": {"label": "Recover work", "role": "button", "enabled": True,
+                         "within": {"label": "Workspace navigation"}},
+            "container_selector": {"label": "Workspace navigation"}, "max_scrolls": 12,
+        })
+        self.assertEqual(command.call_args.kwargs["snapshot_id"], "refreshed")
+        self.assertEqual(command.call_args.kwargs["id"], "mac:123:0.3")
 
     def test_ui_does_not_mutate_after_takeover_or_ownership_conflict(self):
         for status, code in ((423, "human_takeover_active"), (409, "device_in_use")):
