@@ -22,7 +22,7 @@ from .reporting import Finding, Status
 from .tooling import private_build_directory
 from .toolchain_policy import BUNDLETOOL_SHA256, BUNDLETOOL_VERSION
 from .android_zip import (AndroidZipError, MAX_ENTRY_SIZE, MAX_TOTAL_SIZE, MAX_ENTRY_COUNT,
-                          require_aab_content_names, validate_zip_entry_policy)
+                          MAX_TAIL_BYTES, require_aab_content_names, validate_zip_entry_policy, zip_end_index)
 
 ALLOWED_ARTIFACT_NAMES = {"android-aab", "android-mapping", "android-native-symbols"}
 
@@ -78,33 +78,43 @@ def _validate_zip(path: Path) -> list[str]:
     if path.is_symlink() or not path.is_file():
         raise ValidationError(f"Android artifact must be a regular non-symlink file: {path}")
     try:
-        with zipfile.ZipFile(path) as archive:
-            if len(archive.infolist()) > MAX_ENTRY_COUNT:
-                raise ValidationError("AAB contains an unreasonable number of ZIP entries")
-            names: list[str] = []
-            total = 0
-            seen: set[str] = set()
-            for entry in archive.infolist():
-                raw_name = entry.filename
-                # A ZipInfo can truncate a NUL-containing original filename.
-                # Never validate its sanitized display in place of the source.
-                if entry.orig_filename != raw_name:
-                    raise ValidationError("AAB contains an ambiguous ZIP entry name")
-                try:
-                    validate_zip_entry_policy(raw_name, flag_bits=entry.flag_bits,
-                                              external_attr=entry.external_attr, file_size=entry.file_size)
-                except AndroidZipError as error:
-                    raise ValidationError(str(error)) from None
-                if entry.filename in seen:
-                    raise ValidationError(f"duplicate AAB entry: {entry.filename}")
-                seen.add(entry.filename)
-                total += entry.file_size
-                if total > MAX_TOTAL_SIZE:
-                    raise ValidationError("AAB uncompressed content exceeds safety limit")
-                names.append(entry.filename)
-            if archive.testzip() is not None:
-                raise ValidationError("AAB has a corrupt ZIP entry")
-            return names
+        with path.open("rb") as stream:
+            archive_bytes = stream.seek(0, os.SEEK_END)
+            tail_bytes = min(archive_bytes, MAX_TAIL_BYTES)
+            stream.seek(archive_bytes - tail_bytes)
+            tail = stream.read(tail_bytes)
+            if len(tail) != tail_bytes:
+                raise ValidationError("AAB changed while reading its ZIP end record")
+            zip_end_index(tail)
+            with zipfile.ZipFile(stream) as archive:
+                if len(archive.infolist()) > MAX_ENTRY_COUNT:
+                    raise ValidationError("AAB contains an unreasonable number of ZIP entries")
+                names: list[str] = []
+                total = 0
+                seen: set[str] = set()
+                for entry in archive.infolist():
+                    raw_name = entry.filename
+                    # A ZipInfo can truncate a NUL-containing original filename.
+                    # Never validate its sanitized display in place of the source.
+                    if entry.orig_filename != raw_name:
+                        raise ValidationError("AAB contains an ambiguous ZIP entry name")
+                    try:
+                        validate_zip_entry_policy(raw_name, flag_bits=entry.flag_bits,
+                                                  external_attr=entry.external_attr, file_size=entry.file_size)
+                    except AndroidZipError as error:
+                        raise ValidationError(str(error)) from None
+                    if entry.filename in seen:
+                        raise ValidationError(f"duplicate AAB entry: {entry.filename}")
+                    seen.add(entry.filename)
+                    total += entry.file_size
+                    if total > MAX_TOTAL_SIZE:
+                        raise ValidationError("AAB uncompressed content exceeds safety limit")
+                    names.append(entry.filename)
+                if archive.testzip() is not None:
+                    raise ValidationError("AAB has a corrupt ZIP entry")
+                return names
+    except AndroidZipError as error:
+        raise ValidationError(str(error)) from None
     except zipfile.BadZipFile as error:
         raise ValidationError(f"AAB is not a valid ZIP bundle: {path}") from error
 

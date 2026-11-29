@@ -33,6 +33,7 @@ from mobile_release.android import (
     _verify_jar_signature,
     run_android_build,
     validate_aab,
+    validate_aab_structure,
 )
 from mobile_release.build_inputs import app_private_namespace, finite_scratch, invocation_custody
 from mobile_release.cancellation import DefaultCancellation
@@ -964,6 +965,22 @@ class CliBuildTests(unittest.TestCase):
         with patch("mobile_release.android.run_owned", return_value=incomplete_chain):
             with self.assertRaisesRegex(ValidationError, "jarsigner rejected"):
                 _verify_jar_signature(Path("candidate.aab"))
+
+    def test_standalone_aab_accepts_declared_comment_and_refuses_trailing_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "candidate.aab"
+            members = ["BundleConfig.pb", "base/manifest/AndroidManifest.xml", "base/dex/classes.dex"]
+            with zipfile.ZipFile(path, "w") as bundle:
+                bundle.comment = b"Declared comment"
+                for member in members:
+                    bundle.writestr(member, b"disposable fixture")
+            original = path.read_bytes()
+            self.assertEqual(validate_aab_structure(path), members)
+            modified = original + b"out-of-archive trailer"
+            path.write_bytes(modified)
+            with self.assertRaisesRegex(ValidationError, "ZIP end record"):
+                validate_aab_structure(path)
+            self.assertEqual(path.read_bytes(), modified)
 
     def test_aab_signer_fingerprint_rejects_multiple_distinct_leaf_certificates(self) -> None:
         first = ":".join(["11"] * 32)
