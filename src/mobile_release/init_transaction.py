@@ -323,28 +323,48 @@ def _fsync(fd: int) -> None:
     os.fsync(fd)
 
 
+_VersionStage = dict[str, tuple[bytes, os.stat_result | None, bool]]
+
+
 def _write(fd: int, name: str, data: bytes, mode: int = 0o600, *, preserve_mode: bool = False,
-           owner: InitWorkspace | None = None) -> os.stat_result | None:
+           owner: InitWorkspace | None = None, version_stage: _VersionStage | None = None) -> os.stat_result | None:
     _require(len(data) <= (owner._file_limit if owner is not None else MAX_FILE_BYTES),
              "staged file exceeds its byte bound")
     with _descriptor(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      mode, dir_fd=fd, owner=owner) as handle:
         view = memoryview(data)
-        while view:
+        try:
+            while view:
+                if owner is not None:
+                    owner._checkpoint()
+                size = os.write(handle, view[:1024**2])
+                _require(size > 0, "staged write made no progress")
+                view = view[size:]
+            if preserve_mode:
+                os.fchmod(handle, mode)
             if owner is not None:
                 owner._checkpoint()
-            size = os.write(handle, view[:1024**2])
-            _require(size > 0, "staged write made no progress")
-            view = view[size:]
-        if preserve_mode:
-            os.fchmod(handle, mode)
-        if owner is not None:
-            owner._checkpoint()
-        _fsync(handle)
+            _fsync(handle)
+        except OSError as error:
+            if version_stage is not None and error.errno == errno.ENOSPC:
+                # The EXCL-created descriptor still belongs to this write.
+                # Only its positively written prefix is evidence of custody.
+                try:
+                    receipt = os.fstat(handle)
+                except OSError:
+                    pass
+                else:
+                    written = len(data) - len(view)
+                    if receipt.st_size == written:
+                        version_stage[name] = (data[:written], receipt, False)
+            raise
         if owner is not None:
             owner._checkpoint()
             if owner._typed_profile is TypedEditProfile.RELEASE_VERSION:
-                return os.fstat(handle)
+                receipt = os.fstat(handle)
+                if version_stage is not None:
+                    version_stage[name] = (data, receipt, False)
+                return receipt
     return None
 
 
@@ -722,11 +742,11 @@ class InitWorkspace:
         return _binding(fd, name, directory=directory, limit=self._file_limit if limit is None else limit, owner=self)
 
     def _write(self, fd: int, name: str, data: bytes, mode: int = 0o600, *,
-               preserve_mode: bool = False) -> os.stat_result | None:
+               preserve_mode: bool = False, version_stage: _VersionStage | None = None) -> os.stat_result | None:
         _require(not (self._workflow_recovery_mode or self._saved_text_recovery_mode),
                  "recovery cannot stage new content")
         self._checkpoint()
-        return _write(fd, name, data, mode, preserve_mode=preserve_mode, owner=self)
+        return _write(fd, name, data, mode, preserve_mode=preserve_mode, owner=self, version_stage=version_stage)
 
     def _fsync(self, fd: int) -> None:
         self._checkpoint()
@@ -1628,27 +1648,31 @@ class InitWorkspace:
                     write = self._write(fd, f"new-{i}", payload, mode,
                                         preserve_mode=item.before is not None or self._typed_profile is TypedEditProfile.PROJECT_INITIALIZATION)
                     if self._typed_profile is TypedEditProfile.RELEASE_VERSION:
-                        staged_version = (f"new-{i}", payload, write, False)
+                        staged_version = (f"new-{i}", (payload, write, False))
                     after = self._binding(fd, f"new-{i}")
                 files.append({"path": item.path, "before": item.before, "after": after})
             plan = {**header, "directories": directories, "files": files}
             plan_bytes = _json(plan)
             _require(len(plan_bytes) <= MAX_CONTROL_BYTES, "recovery plan exceeds its byte bound")
-            plan_write = self._write(fd, "plan.tmp", plan_bytes)
+            version_stage = None
+            if (self._typed_profile is TypedEditProfile.RELEASE_VERSION
+                    and len(changes) == 1 and staged_version is not None
+                    and all(entry["after"] is None for entry in directories)):
+                name, receipt = staged_version
+                version_stage = {name: receipt, "header.json": (header_bytes, header_write, True)}
             try:
+                self._write(fd, "plan.tmp", plan_bytes, version_stage=version_stage)
                 self._control_rename(fd, "plan.tmp", fd, "plan.json")
+                if version_stage is not None:
+                    payload, receipt, _ = version_stage.pop("plan.tmp")
+                    version_stage["plan.json"] = (payload, receipt, True)
+                self._write(fd, "commit.pending", self._marker(plan, "COMMITTED"), version_stage=version_stage)
+                self._write(fd, "rollback.pending", self._marker(plan, "ROLLED_BACK"), version_stage=version_stage)
+                self._fsync(fd)
             except OSError as error:
-                if (error.errno == errno.ENOSPC and self._typed_profile is TypedEditProfile.RELEASE_VERSION
-                        and len(changes) == 1 and staged_version is not None
-                        and all(entry["after"] is None for entry in directories)):
-                    self._settle_version_plan_capacity_failure(fd, changes[0][0], (
-                        staged_version, ("plan.tmp", plan_bytes, plan_write, False),
-                        ("header.json", header_bytes, header_write, True),
-                    ))
+                if error.errno == errno.ENOSPC and version_stage is not None:
+                    self._settle_version_plan_capacity_failure(fd, changes[0][0], version_stage)
                 raise
-            self._write(fd, "commit.pending", self._marker(plan, "COMMITTED"))
-            self._write(fd, "rollback.pending", self._marker(plan, "ROLLED_BACK"))
-            self._fsync(fd)
             for item, _ in changes:
                 self._original_target_check(item, "input changed during staging")
             if self._original_controls_required:
@@ -1663,10 +1687,9 @@ class InitWorkspace:
         return plan
 
     def _settle_version_plan_capacity_failure(
-        self, fd: int, original: ObservedFile,
-        writes: tuple[tuple[str, bytes, os.stat_result | None, bool], ...],
+        self, fd: int, original: ObservedFile, writes: _VersionStage,
     ) -> None:
-        """Retire only this writer's pre-READY files after a refused plan rename."""
+        """Retire this writer's known files after version plan staging runs out of space."""
         from .build_inputs import _file, _same_object
 
         def check_project() -> None:
@@ -1679,10 +1702,10 @@ class InitWorkspace:
         try:
             with self._guard.deferred(check_on_exit=False):
                 check_project()
-                self._expect_unchanged(set(self._list(fd)) == {name for name, *_ in writes},
+                self._expect_unchanged(set(self._list(fd)) == writes.keys(),
                                        "incomplete version preparation contains unexpected files")
                 captured: dict[str, dict[str, int]] = {}
-                for name, payload, receipt, renamed in writes:
+                for name, (payload, receipt, renamed) in writes.items():
                     self._last_read_facts = None
                     item = self._read(fd, name)
                     facts = dict(self._last_read_facts or ())
@@ -1690,7 +1713,8 @@ class InitWorkspace:
                                            and _same_object(facts, _file(receipt), renamed=renamed),
                                            "original version staging file changed")
                     captured[name] = facts
-                for name, *_ in writes:
+                # Retain the plan and header until the other staged files are gone.
+                for name in sorted(writes, key=lambda name: (name == "header.json", name.startswith("plan."))):
                     check_project()
                     self._expect_unchanged(set(self._list(fd)) == set(captured),
                                            "version staging inventory changed before removal")

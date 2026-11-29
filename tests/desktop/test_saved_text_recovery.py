@@ -291,6 +291,50 @@ class SavedTextRecoveryFilesystemTests(unittest.TestCase):
                         expected.add("keep")
                     self.assertEqual({entry.name for entry in private.iterdir()}, expected)
 
+    def test_version_plan_capacity_failure_during_control_write_leaves_original_retryable(self):
+        for selected, prefix in (("plan.tmp", 0), ("commit.pending", 9), ("rollback.pending", 9)):
+            with self.subTest(control=selected, prefix=prefix), _project("version") as root:
+                before = _snapshot(root)
+                descriptor, write = tx._descriptor, os.write
+                writable = set()
+                written = 0
+                failures = []
+
+                @contextmanager
+                def observe_descriptor(name, flags, *args, **kwargs):
+                    with descriptor(name, flags, *args, **kwargs) as handle:
+                        if name == selected and flags & os.O_WRONLY:
+                            writable.add(handle)
+                        try:
+                            yield handle
+                        finally:
+                            writable.discard(handle)
+
+                def fill_during_write(handle, data):
+                    nonlocal written
+                    if handle not in writable:
+                        return write(handle, data)
+                    if written < prefix:
+                        size = write(handle, data[:prefix - written])
+                        written += size
+                        return size
+                    failures.append(selected)
+                    raise OSError(errno.ENOSPC, "fixture capacity during original control write")
+
+                with _live_lease(root, "version", restoring=False) as (lease, _):
+                    _, prepared = _normal(lease, "version")
+                    with patch.object(tx, "_descriptor", new=observe_descriptor), \
+                         patch.object(tx.os, "write", new=fill_during_write):
+                        outcome = version_edit.apply_release_version_edit(lease, prepared)
+                    self.assertEqual(outcome, shared.CoreEditOutcome("not_started", "clean", "settled", "filesystem_error"))
+                    self.assertEqual(version_edit.apply_release_version_edit(lease, prepared).reason, "invalid_params")
+                self.assertEqual((failures, written), ([selected], prefix))
+                self.assertFalse(any((root / name).exists() for name in tx.ALL_STATE_NAMES))
+                self.assertEqual(_snapshot(root), before)
+                with _live_lease(root, "version", restoring=False) as (lease, _):
+                    _, fresh = _normal(lease, "version")
+                    self.assertEqual(version_edit.apply_release_version_edit(lease, fresh).effect, "committed")
+
     def setUp(self):
         self.assertTrue(sys.platform.startswith("linux") or sys.platform == "darwin")
         self.assertNotEqual(os.geteuid(), 0, "reviewed nonroot fixture boundary required")
