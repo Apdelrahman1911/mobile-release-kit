@@ -9354,7 +9354,15 @@ final class NormalAppUITests: XCTestCase {
         let consent=try waitElement(history.checkBoxes.matching(identifier:"I authorize this specific local action."),in:history,enabled:true,timeout:48)
         try require((consent.value as? String)=="0" || (consent.value as? NSNumber)?.intValue==0,"candidate history consent unexpectedly checked")
         if let operation, action=="review" || action=="abandon" {try require(try androidPublicText(history).contains(operation),"candidate history current operation differs")}
-        try reveal(consent,in:renderer);consent.click()
+        try reveal(consent,in:renderer)
+        try checkOriginalOwners()
+        try require(consent.isHittable && consent.frame.width > 10, "local-history consent is outside the original window")
+        consent.coordinate(withNormalizedOffset: CGVector(dx: min(8 / consent.frame.width, 0.5), dy: 0.5)).click()
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (consent.value as? String) == "1" || (consent.value as? NSNumber)?.intValue == 1
+        }, object: consent)
+        try require(XCTWaiter.wait(for: [checked], timeout: try remaining(14)) == .completed,
+                    "original local-history consent did not settle")
         let label=["enroll":"Enroll project","verify":"Verify history","review":"Review candidate inputs","abandon":"Abandon input operation"][action]!
         // Candidate actions retain a disabled same-labelled Prepare button.
         // Select the unique enabled original consent action, never its index.
@@ -9593,7 +9601,7 @@ final class NormalAppUITests: XCTestCase {
         }
         try stage("android-memory-input-assignment") {
             try press(renderer, currentConsumer ? "Signing & accounts" : "Credentials", renderer: renderer)
-            let storage = try waitElement(named(renderer, "Private-input storage controls"), in: renderer)
+            let storage = try waitElement(named(renderer, currentConsumer ? "Where your keys are kept controls" : "Private-input storage controls"), in: renderer)
             try select(storage, label: "Platform", value: "Android", renderer: renderer)
             try select(storage, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
             try select(storage, label: "Input purpose", value: "Build / signing only", renderer: renderer)
@@ -9692,7 +9700,7 @@ final class NormalAppUITests: XCTestCase {
             try require(initialInputs.terminalClose, "Android private original close unconfirmed")
             ownedAndroidInputs = nil; inputs = nil
             try press(renderer, currentConsumer ? "Signing & accounts" : "Credentials", renderer: renderer)
-            let storage = try waitElement(named(renderer, "Private-input storage controls"), in: renderer)
+            let storage = try waitElement(named(renderer, currentConsumer ? "Where your keys are kept controls" : "Private-input storage controls"), in: renderer)
             try press(storage, "Discard session…", renderer: renderer, failures: Self.privateInputFailures)
             let discard = try waitElement(named(storage, "Confirm private-input lock"), in: storage, failures: Self.privateInputFailures)
             try press(discard, "Discard session copies", renderer: renderer, failures: Self.privateInputFailures)
