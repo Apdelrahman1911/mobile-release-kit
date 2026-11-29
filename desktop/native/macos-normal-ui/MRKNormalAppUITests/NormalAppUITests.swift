@@ -9334,7 +9334,7 @@ final class NormalAppUITests: XCTestCase {
         let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
         try press(nav, "Build & release", renderer: renderer)
         let tabs = try waitElement(named(renderer, "Release tasks"), in: renderer)
-        let selected = try waitElement(controls(tabs, [.radioButton, .button], label: tab, prefix: true),
+        let selected = try waitElement(controls(tabs, [.tab, .radioButton, .button], label: tab, prefix: true),
                                        in: tabs, enabled: true, timeout: 22)
         try reveal(selected, in: renderer)
         selected.click()
