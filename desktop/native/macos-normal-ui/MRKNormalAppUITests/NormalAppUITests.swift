@@ -9360,7 +9360,11 @@ final class NormalAppUITests: XCTestCase {
         note("review-admitted")
         try reveal(consent,in:renderer)
         try checkOriginalOwners()
-        consent.click()
+        try require(consent.isHittable && consent.frame.width >= 12 && consent.frame.height >= 12,
+                    "the original enrollment checkbox was outside the verified app window")
+        let offset = CGVector(dx: min(8 / consent.frame.width, 0.5),
+                              dy: min(8 / consent.frame.height, 0.5))
+        consent.coordinate(withNormalizedOffset: offset).click()
         let checked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             (consent.value as? String) == "1" || (consent.value as? NSNumber)?.intValue == 1
         }, object: consent)
