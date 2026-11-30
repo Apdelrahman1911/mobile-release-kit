@@ -9381,13 +9381,16 @@ final class NormalAppUITests: XCTestCase {
         note("original-start-click-returned")
         try waitGone(consent,timeout:48)
         note("consent-retired")
-        let resultHeading = history.staticTexts.matching(NSPredicate(
+        let resultHeading = history.descendants(matching: .any).matching(NSPredicate(
             format: "label == %@ OR title == %@ OR value == %@", "Verified local history",
             "Verified local history", "Verified local history"))
-        if !resultHeading.firstMatch.waitForExistence(timeout: try remaining(15)) {
-            try press(history, "Refresh history status", renderer: renderer, timeout: 20)
-        }
-        guard resultHeading.firstMatch.waitForExistence(timeout: try remaining(38)) else {
+        note("refresh-original-status")
+        try press(history, "Refresh history status", renderer: renderer, timeout: 24)
+        note("refresh-status-click-returned")
+        let resultReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            resultHeading.firstMatch.exists
+        }, object: history)
+        guard XCTWaiter.wait(for: [resultReady], timeout: try remaining(38)) == .completed else {
             let phrases = [
                 ("journal unavailable", "history-journal-unavailable"), ("recovery required", "history-recovery-required"),
                 ("cleanup unknown", "history-cleanup-unknown"), ("runtime unavailable", "history-runtime-unavailable"),
@@ -9482,7 +9485,15 @@ final class NormalAppUITests: XCTestCase {
                 print("MRK_NORMAL_PROJECT_STAGE=android-local-policy-readback;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
                 try fixture.prepareCandidateJournalObservation {_ = try self.remaining(5)}
                 print("MRK_NORMAL_PROJECT_STAGE=android-owned-history-fixture-ready;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-                let enrolled=try candidateHistoryAction(renderer,action:"enroll",checkpoint:1)
+                let enrolled: XCUIElement
+                do {
+                    enrolled = try candidateHistoryAction(renderer, action: "enroll", checkpoint: 1)
+                } catch {
+                    if (try? fixture.observeCandidateJournal(1, check: { _ = try self.remaining(3) })) != nil {
+                        print("MRK_NORMAL_PROJECT_STAGE=android-enrollment-owned-genesis-observed;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
+                    }
+                    throw error
+                }
                 try require(try androidPublicText(enrolled).contains("No release operations recorded."),"candidate enrollment not empty")
                 try fixture.observeCandidateJournal(1) {_ = try self.remaining(5)}
             }
