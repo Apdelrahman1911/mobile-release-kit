@@ -16,11 +16,11 @@ jobs:
     timeout-minutes: 75
     env:
       MRK_CANDIDATE_MODE: ordinary-android-ui
-      MRK_CANDIDATE_SOURCE: 511c6b6d11e88f7aacc290b5df3d13d46da372f9
-      MRK_CANDIDATE_TREE: e4f41fb0dc546924e1c286b9e335bddf7347292f
+      MRK_CANDIDATE_SOURCE: 61f6a0ce34ac3ed496f9c14026574a9e4c5ee783
+      MRK_CANDIDATE_TREE: a718efa9d1c045ba86bf6faae899a6d9014169fe
       MRK_MACOS_TARGET: aarch64-apple-darwin
-      MRK_BUILD: '46289878401'
-      MRK_CARRIER: '46302897782'
+      MRK_BUILD: '46379704766'
+      MRK_CARRIER: '46399475759'
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
     steps:
       - name: Require a fresh owner-initiated ARM runner
@@ -49,8 +49,8 @@ jobs:
           architecture: arm64
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          run-id: '46302897782'
-          name: macos-release-frozen-511c6b6d11e88f7aacc290b5df3d13d46da372f9-46302897782-1
+          run-id: '46399475759'
+          name: macos-release-frozen-61f6a0ce34ac3ed496f9c14026574a9e4c5ee783-46399475759-1
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/exact-android-media
       - name: Verify the frozen source, exact original media, and all attestations
