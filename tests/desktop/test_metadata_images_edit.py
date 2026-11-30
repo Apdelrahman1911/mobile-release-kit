@@ -8,7 +8,10 @@ The object-exclusion test checks actual stat DATA, not mount capability/evidence
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import errno
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +46,62 @@ def _journal_absent(root):
 
 
 class MetadataImagesEditTests(unittest.TestCase):
+    def test_capacity_failure_in_owned_image_staging_allows_a_fresh_review(self):
+        cases = [(target, False, True) for target in ("header.tmp", "new-0", "new-1", "plan.tmp", "rollback.pending")]
+        for target, concurrent_entry, empty in [*cases, ("new-1", True, True), ("new-0", False, False)]:
+            with self.subTest(staging_file=target, concurrent_entry=concurrent_entry, empty=empty), _project(empty=empty) as root:
+                batch = _batch()
+                replacements = [not empty, False]
+                before = {p: _facts(p) for p in root.rglob("*") if p.is_file()}
+                descriptor, write = tx._descriptor, os.write
+                handles = set()
+                written = 0
+                unrelated = root / tx.IMAGE_PREPARING / "directory-0" / "editor-note.txt"
+
+                @contextmanager
+                def observe_descriptor(name, flags, *args, **kwargs):
+                    with descriptor(name, flags, *args, **kwargs) as handle:
+                        if name == target and flags & os.O_WRONLY:
+                            handles.add(handle)
+                        try:
+                            yield handle
+                        finally:
+                            handles.discard(handle)
+
+                def capacity_failure(handle, data):
+                    nonlocal written
+                    if handle not in handles:
+                        return write(handle, data)
+                    if not written:
+                        written = write(handle, data[:9])
+                        return written
+                    if concurrent_entry:
+                        unrelated.write_bytes(b"Retain this concurrent fixture edit.")
+                    raise OSError(errno.ENOSPC, "fixture capacity during image staging")
+
+                with _live_lease(root, restoring=False) as (lease, _):
+                    prepared = _prepare(lease, _capture(lease, root, batch), batch, replacements)
+                    with patch.object(tx, "_descriptor", new=observe_descriptor), \
+                         patch.object(tx.os, "write", new=capacity_failure):
+                        outcome = edit.apply_metadata_images_edit(lease, prepared)
+                    self.assertEqual(written, 9)
+                    journal = "recovery_required" if concurrent_entry else "clean"
+                    self.assertEqual(outcome, shared.CoreEditOutcome("not_started", journal, "settled", "filesystem_error"))
+                    self.assertEqual(edit.apply_metadata_images_edit(lease, prepared).reason, "invalid_params")
+                self.assertEqual((root / FOLDER).exists(), not empty)
+                self.assertEqual({p: _facts(p) for p in before}, before)
+                if concurrent_entry:
+                    self.assertEqual(unrelated.read_bytes(), b"Retain this concurrent fixture edit.")
+                    self.assertTrue((root / tx.IMAGE_PREPARING / "header.json").is_file())
+                    continue
+                self.assertTrue(_journal_absent(root))
+                self.assertEqual({p: _facts(p) for p in root.rglob("*") if p.is_file()}, before)
+                with _live_lease(root, restoring=False) as (lease, _):
+                    fresh = _prepare(lease, _capture(lease, root, batch), batch, replacements)
+                    self.assertEqual(edit.apply_metadata_images_edit(lease, fresh).effect, "committed")
+                for row in batch:
+                    self.assertEqual((root / FOLDER / row.display_name).read_bytes(), row.data)
+
     def test_new_directory_import_is_one_shot_and_preserves_original_sources_and_saved_inputs(self):
         with _project(empty=True) as root:
             batch = _batch()
