@@ -19,11 +19,18 @@ interface GitHubTaskSection {
   content: ReactNode;
 }
 
+const workflowNames = {
+  preflight: 'Pre-release checks',
+  candidate: 'Release candidate',
+  'external-testing': 'External testing',
+  'production-submit': 'Production submission',
+} as const;
+
 const comparisonLabels: Record<GitHubComparison, string> = {
-  'not-supplied': 'Not supplied · presence unknown',
-  'reported-absent': 'Caller reports absent · unobserved',
-  'supplied-digest-match': 'Supplied digest and size match · unobserved',
-  'supplied-digest-differs': 'Supplied digest or size differs · unobserved',
+  'not-supplied': 'File status unknown',
+  'reported-absent': 'Reported missing · unverified',
+  'supplied-digest-match': 'Matches supplied summary · unverified',
+  'supplied-digest-differs': 'Differs from supplied summary · unverified',
 };
 
 function HelpDefinitions({ help }: { help: GitHubHelpText }) {
@@ -44,7 +51,7 @@ function InputHelp({ id, help, open, onToggle }: { id: string; help: GitHubHelpT
   return <div id={id} className="github-input-help">{help ? <>
     <p>{help.what}</p><p><strong>Format:</strong> {help.format}</p>
     <details id={`${id}-details`} className="github-help" open={open} onToggle={(event) => onToggle(event.currentTarget.open)}><summary>Why, where and what can go wrong</summary><HelpDefinitions help={help} /></details>
-  </> : <p>Core guidance is unavailable. Reload the packaged service; this screen does not supply a substitute policy.</p>}</div>;
+  </> : <p>Help is unavailable. Use Reload service and guidance to try again.</p>}</div>;
 }
 
 function draftBranch(session: ProjectSession | null, path: string): string {
@@ -55,16 +62,16 @@ function draftBranch(session: ProjectSession | null, path: string): string {
 function Proposal({ result, credentialHelp, onHelp }: { result: GitHubSetupProposed; credentialHelp: CredentialHelp[] | null; onHelp: (help: HelpContent) => void }) {
   return <section className="github-proposal" aria-label="Read-only GitHub setup proposal">
     <div className="card">
-      <SectionHeading title="Passive proposal — nothing applied by this preview" description="Complete caller text from the shared core. This preview saves no files and observes no GitHub, Git or Store state. Local caller installation is reported in Local workflow files; remote settings use their separate card."><Badge tone="info">GitHub not contacted</Badge></SectionHeading>
+      <SectionHeading title="Proposed workflow settings" description="Review the proposed files locally. Nothing has been saved, and GitHub and the Stores haven’t been checked."><Badge tone="info">GitHub not contacted</Badge></SectionHeading>
       <dl className="github-facts">
         <div><dt>Toolkit repository</dt><dd><code>{result.tooling.repository}</code></dd></div>
-        <div><dt>Toolkit commit · format-only</dt><dd><code>{result.tooling.sha}</code></dd></div>
+        <div className="technical-only"><dt>Toolkit commit · format-only</dt><dd><code>{result.tooling.sha}</code></dd></div>
         <div><dt>Installed core / resource version</dt><dd>{result.templateSet.coreVersion} / {result.templateSet.resourceVersion}</dd></div>
-        <div><dt>Shipped resource SHA256 · identity only</dt><dd><code>{result.templateSet.resourceSha256}</code></dd></div>
+        <div className="technical-only"><dt>Shipped resource SHA256 · identity only</dt><dd><code>{result.templateSet.resourceSha256}</code></dd></div>
         <div><dt>Remote ref / template compatibility</dt><dd>Not resolved / unknown</dd></div>
         <div><dt>Repository / release readiness</dt><dd>Not observed / unknown</dd></div>
         <div><dt>Draft assessment</dt><dd>Format-valid only · not saved by this preview</dd></div>
-        <div className="github-fact-wide"><dt>Informational schema reference · not fetched or saved</dt><dd><code>{result.tooling.schemaReference}</code></dd></div>
+        <div className="github-fact-wide technical-only"><dt>Informational schema reference · not fetched or saved</dt><dd><code>{result.tooling.schemaReference}</code></dd></div>
       </dl>
       <p className="github-scope-note">No project code was executed, tools probed, credentials read, files written or workflow dispatched. This is not a full init configuration, metadata skeleton, .gitignore transaction or an Apply plan.</p>
     </div>
@@ -72,15 +79,15 @@ function Proposal({ result, credentialHelp, onHelp }: { result: GitHubSetupPropo
       <SectionHeading title="Four read-only workflow previews" description="Selectable text only. Paths and hashes identify proposed content, not existing repository files or permission to overwrite them." />
       <p className="github-scope-note">{result.facts.snapshotProvided ? 'Comparison uses only your supplied digest/size or absence assertions.' : 'No comparison summary was supplied; existing workflow presence is unknown.'} A match is not a verified no-op or an unchanged repository.</p>
       <div className="github-workflows">{result.workflows.map((workflow) => <details className="github-workflow" key={workflow.id}>
-        <summary><code>{workflow.path}</code><Badge>{comparisonLabels[workflow.comparison]}</Badge></summary>
-        <p className="github-workflow-meta">{workflow.byteLength} UTF-8 bytes · Core-reported SHA256 <code>{workflow.sha256}</code></p>
+        <summary>{workflowNames[workflow.id]}<code className="technical-only">{workflow.path}</code><Badge>{comparisonLabels[workflow.comparison]}</Badge></summary>
+        <p className="github-workflow-meta technical-only">{workflow.byteLength} UTF-8 bytes · Core-reported SHA256 <code>{workflow.sha256}</code></p>
         <pre tabIndex={0} aria-label={`Read-only proposed content for ${workflow.path}`}><code>{workflow.content}</code></pre>
       </details>)}</div>
     </section>
     <section className="card">
       <SectionHeading title="Environment checklist · not observed by this preview" description="Desired policy only, not remote API requests. Use the separate remote setup card to review supported changes; this passive preview does not observe existing environments, approvals, permissions or values." />
       <dl className="github-facts">
-        <div><dt>Caller configuration convention · not an observed file</dt><dd><code>{result.settings.configPath}</code></dd></div>
+        <div className="technical-only"><dt>Caller configuration convention · not an observed file</dt><dd><code>{result.settings.configPath}</code></dd></div>
         <div><dt>Source basis</dt><dd>Configured policy only · protection unverified</dd></div>
         <div><dt>Candidate branch policy</dt><dd><code>{result.settings.sourcePolicy.candidateBranch}</code></dd></div>
         <div><dt>Production branch policy</dt><dd><code>{result.settings.sourcePolicy.productionBranch}</code></dd></div>
@@ -91,7 +98,7 @@ function Proposal({ result, credentialHelp, onHelp }: { result: GitHubSetupPropo
         return <article className="github-environment" key={environment.stage}>
           <div className="inline-heading"><h3><code>{environment.name}</code></h3><Badge>Unobserved</Badge></div>
           <p>Stage: {environment.stage} · approvals and protection unknown</p>
-          {requirements.length === 0 ? <p>The core returned no requirement descriptors for this environment. Its configuration and readiness are still unknown.</p> :
+          {requirements.length === 0 ? <p>No requirements were listed. This environment still needs a separate check.</p> :
             <ul className="github-requirements">{requirements.map((requirement) => {
               const help = credentialHelp?.find((entry) => entry.name === requirement.name);
               return <li key={`${requirement.name}-${requirement.stage}-${requirement.platform}`}>
@@ -145,7 +152,7 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
         setActiveTab(task ? 'workflows' : 'connection');
         requestAnimationFrame(() => document.getElementById(task ? `github-task-${task.id}` : 'github-connection-controls')?.focus());
       }}>{attention.length ? 'Review flagged task' : 'Manage connection'}</button>
-      <div className="heading-badges"><span className="technical-only"><Badge>{state.mode === 'native' ? 'Native service' : state.mode === 'preview' ? 'Browser preview' : 'Service unavailable'}</Badge></span><Badge tone={attention.length ? 'warning' : 'neutral'}>{attention.length ? `${attention.length} task${attention.length === 1 ? '' : 's'} need attention` : 'No flagged task'}</Badge></div>
+      <div className="heading-badges"><span className="technical-only"><Badge>{state.mode === 'native' ? 'Native service' : state.mode === 'preview' ? 'Browser preview' : 'Service unavailable'}</Badge></span><Badge tone={attention.length ? 'warning' : 'neutral'}>{attention.length ? `${attention.length} task${attention.length === 1 ? ' needs' : 's need'} attention` : 'No flagged task'}</Badge></div>
     </PageHeading>
     <section className="rp-kpi-grid rp-kpi-grid-compact rp-github-summary technical-only" aria-label="GitHub repository status">
       <div className="rp-stat"><span>Application repository</span><strong>{applicationRepository || 'Not entered'}</strong><p>Manual OWNER/REPO input; not discovered from Git or the project.</p></div>
@@ -198,7 +205,7 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
               </div>
               <p className="github-scope-note technical-only">Credentials &amp; Signing shows current native input availability and scope. Local session assets are not automatically GitHub secrets. This passive preview never selects files or provisions secrets. The separate remote setup card can use eligible assigned inputs after explicit review and confirmation.</p>
             </div>
-            {state.helpState !== 'current' && <div className="notice notice-warning" role="status"><Icon name="info" /><div><strong>{state.help ? 'Previously loaded core guidance' : 'Core setup guidance unavailable'}</strong><p>{state.help ? 'This admitted guidance is retained only in memory. It is not evidence that the latest service request succeeded or that the service is currently available.' : 'Restore the packaged service and reload guidance. No substitute policy, template source or proposal is generated in this screen.'}</p><button type="button" className="button small secondary" disabled={loading} onClick={onReload}>Reload service and guidance</button></div></div>}
+            {state.helpState !== 'current' && <div className="notice notice-warning" role="status"><Icon name="info" /><div><strong>{state.help ? 'Showing earlier guidance' : 'Setup guidance unavailable'}</strong><p>{state.help ? 'Reload to check for current instructions.' : 'Reload to get the instructions for this installation.'}</p><button type="button" className="button small secondary" disabled={loading} onClick={onReload}>Reload service and guidance</button></div></div>}
             <div className="form-grid">
               <div className="form-field"><div className="field-label-row"><label htmlFor="github-toolkit-repository">{repositoryHelp?.label ?? 'Toolkit repository'}</label><InputHelpButton id="github-repository-help" help={repositoryHelp} open={inputHelpOpen.repository} onToggle={() => helpOpened('repository', !inputHelpOpen.repository)} />{repositoryHelp && <Badge>{repositoryHelp.requiredness}</Badge>}</div>
                 <input id="github-toolkit-repository" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} value={state.inputs.toolingRepository} aria-describedby="github-repository-help" onChange={(event) => controller.setCoordinate('toolingRepository', event.target.value)} />
@@ -214,10 +221,10 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
               <p>You can skip this. Applying workflow files uses its own fresh review of the actual files; this optional summary is only for the preview.</p>
             <fieldset className="github-comparison"><legend><span className="github-legend-title">{snapshotHelp?.label ?? 'Optional supplied comparison'}<InputHelpButton id="github-snapshot-help" help={snapshotHelp} open={inputHelpOpen.snapshot} onToggle={() => helpOpened('snapshot', !inputHelpOpen.snapshot)} />{snapshotHelp && <Badge>{snapshotHelp.requiredness}</Badge>}</span></legend>
               <InputHelp id="github-snapshot-help" help={snapshotHelp} open={inputHelpOpen.snapshot} onToggle={(open) => helpOpened('snapshot', open)} />
-              <label className="github-comparison-toggle"><input type="checkbox" checked={state.inputs.snapshotEnabled} aria-describedby="github-snapshot-help" onChange={(event) => controller.setSnapshotEnabled(event.target.checked)} />Use a caller-supplied summary — no files are read</label>
-              <p>Comparison entries are cleared when switching projects or turning comparison off. Omitted callers are not supplied, never assumed absent.</p>
+              <label className="github-comparison-toggle"><input type="checkbox" checked={state.inputs.snapshotEnabled} aria-describedby="github-snapshot-help" onChange={(event) => controller.setSnapshotEnabled(event.target.checked)} />Compare with my file summary without reading files</label>
+              <p>Switching projects or turning comparison off clears your entries. Files you leave out are marked unknown.</p>
               {state.inputs.snapshotEnabled && <div className="github-assertions">{state.inputs.assertions.map((row) => <div className="github-assertion" key={row.id}>
-                <div className="form-field"><div className="field-label-row"><label htmlFor={`github-assertion-${row.id}`}><code>{GITHUB_WORKFLOWS.find((entry) => entry.id === row.id)?.path}</code></label></div>
+                <div className="form-field"><div className="field-label-row"><label htmlFor={`github-assertion-${row.id}`}>{workflowNames[row.id]}<span className="technical-only"> · <code>{GITHUB_WORKFLOWS.find((entry) => entry.id === row.id)?.path}</code></span></label></div>
                   <select id={`github-assertion-${row.id}`} value={row.state} onChange={(event) => controller.setAssertion(row.id, { state: event.target.value as GitHubAssertionInput['state'] })}>
                     <option value="not-supplied">Not supplied · unknown</option><option value="absent">Reported absent</option><option value="present">Reported present · digest only</option>
                   </select>
@@ -229,12 +236,12 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
               </div>)}</div>}
             </fieldset>
             </details>
-            {state.help && <section className="github-guidance" aria-label="Core setup guidance available before preview"><h3>Core setup guide · requirements to review</h3><p>Local, core-sourced text only. Links, paths and commands mentioned in guidance are never opened or executed here.</p>{state.help.guidance.map((entry) => <details className="github-help" key={entry.id}><summary>{entry.label}</summary><HelpDefinitions help={entry} /></details>)}</section>}
+            {state.help && <section className="github-guidance" aria-label="Core setup guidance available before preview"><h3>Setup requirements</h3><p>This guide never opens links or runs commands.</p>{state.help.guidance.map((entry) => <details className="github-help" key={entry.id}><summary>{entry.label}</summary><HelpDefinitions help={entry} /></details>)}</section>}
             <div className="github-propose-action"><button type="submit" className="button secondary" disabled={reason !== null} aria-describedby="github-propose-reason"><Icon name={state.pending ? 'refresh' : 'github'} size={17} />{state.pending ? 'Preparing preview…' : 'Preview without saving (optional)'}</button><p id="github-propose-reason">{reason ?? 'Optional text preview only. You can use the separate local workflow review without running this preview first.'}</p></div>
           </form>
-          {state.invalidated && <div className="notice notice-warning" role="status"><Icon name="info" /><div><strong>Previous preview discarded</strong><p>The project, draft, toolkit inputs, comparison or service generation changed. Preview again; an older reply cannot restore stale output.</p></div></div>}
+          {state.invalidated && <div className="notice notice-warning" role="status"><Icon name="info" /><div><strong>Previous preview discarded</strong><p>Create a new preview to see the workflow files for your current settings.</p></div></div>}
           {state.error && <ErrorNotice error={state.error} title="Setup preview unavailable" />}
-          {state.result?.state === 'invalid' && <section className="card"><SectionHeading title="Draft needs correction" description="The passive core returned no workflow or settings proposal. This preview saved or applied nothing and did not contact GitHub."><Badge tone="danger">Format invalid</Badge></SectionHeading><Issues issues={state.result.validation.issues} /><button type="button" className="button secondary" onClick={() => onNavigate('settings')}>Review the draft and field guidance</button></section>}
+          {state.result?.state === 'invalid' && <section className="card"><SectionHeading title="Draft needs correction" description="Correct the highlighted settings and preview again. No files were saved and GitHub was not contacted."><Badge tone="danger">Format invalid</Badge></SectionHeading><Issues issues={state.result.validation.issues} /><button type="button" className="button secondary" onClick={() => onNavigate('settings')}>Review the draft and field guidance</button></section>}
           {nativeReview}
           <ProgressiveDisclosure title="Workflow file preview status">
             <section className="card rp-workflow-card" aria-label="Workflow file preview status">
@@ -244,7 +251,7 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
               <div className="rp-table-wrap"><table className="rp-table">
                 <thead><tr><th scope="col">File</th><th scope="col">Preview</th><th scope="col" className="technical-only">Bytes</th><th scope="col" className="technical-only">SHA256</th></tr></thead>
                 <tbody>{workflowRows.map((row) => <tr key={row.id}>
-                  <td><code>{row.path}</code></td>
+                  <td>{workflowNames[row.id]}<span className="technical-only"> · <code>{row.path}</code></span></td>
                   <td>{row.comparison ? <Badge>{comparisonLabels[row.comparison]}</Badge> : <Badge>Not previewed</Badge>}</td>
                   <td className="technical-only">{row.byteLength ?? '—'}</td>
                   <td className="technical-only">{row.sha256 ? <code>{row.sha256}</code> : '—'}</td>

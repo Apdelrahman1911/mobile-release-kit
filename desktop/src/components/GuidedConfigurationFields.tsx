@@ -90,19 +90,19 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
     <div className="guided-config-review" aria-live="polite">
       <div><strong>{layout.context === 'example' ? 'Example only — no project checked' : layout.context !== 'current' ? 'Check which settings are needed' :
         layout.attentionCount ? `${layout.attentionCount} ${layout.attentionCount === 1 ? 'setting needs' : 'settings need'} review` :
-        layout.format === 'invalid' ? 'This draft still needs correction' : layout.comparison === 'partial' ? 'Some draft changes need a separate review' : 'Field presence reviewed'}</strong>
+        layout.format === 'invalid' ? 'This draft still needs correction' : layout.comparison === 'partial' ? 'Some draft changes need a separate review' : 'Draft fields checked'}</strong>
       <p className={layout.context === 'example' ? 'technical-only' : undefined}>{layout.context === 'example' ? 'You can explore the fields, but these values do not describe a real project.' : layout.context !== 'current' ?
         'Check the draft after editing to see missing fields and conflicts.' : layout.comparison === 'partial' ?
-        'Some data is outside the known-field comparison. It remains in your draft. See the full review below; the listed fields are not a complete review.' : layout.format === 'invalid' ?
+        'Your draft includes settings outside this comparison. Read the full review below before saving.' : layout.format === 'invalid' ?
         'This draft did not pass configuration checks. Review missing fields and conflicts, then the full review below. Empty or incorrectly formatted values can also need correction.' :
-        'These are field-presence checks, not a completed setup. Empty or invalid values can still need correction; see the full review below. Nothing was saved or checked for release.'}</p></div>
+        'This check looks for missing fields. Review empty or invalid values below. Nothing was saved or checked for release.'}</p></div>
       <button type="button" className="button primary" disabled={reviewReason !== null || checking || pending} aria-describedby={`${id}-review-reason`} onClick={onReview}>
         <Icon name={session.reviewRequest ? 'refresh' : 'search'} size={16} className={session.reviewRequest ? 'spin' : ''} />
         {session.reviewRequest ? 'Checking draft…' : 'Check what’s needed'}
       </button>
     </div>
     <p className="toolbar-reason" id={`${id}-review-reason`}>{reviewReason ?? (pending ? 'Finish the existing file selection before checking the draft.' :
-      'Uses the existing draft review. No project files are saved and no tools or accounts are checked.')}</p>
+      'Checks your draft without saving files or checking tools or accounts.')}</p>
     {layout.attention.length > 0 && <div className="guided-config-attention" aria-label="Settings needing attention across all groups">
       {layout.sections.filter((section) => section.attention.length > 0).map((section) => <button type="button" className="text-button" key={section.id}
         disabled={pending} aria-controls={`${id}-${section.id}`} onClick={() => openGroup(section.id)}>

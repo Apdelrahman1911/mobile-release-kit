@@ -36,15 +36,15 @@ export function ArtifactInspectionResultView({result,historical}:{result:Artifac
     </div>
     <h4>Evidence basis</h4>
     <dl className="artifact-facts">
-      <div><dt>Saved configuration used</dt><dd>{result.usedConfig.bytes} bytes · SHA256 <code>{result.usedConfig.sha256}</code></dd></div>
-      <div><dt>Saved version used</dt><dd>{result.usedVersion.name} · build {result.usedVersion.build} · {result.usedVersion.bytes} bytes · SHA256 <code>{result.usedVersion.sha256}</code></dd></div>
+      <div><dt>Saved configuration used</dt><dd>{result.usedConfig.bytes} bytes<span className="technical-only"> · SHA256 <code>{result.usedConfig.sha256}</code></span></dd></div>
+      <div><dt>Saved version used</dt><dd>{result.usedVersion.name} · build {result.usedVersion.build}<span className="technical-only"> · {result.usedVersion.bytes} bytes · SHA256 <code>{result.usedVersion.sha256}</code></span></dd></div>
     </dl>
     <h4>Selected inputs observed</h4>
-    <div className="review-table-wrap"><table className="review-table artifact-evidence-table"><caption>Selected input evidence</caption><thead><tr><th scope="col">Input</th><th scope="col">Kind</th><th scope="col">Size</th><th scope="col">Entries</th><th scope="col">Identity commitment</th></tr></thead>
+    <div className="review-table-wrap"><table className="review-table artifact-evidence-table"><caption>Selected input evidence</caption><thead><tr><th scope="col">Input</th><th scope="col">Kind</th><th scope="col">Size</th><th scope="col">Entries</th><th scope="col" className="technical-only">Identity commitment</th></tr></thead>
       <tbody>{result.artifacts.map(input=><tr key={input.role}>
         <th scope="row">{input.role==='artifact'?result.format.toUpperCase():input.role==='archive'?'Xcode archive':'Debug symbols'}<code>{input.label}</code></th>
         <td>{input.kind}</td><td>{input.bytes.toLocaleString()} bytes</td><td>{input.entries} {input.entries===1?'entry':'entries'}</td>
-        <td>{input.identity.method==='sha256-file'?'File byte SHA256':'Canonical directory inventory commitment (sha256-tree-v1), not a raw archive-file SHA256'}<code>{input.identity.sha256}</code></td>
+        <td className="technical-only">{input.identity.method==='sha256-file'?'File byte SHA256':'Canonical directory inventory commitment (sha256-tree-v1), not a raw archive-file SHA256'}<code>{input.identity.sha256}</code></td>
       </tr>)}</tbody></table></div>
     <h4>Observed metadata — not expected policy</h4>
     <div className="review-table-wrap"><table className="review-table artifact-evidence-table"><caption>Observed package metadata</caption><thead><tr><th scope="col">Metadata</th><th scope="col">Observed value</th></tr></thead><tbody>
@@ -52,10 +52,10 @@ export function ArtifactInspectionResultView({result,historical}:{result:Artifac
         ['Android application ID',result.observed.applicationId],['Apple bundle ID',result.observed.bundleId],
         ['Version name',result.observed.versionName],['Version build',result.observed.versionBuild],
         ['Signer certificate SHA256',result.observed.signerSha256],['Apple team ID',result.observed.teamId],
-      ] as const).map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value===null?'Not observed':<code>{value}</code>}</td></tr>)}
+      ] as const).map(([label,value])=><tr key={label} className={label === 'Signer certificate SHA256' ? 'technical-only' : undefined}><th scope="row">{label}</th><td>{value===null?'Not observed':<code>{value}</code>}</td></tr>)}
     </tbody></table></div>
-    <h4>Independent checks of the selected bytes</h4>
-    <div className="review-table-wrap"><table className="review-table artifact-evidence-table"><caption>Independent checks of the selected bytes</caption><thead><tr><th scope="col">Check</th><th scope="col">Outcome</th><th scope="col">Meaning</th></tr></thead><tbody>
+    <h4>Inspection results</h4>
+    <div className="review-table-wrap"><table className="review-table artifact-evidence-table"><caption className="sr-only">Independent checks of the selected bytes</caption><thead><tr><th scope="col">Check</th><th scope="col">Outcome</th><th scope="col">Meaning</th></tr></thead><tbody>
       {checks.map((row,index)=><tr key={row.check}><th scope="row">{row.label}</th><td><Badge tone={tone(result.checks[index]?.status??'unavailable')}>{row.statusLabel}</Badge></td><td>{row.explanation}</td></tr>)}
     </tbody></table></div>
     <h4>What this report does not establish</h4>
@@ -109,7 +109,7 @@ export function ArtifactInspection({state,controller,projectName,onHelp,compact=
       {prepareReason&&<p className="review-caution">{prepareReason}</p>}</div>}
     {consent&&<div className="session-review artifact-review" role="group" aria-label="Confirm selected artifact inspection">
       <h3>Inspect these selected inputs?</h3>
-      <p>Project {projectName??consent.binding.context.projectId}; format {consent.binding.context.format.toUpperCase()}; saved configuration {consent.binding.context.savedConfig.bytes} bytes · SHA256 <code>{consent.binding.context.savedConfig.sha256}</code>.</p>
+      <p>Project {projectName??consent.binding.context.projectId}; format {consent.binding.context.format.toUpperCase()}; saved configuration {consent.binding.context.savedConfig.bytes} bytes<span className="technical-only"> · SHA256 <code>{consent.binding.context.savedConfig.sha256}</code></span>.</p>
       <p>The original review expires within five minutes; checking status does not renew it. Byte, structure, expected-context, signature and signer-policy checks remain separate. Missing tools or policy are unavailable, not passed.</p>
       <label><input type="checkbox" checked={consent.acknowledged} onChange={event=>controller.setAcknowledged(consent.operationId,consent.ownerGeneration,event.target.checked)}/>
         I understand this inspects only the selected bytes using saved inputs, does not authenticate source provenance or authorize release, and Cancel waits for original cleanup.</label>

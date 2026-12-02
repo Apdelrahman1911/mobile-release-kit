@@ -51,13 +51,13 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
       </TabsList>
       <TabsContent value="readiness">
         <div data-release-panel="readiness" className="rp-tab-panel">
-          <div className="rp-tab-intro technical-only"><strong>Read saved status before choosing a change</strong><p>The walkthrough reads existing owners and points to their controls. It never starts a build, check, upload or Store release.</p></div>
-          {rehearsal ?? <EmptyState compact icon="rocket" title="Readiness guidance is unavailable" description="The release walkthrough could not be prepared in this view. Use the original controls below for their current status." />}
+          <div className="rp-tab-intro technical-only"><strong>Read saved status before choosing a change</strong><p>Review the status of each step here. Opening the walkthrough never starts a build, check, upload or release.</p></div>
+          {rehearsal ?? <EmptyState compact icon="rocket" title="Readiness guidance is unavailable" description="Open Local Builds or Store Release to check a task’s status." />}
         </div>
       </TabsContent>
       <TabsContent value="local-builds">
         <div data-release-panel="local-builds" className="rp-tab-panel">
-          <div className="rp-tab-intro"><strong>Local checks and builds</strong><p>Review a saved check, Android build or iOS archive before starting it.</p>{localRunning && <Badge tone="info">An original local task is still in progress</Badge>}</div>
+          <div className="rp-tab-intro"><strong>Local checks and builds</strong><p>Review a saved check, Android build or iOS archive before starting it.</p>{localRunning && <Badge tone="info">A local task is still running</Badge>}</div>
           <div data-release-anchor="local-checks">{offlineChecks}</div>
           <div data-release-anchor="android-build">{androidBuild}</div>
           <div data-release-anchor="ios-build">{iosArchive}</div>
@@ -66,7 +66,7 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
       <TabsContent value="store-release">
         <div data-release-panel="store-release" className="rp-tab-panel">
           <div className="rp-tab-intro"><strong>Store access is separate from signing</strong><p>Review and approve each access check, upload or promotion.</p>{storeNeedsAttention && <Badge tone="warning">A Store task needs attention</Badge>}</div>
-          <section id="release-store-operations" tabIndex={-1}>{storeOperations ?? <EmptyState compact icon="rocket" title="Store controls are unavailable" description="No Store owner was supplied to this view. Nothing was uploaded or changed." />}</section>
+          <section id="release-store-operations" tabIndex={-1}>{storeOperations ?? <EmptyState compact icon="rocket" title="Store controls are unavailable" description="Nothing was uploaded or changed." />}</section>
           <section id="release-github-operations" tabIndex={-1}>{protectedWorkflows}</section>
         </div>
       </TabsContent>
@@ -118,13 +118,13 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
           <thead><tr><th scope="col">Project</th><th scope="col">Area</th><th scope="col">State</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
           <tbody>{attention.map((item, index) => <tr key={`${item.page}:${item.projectId}`}>
             <td><strong>{item.projectName ?? 'Project not loaded in this window'}</strong></td>
-            <td>{item.domain}{item.page === 'metadata' && <p className="save-note">This alert does not retain a specific locale or file outcome.</p>}</td>
+            <td>{item.domain}{item.page === 'metadata' && <p className="save-note">The affected language and file are unknown.</p>}</td>
             <td><Badge tone="warning">Recovery required</Badge><p className="save-note">Files have not been rechecked.</p></td>
             <td className="rp-table-action"><button type="button" className="button small secondary"
               disabled={item.projectName === null || choosingProject} aria-describedby={`edit-attention-${index}`}
               onClick={() => onOpenProject(item)}>Open {item.domain.toLowerCase()}</button>
               <p id={`edit-attention-${index}`} className="save-note">{item.projectName === null
-                ? 'Navigation is unavailable because the original project is not loaded here. Its alert remains retained.'
+                ? 'Open the original project to review this alert.'
                 : choosingProject ? 'Finish choosing a project before navigating.'
                   : 'Opens the editor. Your drafts are kept, and nothing is recovered until you confirm.'}</p></td>
           </tr>)}</tbody>
@@ -140,7 +140,7 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
       <p className="review-caution">Text/version recovery cannot infer missing original context from legacy or incomplete journals. Keep public files, private journal names/contents, original operation details and unsaved drafts. Do not delete or rename controls, force an edit, use generic init --recover, or repeatedly retry a conflict; obtain manual reconciliation assistance.</p>
       <p className="review-caution">Cancelling saved checks or an Android build cannot undo effects already performed by project code. A retained work folder is not a successful artifact or a safe retry. Project admission refusal does not establish a recoverable signing session or distinguish busy ownership from recovery need. Keep the original operation and its status. The build-input flow does not inspect or clean retained artifact folders or signing accounts.</p>
       </TechnicalDetails>
-      <section className="card"><SectionHeading title="For other interrupted operations" /><ul className="plain-list"><li><Icon name="shield" size={17} /><span>Do not infer a safe retry from a missing desktop record.</span></li><li><Icon name="box" size={17} /><span>Keep original files, artifacts, and existing release evidence intact.</span></li><li><Icon name="github" size={17} /><span>Check the actual protected workflow or Store operation before considering another mutation.</span></li></ul></section>
+      <p>For a GitHub or Store operation, check its status there before running the step again.</p>
     </ProgressiveDisclosure>
   </div>;
 }

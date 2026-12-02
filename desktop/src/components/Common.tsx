@@ -54,12 +54,12 @@ export function ConfirmDialog({ onCancel, onConfirm, blockedReason = null, obser
 }
 
 export function ErrorNotice({ error, title = 'The operation was not completed' }: { error: ApiError; title?: string }) {
-  return <div className="notice notice-danger" role="alert"><Icon name="info" /><div><strong>{title}</strong><p>{error.message}</p><span className="error-code">{error.code}</span></div></div>;
+  return <div className="notice notice-danger" role="alert"><Icon name="info" /><div><strong>{title}</strong><p>{error.message}</p><span className="error-code technical-only">{error.code}</span></div></div>;
 }
 
 export function Issues({ issues }: { issues: Issue[] }) {
   if (issues.length === 0) return null;
-  return <ul className="issues">{issues.map((issue, index) => <li key={`${issue.code}-${index}`}><Badge tone={issue.status === 'INVALID' ? 'danger' : 'warning'}>{issue.status === 'INVALID' ? 'Needs correction' : 'Incomplete'}</Badge><div><strong>{issue.message}</strong><p>{issue.remediation}</p><code>{issue.code}</code></div></li>)}</ul>;
+  return <ul className="issues">{issues.map((issue, index) => <li key={`${issue.code}-${index}`}><Badge tone={issue.status === 'INVALID' ? 'danger' : 'warning'}>{issue.status === 'INVALID' ? 'Needs correction' : 'Incomplete'}</Badge><div><strong>{issue.message}</strong><p>{issue.remediation}</p><code className="technical-only">{issue.code}</code></div></li>)}</ul>;
 }
 
 export function EmptyState({ icon, title, description, children, compact = false }: { icon: IconName; title: string; description: string; children?: ReactNode; compact?: boolean }) {

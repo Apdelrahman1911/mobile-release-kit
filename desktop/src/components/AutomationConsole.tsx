@@ -23,7 +23,7 @@ interface GrantAccess {
 
 function grantState(access: GrantAccess | null, ownerReason: string | null, pending: boolean, revoking: boolean) {
   if (revoking) return { label: 'Revocation requested', tone: 'warning' as Tone };
-  if (pending) return { label: 'Original caller running', tone: 'info' as Tone };
+  if (pending) return { label: 'Request in progress', tone: 'info' as Tone };
   if (!access) return ownerReason ? { label: 'Needs attention', tone: 'warning' as Tone } : { label: 'Not checked', tone: 'neutral' as Tone };
   if (access.unknown) return { label: 'Unconfirmed', tone: 'warning' as Tone };
   if (access.pending) return { label: 'Request pending', tone: 'warning' as Tone };
@@ -79,13 +79,13 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
       inbox: requestSummary([preparation.access?.requestId], 'No pending preparation request'),
     },
     {
-      key: 'store', icon: 'store', title: 'Reviewed Store step', audience: 'Exact reviewed mode',
+      key: 'store', icon: 'store', title: 'Reviewed Store step', audience: 'One reviewed step',
       capability: 'Allow one Store access, candidate preparation, execute or reconcile step that was already reviewed in its original panel.',
       state: storeState, expiry: seconds(store.access, storeAccess.remainingSeconds()),
       inbox: store.review ? `${store.review.platform === 'ios' ? 'iOS' : 'Android'} · ${store.review.kind.replaceAll('-', ' ')}` : 'No reviewed Store request',
     },
     {
-      key: 'history', icon: 'history', title: 'Release history', audience: 'Local journal & Keychain',
+      key: 'history', icon: 'history', title: 'Release history', audience: 'Saved on this computer',
       capability: 'Enroll this project once, or read one reviewed local-history step. No Store credentials or network access.',
       state: historyState, expiry: seconds(history.access, localHistory.remainingSeconds()),
       inbox: history.preparation ? 'CLI preparation proposal' : history.review ? `${history.review.kind.replaceAll('-', ' ')}` : 'No pending history request',
@@ -94,7 +94,7 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
   return <div className="automation-page">
     <PageHeading eyebrow="AUTOMATION" title="Let a command-line tool help"
       description="Review time-limited access to project information and one-use permissions for release steps.">
-      {(grants > 0 || pending > 0) && <Badge tone="warning" dot>{grants > 0 ? `${grants} unused ${grants === 1 ? 'grant' : 'grants'}` : 'Original caller running'}</Badge>}
+      {(grants > 0 || pending > 0) && <Badge tone="warning" dot>{grants > 0 ? `${grants} unused ${grants === 1 ? 'grant' : 'grants'}` : 'Request in progress'}</Badge>}
       <button type="button" className="button primary" onClick={onReviewReadAccess}>Review read access</button>
     </PageHeading>
 
@@ -104,7 +104,7 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
       </SectionHeading>
       <dl className="automation-security-grid">
         <div><dt><Icon name="clock" size={15} />Release grants</dt><dd>One use</dd><span>Unused release grants expire with the original permission window.</span></div>
-        <div><dt><Icon name="terminal" size={15} />Original caller</dt><dd>{pending > 0 ? `${pending} running` : 'Idle'}</dd><span>A lost reply is checked or revoked, never submitted again.</span></div>
+        <div><dt><Icon name="terminal" size={15} />Active requests</dt><dd>{pending > 0 ? `${pending} running` : 'Idle'}</dd><span>A lost reply is checked or revoked, never submitted again.</span></div>
         <div><dt><Icon name="shield" size={15} />Uncertain results</dt><dd>{uncertain > 0 ? `${uncertain} to review` : 'None observed'}</dd><span>Keep the request IDs and original evidence; do not repeat work.</span></div>
         <div><dt><Icon name="lock" size={15} />Publishing</dt><dd>Manual only</dd><span>No automatic publishing, version reservation or Store retry.</span></div>
       </dl>

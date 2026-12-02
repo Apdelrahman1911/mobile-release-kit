@@ -142,10 +142,10 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
       <div><strong>Saved version could not be read</strong><p>{versionError.message}</p></div>
     </div>}
     {session?.snapshot?.discovery.partial && <div className="notice notice-warning guided-notice"><Icon name="info" />
-      <div><strong>Some project files could not be checked</strong><p>This read is incomplete. Missing files and release readiness cannot be assumed; see Project details below.</p></div>
+      <div><strong>Some project files could not be checked</strong><p>See Project details for the files checked. Release readiness is still unknown.</p></div>
     </div>}
     {session && (session.snapshotPredatesSave || session.sourceChanged) && <div className="notice notice-info guided-notice"><Icon name="info" />
-      <div><strong>Saved settings need another look</strong><p>Files have changed since the earlier read. Read them again when the current task finishes; your unsaved draft will stay intact.</p></div>
+      <div><strong>Saved settings need another look</strong><p>Read the changed files again when the current task finishes. Your draft is kept.</p></div>
     </div>}
     {overview.otherProjectActivities.length > 0 && <div className="notice notice-warning guided-notice" role="status"><Icon name="info" />
       <div><strong>An original task still needs attention</strong><p>This may be a computer-wide task or work from another project. Use its original controls shown on this page; changing projects does not stop it or make its result current here.</p></div>
@@ -252,8 +252,8 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
     <ProgressiveDisclosure title="Project details & saved observations">
       <div className="guided-inline-actions"><Badge tone={status.tone}>{status.label}</Badge><HelpButton content={projectHelp} onHelp={onHelp} /></div>
       <dl className="guided-details-facts">
-        <div><dt>Selected project folder</dt><dd>{session?.project.path ?? 'No folder selected'}</dd></div>
-        <div><dt>Saved configuration path</dt><dd><code>{session?.snapshot?.config.path ?? 'release/mobile-release.json'}</code></dd></div>
+        <div className="technical-only"><dt>Selected project folder</dt><dd>{session?.project.path ?? 'No folder selected'}</dd></div>
+        <div className="technical-only"><dt>Saved configuration path</dt><dd><code>{session?.snapshot?.config.path ?? 'release/mobile-release.json'}</code></dd></div>
         {config && <>
           <div><dt>Configured Android application ID</dt><dd>{textValue(getValue(config, 'android.applicationId'))}<br />Identity policy: {textValue(getValue(config, 'android.identityStatus'), 'not configured')} · not checked against the app or Store</dd></div>
           <div><dt>Configured iOS bundle ID</dt><dd>{textValue(getValue(config, 'ios.bundleId'))}<br />Identity policy: {textValue(getValue(config, 'ios.identityStatus'), 'not configured')} · not checked against the app or Store</dd></div>
@@ -273,7 +273,7 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
 
     <ProgressiveDisclosure title="Saved version details">
       <HelpButton content={releaseVersionHelp} onHelp={onHelp} />
-      {versionResult && <p>{overview.version ? 'Saved values read for these settings' : 'Earlier read — not current for these settings'}: <strong>{versionResult.version.name} · Build {versionResult.version.build}</strong><br />Source: <code>{versionResult.source}</code></p>}
+      {versionResult && <p>{overview.version ? 'Saved values read for these settings' : 'Earlier read — not current for these settings'}: <strong>{versionResult.version.name} · Build {versionResult.version.build}</strong><span className="technical-only"><br />Source: <code>{versionResult.source}</code></span></p>}
       {versionError && <ErrorNotice error={versionError} />}
       <p>This reads saved files, not the draft or Store state. Reads happen only when requested and are not continuously monitored.</p>
       <div className="guided-inline-actions"><button type="button" className="button small secondary" disabled={releaseVersionReason !== null}
