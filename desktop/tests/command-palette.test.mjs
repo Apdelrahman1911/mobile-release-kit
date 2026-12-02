@@ -178,3 +178,33 @@ test('a competing modal blocks the shortcut and command selection until it close
     assert.deepEqual(calls.splice(0), ['preventDefault', 'toggle', 'close', 'select'], modifier);
   }
 });
+
+test('shell startup honors valid preferences and falls back to viewport width and system appearance', async t => {
+  replaceGlobal(t, 'innerWidth', 900);
+  let stored = '__proto__';
+  const storage = { getItem: () => stored };
+  replaceGlobal(t, 'localStorage', storage);
+  const { App } = await import('../src/App.tsx');
+  function check(collapsed, appearance) {
+    const html = renderToStaticMarkup(h(App));
+    assert.equal(html.includes('class="app-shell shell-frame is-collapsed"'), collapsed);
+    assert.ok(html.includes('aria-pressed="true" aria-label="' + appearance + '"'));
+  }
+  for (stored of ['__proto__', 'invalid', '', 'x'.repeat(65_536), null]) {
+    check(true, 'Follow system appearance');
+  }
+  storage.getItem = () => { throw new DOMException('denied', 'SecurityError'); };
+  check(true, 'Follow system appearance');
+  Object.defineProperty(globalThis, 'localStorage', { value: undefined });
+  check(true, 'Follow system appearance');
+  Object.defineProperty(globalThis, 'innerWidth', { value: 1280 });
+  check(false, 'Follow system appearance');
+  Object.defineProperty(globalThis, 'localStorage', { value: storage });
+  for (const [sidebar, theme, label] of [
+    ['1', 'light', 'Use light appearance'], ['0', 'dark', 'Use dark appearance'],
+    ['1', 'system', 'Follow system appearance'],
+  ]) {
+    storage.getItem = key => ({ 'mrk.theme': theme, 'mrk.sidebar.collapsed': sidebar })[key] ?? null;
+    check(sidebar === '1', label);
+  }
+});
