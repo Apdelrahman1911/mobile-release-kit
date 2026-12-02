@@ -244,3 +244,22 @@ test('disposing during retained Prepare keeps original port/listener and cancels
   call.resolve(status(2, op)); await work; await flush();
   assert.equal(h.calls.filter(c => c.kind === 'start').length, 0); assert.equal(h.listeners[0].closed, true);
 });
+
+test('idle availability failures require a clean status read before explicit Prepare', async t => {
+  const h = harness(t); await h.ready;
+  for (const malformed of [false, true]) {
+    const reply = deferred(); h.readQueue.push(reply);
+    const reading = h.controller.checkStatus();
+    if (malformed) reply.resolve({ unexpected: 'PRIVATE' });
+    else reply.reject(new Error('PRIVATE'));
+    await reading;
+    await h.controller.prepare('review');
+    assert.ok(h.state.reviewReason);
+    assert.ok(!JSON.stringify(h.state).includes('PRIVATE'));
+    assert.equal(h.calls.length, 0);
+    await h.controller.checkStatus();
+    assert.equal(h.state.reviewReason, null);
+    assert.equal(h.state.cancelRequested, false);
+  }
+  await prepared(h);
+});

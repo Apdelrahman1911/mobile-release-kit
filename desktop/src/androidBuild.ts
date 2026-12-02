@@ -494,11 +494,17 @@ export class AndroidBuildController {
     if (attempt?.retired) this.stopOriginal();
     if (this.disposed && !this.needsOriginal(observer)) this.detach(observer);
   }
-  private receive(observer: Observer, value: unknown): AndroidBuildStatus | null {
+  private receive(observer: Observer, value: unknown, statusRead = false): AndroidBuildStatus | null {
     if (!observer.active) return null;
     this.syncProject(); // Replies cannot rely on a last-rendered input pair.
     const status = parseAndroidBuildStatus(value);
-    if (!status) { this.fail({ code: 'android_build_protocol' }, true); return null; }
+    if (!status) {
+      const error = { code: 'android_build_protocol' };
+      if (statusRead && !this.attempt && !this.hasPendingGuiSubmission() && !this.needsOriginal(observer)) {
+        this.update({ observationIssue: 'protocol', error: androidBuildError(error) });
+      } else this.fail(error, true);
+      return null;
+    }
     const previous = observer.status, a = previous?.operation, b = status.operation;
     if (previous && status.statusRevision < previous.statusRevision) {
       if (a && b && sameAndroidBuildIdentity(a, b) && !androidBuildOperationProgress(b, a)) this.fail({ code: 'android_build_protocol' }, true);
@@ -574,7 +580,7 @@ export class AndroidBuildController {
     const work = Promise.resolve().then(async () => {
       if (!observer.active) return;
       try {
-        const status = this.receive(observer, await observer.api.androidBuildStatus());
+        const status = this.receive(observer, await observer.api.androidBuildStatus(), true);
         if (status && status.statusRevision >= (observer.status?.statusRevision ?? 0) && !this.state.integrityFailed)
           this.update({ observationIssue: null, error: null });
       } catch (error) { if (observer.active) this.fail(error); }
