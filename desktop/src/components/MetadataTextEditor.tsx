@@ -1,3 +1,4 @@
+import { ProgressiveDisclosure } from './ProgressiveDisclosure.tsx';
 import { TechnicalDetails } from './TechnicalDetails.tsx';
 import { ServiceMetadataTextAccess } from './ServiceMetadataTextAccess.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -173,10 +174,14 @@ export function MetadataTextSave({ state, controller, detailed, onShowProject, o
   useEffect(() => { if (confirmation && (!detailed || !controller.canApply(confirmation))) setConfirmation(null); }, [confirmation, detailed, state, controller]);
   if (!detailed && !notice && !attempt && !edit.recovery && !edit.observationIssue && !edit.nativeBlocked) return null;
   return <>
-    {detailed && <SavedTextRecoveryPanel domain="metadata_text" projectId={state.projectId} attempt={edit.recovery} inspectReason={controller.inspectRecoveryReason()}
+    {detailed && <ProgressiveDisclosure title="Need to recover an interrupted edit?"
+      needsAttention={Boolean(edit.recovery && !edit.recovery.handled || edit.unknownEvidence ||
+        state.projectId && edit.recoveryProjects.includes(state.projectId))}>
+      <SavedTextRecoveryPanel domain="metadata_text" projectId={state.projectId} attempt={edit.recovery} inspectReason={controller.inspectRecoveryReason()}
       remainingMs={controller.remainingRecoveryReviewMs()} readPending={edit.readPending} current={controller.currentRecoveryApplyBinding()}
       onInspect={() => { controller.inspectRecovery(); }} onClose={() => controller.requestRecoveryClose()} onStatus={() => void controller.checkStatus()}
-      canApply={(value) => controller.canApplyRecovery(value)} onApply={(value) => controller.applyRecovery(value)} />}
+      canApply={(value) => controller.canApplyRecovery(value)} onApply={(value) => controller.applyRecovery(value)} />
+    </ProgressiveDisclosure>}
     {!detailed && edit.recovery && <section className="card" aria-label="Retained metadata recovery"><p>Metadata recovery: {edit.recovery.projection?.phase ?? 'opening'}; drafts kept.
       {' '}{edit.recovery.succeeded ? 'Matching recovery completed, not a new Save.' : 'No recovery success is assumed.'}</p>
       <button type="button" className="button small secondary" onClick={() => onShowProject(edit.recovery!.binding.projectId)}>View original recovery</button></section>}

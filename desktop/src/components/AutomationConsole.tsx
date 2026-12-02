@@ -99,7 +99,7 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
     </PageHeading>
 
     <section className="card automation-security-card" aria-label="Security state">
-      <SectionHeading title="Security state" description="Each release permission applies once to the step you approved.">
+      <SectionHeading title="Security state">
         <span className={`automation-security-mark${uncertain > 0 ? ' is-warning' : ''}`}><Icon name={uncertain > 0 ? 'circleAlert' : 'shieldCheck'} size={17} />{uncertain > 0 ? 'Review needed' : 'No issue reported'}</span>
       </SectionHeading>
       <dl className="automation-security-grid">
@@ -130,8 +130,8 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
 
     <section className="automation-grants" aria-labelledby="automation-grants-heading">
       <div className="automation-grants-heading">
-        <div><span className="eyebrow">GRANT CONTROLS &amp; INBOX</span><h2 id="automation-grants-heading">Review each original request</h2>
-          <p>Every control below is the live owner. Run commands manually; a permission does not start work by itself.</p></div>
+        <div><h2 id="automation-grants-heading">Review each original request</h2>
+          <p>Approve one request at a time. Run the command separately.</p></div>
         <button type="button" className="button small secondary" onClick={onShowReleases}><Icon name="history" size={15} />Open Build &amp; release</button>
       </div>
       <div className="automation-grant-stack">

@@ -80,10 +80,10 @@ export function ArtifactInspection({state,controller,projectName,onHelp,compact=
   </div></section>;
   const prepareReason=controller.prepareReason(),runReason=controller.runReason(),discardReason=controller.discardReason();
   return <section className="card artifact-inspection" aria-label="Inspect selected artifact bytes">
-    <SectionHeading title="Inspect selected artifact bytes" description="Inspect an existing AAB or IPA without building, signing, uploading or performing a Store operation.">
+    <SectionHeading title="Inspect selected artifact bytes" description="Choose an Android App Bundle or iOS package to inspect locally.">
       <HelpButton content={artifactInspectionHelp} onHelp={onHelp}/>
     </SectionHeading>
-    <div className="artifact-status-strip" aria-label="Artifact inspection context">
+    <div className={selection || op ? "artifact-status-strip" : "artifact-status-strip technical-only"} aria-label="Artifact inspection context">
       <span><span>Project</span><strong>{projectName??'Not selected'}</strong></span>
       <span><span>Format</span><strong>{state.format.toUpperCase()}</strong></span>
       <span><span>Selection</span><strong>{selection&&selection.items.length?`${selection.items.length} selected`:'Not selected'}</strong></span>
@@ -120,8 +120,8 @@ export function ArtifactInspection({state,controller,projectName,onHelp,compact=
     {state.originalUnconfirmed&&<p role="status">The original action acknowledgement is unconfirmed. Check its status; do not repeat Start.</p>}
     {op&&<div className="artifact-operation-status" role="status"><strong>Inspection: {op.phase}{op.outcome?` · ${op.outcome}`:''}</strong><p>{artifactReasonText[op.reason]}</p></div>}
     {owner&&<p className="review-caution">{owner}</p>}{controls}
-    <button type="button" className="button secondary small" disabled={discardReason!==null||!selection||selection.phase==='idle'&&!op} onClick={()=>void controller.discard()}>Discard selection and review</button>
-    <p className="save-note">Discard does not delete your files. It requires known original settlement. Unknown cleanup keeps the native owner and conflicting actions blocked.</p>
+    {(selection || op) && <><button type="button" className="button secondary small" disabled={discardReason!==null||!selection||selection.phase==='idle'&&!op} onClick={()=>void controller.discard()}>Discard selection and review</button>
+    <p className="save-note">Discard does not delete your files. It requires known original settlement. Unknown cleanup keeps the native owner and conflicting actions blocked.</p></>}
     {op?.result&&<ArtifactInspectionResultView result={op.result} historical={state.historical}/>}
   </section>;
 }

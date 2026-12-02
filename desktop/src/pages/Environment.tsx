@@ -1,3 +1,4 @@
+import { androidBuildOwnerReason } from '../androidBuild.ts';
 import { WorkspaceDiagnosticHistory } from '../components/WorkspaceDiagnosticHistory.tsx';
 import type { ReactNode } from 'react';
 import { InstallationDetails } from '../components/InstallationDetails.tsx';
@@ -62,26 +63,29 @@ export function Environment({ info, api, preparationController, preview, session
     <PageHeading eyebrow="BUILD TOOLS" title="Check your build tools" description="Choose a platform and activity to check the tools on this computer.">
       <div className="heading-badges technical-only"><Badge>Checks only</Badge><Badge>No automatic install</Badge></div>
     </PageHeading>
-    <section className="card environment-control-card">
-      <SectionHeading title="What are you preparing?" description={session ? session.project.name : 'Choose a project in Home before checking its tools.'} />
+    <EnvironmentDiagnostics state={diagnosticsState} controller={diagnosticsController} loading={loading}>
+      {!session && <p>Choose a project in Overview to check its tools.</p>}
       <div className="environment-controls">
         <div><label htmlFor="environment-platform">Release platform <HelpButton content={guide.platform} onHelp={onHelp} /></label>
           <select id="environment-platform" value={state.platform} disabled={loading || !session?.draft} onChange={(event) => setContext(event.target.value as EnvironmentPlatform, state.operation)}><option value="android">Android</option><option value="ios">iOS</option></select>
-          <p>The target you want to prepare for, not the host operating system.</p></div>
+        </div>
         <div><label htmlFor="environment-operation">Activity <HelpButton content={guide.operation} onHelp={onHelp} /></label>
           <select id="environment-operation" value={state.operation} disabled={loading || !session?.draft} onChange={(event) => setContext(state.platform, event.target.value as EnvironmentOperation)}><option value="build">Build / archive</option><option value="artifact-validation">Validate an existing artifact</option></select>
-          <p>Build guidance is not a complete signed-release checklist.</p></div>
+        </div>
       </div>
       <div className="environment-context-strip technical-only" aria-label="Selected build-tool context">
         <span><span>Platform</span><strong>{state.platform === 'ios' ? 'iOS' : 'Android'}</strong></span>
         <span><span>Activity</span><strong>{activity(state.operation)}</strong></span>
         <span><span>Project</span><strong>{session?.project.name ?? 'Not selected'}</strong></span>
       </div>
-    </section>
-    <EnvironmentDiagnostics state={diagnosticsState} controller={diagnosticsController} loading={loading} />
+    </EnvironmentDiagnostics>
     {state.platform === 'android' && state.operation === 'build' && <>
       <PrepareBuildEnvironment {...toolPreparation} />
-      <AndroidToolSetup {...toolSetup} />
+      <ProgressiveDisclosure title="Choose or register Android tools"
+        needsAttention={Boolean(androidBuildOwnerReason(toolSetup.state) || toolSetup.state.catalogError ||
+          toolSetup.state.sourcesError || toolSetup.state.serviceError || toolSetup.state.registrationError)}>
+        <AndroidToolSetup {...toolSetup} />
+      </ProgressiveDisclosure>
     </>}
     {toolDelegation}
     <ProgressiveDisclosure title="Required tools & versions"

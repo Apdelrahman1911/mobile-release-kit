@@ -1,3 +1,4 @@
+import { ProgressiveDisclosure } from './ProgressiveDisclosure.tsx';
 import { AgentMetadataImagesPreparation } from './AgentMetadataImagesPreparation.tsx';
 import { AgentMetadataImagesAccess } from './AgentMetadataImagesAccess.tsx';
 import { useEffect, useId, useState } from 'react';
@@ -227,7 +228,7 @@ export function MetadataImagesEditor({ state, controller, session, onShowProject
   const chooseReason = controller.startReason(); const recoveryReason = controller.startReason('recover');
   return <>
     <section className="card metadata-images-panel" aria-label="Localized screenshot and image import">
-      <SectionHeading title="Screenshots & listing images" description="Choose files with the native picker, inspect immediate core checks, then explicitly review and confirm a local public copy. No Store upload is included." />
+      <SectionHeading title="Screenshots & listing images" description="Choose images, then review the local copies before saving." />
       <div className="listing-counter-row" aria-label="Screenshot and image counters">
         <span className="listing-counter"><strong>{localeCount}</strong>{localeCount === 1 ? 'saved locale' : 'saved locales'}</span>
         <span className="listing-counter"><strong>{state.choices.length}</strong>{state.choices.length === 1 ? 'image slot' : 'image slots'}</span>
@@ -262,12 +263,12 @@ export function MetadataImagesEditor({ state, controller, session, onShowProject
         <Icon name="plus" size={16} />Choose image files…</button><FieldHelp state={state} id="files" onHelp={onHelp} /></div>
       <FieldHint state={state} id="files" />{chooseReason && <p className="save-note">{chooseReason}</p>}
       {!state.attempt && !state.editStatus?.active && !state.editStatus?.lastTerminal && !state.selectionStatus?.active && !state.selectionStatus?.lastTerminal && <EmptyState compact icon="metadata" title="No image batch reviewed"
-        description="No thumbnail is fabricated. The native core supplies exact public paths, byte lengths, hashes, header dimensions and final lexical order before any copy." />}
-      <section className="image-recovery-entry"><h3>Inspect image recovery</h3>
+        description="Choose a batch to review its dimensions, file order and destinations." />}
+      <ProgressiveDisclosure title="Recover an interrupted image edit" needsAttention={Boolean(state.projectId && state.recoveryProjects.includes(state.projectId))}><h3>Inspect image recovery</h3>
         <p>Inspect this project’s fixed image journals without modifying public files. Review a separate restoration or already-committed cleanup action only when the native core proves it.</p>
         <div className="button-row"><button type="button" className="button secondary" disabled={recoveryReason !== null} onClick={() => controller.inspectRecovery()}>Inspect image recovery</button>
           <FieldHelp state={state} id="recoveryConfirmation" onHelp={onHelp} /></div>{recoveryReason && <p className="save-note">{recoveryReason}</p>}
-      </section>
+      </ProgressiveDisclosure>
     </section>
     <MetadataImagesOperation state={state} controller={controller} detailed onShowProject={onShowProject} onHelp={onHelp} />
   </>;

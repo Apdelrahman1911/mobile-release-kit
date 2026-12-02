@@ -1,3 +1,4 @@
+import { ProgressiveDisclosure } from './ProgressiveDisclosure.tsx';
 import { useId } from 'react';
 import type { HelpContent } from '../types.ts';
 import { projectRecoveryOwnerReason } from '../projectRecoveryController.ts';
@@ -76,40 +77,43 @@ export function ProjectRecovery({ state, controller, projectName, operationProje
   const reviewed = consent?.binding.context.action === 'recover' ? consent.binding.context.review : null;
   const possiblePartial = op?.context.action === 'recover' && op.phase !== 'awaiting-consent' && op.outcome !== 'complete' &&
     op.effect !== 'not-attempted'; // Missing effect DATA is uncertainty, never proof that no cleanup ran.
-  return <section className="card offline-preflight" aria-labelledby={label}>
-    <SectionHeading title="Recover project build inputs" description="Inspect this project’s saved build inputs.">
-      <div className="button-row">
-        {!consent && <button type="button" className="button primary" disabled={inspectReason !== null} onClick={() => void controller.prepare('inspect')}>Inspect build-input state</button>}
-        <HelpButton content={scopeHelp} onHelp={onHelp} />
-      </div>
-    </SectionHeading>
-    <h3 id={label}>Inspect first, then review what can safely be recovered</h3>
-    <p><strong>Selected source project:</strong> {projectName ?? 'No project selected'}</p>
-    <p className="technical-only">Inspect reads the existing build-input record. It does not run project commands, contact a Store or claim that stopped workers are idle. You do not need to move or edit hidden files.</p>
-    {state.project?.dirtyDraft && <p className="save-note">Your unsaved settings draft is preserved and is not used by this recovery action.</p>}
-    <p className="save-note">{state.status ? recoveryAvailabilityText[state.status.availability] : 'The separate native recovery capability has not been observed.'}</p>
-    {!consent && <><div className="button-row">
-      <button type="button" className="button" disabled={recoverReason !== null} onClick={() => void controller.prepare('recover')}>Review recovery attempt</button>
-    </div>{inspectReason && <p className="review-caution">{inspectReason}</p>}{!inspectReason && recoverReason && <p className="save-note">{recoverReason}</p>}</>}
-    {inspected && <><Observation value={inspected} onHelp={onHelp} />{state.historical && <p className="review-caution">This retained observation is historical; it is not recovery permission for the current context.</p>}</>}
-    {consent && reviewed && <div className="session-review" role="group" aria-label="Confirm the exact build-input recovery attempt">
-      <Observation value={reviewed} onHelp={onHelp} />
-      <p>The core rechecks this same original project, session and checkpoint under its project lock before changing anything. Changed or foreign files are preserved. This review expires no later than five minutes after the original inspection; checking status or preparing again never renews it.</p>
-      <label className="offline-ack"><input type="checkbox" checked={consent.acknowledged} onChange={(event) => controller.setAcknowledged(consent.operationId, consent.ownerGeneration, event.target.checked)} />
-        <span>{reviewed.status === 'cleanup-only' ? 'Retire only this session’s remaining recovery metadata; do not restore application files.' : 'Attempt to restore only this recorded session’s build inputs and retire its completed metadata, preserving changed or unrelated files.'} I understand cancellation is not rollback and partial cleanup can remain.</span>
-      </label>
-      <div className="button-row"><button type="button" className="button" disabled={runReason !== null} onClick={() => void controller.start(consent.operationId, consent.ownerGeneration)}>{reviewed.status === 'cleanup-only' ? 'Retire reviewed metadata' : 'Recover reviewed build inputs'}</button></div>
-      {runReason && <p className="review-caution">{runReason}</p>}
-    </div>}
-    {state.error && <ErrorNotice error={state.error} title="No new recovery outcome was confirmed" />}
-    {state.originalUnconfirmed && <p className="review-caution" role="status">The original acknowledgement is unconfirmed. Do not repeat the recovery action. Check its original status; a status observation never creates consent.</p>}
-    {op && <div className="session-progress" role="status" aria-live="polite">
-      <div className="inline-heading"><h3>{op.context.action === 'inspect' ? 'Inspection' : 'Recovery'} · {operationProjectName ?? 'earlier selected project'}</h3><Badge tone={op.phase === 'unknown' ? 'warning' : 'neutral'}>{phases[op.phase]}</Badge></div>
-      {op.outcome && <p><strong>Outcome:</strong> {op.outcome}</p>}<p>{recoveryReasonText[op.reason]}</p>
-      {possiblePartial && <p className="review-caution">Cleanup may have partly completed. Cancellation, failure or a lost response does not mean no files changed. Keep the original state; no automatic retry is performed.</p>}
-      {op.result?.action === 'recover' && <p><strong>{op.context.review?.status === 'cleanup-only' ? 'Reviewed terminal metadata retired.' : 'Reviewed build-input session recovered.'}</strong> Session <code>{op.result.recoveredSession}</code>. This does not clear other recovery alerts or establish project/release readiness. Inspect again explicitly if you need a new observation.</p>}
-    </div>}
-    {controls}
-    <p className="save-note">Navigating away keeps a started operation’s original status and Cancel available throughout the app. Original cleanup must settle before conflicting work. There is no force, worker takeover, account cleanup or Store mutation in this flow.</p>
-  </section>;
+  return <ProgressiveDisclosure title="Recover build inputs"
+    needsAttention={Boolean(owned || consent || state.error || inspected && inspected.status !== 'idle' || op && op.phase === 'terminal' && op.outcome !== 'complete')}>
+    <section className="offline-preflight" aria-labelledby={label}>
+      <SectionHeading title="Recover project build inputs" description="Inspect this project’s saved build inputs.">
+        <div className="button-row">
+          {!consent && <button type="button" className="button primary" disabled={inspectReason !== null} onClick={() => void controller.prepare('inspect')}>Inspect build-input state</button>}
+          <HelpButton content={scopeHelp} onHelp={onHelp} />
+        </div>
+      </SectionHeading>
+      <h3 id={label}>Inspect first, then review what can safely be recovered</h3>
+      <p><strong>Selected source project:</strong> {projectName ?? 'No project selected'}</p>
+      <p className="technical-only">Inspect reads the existing build-input record. It does not run project commands, contact a Store or claim that stopped workers are idle. You do not need to move or edit hidden files.</p>
+      {state.project?.dirtyDraft && <p className="save-note">Your unsaved settings draft is preserved and is not used by this recovery action.</p>}
+      <p className="save-note">{state.status ? recoveryAvailabilityText[state.status.availability] : 'The separate native recovery capability has not been observed.'}</p>
+      {!consent && <><div className="button-row">
+        <button type="button" className="button" disabled={recoverReason !== null} onClick={() => void controller.prepare('recover')}>Review recovery attempt</button>
+      </div>{inspectReason && <p className="review-caution">{inspectReason}</p>}{!inspectReason && recoverReason && <p className="save-note">{recoverReason}</p>}</>}
+      {inspected && <><Observation value={inspected} onHelp={onHelp} />{state.historical && <p className="review-caution">This retained observation is historical; it is not recovery permission for the current context.</p>}</>}
+      {consent && reviewed && <div className="session-review" role="group" aria-label="Confirm the exact build-input recovery attempt">
+        <Observation value={reviewed} onHelp={onHelp} />
+        <p>The core rechecks this same original project, session and checkpoint under its project lock before changing anything. Changed or foreign files are preserved. This review expires no later than five minutes after the original inspection; checking status or preparing again never renews it.</p>
+        <label className="offline-ack"><input type="checkbox" checked={consent.acknowledged} onChange={(event) => controller.setAcknowledged(consent.operationId, consent.ownerGeneration, event.target.checked)} />
+          <span>{reviewed.status === 'cleanup-only' ? 'Retire only this session’s remaining recovery metadata; do not restore application files.' : 'Attempt to restore only this recorded session’s build inputs and retire its completed metadata, preserving changed or unrelated files.'} I understand cancellation is not rollback and partial cleanup can remain.</span>
+        </label>
+        <div className="button-row"><button type="button" className="button" disabled={runReason !== null} onClick={() => void controller.start(consent.operationId, consent.ownerGeneration)}>{reviewed.status === 'cleanup-only' ? 'Retire reviewed metadata' : 'Recover reviewed build inputs'}</button></div>
+        {runReason && <p className="review-caution">{runReason}</p>}
+      </div>}
+      {state.error && <ErrorNotice error={state.error} title="No new recovery outcome was confirmed" />}
+      {state.originalUnconfirmed && <p className="review-caution" role="status">The original acknowledgement is unconfirmed. Do not repeat the recovery action. Check its original status; a status observation never creates consent.</p>}
+      {op && <div className="session-progress" role="status" aria-live="polite">
+        <div className="inline-heading"><h3>{op.context.action === 'inspect' ? 'Inspection' : 'Recovery'} · {operationProjectName ?? 'earlier selected project'}</h3><Badge tone={op.phase === 'unknown' ? 'warning' : 'neutral'}>{phases[op.phase]}</Badge></div>
+        {op.outcome && <p><strong>Outcome:</strong> {op.outcome}</p>}<p>{recoveryReasonText[op.reason]}</p>
+        {possiblePartial && <p className="review-caution">Cleanup may have partly completed. Cancellation, failure or a lost response does not mean no files changed. Keep the original state; no automatic retry is performed.</p>}
+        {op.result?.action === 'recover' && <p><strong>{op.context.review?.status === 'cleanup-only' ? 'Reviewed terminal metadata retired.' : 'Reviewed build-input session recovered.'}</strong> Session <code>{op.result.recoveredSession}</code>. This does not clear other recovery alerts or establish project/release readiness. Inspect again explicitly if you need a new observation.</p>}
+      </div>}
+      {controls}
+      <p className="save-note">Navigating away keeps a started operation’s original status and Cancel available throughout the app. Original cleanup must settle before conflicting work. There is no force, worker takeover, account cleanup or Store mutation in this flow.</p>
+    </section>
+  </ProgressiveDisclosure>;
 }

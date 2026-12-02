@@ -1,3 +1,4 @@
+import { ProgressiveDisclosure } from '../components/ProgressiveDisclosure.tsx';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -38,7 +39,7 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
     return () => window.removeEventListener(REVEAL_EVENT, reveal);
   }, []);
   return <div className="release-pages rp-releases">
-    <PageHeading eyebrow="BUILD & RELEASE" title="Build and release your app" description="Choose what you want to do. Building happens on this computer; anything that reaches a Store or GitHub asks for your approval first.">
+    <PageHeading eyebrow="BUILD & RELEASE" title="Build and release your app" description="Build locally, review the results, then approve each release step.">
       <div className="heading-badges technical-only"><Badge>Explicit Store approvals</Badge></div>
     </PageHeading>
     <Tabs defaultValue="readiness" value={active} onValueChange={(value) => setActive(value as ReleaseTabId)} className="release-tabs">
@@ -56,7 +57,7 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
       </TabsContent>
       <TabsContent value="local-builds">
         <div data-release-panel="local-builds" className="rp-tab-panel">
-          <div className="rp-tab-intro"><strong>Read first, review second</strong><p>Saved checks, Android builds and iOS archives keep their own status and review steps. Opening a review does not run project code or sign anything.</p>{localRunning && <Badge tone="info">An original local task is still in progress</Badge>}</div>
+          <div className="rp-tab-intro"><strong>Local checks and builds</strong><p>Review a saved check, Android build or iOS archive before starting it.</p>{localRunning && <Badge tone="info">An original local task is still in progress</Badge>}</div>
           <div data-release-anchor="local-checks">{offlineChecks}</div>
           <div data-release-anchor="android-build">{androidBuild}</div>
           <div data-release-anchor="ios-build">{iosArchive}</div>
@@ -64,7 +65,7 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
       </TabsContent>
       <TabsContent value="store-release">
         <div data-release-panel="store-release" className="rp-tab-panel">
-          <div className="rp-tab-intro"><strong>Store access is separate from signing</strong><p>Read the saved Store status, then review one step at a time. Every upload, promotion or access check asks for its own approval; none is automatic.</p>{storeNeedsAttention && <Badge tone="warning">A Store task needs attention</Badge>}</div>
+          <div className="rp-tab-intro"><strong>Store access is separate from signing</strong><p>Review and approve each access check, upload or promotion.</p>{storeNeedsAttention && <Badge tone="warning">A Store task needs attention</Badge>}</div>
           <section id="release-store-operations" tabIndex={-1}>{storeOperations ?? <EmptyState compact icon="rocket" title="Store controls are unavailable" description="No Store owner was supplied to this view. Nothing was uploaded or changed." />}</section>
           <section id="release-github-operations" tabIndex={-1}>{protectedWorkflows}</section>
         </div>
@@ -73,7 +74,7 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
         <div data-release-panel="history" className="rp-tab-panel">
           <div className="rp-tab-intro"><strong>History is evidence, not current readiness</strong><p>Saved results and GitHub runs describe an earlier point in time. A missing record does not prove that a release did not happen.</p>{historyNeedsAttention && <Badge tone="warning">Local history needs attention</Badge>}</div>
           {evidence}
-          <section className="card"><EmptyState icon="github" title="See past GitHub releases" description="Open GitHub to connect your project and pick a release run to read. Missing results do not prove that no release happened, and past results do not show what is in the Store now."><button type="button" className="button secondary" onClick={onOpenGitHub}>Open GitHub history</button></EmptyState></section>
+          <section className="card"><EmptyState icon="github" title="See past GitHub releases" description="Choose a past run in your connected GitHub repository."><button type="button" className="button secondary" onClick={onOpenGitHub}>Open GitHub history</button></EmptyState></section>
         </div>
       </TabsContent>
     </Tabs>
@@ -104,8 +105,8 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
       <div className="heading-badges technical-only"><Badge>Read original status</Badge><Badge>No automatic retry</Badge></div>
     </PageHeading>
     <section className="card rp-triage-card" aria-label="Recovery triage">
-      <SectionHeading title="Triage interrupted work" description="Open the original task to check its latest status.">
-        <div className="rp-badge-row"><Badge tone={attention.length ? 'warning' : 'neutral'}>{attention.length} retained save{alternation(attention.length)}</Badge><HelpButton content={editAttentionHelp} onHelp={onHelp} /></div>
+      <SectionHeading title={attention.length ? "Triage interrupted work" : "No interrupted saves in this session"} description={attention.length ? "Open the original task to check its latest status." : "For an earlier save, open the editor where you made the change."}>
+        <div className="rp-badge-row">{attention.length > 0 && <Badge tone="warning">{attention.length} retained save{alternation(attention.length)}</Badge>}<HelpButton content={editAttentionHelp} onHelp={onHelp} /></div>
       </SectionHeading>
       <ol className="rp-steps technical-only">
         <li><span>1</span><div><strong>Keep files and records</strong><p>Do not rename, delete or replace project files, build artifacts, signing inputs or release records while an outcome is unconfirmed.</p></div></li>
@@ -113,9 +114,7 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
         <li><span>3</span><div><strong>Open only the matching editor</strong><p>Choose the project and area that produced the alert. Navigation keeps drafts and does not itself inspect or repair files.</p></div></li>
         <li><span>4</span><div><strong>Verify before repeating</strong><p>Check the actual local or remote state before another build, upload or workflow run. A missing desktop record is not permission to retry.</p></div></li>
       </ol>
-      {attention.length === 0
-        ? <EmptyState compact icon="recovery" title="No interrupted saves in this session" description="Earlier sessions aren’t checked here. Project read recovery remains available below." />
-        : <div className="rp-table-wrap"><table className="rp-table rp-triage-table">
+      {attention.length > 0 && <div className="rp-table-wrap"><table className="rp-table rp-triage-table">
           <thead><tr><th scope="col">Project</th><th scope="col">Area</th><th scope="col">State</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
           <tbody>{attention.map((item, index) => <tr key={`${item.page}:${item.projectId}`}>
             <td><strong>{item.projectName ?? 'Project not loaded in this window'}</strong></td>
@@ -132,15 +131,17 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
         </table></div>}
     </section>
     {projectRecovery}
-    {evidenceGuidance}
-    {onOpenReleases && <section className="card"><SectionHeading title="A GitHub release was interrupted" description="Check the release request on the Build & release page before running it again." /><button type="button" className="button secondary" onClick={onOpenReleases}>Open GitHub release</button></section>}
-    <div className="notice notice-warning"><Icon name="shield" /><div><strong>Before you retry anything</strong><p>Keep your project files, build files and release records as they are. A missing record doesn’t mean it’s safe to run a step again.</p>
-      <TechnicalDetails label="What this page can and can’t check"><p>The build-input action above does not recover file edits, signing accounts or Store operations. The retained alerts below are earlier file-edit observations, not a fresh journal inspection or an assessment of current local or remote operations. Use the public-text or saved-version editor’s explicit Inspect recovery only after original native settlement; complete matching journals may then offer one separately confirmed action. This screen does not establish that a project is clean or an operation can safely be retried.</p></TechnicalDetails></div></div>
-    <TechnicalDetails label="More recovery guidance">
-    <p className="review-caution">Text/version recovery cannot infer missing original context from legacy or incomplete journals. Keep public files, private journal names/contents, original operation details and unsaved drafts. Do not delete or rename controls, force an edit, use generic init --recover, or repeatedly retry a conflict; obtain manual reconciliation assistance.</p>
-    <p className="review-caution">Cancelling saved checks or an Android build cannot undo effects already performed by project code. A retained work folder is not a successful artifact or a safe retry. Project admission refusal does not establish a recoverable signing session or distinguish busy ownership from recovery need. Keep the original operation and its status. The build-input flow does not inspect or clean retained artifact folders or signing accounts.</p>
-    </TechnicalDetails>
-    <section className="card"><SectionHeading title="For other interrupted operations" /><ul className="plain-list"><li><Icon name="shield" size={17} /><span>Do not infer a safe retry from a missing desktop record.</span></li><li><Icon name="box" size={17} /><span>Keep original files, artifacts, and existing release evidence intact.</span></li><li><Icon name="github" size={17} /><span>Check the actual protected workflow or Store operation before considering another mutation.</span></li></ul></section>
+    <ProgressiveDisclosure title="Saved evidence">{evidenceGuidance}</ProgressiveDisclosure>
+    <ProgressiveDisclosure title="Before retrying an interrupted operation">
+      {onOpenReleases && <section className="card"><SectionHeading title="Check an interrupted GitHub release" description="Check the release request on the Build & release page before running it again." /><button type="button" className="button secondary" onClick={onOpenReleases}>Open GitHub release</button></section>}
+      <div className="notice notice-warning"><Icon name="shield" /><div><strong>Before you retry anything</strong><p>Keep your project files, build files and release records as they are. A missing record doesn’t mean it’s safe to run a step again.</p>
+        <TechnicalDetails label="What this page can and can’t check"><p>The build-input action above does not recover file edits, signing accounts or Store operations. The retained alerts below are earlier file-edit observations, not a fresh journal inspection or an assessment of current local or remote operations. Use the public-text or saved-version editor’s explicit Inspect recovery only after original native settlement; complete matching journals may then offer one separately confirmed action. This screen does not establish that a project is clean or an operation can safely be retried.</p></TechnicalDetails></div></div>
+      <TechnicalDetails label="More recovery guidance">
+      <p className="review-caution">Text/version recovery cannot infer missing original context from legacy or incomplete journals. Keep public files, private journal names/contents, original operation details and unsaved drafts. Do not delete or rename controls, force an edit, use generic init --recover, or repeatedly retry a conflict; obtain manual reconciliation assistance.</p>
+      <p className="review-caution">Cancelling saved checks or an Android build cannot undo effects already performed by project code. A retained work folder is not a successful artifact or a safe retry. Project admission refusal does not establish a recoverable signing session or distinguish busy ownership from recovery need. Keep the original operation and its status. The build-input flow does not inspect or clean retained artifact folders or signing accounts.</p>
+      </TechnicalDetails>
+      <section className="card"><SectionHeading title="For other interrupted operations" /><ul className="plain-list"><li><Icon name="shield" size={17} /><span>Do not infer a safe retry from a missing desktop record.</span></li><li><Icon name="box" size={17} /><span>Keep original files, artifacts, and existing release evidence intact.</span></li><li><Icon name="github" size={17} /><span>Check the actual protected workflow or Store operation before considering another mutation.</span></li></ul></section>
+    </ProgressiveDisclosure>
   </div>;
 }
 

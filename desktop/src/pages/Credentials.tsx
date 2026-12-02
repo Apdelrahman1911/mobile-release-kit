@@ -194,22 +194,22 @@ export function Credentials({ catalog, state, controller, project, inputState, i
       }}>Manage signing files</button>
       <div className="heading-badges technical-only"><Badge tone="info">Private inputs stay local</Badge><Badge>No Store upload</Badge></div>
     </PageHeading>
-    <div className="notice notice-info"><Icon name="lock" /><div>
+    <div className="notice notice-info technical-only"><Icon name="lock" /><div>
       <strong>Keep the key your app already uses</strong>
       <p>For an Android app update, use your existing upload key. Replacing it can prevent updates. Private files and passwords belong only in the supported controls below, never in project settings.</p>
       <p className="technical-only">Keep an encrypted backup and its recovery code separately. You need both to restore, including on another Mac. The controls below show which storage and backup actions are available.</p>
     </div></div>
     {nativeBusyReason && <p className="review-caution" role="status">{nativeBusyReason} Private session controls cannot start conflicting work; original status, cancellation and discard remain separate.</p>}
-    <VaultStatus state={state} />
     <Tabs defaultValue="vault" value={activeTab} onValueChange={(value) => setActiveTab(value as CredentialTab)} className="credentials-tabs">
       <TabsList aria-label="Signing and account areas">
-        <TabsTrigger value="vault">Vault &amp; Storage</TabsTrigger>
+        <TabsTrigger value="vault">Vault &amp; Storage{(state.blocked || state.observationFailed) && <span className="tab-count">Attention</span>}</TabsTrigger>
         <TabsTrigger value="android">Android</TabsTrigger>
         <TabsTrigger value="apple">Apple</TabsTrigger>
         <TabsTrigger value="providers">Providers</TabsTrigger>
       </TabsList>
       <TabsContent value="vault">
         <div data-release-panel="vault" className="rp-tab-panel">
+          <VaultStatus state={state} />
           <div className="rp-tab-intro technical-only"><strong>Private session controls</strong><p>Selection, storage and assignment are separate steps. Use only the formats and storage modes this native build reports as available.</p></div>
           <div ref={sessionRef} tabIndex={-1}><CredentialSession state={state} controller={controller} project={project} guide={catalog?.credentialGuide ?? null} onHelp={onHelp} nativeBusyReason={nativeBusyReason}
             preparation={preparation} isPreparationCurrent={isPreparationCurrent} takePreparation={takePreparation} dismissPreparation={dismissPreparation} /></div>

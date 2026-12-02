@@ -32,9 +32,9 @@ export function CredentialUploadKey({ assets, controller, disabledReason = null 
   const canConfirm = !reason && controller.canConfirmUploadKey(assets);
   return <section className="session-context" aria-labelledby={`${id}-title`}>
     <h3 id={`${id}-title`}>Android app signing</h3>
-    <p>Use the upload key already used for this app. A different key can prevent app updates. Never delete or replace an existing key to finish setup.</p>
+    <p>For app updates, keep the existing upload key. Replacing it can prevent updates.</p>
     {status && !active && !saved && <p>{uploadKeyPlanHelp(status.plan)}</p>}
-    {!status && <p>Choose your Android project and open its encrypted vault to check signing setup. Checking status never creates a key.</p>}
+    {!status && <p>Open the Android project’s encrypted vault to check signing setup.</p>}
     {!status?.capability.available && status && <p>Creating a key is unavailable in this build. Existing import and assessment controls are unchanged.</p>}
     {view.error && <p role="alert">{view.error}</p>}
     {view.uncertain && !view.error && <p role="alert">The original setup is not confirmed. Check status and preserve any existing key; do not create another one.</p>}
