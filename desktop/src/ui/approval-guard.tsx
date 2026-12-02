@@ -1,5 +1,6 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
+import { Checkbox } from './form.tsx';
 import { Badge } from './badge.tsx';
 import { Button } from './button.tsx';
 import { cn } from './utils.ts';
@@ -33,6 +34,38 @@ const defaultTitles: Record<Exclude<ApprovalGuardStatus, 'approved'>, string> = 
   blocked: 'Action blocked',
   unavailable: 'Action unavailable',
 };
+
+function ApprovalRequest({ pending, disabled, children, onRequest }: {
+  pending: boolean;
+  disabled: boolean;
+  children: ReactNode;
+  onRequest: () => void;
+}) {
+  const [acknowledged, setAcknowledged] = useState(false);
+  return (
+    <>
+      <label className="ui-label">
+        <Checkbox
+          checked={acknowledged}
+          disabled={disabled || pending}
+          onChange={(event) => setAcknowledged(event.currentTarget.checked)}
+        />
+        I have reviewed this action.
+      </label>
+      <Button
+        className="ui-approval-guard__request"
+        loading={pending}
+        disabled={disabled || !acknowledged}
+        onClick={() => {
+          setAcknowledged(false);
+          onRequest();
+        }}
+      >
+        {children}
+      </Button>
+    </>
+  );
+}
 
 /**
  * Guards a content region behind explicit approval. Guarded children remain
@@ -104,16 +137,9 @@ export function ApprovalGuard({
           </p>
         </div>
         {resolved === 'requires-approval' && requestAction && (
-          <Button
-            type="button"
-            variant="default"
-            className="ui-approval-guard__request"
-            loading={pending}
-            disabled={disabled}
-            onClick={requestAction}
-          >
+          <ApprovalRequest pending={pending} disabled={disabled} onRequest={requestAction}>
             {requestLabel ?? approveLabel ?? 'Request approval'}
-          </Button>
+          </ApprovalRequest>
         )}
       </div>
       {children && (
