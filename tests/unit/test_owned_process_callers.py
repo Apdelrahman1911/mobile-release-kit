@@ -443,11 +443,17 @@ def _exercise_owned_readback(root: Path, mode: str) -> dict:
     (tools / "Gemfile").write_text("# No dependencies are loaded by this fixture.\n")
     bin_dir = root / "bin"; bin_dir.mkdir(mode=0o700)
     script = bin_dir / "bundle"
+    # The fixture interpreter and writer use the same Python and user. A macOS
+    # framework build can add this encoding hint during interpreter startup.
+    encoding_hint = os.environ.get("__CF_USER_TEXT_ENCODING") if sys.platform == "darwin" else None
     script.write_text("#!" + sys.executable + "\n" +
         "import json,os,sys\nfrom pathlib import Path\n"
         "expected=json.loads((Path(__file__).parent/'request.json').read_bytes())\n"
         "assert sys.argv[1:]==expected['argv'][1:]\n"
-        "assert os.getcwd()==expected['cwd'] and dict(os.environ)==expected['environment']\n"
+        "environment=expected['environment']\n"
+        "if expected['encoding_hint'] is not None and '__CF_USER_TEXT_ENCODING' in os.environ:\n"
+        " environment['__CF_USER_TEXT_ENCODING']=expected['encoding_hint']\n"
+        "assert os.getcwd()==expected['cwd'] and dict(os.environ)==environment\n"
         "path=os.environ['MOBILE_RELEASE_PREFLIGHT_READBACK_PATH']\n"
         "try: fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)\n"
         "except FileExistsError: raise SystemExit(23)\n"
@@ -460,6 +466,7 @@ def _exercise_owned_readback(root: Path, mode: str) -> dict:
 
     def observed_call(argv, **kwargs):
         environment, cwd = kwargs["environ"], kwargs["cwd"]
+        assert "__CF_USER_TEXT_ENCODING" not in environment
         platform = argv[-1].removesuffix("_online_preflight")
         assert argv == ("bundle", "exec", "ruby", str(runner), platform + "_online_preflight")
         assert kwargs["capture"] is False and kwargs["timeout"] == 900
@@ -476,7 +483,7 @@ def _exercise_owned_readback(root: Path, mode: str) -> dict:
             if platform == "android" else {"appStoreAppId": "1234567890", "externalGroup": "External Testers"})
         request = bin_dir / "request.json"
         request.write_text(json.dumps({"argv": list(argv), "cwd": str(cwd), "environment": environment,
-                                       "readback": readback}), encoding="utf-8")
+                                       "readback": readback, "encoding_hint": encoding_hint}), encoding="utf-8")
         request.chmod(0o600)
         if mode == "collision":
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
