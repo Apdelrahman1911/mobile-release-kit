@@ -565,6 +565,8 @@ class PlayDashboardClient:
         if type(result) is not dict:
             result = {}
         reply_text = _text(result.get("replyText"), REPLY_MAX_CHARS)
+        if reply_text is None:
+            raise PlayApiError("reply-outcome-unconfirmed")
         return {
             "packageName": package,
             "reviewId": review,
