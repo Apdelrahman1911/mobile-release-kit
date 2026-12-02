@@ -213,10 +213,13 @@ const emptyIdentitySnapshot = () => null;
 type ThemePreference = 'light' | 'dark' | 'system';
 const THEME_KEY = 'mrk.theme';
 const SIDEBAR_KEY = 'mrk.sidebar.collapsed';
-const collapsedOnLoad = (() => {
-  try { const stored = globalThis.localStorage?.getItem(SIDEBAR_KEY); if (stored !== null) return stored === '1'; } catch { /* use width preference */ }
+function collapsedOnLoad(): boolean {
+  try {
+    const stored = globalThis.localStorage?.getItem(SIDEBAR_KEY);
+    if (stored === '1' || stored === '0') return stored === '1';
+  } catch { /* use width preference */ }
   return typeof globalThis.innerWidth === 'number' && globalThis.innerWidth < 1120;
-})();
+}
 const themeOnLoad = (): ThemePreference => {
   try {
     const stored = globalThis.localStorage?.getItem(THEME_KEY);
