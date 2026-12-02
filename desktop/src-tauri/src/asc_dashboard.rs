@@ -768,26 +768,31 @@ mod tests {
             "12345678-1234-1234-1234-123456789abc".into(), b"synthetic private key bytes".to_vec()).unwrap();
         assert_eq!(format!("{material:?}"), "Material(private)");
         assert!(Material::new("short".into(), "12345678-1234-1234-1234-123456789abc".into(), vec![1]).is_err());
-        let runtime = SealedRuntime::new("/runtime/python/bin/python3".into(),
-            "/runtime/asc_dashboard_bootstrap.py".into(), "/runtime/core.zip".into(), "/runtime".into()).unwrap();
+        let cwd = Path::new(crate::test_absolute_path!("/runtime"));
+        let runtime = SealedRuntime::new(cwd.join("python/bin/python3"),
+            cwd.join("asc_dashboard_bootstrap.py"), cwd.join("core.zip"), cwd.into()).unwrap();
         let arguments = worker_arguments(&runtime);
         assert!(!arguments.iter().any(|value| value.to_string_lossy().contains("synthetic private")));
         assert!(arguments.iter().any(|value| value.to_string_lossy().ends_with("asc_dashboard_bootstrap.py")));
-        assert_eq!(runtime.cwd(), Path::new("/runtime"));
+        assert_eq!(runtime.cwd(), cwd);
     }
 
     #[test]
     fn sealed_runtime_refuses_any_layout_but_the_installed_one() {
-        assert!(SealedRuntime::new("/runtime/python/bin/python3".into(),
-            "/runtime/asc_dashboard_bootstrap.py".into(), "/runtime/core.zip".into(), "/runtime".into()).is_ok());
+        let cwd = Path::new(crate::test_absolute_path!("/runtime"));
+        let other = Path::new(crate::test_absolute_path!("/other"));
+        let python = cwd.join("python/bin/python3");
+        let bootstrap = cwd.join("asc_dashboard_bootstrap.py");
+        let core = cwd.join("core.zip");
+        assert!(SealedRuntime::new(python.clone(), bootstrap.clone(), core.clone(), cwd.into()).is_ok());
         for (python, bootstrap, core, cwd) in [
-            ("runtime/python/bin/python3", "/runtime/asc_dashboard_bootstrap.py", "/runtime/core.zip", "/runtime"),
-            ("/other/python/bin/python3", "/runtime/asc_dashboard_bootstrap.py", "/runtime/core.zip", "/runtime"),
-            ("/runtime/python/bin/python3", "/runtime/bootstrap.py", "/runtime/core.zip", "/runtime"),
-            ("/runtime/python/bin/python3", "/runtime/asc_dashboard_bootstrap.py", "/runtime/other.zip", "/runtime"),
-            ("/runtime/python/bin/python3", "/runtime/asc_dashboard_bootstrap.py", "/runtime/core.zip", "/other"),
+            ("relative/python".into(), bootstrap.clone(), core.clone(), cwd),
+            (other.join("python/bin/python3"), bootstrap.clone(), core.clone(), cwd),
+            (python.clone(), cwd.join("bootstrap.py"), core.clone(), cwd),
+            (python.clone(), bootstrap.clone(), cwd.join("other.zip"), cwd),
+            (python, bootstrap, core, other),
         ] {
-            assert!(SealedRuntime::new(python.into(), bootstrap.into(), core.into(), cwd.into()).is_err());
+            assert!(SealedRuntime::new(python, bootstrap, core, cwd.into()).is_err());
         }
     }
 
