@@ -220,6 +220,16 @@ def _ignored_path(root: Path, path: Path) -> bool:
     )
 
 
+def _has_project_symlink(root: Path, path: Path) -> bool:
+    """Fixed-name probes bypass rglob's exclusion of linked directories."""
+    current = root
+    for part in path.relative_to(root).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def _read_small(path: Path, limit: int = 2_000_000, *, cancellation=None) -> str:
     budget = _budget(cancellation)
     if budget is not None:
@@ -227,9 +237,9 @@ def _read_small(path: Path, limit: int = 2_000_000, *, cancellation=None) -> str
             return budget.read(path, limit=limit) or ""
         except (UnicodeDecodeError, OSError):
             return ""
-    if path.stat().st_size > limit:
-        return ""
     try:
+        if path.stat().st_size > limit:
+            return ""
         return path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
         return ""
@@ -240,7 +250,9 @@ def _gradle_application_aliases(root: Path, *, cancellation=None) -> set[str]:
 
     catalog = root / "gradle/libs.versions.toml"
     budget = _budget(cancellation)
-    text = _read_small(catalog, cancellation=cancellation) if budget is not None or catalog.is_file() else ""
+    if budget is None and (_has_project_symlink(root, catalog) or not catalog.is_file()):
+        return set()
+    text = _read_small(catalog, cancellation=cancellation)
     return parse_gradle_application_aliases(text, budget=budget)
 
 
@@ -511,9 +523,10 @@ def discover_version_source(root: Path, *, cancellation=None) -> dict[str, str]:
         if "version" in path.name.lower() and path not in common_paths
     )
     discovered_paths.sort()
+    preferred = (path for path in common_paths if budget is not None or not _has_project_symlink(root, path))
     return parse_version_sources(
         ((path.relative_to(root).as_posix(), _read_small(path, cancellation=cancellation))
-        for group in (common_paths, discovered_paths) for path in group
+        for group in (preferred, discovered_paths) for path in group
         if path.is_file() and not _ignored_path(root, path)), budget=budget
     )
 

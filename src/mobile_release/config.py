@@ -613,10 +613,9 @@ def release_version_from_values(
     build_text = values[build_key]
     if not re.fullmatch(r"[1-9][0-9]*", build_text):
         raise ConfigurationError(f"{build_key} must be a canonical positive base-10 integer")
-    build = int(build_text, 10)
-    if build < 1 or build > 2_100_000_000:
+    if len(build_text) > 10 or int(build_text, 10) > 2_100_000_000:
         raise ConfigurationError(f"{build_key} must be between 1 and 2100000000")
-    return ReleaseVersion(name=name, build=build)
+    return ReleaseVersion(name=name, build=int(build_text, 10))
 
 
 @dataclass(frozen=True)
@@ -724,7 +723,7 @@ def load_config(path: Path | str) -> ReleaseConfig:
         if current != requested_path and current.exists() and not current.is_dir():
             raise ConfigurationError(f"configuration parent is not a directory: {current}")
     config_path = requested_path.resolve()
-    flags = os.O_RDONLY
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     try:
