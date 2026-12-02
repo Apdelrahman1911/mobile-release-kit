@@ -426,7 +426,7 @@ test('Play replies require preparation and an explicit temporary-edit acknowledg
   assert.equal(calls.length, baseline, 'choice of a review sends nothing');
   assert.equal(controller.replyFailure(), null);
   assert.match(controller.prepareReason(), /Enter reply text/);
-  const prepared = await controller.prepareReply(undefined, 'Thank you for the feedback.');
+  const prepared = await controller.prepareReply(undefined, '  Thank you for the feedback.\n');
   assert.ok(prepared);
   assert.equal(calls.length, baseline + 1);
   assert.deepEqual(calls.at(-1).args.request, {
@@ -460,6 +460,50 @@ test('Play replies require preparation and an explicit temporary-edit acknowledg
   const before = calls.length;
   assert.equal(await controller.submitReply(), null);
   assert.equal(calls.length, before);
+  controller.dispose();
+});
+
+test('a late Play reply cannot appear in another account with the same package and review ID', async () => {
+  const submission = deferred();
+  const { invoke, calls } = immediateInvoke((request) => {
+    if (request.action === 'snapshot') return snapshot();
+    if (request.action === 'prepareReply') return { reviewId: request.reviewId, text: request.text };
+    return submission.promise;
+  });
+  const controller = new PlayController(invoke, { account: 'original', packages: [APP], readEditConsent: true });
+  await controller.refreshAll();
+  assert.ok(await controller.prepareReply('r1', 'Original account reply'));
+  controller.acknowledgeEditRisk(true);
+  const pending = controller.submitReply();
+  assert.equal(controller.cancelReply(), false);
+
+  controller.setAccount('another');
+  controller.setReadEditConsent(true);
+  await controller.refreshAll();
+  submission.resolve({ reviewId: 'r1', replyText: 'Original account reply' });
+  await pending;
+
+  assert.equal(controller.getSnapshot().reply, null);
+  assert.equal(controller.currentSnapshot().reviews.find((review) => review.reviewId === 'r1').reply, null);
+  assert.equal(calls.filter(({ args }) => args.request.action === 'submitReply').length, 1);
+  controller.dispose();
+});
+
+test('changing the package credential through configuration retires a prepared Play approval', async () => {
+  const { invoke, calls } = immediateInvoke((request) => request.action === 'snapshot' ? snapshot()
+    : { reviewId: request.reviewId, text: request.text });
+  const controller = new PlayController(invoke, {
+    account: 'account', packages: [{ packageName: APP, authMode: 'adc' }], readEditConsent: true,
+  });
+  await controller.refreshAll();
+  assert.ok(await controller.prepareReply('r1', 'Thanks'));
+  controller.acknowledgeEditRisk(true);
+  controller.configure('account', [{ packageName: APP, authMode: 'vault' }]);
+  await controller.refreshAll();
+
+  assert.equal(controller.getSnapshot().reply, null);
+  assert.equal(await controller.submitReply(), null);
+  assert.deepEqual(calls.map(({ args }) => args.request.action), ['snapshot', 'prepareReply', 'snapshot']);
   controller.dispose();
 });
 
@@ -694,19 +738,28 @@ test('unified controller applies filters over actual normalized source and prese
 });
 
 test('components render real empty/error/stale data and approval UI without performing actions', async () => {
-  const calls = [];
   const fake = controlledInvoke();
   const controller = new PlayController(fake.invoke, { now: () => 50_000, account: 'account-1', packages: [{ packageName: APP, authMode: 'adc' }], readEditConsent: true });
   const load = controller.refreshAll();
   await flush();
-  fake.pending[0].resolve(snapshot());
+  fake.pending[0].reject({ code: 'rate-limited' });
   await load;
+  const failedState = controller.getSnapshot();
+  const retry = controller.refreshAll();
+  await flush();
+  fake.pending[1].resolve(snapshot());
+  await retry;
   controller.startReply('r1');
   const prepare = controller.prepareReply(undefined, 'Thank you for the feedback.');
   await flush();
-  fake.pending[1].resolve({ action: 'prepareReply', reviewId: 'r1', prepared: true, text: 'Thank you for the feedback.', editRisk: 'temporary-edit', warnings: ['The reply becomes public Store content.'] });
+  fake.pending[2].resolve({ action: 'prepareReply', reviewId: 'r1', prepared: true, text: 'Thank you for the feedback.', editRisk: 'temporary-edit', warnings: ['The reply becomes public Store content.'] });
   await prepare;
   const playState = controller.getSnapshot();
+  const refresh = controller.refreshAll({ force: true });
+  await flush();
+  fake.pending[3].reject({ code: 'network-unavailable' });
+  await refresh;
+  const staleState = controller.getSnapshot();
 
   const unifiedController = new UnifiedStoreController();
   unifiedController.configure({ accountId: 'account-1', accountLabel: 'Acme Stores', appleAppIds: ['123456789'], googlePackages: [APP] });
@@ -734,6 +787,9 @@ test('components render real empty/error/stale data and approval UI without perf
     };
     const play = renderToStaticMarkup(createElement(GooglePlayDashboard, { state: payload.playState, actions,
       onNavigate: () => { calls += 1; }, onOpenConsole: () => { calls += 1; } }));
+    const renderPlay = (state) => renderToStaticMarkup(createElement(GooglePlayDashboard, { state, actions }));
+    const failed = renderPlay(payload.failedState);
+    const stale = renderPlay(payload.staleState);
     const unified = renderToStaticMarkup(createElement(UnifiedStorePortfolio, { state: payload.unifiedState, actions,
       onOpenDetails: () => { calls += 1; }, onOpenBuild: () => { calls += 1; }, onOpenListing: () => { calls += 1; },
       onOpenAccounts: () => { calls += 1; }, onSubmitReviewReply: () => { calls += 1; } }));
@@ -750,10 +806,10 @@ test('components render real empty/error/stale data and approval UI without perf
       review: appleReview, text: 'Thanks', acknowledged: false, onTextChange: () => { calls += 1; },
       onAcknowledge: () => { calls += 1; }, onSubmit: () => { calls += 1; }, onCancel: () => { calls += 1; },
     }));
-    process.stdout.write(JSON.stringify({ play, unified, filtered, empty, googleModal, appleModal, calls }));
+    process.stdout.write(JSON.stringify({ play, failed, stale, unified, filtered, empty, googleModal, appleModal, calls }));
   `;
   const result = spawnSync(process.execPath, ['--import', fixture, '--input-type=module', '--eval', script], {
-    cwd: fileURLToPath(new URL('../', import.meta.url)), input: JSON.stringify({ playState, unifiedState, filtered, empty }), encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024,
+    cwd: fileURLToPath(new URL('../', import.meta.url)), input: JSON.stringify({ playState, failedState, staleState, unifiedState, filtered, empty }), encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024,
   });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, result.stderr);
@@ -770,7 +826,11 @@ test('components render real empty/error/stale data and approval UI without perf
   assert.match(rendered.play, /I understand that reading Play publisher data opens a temporary Google Play edit/);
   assert.match(rendered.play, /I understand the snapshot read used a temporary, never-committed Google Play edit/);
   assert.match(rendered.play, /Submit approved reply/);
-  assert.match(rendered.play, /Stale|last successful|Play Console/);
+  assert.match(rendered.failed, /role="alert"/);
+  assert.match(rendered.failed, /The Play snapshot could not be read/);
+  assert.match(rendered.failed, /Google Play limited the request/);
+  assert.match(rendered.stale, /stale after a failed refresh/);
+  assert.match(rendered.stale, /25% rollout/);
   assert.match(rendered.play, /com\.example\.app/);
 
   assert.match(rendered.filtered, /Showing 0 of 2 apps/);

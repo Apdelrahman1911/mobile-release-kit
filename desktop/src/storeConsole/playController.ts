@@ -87,7 +87,7 @@ export class PlayDashboardController {
     const issues = this.applyPackages(packages);
     if (nextAccount.id !== this.account.id) {
       this.readEditConsent = false;
-      this.cancelReply(false);
+      this.retireReply();
     }
     this.account = nextAccount;
     this.issues = issues;
@@ -99,9 +99,13 @@ export class PlayDashboardController {
   setAccount(account: PlayAccount | string): PlayConfigurationIssue[] {
     const next = accountValue(account);
     if (!next) return [issue('', 'Enter a non-empty Play account identifier without control characters.')];
-    if (next.id !== this.account.id) this.readEditConsent = false;
+    if (next.id !== this.account.id) {
+      this.readEditConsent = false;
+      this.retireReply();
+    } else {
+      this.cancelReply(false);
+    }
     this.account = next;
-    this.cancelReply(false);
     this.publish();
     return [];
   }
@@ -120,14 +124,14 @@ export class PlayDashboardController {
     const prior = this.packages[index]!;
     if (prior.authMode === authMode) return true;
     this.packages = this.packages.map((entry, offset) => offset === index ? { ...entry, authMode } : entry);
-    this.cancelReply(false);
+    if (this.reply?.packageName === packageName) this.retireReply();
     this.publish();
     return true;
   }
 
   selectPackage(packageName: string): boolean {
     if (!this.packages.some((entry) => entry.packageName === packageName)) return false;
-    if (this.selectedPackage !== packageName) this.cancelReply(false);
+    if (this.selectedPackage !== packageName) this.retireReply();
     this.selectedPackage = packageName;
     this.publish();
     return true;
@@ -162,7 +166,10 @@ export class PlayDashboardController {
       seen.add(parsed.packageName);
       accepted.push(parsed);
     }
+    const replyPackage = this.reply?.packageName;
+    const priorMode = this.config(replyPackage)?.authMode;
     this.packages = accepted;
+    if (replyPackage && this.config(replyPackage)?.authMode !== priorMode) this.retireReply();
     return issues;
   }
 
@@ -170,8 +177,8 @@ export class PlayDashboardController {
     const prior = this.selectedPackage;
     this.selectedPackage = prior && this.packages.some((entry) => entry.packageName === prior)
       ? prior : this.packages[0]?.packageName ?? null;
-    if (prior !== this.selectedPackage || this.reply && !this.packages.some((entry) => entry.packageName === this.reply?.packageName)) {
-      this.cancelReply(false);
+    if (prior !== this.selectedPackage) {
+      this.retireReply();
     }
   }
 
@@ -400,7 +407,8 @@ export class PlayDashboardController {
       if (this.disposed || this.replyEpoch !== epoch || !this.reply || this.reply.reviewId !== reply.reviewId) return null;
       this.reply = {
         ...this.reply,
-        preparedText: normalizePlayReplyText(reply.draftText),
+        draftText: result.text,
+        preparedText: result.text,
         phase: 'review',
         acknowledged: false,
         editRisk: result.editRisk,
@@ -474,10 +482,16 @@ export class PlayDashboardController {
   cancelReply(notify = true): boolean {
     if (this.reply?.phase === 'submitting') return false;
     const changed = this.reply !== null;
-    this.replyEpoch = {};
-    this.reply = null;
+    this.retireReply();
     if (notify) this.publish();
     return changed;
+  }
+
+  // Detach the old context from an outstanding native result. A submitted
+  // request still settles remotely and cannot be cancelled by closing the UI.
+  private retireReply(): void {
+    this.replyEpoch = {};
+    this.reply = null;
   }
 
   replyFailure(): PlayFailure | null {
