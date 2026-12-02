@@ -623,8 +623,6 @@ class WorkerEngineTests(unittest.TestCase):
         import subprocess
         import sys
         from pathlib import Path
-        if sys.platform != "darwin":
-            self.skipTest("The installed worker bootstrap is macOS-only.")
         root = Path(__file__).resolve().parents[2]
         completed = subprocess.run(
             [sys.executable, "-I", "-S", "-B", str(root / "desktop/asc_dashboard_bootstrap.py"),
@@ -632,8 +630,12 @@ class WorkerEngineTests(unittest.TestCase):
             input=self.frame("capabilities", {}), capture_output=True, timeout=30,
             check=False,
         )
-        self.assertEqual(completed.returncode, 0)
         self.assertEqual(completed.stderr, b"")
+        if sys.platform != "darwin":
+            self.assertEqual(completed.returncode, 78)
+            self.assertEqual(completed.stdout, b"")
+            return
+        self.assertEqual(completed.returncode, 0)
         result = json.loads(completed.stdout)
         self.assertTrue(result["ok"])
         self.assertEqual(set(result["data"]), {"items", "hasMore"})
@@ -642,8 +644,6 @@ class WorkerEngineTests(unittest.TestCase):
         import subprocess
         import sys
         from pathlib import Path
-        if sys.platform != "darwin":
-            self.skipTest("The installed worker bootstrap is macOS-only.")
         root = Path(__file__).resolve().parents[2]
         code = (
             "import sys\n"

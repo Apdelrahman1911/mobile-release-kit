@@ -687,9 +687,10 @@ def _explain(args: argparse.Namespace) -> int:
 
 
 def _require_ci_policy(config: Any, platform: str, stage: str) -> None:
-    _load_module(".metadata")
-    _load_module(".preflight")
-    _load_module(".reporting")
+    from .metadata import metadata_findings
+    from .preflight import doctor
+    from .reporting import FAILING_STATUSES
+
     del stage
     report = doctor(config, (platform,))
     report.extend(metadata_findings(config, platforms=(platform,)))

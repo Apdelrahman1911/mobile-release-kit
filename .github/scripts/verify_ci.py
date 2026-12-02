@@ -35,9 +35,9 @@ AGGREGATE_SECONDS = 3300
 PYTHON_FULL_SECONDS = 2100
 PYTHON_FULL_CPU_SECONDS = 450
 DISK_RESERVE = 4 * 1024**3 + 512 * 1024**2
-# The integrated Desktop checkout is about 4,100 blobs and 149 MiB. Bound
+# The integrated Desktop checkout is about 4,200 blobs and 152 MiB. Bound
 # the complete snapshot independently of per-file identity checks.
-SOURCE_MAX_FILES = 4128
+SOURCE_MAX_FILES = 4608
 SOURCE_MAX_FILE_BYTES = 32 * 1024**2
 SOURCE_MAX_TOTAL_BYTES = 160 * 1024**2
 MINITEST_FOOTER = (r"(?m)^(\d{1,9}) runs, (\d{1,9}) assertions, (\d{1,9}) failures, "
