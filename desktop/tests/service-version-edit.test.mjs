@@ -65,3 +65,71 @@ test('Advanced review checkbox comparison changes with the original plan, hash o
  }
  c.dispose();
 });
+
+test('event routing rejects accessors and inherited envelopes before notifying preparation', () => {
+  let reads = 0, deliveries = 0;
+  const c = new ServiceVersionEditController(() => null, {observe() { deliveries++; }});
+  for (const field of ['kind', 'request']) {
+    const event = {kind: 'preparation', request: null};
+    Object.defineProperty(event, field, {get() { reads++; throw Error('private'); }});
+    c.observe(event);
+  }
+  c.observe(Object.assign(Object.create({extra: true}), {kind: 'preparation', request: null}));
+  assert.equal(reads, 0);
+  assert.equal(deliveries, 0);
+  c.observe({kind: 'preparation', request: null});
+  assert.equal(deliveries, 1);
+});
+
+test('a currentness cut before Allow permits fresh consent on the same original', async () => {
+  let current = false, calls = 0;
+  const api = {subscribe: async () => () => {}, allow: async v => { calls++; return access(v.nonce); },
+    revoke: async () => empty};
+  const c = new ServiceVersionEditController(() => ({projectId: 'p', api, review, current: () => current}));
+  await c.connect(api);
+  await c.allow();
+  assert.equal(calls, 0);
+  current = true;
+  assert.equal(c.canAllow(), true);
+  await c.allow();
+  assert.equal(calls, 1);
+  c.dispose();
+});
+
+test('version edit and preparation reject accessor inputs before transport and redact native failures', async () => {
+  let reads = 0, calls = 0;
+  const api = createVersionEditAgentApi('native', async () => { calls++; throw Error('private'); }, async () => () => {});
+  const input = {...origin, get requestId() { reads++; return origin.requestId; }};
+  for (const [port, code] of [[api, 'agent_version_edit_unconfirmed'], [api.preparation, 'agent_version_prepare_unconfirmed']]) {
+    await assert.rejects(port.status(input), {code});
+    await assert.rejects(port.status(origin), {code});
+  }
+  assert.equal(reads, 0);
+  assert.equal(calls, 2);
+});
+
+test('a failing or reentrant currentness check cannot dispatch version Allow', async () => {
+  for (const cut of ['throw', 'revoke']) {
+    let calls = 0, first = true;
+    const api = {subscribe: async () => () => {}, allow: async v => { calls++; return access(v.nonce); },
+      revoke: async () => empty};
+    const current = () => {
+      if (first) {
+        first = false;
+        if (cut === 'throw') throw Error('private');
+        c.revoke();
+      }
+      return true;
+    };
+    const c = new ServiceVersionEditController(() => ({projectId:'p', api, review, current}));
+    await c.connect(api);
+    await c.allow();
+    assert.equal(calls, 0);
+    if (cut === 'throw') {
+      assert.equal(c.canAllow(), true);
+      await c.allow();
+      assert.equal(calls, 1);
+    }
+    c.dispose();
+  }
+});

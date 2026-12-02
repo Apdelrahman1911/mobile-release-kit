@@ -30,9 +30,26 @@ export class AgentApplePreparationController {
     const changed=!same(c,this.context)||!sameData(selection,this.state.selection);this.context=c;
     if(changed)this.publish({selection,acknowledged:!!this.consent,stale:!!this.origin&&!same(c,this.origin.context)});
     if(!this.origin&&!this.subscribing&&c.port!==this.listeningPort){try{this.off?.();}catch{this.unknown();return;}this.off=null;this.listeningPort=c.port;
-      if(c.port){const p=c.port;this.subscribing=(async()=>{try{const off=await p.subscribe(raw=>this.event(raw));if(this.disposed||this.listeningPort!==p){off();return;}this.off=off;}catch{this.unknown();}finally{this.subscribing=null;this.publish();}})();}
+      if (c.port) this.listen(c.port);
     }
   };
+  private listen(port: ApplePreparationPort): void {
+    this.subscribing = Promise.resolve().then(async () => {
+      if (this.disposed || this.read().port !== port) return;
+      let issue: string | null = null;
+      try {
+        let off: (() => void) | undefined;
+        off = await port.subscribe(raw => {
+          if (!this.disposed && off && this.off === off && this.listeningPort === port) this.event(raw);
+        });
+        if (this.disposed || this.read().port !== port) off();
+        else this.off = off;
+      } catch {
+        issue = 'Preparation observation is unavailable. Check preparation to reconnect.';
+      }
+      if (!this.disposed) this.publish({issue});
+    }).finally(() => { this.subscribing = null; this.publish(); });
+  }
   setMode(mode:ApplePreparationMode){if(this.ownerReason()||!(appleCliModes as readonly string[]).includes(mode))return;this.consent=null;this.publish({mode,acknowledged:false});this.syncContext();}
   ownerReason=():string|null=>this.state.unknown?uncertain:this.work||this.revokeWork||this.subscribing?'An original Apple preparation caller is returning.':this.origin&&!this.origin.withdrawn?'The earlier Apple preparation permission remains retained.':null;
   allowReason=():string|null=>this.context.preview||!this.context.port||!this.context.session?'Use the installed Desktop with ordinary Read access.':!this.off?'Wait for the original preparation listener.':this.context.blockedReason??this.ownerReason()??(!this.state.selection?'Select the actual Apple credentials and a currently available step in the app.':!this.consent?'Confirm preparation of this exact selected step once.':null);
@@ -59,8 +76,18 @@ export class AgentApplePreparationController {
       o.sent=true;const a=parseApplePreparationAccess(await this.call(w,()=>c.port!.allow(s,n)));o.allowJoined=true;o.delegate.allowReturned();
       if(!a||!this.access(a,o)){this.unknown();return true;}if(!this.state.unknown&&!o.revoked)this.publish({access:a,stale:!same(c,this.read())});if(a.status)this.again=true;
     }catch{this.unknown();}finally{if(!o.sent){o.delegate?.notSent();if(!this.state.unknown&&this.origin===o)this.origin=null;}this.end(w);}return o.sent;}
-  checkReason=():string|null=>this.work?'Wait for the original caller.':!this.origin?.context.port?'No original preparation scope is retained.':this.disposed?'Closed.':null;
-  async check():Promise<boolean>{if(this.checkReason())return false;const o=this.origin!,p=o.context.port!,w=this.begin();
+  checkReason=():string|null=>this.disposed?'Closed.':this.work||this.subscribing?'Wait for the original caller.':
+    !this.origin && this.context.port && !this.off && !this.state.unknown ? null :
+    !this.origin?.context.port?'No original preparation scope is retained.':null;
+  async check():Promise<boolean>{
+    this.syncContext();
+    if(this.checkReason())return false;
+    if (!this.origin) {
+      this.listen(this.context.port!);
+      await this.subscribing;
+      return !!this.off;
+    }
+    const o=this.origin,p=o.context.port!,w=this.begin();
     try{let s:ApplePreparationStatus|null=null;
       if(o.query){s=parseApplePreparationStatus(await this.call(w,()=>p.request(o.query!)));if(!s||!this.accept(s,o)){this.unknown();return true;}}
       else{const a=parseApplePreparationAccess(await this.call(w,()=>p.access()));if(!a||!this.access(a,o)){this.unknown();return true;}if(!this.state.unknown)this.publish({access:a});s=a.status;if(s){s=parseApplePreparationStatus(await this.call(w,()=>p.request(s!.origin)));if(!s||!this.accept(s,o)){this.unknown();return true;}}}

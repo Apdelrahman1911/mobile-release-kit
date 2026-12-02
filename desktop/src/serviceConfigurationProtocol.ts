@@ -1,3 +1,4 @@
+import { encodeServiceRequest } from './serviceRequestBody.ts';
 // Closed comparison DATA for one original native Config session, not authority
 // to read arbitrary fields or to write a document without Desktop approval.
 import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
@@ -175,10 +176,16 @@ type Listen = (event: 'mrk:agent-configuration', callback: (payload: unknown) =>
 export function createConfigurationApi(mode: string, invoke: Invoke, listen?: Listen): ConfigurationApi | null {
   if (mode !== 'native' || !listen) return null;
   const failure = () => ({code: 'agent_configuration_unconfirmed', message: 'Inspect or stop the same original configuration request. Do not repeat Apply.', retryable: false});
-  const raw = (value: unknown) => { const b = new TextEncoder().encode(JSON.stringify(value)); if (b.length + 96 > 4096) throw failure(); return b; };
+  const raw = (value: unknown) => encodeServiceRequest(value, 4096 - 96);
   const status = async (command: string, value: unknown) => { try { const parsed = parseConfigurationStatus(await invoke(command, raw(value))); if (!parsed) throw failure(); return parsed; } catch { throw failure(); } };
   return Object.freeze({status: (q?: ConfigurationOrigin) => status('agent_configuration_status', q ?? {}), allow: (a: ConfigurationAllow) => status('allow_agent_configuration_apply', a),
     revoke: (q: ConfigurationOrigin) => status('revoke_agent_configuration', q),
-    continue: (q: ConfigurationOrigin, step: ConfigurationStep) => invoke<ConfigEditStatus>(({read:'open_config_edit', prepare:'prepare_config_edit', apply:'apply_config_edit'})[step], raw({intent: 'agent-configuration', origin: q})),
+    continue: async (q: ConfigurationOrigin, step: ConfigurationStep) => {
+      const commands = {read:'open_config_edit', prepare:'prepare_config_edit', apply:'apply_config_edit'};
+      try {
+        if (typeof step !== 'string' || !Object.hasOwn(commands, step)) throw failure();
+        return await invoke<ConfigEditStatus>(commands[step], raw({intent: 'agent-configuration', origin: q}));
+      } catch { throw failure(); }
+    },
     subscribe: (fn: (value: unknown) => void) => listen('mrk:agent-configuration', fn)});
 }

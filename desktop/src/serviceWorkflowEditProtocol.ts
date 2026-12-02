@@ -105,6 +105,7 @@ export function createWorkflowEditAgentApi(mode:string,invoke:Invoke,listen?:Lis
     try{
       const command=({open:'github_workflow_edit_open',prepare:'github_workflow_edit_prepare',apply:'github_workflow_edit_apply'} as const)[step];
       if(step==='open'){
+        input = copyBoundedComparisonData(input, 4096, 16);
         if(!keys(input,['projectId','draftRevision','baselineGeneration','toolingRepository','toolingSha']) || !runtimeId(input.projectId) || !uint(input.draftRevision) || !uint(input.baselineGeneration) ||
           typeof input.toolingRepository!=='string' || !repository.test(input.toolingRepository) || typeof input.toolingSha!=='string' || !/^[0-9a-fA-F]{40}(?![\s\S])/.test(input.toolingSha))throw failure();
       }else if(!workflowEditRequestFits(command,input) || (input as {intent?:unknown}).intent!==undefined)throw failure();

@@ -107,7 +107,13 @@ export function createAgentUploadKeyAccessPort(invoke: (command: string, body: U
   };
   return Object.freeze({
     status: () => send('agent_upload_key_access', {}),
-    allow: (input: AgentUploadKeyAllow) => {
+    allow: (raw: AgentUploadKeyAllow) => {
+      let input: Record<string, unknown>;
+      try {
+        const copy = copyBoundedComparisonData(raw, 1024, 32);
+        if (!copy || typeof copy !== 'object' || Array.isArray(copy) || Object.keys(copy).length !== 5) return invalid();
+        input = copy as Record<string, unknown>;
+      } catch { return invalid(); }
       const selection = parseAgentUploadKeySelection(input.selection);
       return reserveProject(input.projectId) && reserveId(input.consentId) && uploadKeyRevision(input.contextRevision) &&
         uploadKeyRevision(input.expectedStatusRevision) && selection ? send('allow_agent_upload_key', {

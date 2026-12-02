@@ -317,3 +317,13 @@ test('metadata actual controller preserves dirty or ABA forms and never adopts a
  f.emit(row('unknown',{change,review:review(base,after),applyConsumed:true},base));f.finish();await flush();
  assert.equal(f.saves.length,0);assert.equal(f.controller.agent.getSnapshot().unknown,true);assert.equal(f.calls.filter(x=>x[0]==='apply').length,1);
 });
+
+test('configuration controls reject accessor bodies, inherited command names and private continuation errors', async () => {
+  let calls = 0, reads = 0;
+  const api = createConfigurationApi('native', async () => { calls++; throw Error('private'); }, async () => () => {});
+  await assert.rejects(api.status({...origin, get requestId() { reads++; return origin.requestId; }}), {code:'agent_configuration_unconfirmed'});
+  await assert.rejects(api.continue(origin, 'constructor'), {code:'agent_configuration_unconfirmed'});
+  await assert.rejects(api.continue(origin, 'prepare'), {code:'agent_configuration_unconfirmed'});
+  assert.equal(reads, 0);
+  assert.equal(calls, 1);
+});

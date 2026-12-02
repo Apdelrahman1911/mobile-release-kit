@@ -233,3 +233,18 @@ test('preview-only and published app source cannot obtain new-app delegation', a
   k.emit(ownerStatus(2, p)); assert.equal(k.actions.allow(), false); assert.equal(k.native.getState().issue, 'protocol');
   await h.finishAll(); await k.finishAll();
 });
+
+test('an empty identity check after an initial read failure permits a fresh acknowledgement', async () => {
+  const h = harness();
+  await h.read();
+  h.acknowledgeNew();
+  assert.equal(h.actions.check(), true);
+  h.calls.at(-1).reject(Error('private'));
+  await flush();
+  assert.equal(h.actions.acknowledge(true), false);
+  assert.equal(h.actions.check(), true);
+  h.calls.at(-1).resolve(null);
+  await flush();
+  assert.equal(h.actions.acknowledge(true), true);
+  assert.equal(h.actions.getSnapshot().canAllow, true);
+});

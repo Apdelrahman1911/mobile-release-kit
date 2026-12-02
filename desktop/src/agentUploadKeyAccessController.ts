@@ -59,6 +59,7 @@ export class AgentUploadKeyAccessController {
   private preparation: { address: Address; attempt: AgentUploadKeyPreparation; allowJoined: boolean } | null = null;
   private disposed = false;
   private listeners = new Set<() => void>();
+  private readFailureOnly = false;
   private state: AgentUploadKeyAccessView = Object.freeze({ kind: 'bind-reviewed', access: null, acknowledged: false,
     newApplication: false, backupRecord: null, prepareRecord: null, stale: true, unknown: false, issue: null, pending: null, revoking: false });
   constructor(source: Source) { this.source = source; this.syncContext(); }
@@ -188,7 +189,12 @@ export class AgentUploadKeyAccessController {
     const now = this.now();
     return this.state.stale || !this.state.access?.enabled || this.permissionEnd === null || now === null ? null : Math.max(0, Math.ceil((this.permissionEnd - now) / 1000));
   }
-  private unknown(): void { this.consent = null; this.preparation?.attempt.invalidate(); this.patch({ unknown: true, stale: true, acknowledged: false, newApplication: false, issue: uncertain }); }
+  private unknown(readFailure = false): void {
+    this.readFailureOnly = readFailure && (!this.state.unknown || this.readFailureOnly);
+    this.consent = null;
+    this.preparation?.attempt.invalidate();
+    this.patch({ unknown: true, stale: true, acknowledged: false, newApplication: false, issue: uncertain });
+  }
   private begin(kind: Work['kind'], c: AgentUploadKeyContext, address: Address | null, witness: Witness | null): Work {
     if (kind === 'revoke') { this.generation = {}; this.preparation?.attempt.invalidate(); } // Fence Allow BEFORE notifying a subscriber.
     this.consent = null;
@@ -227,7 +233,10 @@ export class AgentUploadKeyAccessController {
       this.permissionEnd = old?.grantId === a.grantId && this.permissionEnd !== null && deadline !== null ? Math.min(this.permissionEnd, deadline) : deadline;
     } else this.permissionEnd = null;
     const current = sameContext(w.context, this.read()) && (w.witness === null || this.current(w.witness));
-    this.patch({ access: a, stale: !current || this.state.unknown, ...(this.state.unknown ? {} : { issue: null }) });
+    const recovered = this.readFailureOnly && current && w.kind === 'status' && !w.address && !a.grantId;
+    if (recovered || a.grantId) this.readFailureOnly = false;
+    const unknown = this.state.unknown && !recovered;
+    this.patch({ access: a, unknown, stale: !current || unknown, ...(unknown ? {} : { issue: null }) });
     return a;
   }
   private async correlate(w: Work, a: AgentUploadKeyAccess | null): Promise<void> {
@@ -292,7 +301,7 @@ export class AgentUploadKeyAccessController {
       w.sent = true; w.original = c.port.status();
       if (!w.original || typeof w.original.then !== 'function') { this.unknown(); return true; }
       await this.correlate(w, this.accept(w, await w.original));
-    } catch { if (this.delivered(w)) this.unknown(); }
+    } catch { if (this.delivered(w)) this.unknown(!w.address); }
     finally { this.finish(w); }
     return w.sent;
   }
