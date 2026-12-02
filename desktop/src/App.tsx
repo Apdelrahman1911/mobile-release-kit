@@ -116,7 +116,8 @@ import { IosAppTargetField } from './components/IosAppTargetField.tsx';
 import { copyIosAppTarget, iosAppTargetHints } from './iosAppTargetHints.ts';
 import type { IosTargetChoiceContext } from './iosAppTargetHints.ts';
 import { ProgressiveDisclosure } from './components/ProgressiveDisclosure.tsx';
-import { TechnicalDetailsToggle, useShowTechnicalDetails } from './components/TechnicalDetails.tsx';
+import { CommandPalette } from './ui/command-palette.tsx';
+import { technicalDetailsPreference, TechnicalDetailsToggle, useShowTechnicalDetails } from './components/TechnicalDetails.tsx';
 import { ReleaseVersionEditController, versionOwnerReason, versionProjectDirty, versionRetainsDraft } from './releaseVersionEditController.ts';
 import { versionEditError } from './releaseVersionEdit.ts';
 import { ReleaseInputGuidanceController } from './releaseInputGuidance.ts';
@@ -2492,6 +2493,9 @@ export function App() {
           </nav>
         </div>
         <div className="shell-topbar-actions">
+          <CommandPalette collapsed={sidebarCollapsed} onNavigate={navigate} onTheme={setTheme}
+            onToggleSidebar={() => setSidebarCollapsed(value => !value)}
+            onToggleDetails={() => technicalDetailsPreference.set(!technicalDetailsPreference.get())} />
           <span role="status" className="shell-runtime" data-state={engineState} title={engineDetail}><span className="shell-runtime-dot" aria-hidden="true" />{engineLabel}</span>
           <button type="button" className="shell-refresh-button" disabled={!session || loading || session.snapshotRequest !== null || refreshReason !== null}
             aria-label="Refresh saved project files" title={!session ? 'Choose a project first.' : refreshReason ?? 'Read saved project files again. Your draft is kept.'}

@@ -1488,3 +1488,37 @@
   background: var(--primary);
   color: var(--primary-foreground);
 }
+
+.command-trigger, .command-search, .command-option { display: flex; align-items: center; gap: .55rem; }
+.command-trigger {
+  min-height: 30px; padding: 0 .55rem; white-space: nowrap; border-radius: var(--radius);
+  background: var(--card); border: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px;
+}
+.command-trigger:hover, .command-option:hover, .command-option[aria-selected="true"] {
+  color: var(--accent-foreground); background: var(--accent);
+}
+.command-trigger kbd, .command-palette kbd {
+  font-family: inherit; font-size: 11px; line-height: 1.4;
+  border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; color: var(--muted-foreground);
+}
+.command-palette .ui-modal__surface { gap: 0; padding: 0; }
+.command-search { padding: .8rem 1rem; border-bottom: 1px solid var(--border); color: var(--muted-foreground); }
+.command-search input[role="combobox"] {
+  flex: 1; width: 0; min-width: 0; padding: .3rem 0; border: 0; outline: none;
+  box-shadow: none; background: transparent; color: var(--foreground); font-size: 14px;
+}
+.command-dismiss { border: 0; background: transparent; padding: 4px; cursor: pointer; }
+.command-list { max-height: min(23rem, calc(100dvh - 7rem)); overflow-y: auto; overscroll-behavior: contain; }
+.command-list [role="group"] { padding: .35rem; }
+.command-list [role="group"] + [role="group"] { border-top: 1px solid var(--border); }
+.command-group-title { font-size: 12px; font-weight: 600; color: var(--muted-foreground); padding: .45rem .55rem; }
+.command-option { cursor: pointer; padding: .5rem .55rem; border-radius: var(--radius); font-size: 14px; }
+.command-option svg { color: var(--muted-foreground); }
+.command-option kbd { margin-inline-start: auto; }
+.command-empty { text-align: center; margin: 0; padding: 2rem 1rem; color: var(--muted-foreground); }
+@media (max-width: 1100px) {
+  .command-trigger span { display: none; }
+}
+@media (max-width: 960px) {
+  .command-trigger kbd { display: none; }
+}
