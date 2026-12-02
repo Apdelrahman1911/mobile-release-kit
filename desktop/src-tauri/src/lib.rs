@@ -157,6 +157,8 @@ compile_error!("Ubuntu publisher requires its isolated Linux x86_64 GNU Cargo ro
 
 // Shared unchanged DATA modules remain at the same crate paths for both graphs.
 pub mod error;
+#[cfg(any(test, feature = "desktop-shell"))]
+mod asc_dashboard;
 mod bounded_json_seed;
 
 // Inert fixture paths for tests of the host's absolute-path predicates. Keep
