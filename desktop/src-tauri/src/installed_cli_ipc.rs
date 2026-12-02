@@ -270,6 +270,12 @@ async fn serve_one(mut stream: UnixStream, service: Arc<ApplicationService>, end
 fn same_user(stream: &UnixStream) -> Result<(), Error> {
     if stream.peer_cred().map_err(|_| Error::AccessDenied)?.uid() != store::uid() { Err(Error::AccessDenied) } else { Ok(()) }
 }
+// Only a peer that presented the exact launch capability receives these
+// bounded admission reasons. Every non-A byte still denies older clients.
+const ADMISSION_FAILURES: &[(Error, u8)] = &[
+    (Error::Expired, b'E'), (Error::StateUnknown, b'S'), (Error::Conflict, b'C'),
+    (Error::RecoveryRequired, b'R'), (Error::Busy, b'B'), (Error::Unavailable, b'U'),
+];
 async fn serve_exchange<'a>(stream: &mut UnixStream, service: &ApplicationService, endpoint: &'a Endpoint, metadata: &mut Option<MetadataExchange<'a>>) -> Result<(), Error> {
     same_user(stream)?;
     endpoint.check(service)?;
@@ -281,7 +287,12 @@ async fn serve_exchange<'a>(stream: &mut UnixStream, service: &ApplicationServic
     }
     let client: ClientSession = match service.admit_client() {
         Ok(client) => client,
-        Err(_) => { let _ = stream.write_all(b"D").await; return Err(Error::AccessDenied); }
+        Err(error) => {
+            let code = ADMISSION_FAILURES.iter().find(|(reason, _)| *reason == error)
+                .map_or(b'D', |(_, code)| *code);
+            let _ = stream.write_all(&[code]).await;
+            return Err(error);
+        }
     };
     stream.write_all(b"A").await.map_err(|_| Error::Unavailable)?;
     stream.write_all(service.instance().as_str().as_bytes()).await.map_err(|_| Error::Unavailable)?;
@@ -400,7 +411,10 @@ async fn client_exchange(directory: &store::Directory, request: &p::Request, dea
         stream.write_all(&raw).await.map_err(|_| Error::Unavailable)?;
         let mut accepted = [0u8; 1];
         stream.read_exact(&mut accepted).await.map_err(|_| Error::Unavailable)?;
-        if accepted != *b"A" { return Err(Error::AccessDenied); }
+        if accepted != *b"A" {
+            return Err(ADMISSION_FAILURES.iter().find(|(_, code)| *code == accepted[0])
+                .map_or(Error::AccessDenied, |(reason, _)| *reason));
+        }
         let mut instance = [0u8; 32]; stream.read_exact(&mut instance).await.map_err(|_| Error::Unavailable)?;
         if instance != capability.instance.as_str().as_bytes() { return Err(Error::Conflict); }
         write_frame(&mut stream, &p::encode_request(request)?).await?;
@@ -686,6 +700,11 @@ mod tests {
                 assert_eq!(answer, *b"D"); close_stream(stream).unwrap();
             }
             service.revoke_agent_read().unwrap(); assert_eq!(request(&f.app, &list()).await.err(), Some(Error::AccessDenied));
+            service.allow_agent_read(vec![id.clone()], Duration::from_nanos(1)).unwrap();
+            assert_eq!(request(&f.app, &list()).await.err(), Some(Error::Expired));
+            service.allow_agent_read(vec![id.clone()], Duration::from_secs(30)).unwrap();
+            service.fence_native_history();
+            assert_eq!(request(&f.app, &list()).await.err(), Some(Error::StateUnknown));
             host.shutdown().await.unwrap(); service.stop().unwrap(); store.close().unwrap();
             assert_eq!(request(&f.app, &list()).await.err(), Some(Error::Unavailable));
             drop((host, service, store));

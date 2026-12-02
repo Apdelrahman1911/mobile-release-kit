@@ -1142,6 +1142,21 @@ test('CLI combined Open/Prepare retains both real callers; manual build-only the
   assert.deepEqual(h.controller.selectedEntry().original.values,{name:'1.2',build:'8'});assert.equal(h.state.edit.integrityFailed,false);
 });
 
+test('CLI checkout survives a config validation update before the original Open returns',async()=>{
+  const h=preparationHarness();await h.controller.connect(h.api);
+  h.prepareEvent(queuedPreparation());await flush();
+  const selected=h.selected();
+  h.publish(h.owner('editing'));h.prepareOpened();
+  h.dispatch({type:'validate-start',projectId:'p',requestId:1,revision:selected.revision,baselineGeneration:selected.baselineGeneration});
+  assert.notEqual(h.selected(),selected);
+  assert.equal(h.selected().project,selected.project);
+  h.last('agent-open').resolve(clone(h.frame));await flush();
+  assert.equal(h.count('agent-prepare'),1);
+  h.publish(h.owner('reviewing'));h.prepareReview();h.last('agent-prepare').resolve(clone(h.frame));await flush();
+  assert.ok(h.controller.canApply());
+  assert.equal(h.count('agent-allow'),0);assert.equal(h.count('agent-apply'),0);
+});
+
 test('CLI reserved preparation uses only original ID and native-selected values for Android/iOS/paired',async t=>{
   for(const mode of ['android','ios','paired'])await t.test(mode,async()=>{
     const ios=mode!=='android',values={name:'1.2',build:ios?'8':'10000'},raw=ORIGINAL.replace("'1.2.3'","'1.2'"),h=preparationHarness({raw,opened:checkout(raw,{name:'1.2',build:'7'},{iosEnabled:ios})});
