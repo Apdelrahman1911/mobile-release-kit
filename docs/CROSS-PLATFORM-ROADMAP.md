@@ -2,7 +2,7 @@
 
 **As of 2026-12-02, Desktop 0.2.13 is on hold for publication.** Its validation media target Apple Silicon on macOS 26. Windows, Linux, Intel and macOS 15 each require implementation and installed acceptance on their target systems.
 
-Scope: macOS 15/Intel ([#72], [#73], [#84]); Windows x64 MSI, Authenticode,
+Scope includes shared GitHub device and PAT sign-in ([#70], [#71]); macOS 15/Intel ([#72], [#73], [#84]); Windows x64 MSI, Authenticode,
 credential vault, installed CLI and Android build ([#31]–[#39], [#80], [#81]);
 Linux Debian/RPM/other distro packaging, Secret Service, Btrfs/kernel admission,
 local Android build ([#40]–[#44], [#74]–[#78], [#89]).
@@ -37,6 +37,19 @@ The backlog already keeps these efforts independent of the Apple Silicon draft.
 exclusions remain in [KNOWN-ISSUES.md](../KNOWN-ISSUES.md) and are not
 reclassified by this roadmap.
 
+### Branch verification on `qualification/0213-continuation`
+
+Source and line references below use `a08eee24`. The packaging changes in `fdae6c46` and `c06f44ed` are merged. These local checks used that source on macOS. The installed runs in §8 identify their own, earlier commits.
+
+| Track | Verification on this tree |
+| --- | --- |
+| Debian and RPM | **251 tests run, 249 passed, 2 Linux xattr checks skipped on macOS.** Under `tests/desktop/`, [test_linux_packaging_phase2.py](../tests/desktop/test_linux_packaging_phase2.py#L19) covers Debian version/control, host admission, AppStream, maintainer scripts and the fail-closed RPM template (6). The other suites are `test_ubuntu_assembly.py` (6), `test_ubuntu_deb_staging.py` (6), `test_ubuntu_lifecycle_source_pins.py` (4), `test_ubuntu_publication_ci.py` (23), `test_ubuntu_publication_lifecycle.py` (195) and `test_ubuntu_workflow_source.py` (11). |
+| Windows | **36 passed** in [test_windows_packaging_phase2.py](../tests/desktop/test_windows_packaging_phase2.py#L26) (2) and [test_windows_msi_preparation.py](../tests/desktop/test_windows_msi_preparation.py#L24) (34). They exercise package identity, machine-owned uninstall scope and inert MSI inputs built from the existing roster. |
+| GitHub | **47 passed** in [github-device-connection.test.mjs](../desktop/tests/github-device-connection.test.mjs) (18) and [github-connection.test.mjs](../desktop/tests/github-connection.test.mjs) (29). These exercise controller and protocol behavior with test bindings. |
+| macOS | **2 focused staging tests passed** for [per-target release selection](../tests/desktop/test_macos_installed_staging.py#L13007) and [manifest digest and bootstrap inventory](../tests/desktop/test_macos_installed_staging.py#L13066). Both architectures use the current dashboard scripts. |
+
+The Ubuntu publisher now checks the current Desktop version and the seven local Cargo package paths. Its supplier notice inventory and the workflow's lifecycle-entry digest were refreshed alongside the pinned core sources. Rebuild and install the resulting DEB on Ubuntu x86_64 to qualify those inputs. Fedora/RHEL payload staging still stops at `%install`. [Cargo admission](../desktop/tools/ci_ubuntu_publication.py#L1772) · [Notice inputs](../desktop/packaging/debian/native-notices/inputs.json) · [Core pins](../desktop/tools/ubuntu_publication_lifecycle.py#L2272) · [Workflow digest](../.github/workflows/desktop-ubuntu-publication.yml#L72) · [RPM build gate](../desktop/packaging/rpm/mobile-release-kit-desktop.spec.in#L15)
+
 ## 2. Current disposition at a glance
 
 | Platform / target | Tracked implementation | Most relevant current evidence | Not established | Open work |
@@ -52,6 +65,12 @@ reclassified by this roadmap.
 **Do not infer readiness from the green cross-platform source matrix.** That run
 executes library tests and one embedded-frontend shell build per native target;
 it does not build or install the Windows MSI or Linux DEB. [desktop-ci.yml](../.github/workflows/desktop-ci.yml#L203)
+
+### GitHub Device Flow and optional PAT ([#70], [#71])
+
+1. **Register the app.** The owner enables device flow on the GitHub App, chooses repository permissions and supplies its public client ID and a test installation. The Rust source currently sets `CLIENT_ID = None`. The worker requests the OAuth `repo` scope and its decoder expects an OAuth-style token response. Align request, consent text and response handling with the registered App's permission and token-expiry policy. Keep the client ID and verification URL build-controlled. [Rust configuration](../desktop/src-tauri/src/github_device_protocol.rs#L12) · [Worker protocol](../src/mobile_release/github_device_protocol.py#L154)
+2. **Wire each installed runtime.** Preserve the controller’s explicit start, browser-open, check and cancel actions. The device runtime checks macOS bindings today. Add verified Windows/Linux runtime and browser adapters, with the same project, repository and operation binding. PAT entry already performs a single native handoff and clears the field. Update the current session-only UX when adding vault-backed retention. Store retained credentials only in the qualified Keychain, Windows vault (#37) or Secret Service (#43). Keep tokens out of status replies, logs, fixtures and project files. [Device controller](../desktop/src/githubDeviceConnectionController.ts#L22) · [Installed gate](../desktop/src-tauri/src/runtime.rs#L2033) · [PAT form](../desktop/src/components/GitHubConnection.tsx#L75) · [Native PAT entry](../desktop/src-tauri/src/asset_session.rs#L4738)
+3. **Exit gate.** On installed macOS, Windows 11 x64 and Linux x86_64, use both methods to verify the selected account and repository. Exercise pending/slow-down, denial, expiry, cancellation, changed project, insufficient permissions and locked vault. Verify disconnect and restart behavior against the chosen retention policy, inspect redacted diagnostics, and record the build and platform for each method. [Acceptance scope](release/AGENT-ASSIGNMENTS.md#L785)
 
 ## 3. macOS 15 and Intel
 
@@ -104,8 +123,7 @@ it does not build or install the Windows MSI or Linux DEB. [desktop-ci.yml](../.
   verifier paths inventoried in [#72].
 - Replace the 26-major runtime gate with the reviewed 15+ predicate and complete
   the availability/API changes, including the `RENAME_RESOLVE_BENEATH` case.
-- Add macOS 15 hosted/VM coverage and the packaging/CI host gates. No current
-  workflow selects a macOS 15 runner.
+- Add macOS 15 hosted/VM coverage and the packaging/CI host gates. The Desktop CI matrix currently selects macOS 26 for both architectures.
 - Keep the Xcode distinction explicit: the #72 inventory notes that pinned Xcode
   26.3 needs macOS 15.6, while the app target is macOS 15.0. iOS build/sign
   capability must therefore be detected separately ([#90]) rather than inferred
@@ -132,6 +150,8 @@ candidate from #57; the owner device/account inventory from [#24].
 `#72 (minimums/API/runtime gate/CI) → #57 unified candidate → #84 macOS 15
 acceptance`. #90 capability detection should land with the Xcode/minimum work so
 unsupported iOS features are not exposed on a supported macOS 15 host.
+
+For #72, change the staged CPython minimum and final plist verifier alongside the declarations above. On macOS 15 exercise the state-file swap with both original files held, atomic exchange and symlink refusal. Verify each bundled Mach-O deployment minimum and run fresh install, upgrade, launch and removal on 15 and 26. Record host OS, CPU and package hash. [CPython lock](../desktop/tools/stage_macos_installed.py#L1116) · [Bundle verifier](../desktop/tools/stage_macos_installed.py#L3737) · [Native state swap](../desktop/native/macos-installed-native/src/native.m#L395)
 
 ### 3.2 macOS Intel ([#73], [#61])
 
@@ -201,6 +221,8 @@ confirmation.
 also blocked by #57. Coordinate #72 and #73 so the Intel package does not ship a
 different minimum or API set from ARM.
 
+For #73, stage Intel from the current x86_64 supplier inputs, retain the target check on historical inputs and bind each production carrier, attestation and update to its own target and digest. On an Intel Mac inspect the slices of the app, helpers and bundled Python, verify Developer ID signatures, notarization and stapled tickets, then install, run the app and CLI, upgrade and remove that same package. [Target map](../desktop/macos-installed-inputs/platforms-v1.json#L12) · [Supplier selection](../desktop/tools/stage_macos_installed.py#L2283)
+
 ## 4. Windows x64
 
 ### 4.1 Implementation in the tracked tree
@@ -245,11 +267,15 @@ different minimum or API set from ARM.
   medium integrity, deny-only trusted groups and no unapproved privileges
   ([security.rs](../desktop/native/windows-installed-native/src/security.rs#L245)).
 
+**#31 roster reconciliation.** Add the two [prepared dashboard scripts](../desktop/tools/prepare_runtime.py#L94) in sorted order to the [publisher roster](../desktop/native/windows-installed-native/src/publication.rs#L15) and [loader requirements](../desktop/src-tauri/src/runtime_windows_version.rs#L11). This gives 67 runtime files including the manifest, and 69 MSI inputs including shell and publisher. The manifest's zero-based ordinal moves from 23 to 24. Bind that ordinal and all copy, seal, readback and diagnostic bounds to the reviewed roster in both the [native publisher](../desktop/native/windows-installed-native/src/publication.rs#L1147) and [safe publisher](../desktop/src-tauri/src/runtime_publication_windows.rs#L130).
+
+Update the [MSI roster parser and traversal caps](../desktop/tools/prepare_windows_msi.py#L234), [generated C++ array](../desktop/tools/build_windows_transaction.py#L33) and [WiX fixture counts](../tests/desktop/test_windows_msi_preparation.py#L49) together. Keep exact path, size and hash equality in the [pre-build comparison](../desktop/tools/prepare_windows_transaction_run.py#L115) and [native transaction](../desktop/packaging/windows/native-transaction/transaction.cpp#L175). Gate on missing, extra and modified files refusing, followed by all ten SYSTEM lifecycle cases and installed smoke on Windows x64. A shipping receipt also requires the ordinary MSI path, timestamped Authenticode under #22/#32 and an installed N-1 upgrade with retained data.
+
 ### 4.2 Remaining gaps by issue
 
 | Issue | Current gap |
 | --- | --- |
-| [#31] Production MSI | The generated package still has `LaunchCondition 0` with “NONSHIPPING” text ([prepare_windows_msi.py](../desktop/tools/prepare_windows_msi.py#L323)); `--build` still refuses qualification ([same](../desktop/tools/prepare_windows_msi.py#L386)). The tested MSI is renamed `MobileReleaseKit-NONSHIPPING.msi` and installed only through `DISPOSABLE-VALIDATION-ONLY.mst`. |
+| [#31] Production MSI | The generated package still has `LaunchCondition 0` with “NONSHIPPING” text ([prepare_windows_msi.py](../desktop/tools/prepare_windows_msi.py#L326)); `--build` still refuses qualification ([same](../desktop/tools/prepare_windows_msi.py#L389)). The tested MSI is renamed `MobileReleaseKit-NONSHIPPING.msi` and installed only through `DISPOSABLE-VALIDATION-ONLY.mst`. |
 | [#32] Authenticode | No signing step exists in the Windows workflow. The build binds hashes before packaging; signing would have to preserve that ordering. External identity is [#22], protected environment is [#52]. |
 | [#33] Project selection/engine | `project.snapshot` is admitted, but the installed-app smoke only installs, launches, observes text/screenshot, closes, reopens and uninstalls ([Invoke-InstalledAppSmoke.ps1](../desktop/packaging/windows/Invoke-InstalledAppSmoke.ps1#L4)). It does not select a fixture project or read engine-backed data. |
 | [#34] Upgrade/repair/data | The lifecycle `msi` case exercises install, repair, uninstall and reinstall of the *same* build. There is no N-1 install, user-data seed, upgrade and preservation case. Data lives under the user’s Local AppData; no tracked upgrade receipt exists. |
@@ -359,7 +385,7 @@ preserved.
 
 | Issue | Current gap |
 | --- | --- |
-| [#40] Remove exact-kernel pin | The base runtime floor is 6.8+, but the installed feature profiles still compare the release string to `6.17.0-1022-azure` exactly; the file contains 46 occurrences, starting at [runtime.rs](../desktop/src-tauri/src/runtime.rs#L835). The user’s Ubuntu GA/HWE/cloud kernel and even the current CI kernel can still fall back to read-only drafting. |
+| [#40] Remove exact-kernel pin | The base runtime floor is 6.8+, but the installed feature profiles still compare the release string to `6.17.0-1022-azure` exactly; the file contains 46 occurrences, starting at [runtime.rs](../desktop/src-tauri/src/runtime.rs#L836). The user’s Ubuntu GA/HWE/cloud kernel and even the current CI kernel can still fall back to read-only drafting. |
 | [#89] Btrfs/oo7/portable kernel | `protected_mount` accepts only ext4 or XFS ([installed_runtime_data.rs](../desktop/src-tauri/src/installed_runtime_data.rs#L101)); `parse_root_mount` maps only `ext4`/`xfs` and refuses other root filesystems ([same](../desktop/src-tauri/src/installed_runtime_data.rs#L344)). The Linux keyring provider still hashes one exact `/usr/bin/gnome-keyring-daemon` build plus its systemd unit/socket ([vault_keyring_linux.rs](../desktop/src-tauri/src/vault_keyring_linux.rs#L1920)); this is the provider-identity problem called out by #43/#89 (GNOME Keyring, oo7, KWallet). |
 | [#43] Secret Service vault | Source files exist, but the keyring header says provider/native qualification remain off ([vault_keyring_linux.rs](../desktop/src-tauri/src/vault_keyring_linux.rs#L3)), and no installed Linux receipt covers initialize, import, replace, delete, restart, locked/unavailable keyring or a non-GNOME provider. |
 | [#44] Production Debian metadata | Staging includes the project copyright under the binary package name and AppStream metadata linked to the installed launcher. The candidate maintainer mailbox still needs owner approval or replacement. Rebuild and inspect the DEB on Ubuntu and qualify the N-1 upgrade and purge before release. |
@@ -379,6 +405,12 @@ preserved.
 | Ubuntu 24.04 amd64 | DEB with dependencies computed from the final ELF files | 0.2.13 install, N-1 upgrade, purge and reinstall with project data and published runtimes retained |
 | Fedora x86_64 | RPM metadata template | Fedora-built payload, dependency and notice closure, default Btrfs root, kernel and Secret Service provider acceptance |
 | RHEL-compatible x86_64 | Same template with a distribution-specific release suffix | Select and record a target major version, verify its WebKitGTK/GTK ABI and kernel capabilities, then exercise publisher, upgrade and erase on an admitted filesystem |
+
+**#89 implementation and exit gates**
+
+- **Btrfs.** Extend native filesystem magic and the root-subvolume model together. The parser currently requires the mount root field to be `/`, which excludes a default Btrfs subvolume such as `/@`. Bind the admitted subvolume and device to the original descriptor and mount namespace. Preserve ID-mapped, noexec and unknown-attribute refusals. Update both Python observers with the same criteria. On a default Btrfs VM exercise the publisher, reject a substituted subvolume or bind mount, and rerun ext4/XFS cases. [Native observation](../desktop/native/linux-mount-observation/src/lib.rs#L97) · [Root parsing](../desktop/src-tauri/src/installed_runtime_data.rs#L341) · [Hosted preparation](../desktop/tools/prepare_hosted_ubuntu_data.py#L296) · [Installed observer](../desktop/tools/ubuntu_publication_lifecycle.py#L7334)
+- **Kernel.** Replace the repeated Azure release comparisons with a shared installed capability check. Probe the required syscall, mount identity and namespace facts on the running kernel. Enable each feature only after its own runtime checks pass. Test GA, HWE and cloud kernels on x86_64, including missing or denied observations. [Base floor](../desktop/src-tauri/src/installed_runtime_data.rs#L179) · [Feature predicate](../desktop/src-tauri/src/runtime.rs#L836) · [statmount query](../desktop/native/linux-mount-observation/src/lib.rs#L123)
+- **Secret Service.** Extend provider acquisition to reviewed distro packages for oo7 and GNOME Keyring, and qualify KWallet wherever selected. Bind the live D-Bus unique owner, UID and process image to the package and activation unit, then recheck on use. Independently review the identity design. On each default desktop test create, replace, restart, unlock and delete, plus unavailable service, owner replacement and cancellation before enabling #43. [Provider acquisition](../desktop/src-tauri/src/vault_keyring_linux.rs#L1906) · [Process binding](../desktop/src-tauri/src/vault_keyring_linux.rs#L1989)
 
 ### 5.3 Qualification evidence
 
@@ -408,8 +440,7 @@ preserved.
   #43/#89, including locked/unavailable-keyring cases.
 - Owner-selected maintainer contact, version/tag/channel decision [#20] and
   version source [#27] for #44.
-- [#52] protected signing/provenance and [#53]–[#57] release assembly for
-  publishable Linux artifacts.
+- The owner provides Linux x86_64 package builders and approves the distribution signing identity and protected key access under [#52]. Verify the distributed signatures and bind each DEB/RPM hash to its tested build in [#53]–[#57].
 - [#83] safe explicit removal of retained user data, which #41 depends on.
 
 ### 5.5 Sequence
@@ -480,6 +511,7 @@ ownership rules.
 | 1c. Linux foundation | #74 matrix (can start now); #40 kernel profiles; #89 Btrfs/provider identity; #43 Secret Service | Matrix document; installed runtime admits reviewed distro defaults; vault lifecycle on supported providers | #26 for build/install work |
 | 2a. Windows features | #36 save/edit, #37 vault, #38 GitHub, #39 diagnostics/Android, #34 lifecycle, #81 elevated, #80 CLI | Installed Windows fixture journeys; N-1 upgrade/data; CLI on PATH; both privilege modes | #31/#33/#35, #83 |
 | 2b. Linux features | #44 metadata, #77 Debian widening, #75 RPM, #76 other format, #42 installed cases, #78 Android, #41 lifecycle, #80 CLI | Installed DEB/RPM/other-format journeys; upgrade/purge; local Android; CLI on PATH | #40/#43/#74, #83 |
+| 2c. GitHub sign-in | [#71] Device Flow and optional PAT across installed builds | Both sign-in methods verified on all three platforms, including permission and vault refusal cases | #26, owner registration #70, qualified platform vaults |
 | 3. Unified candidate | [#57] draft candidate from verified platform runs; [#53]–[#56] provenance/docs | One exact candidate with platform artifacts and hashes | All Phase 2 |
 | 4. Real acceptance | [#58] Windows 11 x64; [#59] Linux matrix; [#61] macOS Intel; [#84] macOS 15 (plus [#60] Apple Silicon) | Physical/VM acceptance on the exact candidate | #24, #57 |
 | 5. Publication | [#67] final docs/status; [#68] merge; [#69] tag/release | Exact approved bytes published; draft reconciled | Stage 4 and owner authorization |
