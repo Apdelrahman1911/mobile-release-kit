@@ -16,7 +16,8 @@ if str(_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT / "src"))
 
 from mobile_release import play_dashboard as dashboard
-from mobile_release._play_dashboard_http import (MAX_RESPONSE_BYTES, HttpResponse, PlayHttpTransport)
+from mobile_release._play_dashboard_http import (
+    MAX_RESPONSE_BYTES, HttpResponse, PlayHttpTransport, PlayTransportError)
 
 PACKAGE = "com.example.dashboard"
 PUBLISHER = "/androidpublisher/v3/applications/" + PACKAGE
@@ -286,7 +287,7 @@ class ClientTests(unittest.TestCase):
                                                     timeout=5)
 
     def snapshot(self, **changes):
-        options = {"now": date(2026, 12, 2)}
+        options = {"now": date(2026, 12, 2), "edit_consent": True}
         options.update(changes)
         return self.client.snapshot(PACKAGE, **options)
 
@@ -436,7 +437,7 @@ class ClientTests(unittest.TestCase):
             raise RuntimeError("private credential detail")
         client = dashboard.PlayDashboardClient(broken, transport=self.fixture)
         with self.assertRaises(dashboard.PlayApiError) as raised:
-            client.snapshot(PACKAGE)
+            client.snapshot(PACKAGE, edit_consent=True)
         self.assertEqual(raised.exception.kind, "auth-unavailable")
         self.assertNotIn("private credential detail", str(raised.exception))
         self.assertEqual(self.fixture.requests, [])
@@ -623,9 +624,85 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(value["capabilities"]["editSafety"]["cleanup"], "delete-in-finally")
 
 
+class DeadlineTests(unittest.TestCase):
+    def test_work_deadline_stops_new_reads_but_reserves_edit_cleanup(self):
+        now = [0.0]
+        calls = []
+
+        class Transport:
+            def request_json(self, method, url, headers, body, *, timeout=None):
+                calls.append((method, urlsplit(url).path, timeout))
+                now[0] += 4
+                path = urlsplit(url).path
+                if path.endswith("/reviews"):
+                    return HttpResponse(200, {}, b'{"reviews":[]}')
+                if path.endswith("/edits") and method == "POST":
+                    return HttpResponse(200, {}, b'{"id":"deadline-edit"}')
+                if path.endswith("/edits/deadline-edit") and method == "DELETE":
+                    return HttpResponse(204, {}, b"")
+                if path.endswith("/details"):
+                    return HttpResponse(200, {}, b'{}')
+                if path.endswith("/tracks"):
+                    return HttpResponse(200, {}, b'{"tracks":[]}')
+                if path.endswith("/bundles"):
+                    return HttpResponse(200, {}, b'{"bundles":[]}')
+                if path.endswith("/apks"):
+                    return HttpResponse(200, {}, b'{"apks":[]}')
+                if path.endswith("/listings"):
+                    return HttpResponse(200, {}, b'{"listings":[]}')
+                if path.endswith("/inappproducts"):
+                    return HttpResponse(200, {}, b'{"inappproduct":[]}')
+                if path.endswith("/subscriptions"):
+                    return HttpResponse(200, {}, b'{"subscriptions":[]}')
+                if path.endswith(":query"):
+                    return HttpResponse(200, {}, b'{"rows":[]}')
+                if path.endswith("/anomalies"):
+                    return HttpResponse(200, {}, b'{"anomalies":[]}')
+                if path.endswith("/errorIssues:search"):
+                    return HttpResponse(200, {}, b'{"errorIssues":[]}')
+                if path.endswith("/reviews"):
+                    return HttpResponse(200, {}, b'{"reviews":[]}')
+                raise AssertionError("unexpected request: " + method + " " + path)
+
+        client = dashboard.PlayDashboardClient(
+            lambda scopes: "INERT-TOKEN", transport=Transport(), deadline=10,
+            cleanup_reserve=20, monotonic=lambda: now[0])
+        value = client.snapshot(PACKAGE, now=date(2026, 12, 2), edit_consent=True)
+        self.assertTrue(value["capabilities"]["runtime"]["publisher"]["temporaryEdit"]["created"])
+        self.assertTrue(value["capabilities"]["runtime"]["publisher"]["temporaryEdit"]["deleted"])
+        self.assertEqual(calls[-1][:2], ("DELETE", PUBLISHER + "/edits/deadline-edit"))
+        self.assertTrue(any("deadline-exceeded" in warning for warning in value["warnings"]))
+        self.assertFalse(any(path.endswith(":commit") for _, path, _ in calls))
+
+    def test_expired_deadline_refuses_before_network_and_cleanup_stays_bounded(self):
+        calls = []
+        client = dashboard.PlayDashboardClient(
+            lambda scopes: "INERT-TOKEN",
+            transport=lambda *args: calls.append(args),
+            deadline=5, cleanup_reserve=10, monotonic=lambda: 5.0)
+        with self.assertRaises(dashboard.PlayApiError) as raised:
+            client.snapshot(PACKAGE, edit_consent=True)
+        self.assertEqual(raised.exception.kind, "deadline-exceeded")
+        self.assertEqual(calls, [])
+
+
 class TransportTests(unittest.TestCase):
     def setUp(self):
         self.transport = PlayHttpTransport(timeout=5)
+
+    def test_empty_trust_store_is_refused_before_connecting(self):
+        class EmptyContext:
+            def get_ca_certs(self):
+                return []
+
+        with patch("mobile_release._play_dashboard_http.ssl.create_default_context",
+                   return_value=EmptyContext()):
+            with self.assertRaises(PlayTransportError) as raised:
+                self.transport.send("GET", dashboard.PUBLISHER_ORIGIN
+                                    + "/androidpublisher/v3/applications/" + PACKAGE + "/reviews",
+                                    {"Accept": "application/json"}, b"")
+        self.assertIn("trust store", str(raised.exception))
+        self.assertNotIn("SECRET", str(raised.exception))
 
     def test_error_response_redacts_bearer_and_exposes_only_safe_fields(self):
         body = json.dumps({"error": {

@@ -154,7 +154,7 @@ tauri = { version = "=2.11.5", optional = true, default-features = false, featur
 rfd = { version = "=0.15.4", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "=0.30.1", default-features = false, features = ["fs", "poll"] }
+nix = { version = "=0.30.1", default-features = false, features = ["fs", "poll", "user"] }
 
 [target.'cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
 # Existing locked maintained HMAC/SHA2 pair for fixed LOCAL stable identifiers.

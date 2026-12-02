@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
@@ -384,13 +385,36 @@ class PlayDashboardClient:
     REQUEST_TIMEOUT = 30
 
     def __init__(self, token_provider, *, transport=None, timeout: int | None = None,
-                 clock=None):
-        _require(callable(token_provider), "The Google Play token provider was refused")
+                 clock=None, deadline: float | None = None, cleanup_reserve: int = 20,
+                 monotonic=None):
+        _require(callable(token_provider) or callable(getattr(token_provider, "provider", None)),
+                 "The Google Play token provider was refused")
         _require(clock is None or callable(clock), "The Google Play clock was refused")
+        _require(deadline is None or type(deadline) in (int, float) and math.isfinite(deadline),
+                 "The Google Play deadline was refused")
+        _require(type(cleanup_reserve) is int and 0 <= cleanup_reserve <= 120,
+                 "The Google Play cleanup reserve was refused")
+        _require(monotonic is None or callable(monotonic), "The Google Play clock was refused")
         self._token_provider = token_provider
         self._transport = transport or PlayHttpTransport(timeout=timeout or self.REQUEST_TIMEOUT)
         self.timeout = timeout or self.REQUEST_TIMEOUT
+        _require(type(self.timeout) is int and 1 <= self.timeout <= 300,
+                 "The Google Play timeout was refused")
         self._clock = clock
+        self._deadline = float(deadline) if deadline is not None else None
+        self._cleanup_deadline = (self._deadline + cleanup_reserve
+                                  if self._deadline is not None else None)
+        self._monotonic = monotonic or time.monotonic
+
+    def _request_timeout(self, *, cleanup: bool = False) -> int:
+        end = self._cleanup_deadline if cleanup else self._deadline
+        if end is None:
+            return self.timeout
+        remaining = end - self._monotonic()
+        if remaining <= 0:
+            raise PlayApiError("deadline-exceeded",
+                               "The Google Play request deadline was exceeded")
+        return max(1, min(self.timeout, int(remaining)))
 
     def _today(self) -> date:
         if self._clock is None:
@@ -407,9 +431,16 @@ class PlayDashboardClient:
             return datetime.fromtimestamp(value, timezone.utc).date()
         raise PlayDashboardError("The Google Play clock was refused")
 
-    def _token(self, scopes: tuple[str, ...]) -> str:
+    def _token(self, scopes: tuple[str, ...], *, timeout: int | None = None) -> str:
         try:
-            token = self._token_provider(scopes)
+            if callable(self._token_provider):
+                token = self._token_provider(scopes)
+            else:
+                provider = getattr(self._token_provider, "provider", None)
+                _require(callable(provider), "The Google Play token provider was refused")
+                token = provider(scopes, timeout=timeout)
+        except PlayApiError:
+            raise
         except Exception:
             raise _error("The Google authentication provider did not complete") from None
         if type(token) is not str or not token or len(token) > 8192 or any(
@@ -418,10 +449,13 @@ class PlayDashboardClient:
         return token
 
     def _request(self, method: str, url: str, *, scopes: tuple[str, ...],
-                 body: object | None = None, query: dict | None = None):
+                 body: object | None = None, query: dict | None = None,
+                 cleanup: bool = False):
         _require(method in ("GET", "POST", "DELETE") and type(url) is str and url.startswith("https://"),
                  "The Google Play request was refused")
-        token = self._token(scopes)
+        timeout = self._request_timeout(cleanup=cleanup)
+        token = self._token(scopes, timeout=timeout)
+        timeout = self._request_timeout(cleanup=cleanup)
         headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
         raw = b""
         if body is not None:
@@ -431,12 +465,11 @@ class PlayDashboardClient:
             url += ("&" if "?" in url else "?") + urlencode(query, doseq=True)
         try:
             if hasattr(self._transport, "request_json"):
-                value = self._transport.request_json(method, url, headers, raw,
-                                                     timeout=self.timeout)
+                value = self._transport.request_json(method, url, headers, raw, timeout=timeout)
                 return decode_http_response(value) if type(value) is HttpResponse else value
             if hasattr(self._transport, "send"):
                 return decode_http_response(self._transport.send(method, url, headers, raw))
-            response = self._transport(method, url, headers, raw, self.timeout)
+            response = self._transport(method, url, headers, raw, timeout)
             return decode_http_response(response)
         except PlayApiError:
             raise
@@ -461,7 +494,10 @@ class PlayDashboardClient:
         return value["id"]
 
     def _delete_edit(self, package_name: str, edit: str) -> None:
-        self._publisher(package_name, "/edits/" + quote(edit, safe=""), method="DELETE")
+        # Cleanup may use the reserved tail after the ordinary work deadline.
+        self._request("DELETE", PUBLISHER_ORIGIN + self._base(package_name)
+                      + "/edits/" + quote(edit, safe=""),
+                      scopes=(PUBLISHER_SCOPE,), cleanup=True)
 
     def _edit_read(self, package_name: str, edit: str, suffix: str):
         return self._publisher(package_name, "/edits/" + quote(edit, safe="") + suffix)
@@ -541,7 +577,8 @@ class PlayDashboardClient:
                 break
         return result[:max_results]
 
-    def prepare_review_reply(self, package_name: str, review_id: str, text: str) -> dict:
+    @staticmethod
+    def prepare_review_reply(package_name: str, review_id: str, text: str) -> dict:
         package = _package(package_name)
         review = _review_id(review_id)
         if type(text) is not str or not text or len(text) > REPLY_MAX_CHARS:
@@ -905,7 +942,7 @@ class PlayDashboardClient:
 
     def snapshot(self, package_name: str, *, now: date | None = None,
                  review_filters: dict | None = None, review_sort: str | None = None,
-                 edit_consent: bool = True) -> dict:
+                 edit_consent: bool = False) -> dict:
         package = _package(package_name)
         current = now or self._today()
         if isinstance(current, datetime):
@@ -934,7 +971,8 @@ class PlayDashboardClient:
                     temporary = {"created": True, "deleted": False, "consented": True}
                 except PlayApiError as error:
                     if error.kind in ("auth-unavailable", "transport-unavailable",
-                                      "invalid-response", "response-too-large"):
+                                      "invalid-response", "response-too-large",
+                                      "deadline-exceeded"):
                         raise
                     warnings.append("temporary edit: " + error.kind)
             else:

@@ -1001,6 +1001,29 @@ async fn project_snapshot(project_id: String, state: State<'_, ShellState>) -> R
     result
 }
 #[tauri::command]
+async fn play_dashboard(webview: Webview, request: Value, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
+    if webview.label() != MAIN_WINDOW { return Err(BridgeError::invalid()); }
+    let input = crate::play_dashboard::Request::parse(&request)?;
+    let bridge = state.bridge.clone();
+    let document = state.document.clone();
+    // The guard is held across the blocking child lifetime so two dashboard
+    // calls cannot open/clean temporary edits against the same account.
+    let guard = bridge.play_dashboard_guard()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let runtime = bridge.play_dashboard_runtime()?;
+        use crate::play_dashboard::{Action, AuthMode};
+        let material = match (input.action, input.auth_mode()) {
+            (Action::PrepareReply, _) => None,
+            (_, AuthMode::Vault) =>
+                Some(document.play_dashboard_service_account(input.package_name())?),
+            (_, AuthMode::Adc) => crate::play_dashboard::adc_material()?,
+        };
+        crate::play_dashboard::execute(&runtime, &input, material)
+    }).await.map_err(|_| BridgeError::protocol())?
+}
+
+#[tauri::command]
 async fn validate_config(draft: Value, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -6347,6 +6370,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             github_pull_request_status, github_pull_request_prepare, github_pull_request_create, github_pull_request_pending, github_pull_request_reconcile, github_pull_request_discard, github_pull_request_cancel,
             github_actions_retry_status, github_actions_retry_prepare, github_actions_retry_start, github_actions_retry_pending, github_actions_retry_reconcile, github_actions_retry_discard, github_actions_retry_cancel,
             github_play_cleanup_status, github_play_cleanup_prepare, github_play_cleanup_start, github_play_cleanup_pending, github_play_cleanup_observe, github_play_cleanup_discard, github_play_cleanup_cancel, github_play_cleanup_allow_agent,
+            play_dashboard,
             github_activity_status, github_activity_read, github_activity_cancel, github_browser_open,
             github_setup_publication_status, github_setup_publication_prepare, github_setup_publication_publish, github_setup_publication_pending, github_setup_publication_reconcile, github_setup_publication_discard, github_setup_publication_cancel,
             github_history_status, github_history_start, github_history_download_primary, github_history_cancel,

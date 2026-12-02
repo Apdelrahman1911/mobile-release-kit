@@ -107,22 +107,32 @@ def _error(kind: str, response: HttpResponse, reason: str | None,
                         endpoint=endpoint)
 
 
+def _tls_context() -> ssl.SSLContext:
+    """Default verification with a non-empty packaged/system trust store."""
+    context = ssl.create_default_context()
+    _require(bool(context.get_ca_certs()), "The Google Play TLS trust store was unavailable")
+    return context
+
+
 class PlayHttpTransport:
     def __init__(self, *, timeout: int = 30):
         _require(type(timeout) is int and 1 <= timeout <= 300, "The Google Play timeout was refused")
         self.timeout = timeout
 
-    def send(self, method: str, url: str, headers: dict, body: bytes) -> HttpResponse:
+    def send(self, method: str, url: str, headers: dict, body: bytes, *,
+             timeout: int | None = None) -> HttpResponse:
         _require(method in ("GET", "POST", "DELETE") and type(url) is str
                  and type(headers) is dict and type(body) is bytes,
                  "The Google Play request was refused")
+        _require(timeout is None or type(timeout) is int and 1 <= timeout <= 300,
+                 "The Google Play timeout was refused")
+        bound = self.timeout if timeout is None else min(self.timeout, timeout)
         parsed = urlsplit(url)
         _require(parsed.scheme == "https" and parsed.hostname in _ORIGINS
                  and parsed.username is None and parsed.password is None,
                  "The Google Play request was refused")
         connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443,
-                                                 timeout=self.timeout,
-                                                 context=ssl.create_default_context())
+                                                 timeout=bound, context=_tls_context())
         try:
             target = parsed.path + (("?" + parsed.query) if parsed.query else "")
             connection.request(method, target, body=body, headers=headers)
@@ -139,8 +149,7 @@ class PlayHttpTransport:
 
     def request_json(self, method: str, url: str, headers: dict, body: bytes, *,
                      timeout: int | None = None):
-        # A fixed caller timeout never widens the transport's own bound.
-        del timeout
+        # A caller deadline may narrow, never widen, the transport's own bound.
         endpoint = urlsplit(url).path
-        return decode_http_response(self.send(method, url, headers, body),
+        return decode_http_response(self.send(method, url, headers, body, timeout=timeout),
                                     endpoint=endpoint)
