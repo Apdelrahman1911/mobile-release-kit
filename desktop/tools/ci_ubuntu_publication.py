@@ -415,7 +415,7 @@ MAX_DEB = 512 << 20
 KERNEL_SELECTOR = "installed_runtime::pure_tests::kernel_scope_is_reviewed_ubuntu"
 F1_MANIFEST_SHA256 = "2e6ca2cac4939019e2ab720eb782ba4ae4e0a61d528e68bbbdc38fa0a53e0e80"
 FIXTURE_SOURCE = b"fn main() { std::process::exit(78); }\n"
-NOTICE_INPUTS_SHA256 = "88405397949e3528141d0b9adb5246b72e4d052e1e802df8855c8bc8c8adbe6c"
+NOTICE_INPUTS_SHA256 = "55e71ce46b385534c6f605fd867cfe7a99400f61ac4899593be8c839d9278268"
 SONAME_PACKAGES = {name: "libc6:amd64" for name in (
     "libc.so.6", "ld-linux-x86-64.so.2", "libm.so.6", "libmvec.so.1", "libdl.so.2",
     "libpthread.so.0", "librt.so.1", "libutil.so.1")}
@@ -1770,21 +1770,25 @@ def ubuntu_package_notice(admitted, rows, notices, actual, owned_files):
 
 
 def linux_local_cargo_sources(packages, nodes, root, source):
-    """The shared four-local/eight-declaration Linux source contract."""
+    """The shared Linux local package and dependency declaration contract."""
     # The Linux-filtered graph includes the two maintained SDK sources, not
     # additional native platforms or arbitrary path/registry replacements.
     local_paths = {
-        "mobile-release-kit-desktop": ("0.1.2", source / "desktop/src-tauri/Cargo.toml"),
+        "mobile-release-kit-desktop": (local("linux_package_metadata").desktop_version(), source / "desktop/src-tauri/Cargo.toml"),
         "mrk-linux-mount-observation": ("0.1.0", source / "desktop/native/linux-mount-observation/Cargo.toml"),
         "secret-service": ("5.2.0", source / "desktop/vendor/secret-service-5.2.0/Cargo.toml"),
         "zbus": ("5.19.0", source / "desktop/vendor/zbus-5.19.0/Cargo.toml"),
     }
-    local = [row for row in packages if row.get("source") is None]
-    D.need(len(local) == len(local_paths) and {row["name"] for row in local} == set(local_paths)
+    catalogues = ("schema", "arm64", "x86_64")
+    for component in catalogues:
+        local_paths["mrk-android-catalogue-" + component] = (
+            "0.1.0", source / f"desktop/catalogues/macos-android-{component}/Cargo.toml")
+    local_packages = [row for row in packages if row.get("source") is None]
+    D.need(len(local_packages) == len(local_paths) and {row["name"] for row in local_packages} == set(local_paths)
            and all((row["version"], row["manifest_path"]) == (local_paths[row["name"]][0], str(local_paths[row["name"]][1]))
-                   for row in local),
+                   for row in local_packages),
            "Linux Cargo local source roster differs")
-    D.need(all(row["id"] in nodes for row in local), "Linux Cargo active local graph differs")
+    D.need(all(row["id"] in nodes for row in local_packages), "Linux Cargo active local graph differs")
     # Other-target helpers remain root dependency declarations, not packages.
     declarations = root.get("dependencies")
     D.need(type(declarations) is list
@@ -1803,6 +1807,13 @@ def linux_local_cargo_sources(packages, nodes, root, source):
              'cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))'),
         )
     ]
+    for component in catalogues:
+        name = "mrk-android-catalogue-" + component
+        expected_declarations.append({
+            "name": name, "path": str(local_paths[name][1].parent), "target": None, "source": None,
+            "req": "=0.1.0", "kind": None, "rename": None, "optional": False,
+            "uses_default_features": False, "features": [], "registry": None,
+        })
     # Cargo retains the other-target dev declaration even in the filtered
     # Linux graph. It is not an active Windows package or compiler unit.
     expected_declarations.append({
@@ -1852,7 +1863,7 @@ def native_cargo_metadata(raw, source, target, notice_crates, locked, *, candida
     D.need(len(expected) == len(notice_crates), "Duplicate native notice crate")
     metadata = C.bounded_json(raw, LOG_LIMIT)
     packages, resolve = metadata.get("packages"), metadata.get("resolve")
-    D.need(type(packages) is list and len(packages) == len(expected) + 4
+    D.need(type(packages) is list and len(packages) == len(expected) + 7
            and type(resolve) is dict and type(metadata.get("version")) is int and metadata["version"] == 1
            and metadata.get("workspace_root") == str(source / "desktop/src-tauri")
            and metadata.get("target_directory") == str(target)
@@ -1869,7 +1880,7 @@ def native_cargo_metadata(raw, source, target, notice_crates, locked, *, candida
     D.need(len(by_id) == len(packages) and len(nodes) == len(node_rows) and set(nodes) <= set(by_id),
            "Native Cargo metadata IDs differ/duplicate")
     roots = [row for row in packages if row["manifest_path"] == str(source / "desktop/src-tauri/Cargo.toml")]
-    D.need(len(roots) == 1 and roots[0]["name"] == "mobile-release-kit-desktop" and roots[0]["version"] == "0.1.2"
+    D.need(len(roots) == 1 and roots[0]["name"] == "mobile-release-kit-desktop"
            and resolve.get("root") == roots[0]["id"] and roots[0]["id"] in nodes
            and metadata.get("workspace_members") == [roots[0]["id"]]
            and metadata.get("workspace_default_members") == [roots[0]["id"]]
@@ -3301,7 +3312,7 @@ def shell_cargo_metadata(raw, source, target):
     D.need(len(by_id) == len(packages) and len(nodes) == len(resolve["nodes"])
            and set(nodes) <= set(by_id), "Shell Cargo metadata IDs differ/duplicate")
     roots = [row for row in packages if row.get("manifest_path") == str(source / "desktop/src-tauri/Cargo.toml")]
-    D.need(len(roots) == 1 and roots[0]["name"] == "mobile-release-kit-desktop" and roots[0]["version"] == "0.1.2"
+    D.need(len(roots) == 1 and roots[0]["name"] == "mobile-release-kit-desktop"
            and resolve.get("root") == roots[0]["id"] and roots[0]["id"] in nodes
            and nodes[roots[0]["id"]]["features"] == SHELL_FEATURES,
            "Shell root feature graph is not the fixed production graph")

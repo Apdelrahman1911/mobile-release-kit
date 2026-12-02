@@ -64,6 +64,7 @@ class LinuxPackaging(unittest.TestCase):
         self.assertEqual(path.name, component.findtext("id") + ".metainfo.xml")
         self.assertEqual(component.findtext("metadata_license"), "MIT")
         self.assertEqual(component.findtext("project_license"), "MIT")
+        self.assertEqual(component.find("releases/release").get("version"), metadata.desktop_version())
         entry = configparser.ConfigParser()
         entry.read(debian / component.findtext("launchable[@type='desktop-id']"))
         self.assertEqual(entry["Desktop Entry"]["Name"], component.findtext("name"))

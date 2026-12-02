@@ -163,6 +163,7 @@ def native_cargo_data(*, candidate=False, source=Path("/source")):
         "desktop/native/linux-mount-observation/Cargo.toml",
         "desktop/vendor/secret-service-5.2.0/Cargo.toml",
         "desktop/vendor/zbus-5.19.0/Cargo.toml",
+        *(f"desktop/catalogues/macos-android-{component}/Cargo.toml" for component in ("schema", "arm64", "x86_64")),
     )
     packages = []
     for relative in manifest_paths:
@@ -198,8 +199,8 @@ def native_cargo_data(*, candidate=False, source=Path("/source")):
     nodes = [{"id": row["id"], "features": [], "deps": [], "dependencies": []} for row in packages]
     nodes[0]["features"] = [] if candidate else ["ubuntu-runtime-publisher"]
     nodes[0]["deps"] = [{"name": row["name"].replace("-", "_"), "pkg": row["id"],
-                        "dep_kinds": [{"kind": None, "target": None}]} for row in packages[1:4]]
-    nodes[0]["dependencies"] = [row["id"] for row in packages[1:4]]
+                        "dep_kinds": [{"kind": None, "target": None}]} for row in packages[1:len(manifest_paths)]]
+    nodes[0]["dependencies"] = [row["id"] for row in packages[1:len(manifest_paths)]]
     root_id = packages[0]["id"]
     return {"version": 1, "workspace_root": str(source / "desktop/src-tauri"),
             "target_directory": str(source / "desktop/src-tauri/target"), "build_directory": str(source / "desktop/src-tauri/target"),
@@ -221,11 +222,12 @@ class PublisherCI(unittest.TestCase):
                 _, packages, nodes = S.native_cargo_metadata(
                     S.D.canonical(value), Path("/source"), Path("/source/desktop/src-tauri/target"),
                     notices["crates"], locked, candidate=candidate)
-                self.assertEqual(len(packages), len(notices["crates"]) + 4)
+                self.assertEqual(len(packages), len(notices["crates"]) + 7)
                 self.assertEqual((len(packages), len(notices["crates"]),
-                                  sum(row["source"] is None for row in packages.values())), (106, 102, 4))
+                                  sum(row["source"] is None for row in packages.values())), (133, 126, 7))
                 self.assertEqual({row["name"] for row in packages.values() if row["source"] is None},
-                                 {"mobile-release-kit-desktop", "mrk-linux-mount-observation", "secret-service", "zbus"})
+                                 {"mobile-release-kit-desktop", "mrk-linux-mount-observation", "secret-service", "zbus",
+                                  "mrk-android-catalogue-schema", "mrk-android-catalogue-arm64", "mrk-android-catalogue-x86_64"})
                 self.assertEqual(nodes[value["resolve"]["root"]]["features"], [] if candidate else ["ubuntu-runtime-publisher"])
                 keys = {(row["name"], row["version"]) for row in notices["crates"]}
                 self.assertLess(keys, {(row["name"], row["version"]) for row in locked["package"] if "source" in row})
@@ -278,6 +280,8 @@ class PublisherCI(unittest.TestCase):
     def test_native_cargo_refuses_stale_duplicate_or_substituted_inputs(self):
         original, notices, locked = native_cargo_data()
         changes = (
+            ("stale-desktop-version", lambda row: row["packages"][0].update(version="0.1.2")),
+            ("catalogue-path-substitution", lambda row: row["packages"][4].update(manifest_path="/other/Cargo.toml")),
             ("missing-registry", lambda row: row["packages"].pop()),
             ("extra-registry", lambda row: row["packages"].append(deepcopy(row["packages"][-1]))),
             ("duplicate-id", lambda row: row["packages"][-1].update(id=row["packages"][-2]["id"])),
@@ -378,7 +382,7 @@ class PublisherCI(unittest.TestCase):
         self.assertIn(str(SOURCE / "desktop/vendor/secret-service-5.2.0/MRK-PATCHES.md"), originals)
         self.assertIn(str(SOURCE / "desktop/vendor/zbus-5.19.0/MRK-MAINTAINED.md"), originals)
         members = [member for crate in notices["crates"] for member in crate.get("noticeMembers", [])]
-        self.assertEqual(len(members), 127)  # Independently verified new original archive members.
+        self.assertEqual(len(members), 173)  # Independently verified new original archive members.
         self.assertTrue(any(member["member"].endswith("/src/spin/LICENSE") for member in members))
         self.assertTrue(any(member["member"].endswith("/LICENSE-THIRD-PARTY") for member in members))
         for field, replacement in (("member", "other/LICENSE"), ("noticePath", "missing/LICENSE"),
@@ -535,7 +539,7 @@ class PublisherCI(unittest.TestCase):
         # feature-off helper contract above remains independently covered.
         for name in ("MRK_INSTALLED_SHELL_ARTIFACT_ID", "MRK_INSTALLED_SHELL_ROSTER_SHA256", "MRK_INSTALLED_SHELL_PRODUCER_ATTEMPT"):
             self.assertIn(name, guard)
-        self.assertIn("int(values[1]) > int(values[2])", guard)
+        self.assertIn("int(producer) > int(consumer)", guard)
         self.assertIn("[1-9][0-9]{0,19}", guard)
         self.assertIn("artifact-ids: ${{ steps.upload.outputs.artifact-id }}", native)
         self.assertIn("MRK_INSTALLED_SHELL_PRODUCER_ATTEMPT: ${{ steps.compile.outputs.shell_producer_attempt }}", native)
