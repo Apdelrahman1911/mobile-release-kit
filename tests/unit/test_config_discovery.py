@@ -9,6 +9,7 @@ from unittest.mock import patch
 from mobile_release.config import (ConfigurationError, ReleaseConfig, load_config, parse_key_value_file,
                                    parse_key_value_text, release_version_from_values)
 from mobile_release.discovery import (
+    _candidate_files,
     discover_android,
     discover_ios,
     discover_project,
@@ -20,6 +21,24 @@ from .helpers import android_config, ios_config, write_project
 
 
 class ConfigDiscoveryTests(unittest.TestCase):
+    def test_candidate_filter_checks_file_type_only_for_matching_names(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ("build.gradle", "Main.kt"):
+                (root / name).write_text("", encoding="utf-8")
+            (root / "linked.gradle").symlink_to(root / "build.gradle")
+            (root / "directory.gradle").mkdir()
+            checked = []
+            is_file = Path.is_file
+
+            def track(path):
+                checked.append(path.name)
+                return is_file(path)
+
+            with patch.object(Path, "is_file", track):
+                self.assertEqual(list(_candidate_files(root, {"build.gradle"}, (".gradle",))), [root / "build.gradle"])
+            self.assertCountEqual(checked, ["build.gradle", "directory.gradle"])
+
     def test_config_requires_enabled_platform_complete_track_and_regular_bounded_file(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
