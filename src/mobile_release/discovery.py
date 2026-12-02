@@ -202,9 +202,9 @@ def _candidate_files(root: Path, names: set[str], suffixes: tuple[str, ...] = ()
     for path in paths:
         if cancellation is not None:
             cancellation.check()
-        if _ignored_path(root, path) or not path.is_file():
+        if path.name not in names and not path.name.endswith(suffixes):
             continue
-        if path.name in names or path.name.endswith(suffixes):
+        if not _ignored_path(root, path) and path.is_file():
             yield path
 
 
