@@ -181,3 +181,25 @@ From `desktop`, `node --test tests/vite-chunks.test.mjs` builds both modes, chec
 | iOS snapshot and inspection | 40.464 ms | 36.702 ms |
 
 Python measurements repeat the five-sample fixture protocols above on the same Python sources. The spread reflects run-to-run variation. The untimed Git-free discovery probe made four `Path.is_file` calls on both runs.
+
+## Round 3 — Browser Render, Interaction & Memory Profile
+
+Wave-3 commit `a2752a2f`, Apple M4, macOS 27.0, headless Chromium 156.0.8078.4 at 1440 × 900. Five fresh browser contexts loaded the production browser-preview build from a loopback HTTP server with the browser cache disabled. Load timings use Navigation and Paint Timing. Interaction timings use `performance.now()` through the animation frame following a verified UI change, allowing one paint opportunity. Frame scheduling contributes to these times.
+
+| Measurement | Samples | Median |
+| --- | ---: | ---: |
+| DOMContentLoaded / load event end / first contentful paint | 5 loads each | 41.0 / 41.0 / 112.0 ms |
+| Sidebar click to destination heading, all 11 screens | 165 switches | 33.3 ms |
+| Store Console heading, first visit / revisit | 5 / 10 | 333.2 / 32.45 ms |
+| Store provider switch, Portfolio → Apple → Google Play → Portfolio | 30 switches | 32.9 ms |
+| Apple Overview ↔ Versions / Play Release tracks ↔ Listings | 20 per provider | 33.15 / 32.9 ms |
+| Quick Jump, ⌘K to focused search / input to filtered result | 15 each | 29.0 / 37.1 ms |
+| Quick Jump, ⌘K through filtered result | 15 sequences | 69.2 ms |
+
+Each context started on Overview with no project selected. The sidebar sample covers its first three circuits, with each click checked against the active destination and page heading. Store switches used the loaded example project and checked the selected tab and visible panel. Quick Jump inserted `testflight`, verified that only Store Console matched, then closed with Escape. The combined time includes automation between opening and entering text. The five measured runs recorded **0 console errors and 0 uncaught page errors**.
+
+| Sidebar switches completed | 0 (initial Overview) | 33 | 66 | 99 |
+| --- | ---: | ---: | ---: | ---: |
+| Median post-GC JS heap, bytes | 10,407,540 | 13,417,012 | 14,876,632 | 15,199,164 |
+
+Every heap sample used CDP forced GC and `Performance.getMetrics` (`JSHeapUsedSize`) on Overview after 300 ms of settling. The median paired increase after 33 switches was 3,009,556 bytes. Growth slowed across subsequent circuits and was still positive at 99 switches. The run establishes neither a steady-state bound nor a leak diagnosis. These figures cover synthetic preview data in Chromium. Native WKWebView rendering, Tauri IPC, live Store responses and total process memory need separate measurements.
