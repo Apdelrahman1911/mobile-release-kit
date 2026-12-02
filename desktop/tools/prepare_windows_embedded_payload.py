@@ -129,11 +129,10 @@ def github_ca_bytes(source: Path) -> bytes:
 
 
 def _source_payloads(source: Path, github_ca: bytes) -> list[tuple[str, bytes]]:
-    """Snapshot only current core, six bootstraps and the separately pinned CA."""
+    """Snapshot only current core, base bootstraps and the separately pinned CA."""
     fixed_files = len(runtime_preparation.CURRENT_BOOTSTRAPS) + 1
     package = runtime_preparation._root(source / "src/mobile_release")
-    # The full projection adds src/, src/mobile_release/, desktop/ and seven
-    # desktop leaves to the core census. Reserve that overhead before output.
+    # Reserve the three parent directories and fixed desktop files before output.
     candidates = runtime_preparation.files(package, reserve_entries=3 + fixed_files)
     require(candidates and len(candidates) + fixed_files <= runtime_preparation.MAX_FILES
             and all(path.suffix in {".py", ".json", ".pem"} for path in candidates),

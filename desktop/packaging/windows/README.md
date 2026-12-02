@@ -2,7 +2,7 @@
 
 The packaging sources implement a native SYSTEM transaction owner, current embedded runtime preparation, and WiX 4 MSI assembly. Native compilation, lifecycle acceptance, and ordinary Desktop acceptance remain pending. No accepted MSI exists yet.
 
-The native publisher expects 65 runtime files including the manifest, with 24 base bootstraps and pinned CPython 3.14.7 Windows x64. Current preparation also emits `asc_dashboard_bootstrap.py` and `play_dashboard_bootstrap.py`. The producer refuses this roster mismatch before the shell and publisher builds. Updating the native roster, loader and transaction together and rerunning the lifecycle cases is required for a 0.2.13 candidate.
+The native publisher expects 67 runtime files including the manifest, 26 base bootstraps and pinned CPython 3.14.7 Windows x64. The publisher and installed loader both require `asc_dashboard_bootstrap.py` and `play_dashboard_bootstrap.py`. MSI preparation binds all 69 input files, including the shell and publisher.
 
 The deferred, nonimpersonating MSI custom action requires the actual SYSTEM token and compiled ProductCode. Its guard runs before ProcessComponents for install, repair, uninstall, and upgrade. Publication runs after InstallFiles. MajorUpgrade removes the previous product after InstallExecute. A protected completion record binds source, package, runtime, record identities, and the original settled publisher. The original publisher must exit zero with its owned job empty; critical handles must close before completion publication. Pending, unknown, altered, or equal-byte replacement records cannot establish completion. Runtime retention remains mandatory.
 

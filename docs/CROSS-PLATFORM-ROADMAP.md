@@ -245,11 +245,9 @@ For #73, stage Intel from the current x86_64 supplier inputs, retain the target 
   `NONSHIPPING` MSI and runs ten isolated SYSTEM lifecycle cases plus an
   installed-app smoke
   ([windows-installer-native-transaction.yml](../.github/workflows/windows-installer-native-transaction.yml#L100)).
-- The current runtime preparer includes the Play and App Store Connect dashboard
-  bootstraps. Both are absent from the native publisher's fixed 65-file roster.
-  The producer checks the prepared paths before compiling the publisher or shell.
-  Bringing the roster, loader and native transaction into agreement is a
-  prerequisite for building the 0.2.13 MSI. [Publisher roster](../desktop/native/windows-installed-native/src/publication.rs)
+- The preparer, native publisher and installed loader include both dashboard
+  bootstraps. The producer requires the prepared paths to match all 67 runtime
+  files before compiling the publisher or shell. [Publisher roster](../desktop/native/windows-installed-native/src/publication.rs)
 - Before generating the disposable transform, the producer now checks the
   compiled MSI property table against its bound product version, product code,
   upgrade family, manufacturer, product name and per-machine scope. It also
@@ -267,9 +265,9 @@ For #73, stage Intel from the current x86_64 supplier inputs, retain the target 
   medium integrity, deny-only trusted groups and no unapproved privileges
   ([security.rs](../desktop/native/windows-installed-native/src/security.rs#L245)).
 
-**#31 roster reconciliation.** Add the two [prepared dashboard scripts](../desktop/tools/prepare_runtime.py#L94) in sorted order to the [publisher roster](../desktop/native/windows-installed-native/src/publication.rs#L15) and [loader requirements](../desktop/src-tauri/src/runtime_windows_version.rs#L11). This gives 67 runtime files including the manifest, and 69 MSI inputs including shell and publisher. The manifest's zero-based ordinal moves from 23 to 24. Bind that ordinal and all copy, seal, readback and diagnostic bounds to the reviewed roster in both the [native publisher](../desktop/native/windows-installed-native/src/publication.rs#L1147) and [safe publisher](../desktop/src-tauri/src/runtime_publication_windows.rs#L130).
+**#31 roster reconciliation.** The 69 MSI inputs comprise the shell, publisher and 67 runtime files. The manifest occupies zero-based ordinal 24. The generated transaction binds every runtime path, size and hash. Windows x64 qualification still requires the ten SYSTEM lifecycle cases and installed smoke. [MSI preparation](../desktop/tools/prepare_windows_msi.py) · [Native transaction](../desktop/packaging/windows/native-transaction/transaction.cpp)
 
-Update the [MSI roster parser and traversal caps](../desktop/tools/prepare_windows_msi.py#L234), [generated C++ array](../desktop/tools/build_windows_transaction.py#L33) and [WiX fixture counts](../tests/desktop/test_windows_msi_preparation.py#L49) together. Keep exact path, size and hash equality in the [pre-build comparison](../desktop/tools/prepare_windows_transaction_run.py#L115) and [native transaction](../desktop/packaging/windows/native-transaction/transaction.cpp#L175). Gate on missing, extra and modified files refusing, followed by all ten SYSTEM lifecycle cases and installed smoke on Windows x64. A shipping receipt also requires the ordinary MSI path, timestamped Authenticode under #22/#32 and an installed N-1 upgrade with retained data.
+A shipping receipt also requires the ordinary MSI path, timestamped Authenticode under #22/#32 and an installed N-1 upgrade with retained data.
 
 ### 4.2 Remaining gaps by issue
 

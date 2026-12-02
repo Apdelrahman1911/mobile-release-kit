@@ -13,7 +13,7 @@ class NativeAssembly(unittest.TestCase):
  def binding(self):
   return {'version':'0.1.4','sourceCommit':'a'*40,'sourceTree':'b'*40,'manifestSha256':'c'*64,
           'files':{p.PUBLISHER:{'size':8,'sha256':'d'*64},**{'runtime/'+k:{'size':i+1,'sha256':'e'*64}
-                for i,k in enumerate(['manifest.json']+['python/file%d.dll'%i for i in range(64)])}}}
+                for i,k in enumerate(p.roster(TOOLS.parents[1]))}}}
  def test_lifecycle_order_and_privilege(self):
   root=ET.fromstring(n.assembly(self.binding())); ns={'w':p.NS}
   actions={a.get('Id'):a.attrib for a in root.findall('.//w:CustomAction',ns)}
@@ -42,7 +42,9 @@ class NativeAssembly(unittest.TestCase):
   self.assertNotEqual(n.header(changed),h)
   changed=self.binding();changed['files'][p.PUBLISHER]['sha256']='f'*64
   self.assertNotEqual(n.header(changed),h)
-  self.assertIn('L"python\\\\file0.dll"',h)
+  for name in ('asc_dashboard_bootstrap.py','play_dashboard_bootstrap.py'):
+   self.assertIn('L"'+name+'"',h)
+  self.assertIn('std::array<RuntimeFile, 67>',h)
  def test_incomplete_roster_refused(self):
   b=self.binding();del b['files']['runtime/manifest.json']
   with self.assertRaises(p.Refused):n.header(b)
