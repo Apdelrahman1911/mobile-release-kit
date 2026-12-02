@@ -18,7 +18,7 @@
 | `SHA256SUMS` | `8fac7498fec70f0938798e979bd86d72122879d4581f4e94efff4444a2ead59d` |
 | Outer `FROZEN-ACTIONS-TRANSPORT.zip` | `270f8b9008e6ab076ed69d2ff4c7c36dab3f15dd974e34db8118775d88a06f1a` |
 
-On December 2, local `shasum -a 256 -c SHA256SUMS` revalidated both frozen images and manifest, and separate hashes of the sums and Actions wrapper matched the table. The artifact API confirms 131,975,497 bytes, digest above, `expired=false`, expiry `2026-12-30T10:43:53Z`. Run `46399475759`, artifact `15371281055`, exact artifact name `macos-release-frozen-61f6a0ce34ac3ed496f9c14026574a9e4c5ee783-46399475759-1`. Preserve the existing private verified copy if the Actions artifact expires. Do not assume assets on a GitHub draft with identical filenames have these hashes without independently checking them. [Frozen archive](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/46399475759/artifacts/15371281055) · Local frozen files (see private evidence archive) · Provenance notes (see private evidence archive)
+On December 2, local `shasum -a 256 -c SHA256SUMS` revalidated both frozen images and manifest, and separate hashes of the sums and Actions wrapper matched the table. The artifact API confirms 131,975,497 bytes, digest above, `expired=false`, expiry `2026-12-30T10:43:53Z`. Run `46399475759`, artifact `15371281055`, exact artifact name `macos-release-frozen-61f6a0ce34ac3ed496f9c14026574a9e4c5ee783-46399475759-1`. Preserve the existing private verified copy if the Actions artifact expires. Do not assume assets on a GitHub draft with identical filenames have these hashes without independently checking them. [Frozen archive](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/46399475759/artifacts/15371281055) · Local verified transport (see private evidence archive) · Provenance notes (see private evidence archive)
 
 ### Protected workflows and source checkpoints
 
@@ -166,19 +166,21 @@ done
 gh api repos/ui-test-actions/ui-test-actions/releases/latest --jq '{tag_name,html_url,published_at}'
 ```
 
-The product attestation invocation below is read-only and verifies one file at a time. Repeat all four frozen files. For signatures and image mounts, use the original project verifier `desktop/tools/macos_release_media.py` against the exact source tree. Read-only media verification does not install on this physical host. The retained verifier `verify-approved-frozen-61f6a0ce.py` asserts current checkout tree equals approved tree, even if the evidence folder is correct. Use an existing suitable exact checkout or the authorized disposable runner. Never reset the current local successor branch to satisfy it. Review the verifier for externally bound package identity and draft assertions. Check final tag absence independently through remote refs. Package verification includes read-only hdiutil and `pkgutil`/`spctl`/`stapler`/`codesign` handling through the verifier. Exact verifier (see private evidence archive)
+The retained wrapper is the source for local verification after cleanup. Extract it into a new scratch directory after checking its exact hash. The product attestation invocation below is read-only and verifies one file at a time. Repeat all four frozen files. For signatures and image mounts, use the original project verifier `desktop/tools/macos_release_media.py` against the exact source tree. Read-only media verification does not install on this physical host. The retained verifier `verify-approved-frozen-61f6a0ce.py` asserts current checkout tree equals approved tree, even if the evidence folder is correct. Use an existing suitable exact checkout or the authorized disposable runner. Never reset the current local successor branch to satisfy it. Review the verifier for externally bound package identity and draft assertions. Check final tag absence independently through remote refs. Package verification includes read-only hdiutil and `pkgutil`/`spctl`/`stapler`/`codesign` handling through the verifier. Exact verifier (see private evidence archive)
 
 ```sh
-(
-  cd "$signed_evidence/frozen" &&
-  shasum -a 256 -c SHA256SUMS &&
-  shasum -a 256 SHA256SUMS ../FROZEN-ACTIONS-TRANSPORT.zip
-)
+transport="$signed_evidence/FROZEN-ACTIONS-TRANSPORT.zip"
+frozen_copy=$(mktemp -d /private/tmp/mrk-frozen.XXXXXXXX)
+printf '%s  %s\n' \
+  270f8b9008e6ab076ed69d2ff4c7c36dab3f15dd974e34db8118775d88a06f1a "$transport" |
+  shasum -a 256 -c || exit 1
+unzip -q "$transport" -d "$frozen_copy" || exit 1
+(cd "$frozen_copy" && shasum -a 256 -c SHA256SUMS) || exit 1
 
 for asset in MobileReleaseKit-0.2.13-macos-arm64-Install.dmg \
   MobileReleaseKit-0.2.13-macos-arm64-Remove.dmg RELEASE-MANIFEST.json SHA256SUMS
 do
-  gh attestation verify "$signed_evidence/frozen/$asset" --repo "$product_repo" \
+  gh attestation verify "$frozen_copy/$asset" --repo "$product_repo" \
     --source-ref refs/heads/main --source-digest "$source_sha" \
     --deny-self-hosted-runners \
     --signer-workflow "$product_repo/.github/workflows/desktop-macos-installed.yml" \
@@ -186,7 +188,7 @@ do
 done
 ```
 
-Read workflow manifests before reuse. `.github/workflows/desktop-macos-installed.yml` selection is `operation=main-release-preflight` with exact `expected_sha` and `target=aarch64-apple-darwin`, then `operation=main-release-build` bound to successful `preflight_run`. Freeze existing signed result through `operation=local-desktop-carrier` with `prepared_source`, `prepared_run` and exact `test_group=service-cli`, never the default `git-local` here. The signing and freeze scripts store workflow ID and timestamps and recheck source/operation and draft. Scope and authorization apply before dispatching any stage. The current signed suite is complete enough to reuse for separate unaffected tests without another signing cycle. [Workflow](.github/workflows/desktop-macos-installed.yml) · [Product installed consume](.github/workflows/desktop-macos-candidate-consume.yml)
+Read workflow manifests before reuse. `.github/workflows/desktop-macos-installed.yml` selection is `operation=main-release-preflight` with exact `expected_sha` and `target=aarch64-apple-darwin`, then `operation=main-release-build` bound to successful `preflight_run`. Freeze existing signed result through `operation=local-desktop-carrier` with `prepared_source`, `prepared_run` and exact `test_group=service-cli`, never the default `git-local` here. The signing and freeze scripts store workflow ID and timestamps and recheck source/operation and draft. Scope and authorization apply before dispatching any stage. The current signed suite is complete enough to reuse for separate unaffected tests without another signing cycle. [Workflow](../.github/workflows/desktop-macos-installed.yml) · [Product installed consume](../.github/workflows/desktop-macos-candidate-consume.yml)
 
 GitHub `gh run download` experienced timeout during initial transport retrieval. Known route is HTTPS `gh api repos/OWNER/REPO/actions/artifacts/ID/zip` to an isolated private new file, verify GitHub listed size/run ID/SHA-256 before unpacking, then each frozen-file hash and trust receipts. Do not copy grant state or use mutable tag as authority. `fetch-qualification-receipt.py` bound with fixed repo/run/artifact IDs verifies digest/size and selectively extracts small safe JSON names. That helper is limited to files under 16 MiB, so use the separate frozen media verifier for the 132 MB transport. Corrupt or substituted receipts leave the row unverified. Receipt collector (see private evidence archive)
 
