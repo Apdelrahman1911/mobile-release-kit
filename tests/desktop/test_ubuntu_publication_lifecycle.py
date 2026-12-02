@@ -24,6 +24,11 @@ spec = importlib.util.spec_from_file_location(
 L = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(L)
 
+def patch_linux_os(name, **kwargs):
+    """Model a Linux syscall even when the test interpreter lacks it."""
+    return patch.object(os, name, create=L.sys.platform != "linux", **kwargs)
+
+
 # Invented DATA for parser/mocked-filesystem tests ONLY; never native material.
 ANDROID_MATERIAL_DATA = {"instance": "inert-android", "manifestSha256": "1" * 64,
     "osContractSha256": "2" * 64, "distributionSha256": "3" * 64}
@@ -222,7 +227,7 @@ class GuardedXattrDiagnostics(unittest.TestCase):
         for directory, other in ((True, "system.posix_acl_default"), (False, "security.capability")):
             path = Path("/usr/share/fonts" if directory else "/usr/share/fonts/inert.ttf")
             with self.subTest(directory=directory), \
-                 patch.object(L.os, "getxattr", side_effect=OSError(errno.ENODATA, "mock absent")) as query:
+                 patch_linux_os("getxattr", side_effect=OSError(errno.ENODATA, "mock absent")) as query:
                 self.assertIsNone(L._xattrs(path, directory))
                 self.assertEqual([call.args for call in query.call_args_list], [(path, access), (path, other)])
                 self.assertTrue(all(call.kwargs == {"follow_symlinks": False} for call in query.call_args_list))
@@ -235,7 +240,7 @@ class GuardedXattrDiagnostics(unittest.TestCase):
                         raise OSError(errno.ENODATA, "mock absent")
 
                     with self.subTest(directory=directory, attribute=forbidden, empty=not value), \
-                         patch.object(L.os, "getxattr", side_effect=observed) as query, self.assertRaises(L.Refused) as refused:
+                         patch_linux_os("getxattr", side_effect=observed) as query, self.assertRaises(L.Refused) as refused:
                         L._xattrs(path, directory)
                     message = str(refused.exception)
                     self.assertIn("attribute=" + forbidden + " result=present errno=none", message)
@@ -247,7 +252,7 @@ class GuardedXattrDiagnostics(unittest.TestCase):
         for number in (errno.EACCES, errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EBADF,
                        errno.ENOENT, errno.EIO, None, -1, 4096):
             with self.subTest(errno=number), \
-                 patch.object(L.os, "getxattr", side_effect=OSError(number, "private-error-marker")) as query, \
+                 patch_linux_os("getxattr", side_effect=OSError(number, "private-error-marker")) as query, \
                  self.assertRaises(L.Refused) as refused:
                 L._xattrs(Path("/usr/share/fonts"), True)
             message = str(refused.exception)
@@ -267,9 +272,9 @@ class GuardedXattrDiagnostics(unittest.TestCase):
                  ("/usr/share/fonts/private-path-marker\nforged", True, False))
         for path, redacted, truncated in cases:
             with self.subTest(path=path), \
-                 patch.object(L.os, "getxattr", return_value=b"private-value-marker\nforged") as query, \
+                 patch_linux_os("getxattr", return_value=b"private-value-marker\nforged") as query, \
                  patch.object(L.os, "open", side_effect=AssertionError("diagnostic reopened a file")), \
-                 patch.object(L.os, "listxattr", side_effect=AssertionError("diagnostic enumerated attributes")), \
+                 patch_linux_os("listxattr", side_effect=AssertionError("diagnostic enumerated attributes")), \
                  patch.object(Path, "lstat", side_effect=AssertionError("diagnostic restatted a file")), \
                  patch.object(Path, "resolve", side_effect=AssertionError("diagnostic resolved a new path")), \
                  self.assertRaises(L.Refused) as refused:
@@ -1120,10 +1125,11 @@ class LifecycleData(unittest.TestCase):
             self.assertIn("--error-file=" + str(root / ("shell-" + case + "-xvfb.log")), argv)
             self.assertNotIn("--error-file=/dev/stderr", argv)
             self.assertEqual(argv[:at], L._drop(value, []))
+        infinity = L.resource.RLIM_INFINITY
         ceiling = L.SHELL_WORK_FILE_LIMIT
-        for bounds in ((-1, -1), (ceiling, ceiling), (ceiling * 2, ceiling * 3),
-                       (ceiling - 1, -1), (-1, ceiling - 1), (L.LIMIT, L.LIMIT), (True, -1), (-2, -1), (-1,)):
-            accepted = len(bounds) == 2 and all(type(number) is int and (number == -1 or number >= ceiling) for number in bounds)
+        for bounds in ((infinity, infinity), (ceiling, ceiling), (ceiling * 2, ceiling * 3),
+                       (ceiling - 1, infinity), (infinity, ceiling - 1), (L.LIMIT, L.LIMIT), (True, -1), (-2, -1), (-1,)):
+            accepted = len(bounds) == 2 and all(type(number) is int and (number == infinity or number >= ceiling) for number in bounds)
             with self.subTest(bounds=bounds), patch.object(L, "_ROOT", root), patch.object(L, "directory"), \
                  patch.object(L.resource, "getrlimit", return_value=bounds) as limits, \
                  patch.object(L.resource, "setrlimit") as change_limits, \
@@ -1145,7 +1151,7 @@ class LifecycleData(unittest.TestCase):
                 change_limits.assert_not_called()
         # An exclusive-creation conflict never authorizes reopening or repair.
         with patch.object(L, "_ROOT", root), patch.object(L, "directory"), \
-             patch.object(L.resource, "getrlimit", return_value=(-1, -1)), \
+             patch.object(L.resource, "getrlimit", return_value=(infinity, infinity)), \
              patch.object(L.os, "open", side_effect=FileExistsError("inert conflict")) as opening, \
              patch.object(L.os, "close") as closing, patch.object(L.os, "unlink") as removing:
             with self.assertRaises(FileExistsError): L._shell_log_prepare(value, "normal")
@@ -1176,7 +1182,7 @@ class LifecycleData(unittest.TestCase):
             android_bytes = sum(len(data) for case in L.SHELL_ANDROID_CASES
                 for _, mode, _, data in L._shell_android_roster(value, case, True) if stat.S_ISREG(mode))
             version_bytes = len(L.SHELL_PROJECT_CONFIG) + len(L.SHELL_PROJECT_IGNORE) + len(b"keep unrelated version fixture data\n") + 34
-            required = baseline + ((3136 << 20) + 7235 + session_bytes + tools_bytes + android_bytes + 1186 + 11 + version_bytes + 579 if profile == "shell" else 0)
+            required = baseline + ((3136 << 20) + 7235 + session_bytes + tools_bytes + android_bytes + 1301 + 11 + version_bytes + 579 if profile == "shell" else 0)
             inodes = 2 * 16 + 2 * 8192 + (190 + 603 if profile == "shell" else 128)
             if profile == "shell":
                 # Five one-byte synthetic files, six directories, one-byte
@@ -1838,14 +1844,14 @@ class LifecycleData(unittest.TestCase):
         scope = {"root": {"device": 1}, "mountpoints": ["/"]}
         with patch.object(Path, "lstat", lambda path: nodes[path]), patch.object(Path, "resolve", return_value=library), \
              patch.object(L.os, "readlink", return_value="usr/lib"), patch.object(L, "record", return_value={"path": str(library), "size": 4, "sha256": "a" * 64}), \
-             patch.object(L.os, "getxattr", side_effect=OSError(errno.ENODATA, "inert absent attribute")):
+             patch_linux_os("getxattr", side_effect=OSError(errno.ENODATA, "inert absent attribute")):
             row = L._loader_binding(Path("/lib/libc.so.6"), scope)
             self.assertEqual(row["path"], str(library))
             self.assertEqual(row["links"][0][0], "/lib")
             for changed in (inert_stat(2, stat.S_IFDIR | 0o777), inert_stat(2, stat.S_IFDIR | 0o755, uid=1001)):
                 with patch.dict(nodes, {Path("/usr"): changed}), self.assertRaises(ValueError):
                     L._loader_binding(Path("/lib/libc.so.6"), scope)
-            with patch.object(L.os, "getxattr", return_value=b"inert unexpected ACL"), self.assertRaises(ValueError):
+            with patch_linux_os("getxattr", return_value=b"inert unexpected ACL"), self.assertRaises(ValueError):
                 L._loader_binding(Path("/lib/libc.so.6"), scope)
             with self.assertRaises(ValueError):
                 L._loader_binding(Path("/lib/libc.so.6"), {**scope, "mountpoints": ["/", "/usr"]})
@@ -2135,8 +2141,8 @@ class LifecycleData(unittest.TestCase):
                            "MRK_LIFECYCLE_RUNTIME_SECONDS": "1160", "INVOCATION_ID": "d" * 32}
             with self.subTest(profile=profile), patch.object(L, "handoff", return_value=value), \
                     patch.object(L, "record", return_value={"sha256": entry_sha}), \
-                    patch.object(L.os, "getresuid", return_value=(1001,) * 3), \
-                    patch.object(L.os, "getresgid", return_value=(1001,) * 3), \
+                    patch_linux_os("getresuid", return_value=(1001,) * 3), \
+                    patch_linux_os("getresgid", return_value=(1001,) * 3), \
                     patch.dict(L.os.environ, environment, clear=True), \
                     patch.object(L.time, "monotonic", return_value=100.0):
                 argv = L.service_argv(handoff_path, handoff_sha, entry_sha)
@@ -2282,8 +2288,8 @@ class LifecycleData(unittest.TestCase):
             with self.subTest(case=case), patch.object(L, "__file__", "/var/lib/mrk-ubuntu-native-10-1/entry.py"), \
                     patch.object(L, "directory"), patch.object(L, "read", return_value=L.canonical(start)), \
                     patch.object(L, "_modules"), patch.object(L, "_status", return_value=status), \
-                    patch.object(L.os, "getresuid", return_value=(1001,) * 3), \
-                    patch.object(L.os, "getresgid", return_value=(1001,) * 3), patch.object(L.os, "getgroups", return_value=[]), \
+                    patch_linux_os("getresuid", return_value=(1001,) * 3), \
+                    patch_linux_os("getresgid", return_value=(1001,) * 3), patch.object(L.os, "getgroups", return_value=[]), \
                     patch.object(L, "_namespaces", return_value=actual) as observed, \
                     patch.object(L.time, "monotonic", return_value=121 if case == "expired" else 100) as clock, \
                     patch.object(L, "_absent", side_effect=boundary) as absent, patch.object(L, "_tree") as tree:
@@ -4109,7 +4115,7 @@ class ProjectDraftLifecycleContracts(unittest.TestCase):
             "after": {"size": len(final), "sha256": hashlib.sha256(final).hexdigest()}})
         self.assertEqual((len(first), len(last), set(last) - set(first)), (13, 14, {full}))
         self.assertEqual((sum(row["size"] for row in first.values() if row["kind"] == "file"),
-                          sum(row["size"] for row in last.values() if row["kind"] == "file"), first[short]["size"]), (1165, 1186, 11))
+                          sum(row["size"] for row in last.values() if row["kind"] == "file"), first[short]["size"]), (1280, 1301, 11))
         self.assertEqual(first[short]["sha256"], hashlib.sha256(b"Old summary").hexdigest())
         self.assertEqual(before["absent"], [*after["absent"], full])
         for name, original in first.items():
@@ -4292,7 +4298,7 @@ class ProjectDraftLifecycleContracts(unittest.TestCase):
                     and ast.unparse(node.iter) == "shell_cases(value)")
         transaction = next(node for node in loop.body if isinstance(node, ast.Try))
         branch = next(node for node in transaction.body if isinstance(node, ast.If) and ast.unparse(node.test) == "case == 'normal'")
-        self.assertEqual(len(branch.orelse), 14)
+        self.assertEqual(len(branch.orelse), 15)
         self.assertEqual(ast.unparse(branch.orelse[0]),
                          "result = command('shell-' + case, shell_argv(value, case), maximum=SHELL_RECOVERY_NEGATIVE_SECONDS if case == SHELL_RECOVERY_PARTIAL else 60, env=environment, shell_log=(value, case, log_binding))")
         self.assertEqual(ast.unparse(branch.orelse[1]),
@@ -4306,6 +4312,8 @@ class ProjectDraftLifecycleContracts(unittest.TestCase):
                          "    shell_recovery_fixture(value, case, *(read(_ROOT / 'public' / ('shell-' + case + '-' + stage + '.json'), SHELL_RECOVERY_INVENTORY_LIMIT) for stage in ('initial', 'generated', 'before')), after)\n"
                          "    need(cases[case]['projectRecovery']['sourceCommit'] == value['sourceSha'], 'Recovery native source differs')")
         self.assertEqual(ast.unparse(branch.orelse[4]),
+                         "if shell_github_release(value):\n    _shell_github_release_after(value, case, cases[case])")
+        self.assertEqual(ast.unparse(branch.orelse[5]),
                          "if shell_github_preflight(value):\n    _shell_github_preflight_after(value, case, cases[case])")
         metadata = next(node for node in branch.orelse[5:] if isinstance(node, ast.If) and ast.unparse(node.test) == "case == 'metadata-save'")
         self.assertEqual(len(metadata.body), 3)
@@ -4327,6 +4335,8 @@ class ProjectDraftLifecycleContracts(unittest.TestCase):
         self.assertIsInstance(final.body[2], ast.If)
         self.assertEqual(ast.unparse(final.body[2].test), "shell_github(value)")
         self.assertEqual(ast.unparse(final.body[2].body[0]),
+                         "if shell_github_release(value):\n    _shell_github_release_journals_final(value)")
+        self.assertEqual(ast.unparse(final.body[2].body[1]),
                          "if shell_github_preflight(value):\n    _shell_github_preflight_journals_final(value)")
         self.assertIsInstance(final.body[2].body[-1], ast.Return)
         recheck = final.body[3].value
@@ -5189,6 +5199,7 @@ class AndroidSameJobLifecycleContracts(unittest.TestCase):
         write(Path(value["shell"]["localTransport"]["path"]), transport, 0o400)
         return value, prepared, host, write
 
+    @unittest.skipUnless(L.sys.platform == "linux", "Requires Linux filesystem xattr inspection")
     def test_root_revalidates_exact_originals_with_native_deadline_before_binding(self):
         for fault in (None, "validator", "profile", "roster", "replacement", "late"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
@@ -5213,7 +5224,10 @@ class AndroidSameJobLifecycleContracts(unittest.TestCase):
                     roster = L.decode(path.read_bytes()); roster["files"] = []
                     transport["compilerRoster"] = write(path, roster, 0o600)
                     value["shell"]["rosterSha256"] = transport["compilerRoster"]["sha256"]
-                    self.seal(value); write(Path(value["shell"]["localTransport"]["path"]), transport, 0o400)
+                    self.seal(value)
+                    envelope = Path(value["shell"]["localTransport"]["path"])
+                    envelope.unlink()
+                    write(envelope, transport, 0o400)
                 engine = SimpleNamespace(read_record=Mock(side_effect=validate))
                 stack.enter_context(patch.multiple(L, _ROOT=L.root_path(value), _END=10.0, _FAILED=False,
                                                  SHELL_ANDROID_MATERIALS=None, SHELL_ANDROID_PUBLICATION_DATA=None))
@@ -5302,7 +5316,7 @@ class AndroidSameJobLifecycleContracts(unittest.TestCase):
             modules.assert_called_once_with(root, owner=True)
         for writable in (False, True):
             with self.subTest(writable=writable), patch.object(L, "ANDROID_PREPARATION_PINS", pins), \
-                 patch.object(L, "directory"), patch.object(L.os, "listxattr", return_value=[]), \
+                 patch.object(L, "directory"), patch_linux_os("listxattr", return_value=[]), \
                  patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=0, st_gid=0, st_mode=stat.S_IFREG | (0o644 if writable else 0o444))), \
                  patch.object(L, "record", side_effect=lambda path, size: {"path": str(path), "size": size, "sha256": "c" * 64}), \
                  patch.object(L.importlib.util, "spec_from_file_location") as spec, \
@@ -5452,6 +5466,7 @@ class AndroidPublicationContracts(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "not readable/searchable"):
                     L._android_ancestors(Path("/inert"), 1)
 
+    @unittest.skipUnless(L.sys.platform == "linux", "Requires Linux filesystem xattr inspection")
     def test_real_private_temp_modes_membership_hashes_and_original_refusals(self):
         # Ordinary DATA only; never touches /opt or publishes/executes a tool.
         with tempfile.TemporaryDirectory() as temporary, patch.object(L, "_FAILED", False), \
@@ -5821,7 +5836,7 @@ class AndroidBuildLifecycleContracts(unittest.TestCase):
         self.assertIn("android_document: OnceLock<Weak<()>>", observer)
         self.assertIn("android_document: OnceLock::new()", observer)
         self.assertNotIn("permits_android", observer + owner)
-        eligibility = owner.split("fn android_installed_selected(&self, identity: Option<&Arc<()>>) -> bool {", 1)[1].split("\n    }", 1)[0]
+        eligibility = owner.split("fn android_installed_selected(&self,", 1)[1].split("\n    }", 1)[0]
         for forbidden in ("self.observation", "self.record", "self.registry", "self.lock()"):
             self.assertNotIn(forbidden, eligibility)
         self.assertIn("self.android_runtime_selected(identity)", eligibility)
@@ -5847,7 +5862,7 @@ class AndroidBuildLifecycleContracts(unittest.TestCase):
         self.assertNotIn("Weak::upgrade", finality)
         self.assertNotIn("normal_selected", finality)
         admission = owner.split("pub(crate) fn admit_installed_android_observation(", 1)[1].split("pub(crate) fn installed_android_snapshot", 1)[0]
-        self.assertLess(admission.index("!self.inner.android_installed_selected(Some(document))"), admission.index("*slot = Some(InstalledObservation"))
+        self.assertLess(admission.index("!self.inner.android_installed_selected(Some(document),r.android_catalog.selection())"), admission.index("*slot = Some(InstalledObservation"))
 
     def test_source_preserves_original_native_domain_clock_and_no_grant_boundaries(self):
         observer = (SOURCE / "desktop/src-tauri/src/installed_tools_observation.rs").read_text()
@@ -6496,7 +6511,8 @@ class SessionFixtureContracts(unittest.TestCase):
         self.assertEqual([node.func.id for node in calls].count("shell_session_fixture"), 1)
         command = next(node for node in ast.walk(branch) if isinstance(node, ast.Call)
                        and isinstance(node.func, ast.Name) and node.func.id == "command")
-        self.assertIn(("maximum", 60), [(arg.arg, ast.literal_eval(arg.value)) for arg in command.keywords if arg.arg == "maximum"])
+        self.assertEqual([ast.unparse(arg.value) for arg in command.keywords if arg.arg == "maximum"],
+                         ["SHELL_RECOVERY_NEGATIVE_SECONDS if case == SHELL_RECOVERY_PARTIAL else 60"])
         self.assertFalse(any(isinstance(node, (ast.Try, ast.While)) for node in ast.walk(session)))
 
 
@@ -6738,7 +6754,7 @@ class FailureLabelSinkContracts(unittest.TestCase):
         self.assertIn("reason:'review-missing',heading:'na'", open_text)
         self.assertIn("const p=panel(),heading=text(p.querySelector('.section-heading h2'))", open_text)
         self.assertIn("if (heading!=='Review text changes')", open_text)
-        self.assertIn("rows.length!==3 || document.querySelector('dialog')", open_text)
+        self.assertIn("details.length!==3 || document.querySelector('dialog')", open_text)
         self.assertIn("if (!row.open) summary.click();", open_text)
         self.assertEqual(open_text.count(".section-heading h2"), 1)
         self.assertIn("if (!e || typeof e.textContent!=='string' || e.textContent.length>4096) throw 0", script)
@@ -7332,7 +7348,7 @@ class FailureLabelSinkContracts(unittest.TestCase):
                  patch.object(L, "_xattrs"), patch.object(Path, "lstat", lambda path: parent if path == root else leaf), \
                  patch.object(L.os, "open", return_value=41) as opening, patch.object(L.os, "fchown") as chown, \
                  patch.object(L.os, "fchmod") as chmod, patch.object(L.os, "fstat", return_value=leaf), \
-                 patch.object(L.os, "listxattr", return_value=["system.posix_acl_access"] if fault == "acl" else []), \
+                 patch_linux_os("listxattr", return_value=["system.posix_acl_access"] if fault == "acl" else []), \
                  patch.object(L.os, "close") as closing, patch.object(L.os, "unlink") as unlinking:
                 if fault == "occupied": opening.side_effect = primary
                 if fault == "owner":
@@ -7367,7 +7383,7 @@ class FailureLabelSinkContracts(unittest.TestCase):
             if fault == "drift": after.st_ctime_ns += 1
             if fault == "empty": before.st_size = after.st_size = 0
             with self.subTest(fault=fault), patch.object(L.os, "fstat", side_effect=[before, after]), \
-                 patch.object(L.os, "listxattr", return_value=["user.inert"] if fault == "acl" else []), \
+                 patch_linux_os("listxattr", return_value=["user.inert"] if fault == "acl" else []), \
                  patch.object(L.os, "read", return_value=b"" if fault == "empty" else raw[:-1] if fault == "partial" else raw) as reading, \
                  patch.object(L.os, "open") as opening, patch.object(L, "read") as raw_read, \
                  patch.object(L.os, "lseek") as seeking:
@@ -7385,7 +7401,7 @@ class FailureLabelSinkContracts(unittest.TestCase):
 
         # The classifier gets the same bounded original read, not a second
         # read/reopen for its raw frame after the diagnostic parser consumes it.
-        with patch.object(L.os, "fstat", side_effect=[node, node]), patch.object(L.os, "listxattr", return_value=[]), \
+        with patch.object(L.os, "fstat", side_effect=[node, node]), patch_linux_os("listxattr", return_value=[]), \
              patch.object(L.os, "read", return_value=raw) as reading, patch.object(L.os, "open") as opening, \
              patch.object(L, "read") as raw_read, patch.object(L.os, "lseek") as seeking:
             self.assertEqual(L._shell_labels_read(original, with_raw=True),
@@ -9185,6 +9201,7 @@ class CompositionRoutingRegressionContracts(unittest.TestCase):
                         _ANDROID_PUBLICATION=publication, _GITHUB_BOUNDARY_STOP={"original": "retained"},
                         _GITHUB_BOUNDARY_BODY_ERRORS=["inert-cleanup-error"]), \
                      patch.object(L.sys, "argv", ["lifecycle", role]), \
+                     patch.object(L.sys, "flags", SimpleNamespace(isolated=1, no_site=1, dont_write_bytecode=1)), \
                      patch.object(L.os, "umask"), patch.dict(L.os.environ, {}, clear=True), \
                      patch.object(L, "unit_start", side_effect=L.Refused("original refusal")), \
                      patch.object(L, "unit_stop", side_effect=L.Refused("original refusal")), \

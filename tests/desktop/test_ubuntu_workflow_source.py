@@ -388,7 +388,8 @@ class InstalledGitHubNormalBoundaryWorkflowSourceContracts(unittest.TestCase):
         self.assertIn("        if: " + COMPLETED_NATIVE_GATE + "\n", consumers[0])
         jdk = next(step for step in sections if step.startswith("Prepare the fixed JDK17 pair"))
         self.assertNotIn(ref, jdk)
-        self.assertIn("SOURCE host tuple gate is closed until reviewed", workflow)
+        driver = DRIVER.read_text().split("if os.environ[\"GITHUB_REF\"] == SHELL_GITHUB_BOUNDARY_REF:", 1)[1]
+        self.assertLess(driver.index("lifecycle._github_boundary_host_admit(materials)"), driver.index("prepared = package_inputs("))
         self.assertEqual(list(jobs), ["compile", "recovery-negative"])
         for forbidden in ("workflow_dispatch:", "continue-on-error:", "nft --check", "iptables ", "modprobe ",
                           " install nftables", "github-normal-negative"):
@@ -412,7 +413,7 @@ class Ordinary21WorkflowSourceContracts(unittest.TestCase):
             self.assertLess(workflow.index(heading), workflow.index(later))
         self.assertLess(workflow.index("Check out exact reviewed source without credentials"), workflow.index(heading))
         job_environment = workflow.split("    env:\n", 1)[1].split("    steps:\n", 1)[0]
-        self.assertIn("MRK_INSTALLED_SHELL_SCOPE: ${{ github.ref == 'refs/heads/verify/desktop-installed-shell' && 'ordinary21-v1' || github.ref == 'refs/heads/verify/desktop-project-recovery' && 'project-recovery-native3-v1' || '' }}", job_environment)
+        self.assertIn("MRK_INSTALLED_SHELL_SCOPE: ${{ github.ref == 'refs/heads/verify/desktop-installed-shell' && 'ordinary21-v1' || github.ref == 'refs/heads/verify/desktop-project-recovery' && 'project-recovery-native3-v1' || github.ref == 'refs/heads/verify/desktop-installed-github-release' && 'github-release-native3-v1' || '' }}", job_environment)
         self.assertIn("MRK_INSTALLED_SHELL_TRANSPORT: actions-artifact-v1", job_environment)
         tools = next(section for section in sections if section.startswith("Prepare the fixed JDK17 pair"))
         self.assertIn("if: steps.route.outputs.native == 'true' && github.ref == 'refs/heads/verify/desktop-installed-shell'", tools)
@@ -431,7 +432,7 @@ class Ordinary21WorkflowSourceContracts(unittest.TestCase):
         self.assertIn("if local_pin or int(producer) > int(consumer)", gate)
         driver = DRIVER.read_text()
         compiler = driver.split("def verify_installed_shell_compile():", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn('output.write("shell_scope=" + (os.environ["MRK_INSTALLED_SHELL_SCOPE"] if ordinary is not None else "") + "\\n")', compiler)
+        self.assertIn('output.write("shell_scope=" + (os.environ["MRK_INSTALLED_SHELL_SCOPE"] if ordinary is not None or release is not None else "") + "\\n")', compiler)
         self.assertEqual(compiler.count("shell_compile_argv("), 1)
 
     def test_source_admission_contains_only_read_only_source_policy_not_an_owner_or_preparer(self):

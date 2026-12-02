@@ -2270,10 +2270,10 @@ PUBLISHED = b"Immutable runtime payload published. Product execution remains unq
 REFUSAL = "Runtime publication refused: {}. Partial or published objects were not removed; do not repair or retry automatically.\n"
 CORE_PINS = {
     "__init__.py": (144, "557bcb0cdcf7f7ef329f04f82cf388c746bb73eba34857b97782a8bcf2e596b2"),
-    "owned_process.py": (9037, "0c7c87c7eaf27629be2eb33c195a956b6c40b7b5883214a08e15f255ac4939b8"),
-    "_command_process.py": (172299, "30781e5b264fbcdb4c09028829e0606095a79e5c7a194556484f5ca8b2bfad69"),
-    "_native_process.py": (62175, "70c380adde3c2bc06a0985761f0f877355bb56ef09ad506440da93fd4e4ba3b4"),
-    "cancellation.py": (31723, "e71c7063e2652e3ce539c95c0b667ab13275f7ce01559b460585e99e1550f916"),
+    "owned_process.py": (14657, "aa3b69d27c45f1018d75692386a63c237ba1dc34a82347874dd5a3e008b520a1"),
+    "_command_process.py": (191055, "3502e0ff0e88465b89b318f7fbe9f3c2c9efdfaccbaffe354f7ad9d47cf8f15e"),
+    "_native_process.py": (65310, "4b8084cd2b9e0b9a077aea22eb5b9e2abd376e4bd4a609ea412a214ad1822aa4"),
+    "cancellation.py": (36364, "e2d2d4addee535bd3a641148760e7dfec2a0cfaf2546ce34506ccf7da31bc0ca"),
     "_lifetime_evidence.py": (19514, "fcac01b5fefc60927cc6c1ebb4d14bb77df0de964c9965900313c573da92826d"),
     "_store_lane_contract.py": (9500, "8726cf9bdb053b3d7f30eb9c8307c18239dc518476b2f895ef1610efa65e040e"),
     "errors.py": (749, "26427cedbd05945c1a869af20228f9a04fe1e30d950a2dc246dd0795708a0853"),
