@@ -216,7 +216,7 @@ export function DataTable<T>({
   const [page, setPage] = useState(1);
   const [currentPageSize, setCurrentPageSize] = useState<number>(() => {
     const initial = pageSize ?? pageSizeOptions?.[0] ?? 10;
-    return Number.isFinite(initial) && initial > 0 ? Math.floor(initial) : 10;
+    return Number.isFinite(initial) && initial >= 1 ? Math.floor(initial) : 10;
   });
 
   const data = dataProp ?? rowsProp ?? [];
@@ -278,7 +278,7 @@ export function DataTable<T>({
     rowActions !== undefined && (Array.isArray(rowActions) ? rowActions.length > 0 : true);
   const columnCount = normalisedColumns.length + (hasRowActions ? 1 : 0);
   const normalisedPageSizes = pageSizeOptions
-    ?.filter((size) => Number.isFinite(size) && size > 0)
+    ?.filter((size) => Number.isFinite(size) && size >= 1)
     .map((size) => Math.floor(size));
   const pageSizeChoices =
     normalisedPageSizes && !normalisedPageSizes.includes(currentPageSize)
@@ -485,7 +485,7 @@ export function DataTable<T>({
               value={currentPageSize}
               onChange={(event) => {
                 const nextSize = Number(event.target.value);
-                if (Number.isFinite(nextSize) && nextSize > 0) {
+                if (Number.isFinite(nextSize) && nextSize >= 1) {
                   setCurrentPageSize(Math.floor(nextSize));
                   setPage(1);
                 }
