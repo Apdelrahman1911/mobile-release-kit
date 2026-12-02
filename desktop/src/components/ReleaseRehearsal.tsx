@@ -7,8 +7,8 @@ export function ReleaseRehearsal({ context, onAction }: {
 }) {
   const view = releaseRehearsal(context);
   return <section id="release-rehearsal" className="card" tabIndex={-1} aria-label="Nonpublishing release walkthrough">
-    <SectionHeading title="Try the release steps without publishing" description="Start with the next step or continue from a saved result." />
-    <div className={view.attention ? 'notice notice-warning' : 'notice notice-info'} role="status">
+    <SectionHeading title="Try the release steps without publishing" />
+    <div className={view.attention ? 'notice notice-warning' : 'rehearsal-next-step'} role="status">
       <p>{view.next.summary}</p>
       <button type="button" className="button primary" onClick={() => onAction(view.next.action)}>{view.next.label}</button>
     </div>

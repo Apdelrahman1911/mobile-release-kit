@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { diagnosticsAvailabilityText } from '../environmentDiagnosticsController.ts';
 import { selectionDiagnosticGuidance } from '../environmentDiagnosticsGuidance.ts';
 import { diagnosticToolGuidance, xcodePreparationSteps } from '../toolPreparationGuidance.ts';
@@ -34,8 +35,9 @@ function StateBadges({ row }: { row: EnvironmentDiagnosticsProjection }) {
     <Badge tone={row.finality === 'settled' ? 'info' : 'warning'}>Native finality: {row.finality}</Badge></div>;
 }
 
-export function EnvironmentDiagnostics({ state, controller, compact = false, loading = false, onShow, stagedTools }: {
+export function EnvironmentDiagnostics({ state, controller, compact = false, loading = false, onShow, stagedTools, children }: {
   state: EnvironmentDiagnosticsState; controller: EnvironmentDiagnosticsController; compact?: boolean; loading?: boolean; onShow?: () => void;
+  children?: ReactNode;
   stagedTools?: StagedToolSourcesProps; // Unset until the actual native acquisition owner is wired.
 }) {
   const attempt = state.attempt;
@@ -57,29 +59,14 @@ export function EnvironmentDiagnostics({ state, controller, compact = false, loa
   } : null;
   return <section className="card tool-status-panel environment-diagnostics" aria-label={compact ? 'Retained build-tool diagnostics owner' : 'Observed build-tool checks'} aria-busy={active?.finality === 'pending'}>
     <SectionHeading title={compact ? 'Build-tool check' : 'Check this computer'}
-      description={compact ? 'The original native run remains owned outside the Environment page.' : 'Reuse existing tools first. Checking does not install, update or replace them.'} />
+      description={compact ? 'The original native run remains owned outside the Environment page.' : 'Check installed versions for the selected platform and activity.'} />
+    {children}
     <div className="button-row">
       {!compact && <button type="button" className="button primary" disabled={loading || reason !== null} onClick={() => controller.start()}><Icon name="environment" size={17} />Check this computer</button>}
       {(canCancel || active || cancelClaimed) && <button type="button" className="button secondary" disabled={!canCancel} onClick={() => { if (active) controller.cancel({ runId: active.runId, ownerGeneration: active.ownerGeneration }); }}><Icon name="close" size={17} />{cancelClaimed ? 'Cancel requested' : 'Cancel observed run'}</button>}
       <button type="button" className="button secondary" disabled={state.mode !== 'native' || state.readPending} onClick={() => void controller.checkStatus()}><Icon name="refresh" size={17} />{state.readPending ? 'Reading status…' : 'Read native status'}</button>
       {compact && onShow && <button type="button" className="button secondary" onClick={onShow}>Show Environment</button>}
     </div>
-    {!compact && <>
-      <p className={state.mode === 'preview' ? 'technical-only' : undefined}><strong>{guidance.title}</strong></p><p className={state.mode === 'preview' ? 'technical-only' : undefined}>{guidance.body}</p>
-      {stagedTools && <StagedToolSources {...stagedTools} />}
-      <details id="environment-xcode-prerequisites" className="diagnostic-disclosure">
-        <summary>iOS: exact Xcode setup steps</summary>
-        <p><strong>Known setup requirements — not a physical or native check.</strong></p>
-        <p>{xcodePrerequisites.setup}</p><p>{xcodePrerequisites.version}</p>
-        <p>{xcodePrerequisites.selection}</p><p>{xcodePrerequisites.protection}</p>
-        <p className="review-caution">{xcodePrerequisites.boundary}</p>
-        <ol>{(state.platform === 'ios' && guidance.steps.length ? guidance.steps : xcodePreparationSteps(null)).map((step) => <li key={step}>{step}</li>)}</ol>
-      </details>
-      <details className="diagnostic-disclosure"><summary>Advanced: what this check does</summary>
-      <p>Startup and all work share a <strong>6-second work limit</strong>. The original native owner has a fixed <strong>10-second total finality cutoff</strong> from admission, including cleanup. Each call gets at most 3 seconds within that shared budget. A slow tool may be incomplete or time out; this is not the full CLI doctor.</p>
-      <p className="save-note">At most four commands, with 16 KiB aggregate stdout + stderr per command. No builds, Gradle or wrapper commands, project hooks, SDK inventory, repository queries, signing, credential access, installations, license acceptance, report files or network actions are requested. Administratively trusted host tools can still have OS or tool-cache effects; this is not a malware sandbox.</p>
-      </details>
-    </>}
     {!compact && <p className="save-note">{reason ?? diagnosticsAvailabilityText.available}</p>}
     {!compact && state.status && <p className="save-note">Native capability: {state.status.capability.reason} · status revision {state.status.statusRevision}. {state.status.capability.available ? 'Availability is not a tool result.' : diagnosticsAvailabilityText[state.status.capability.reason]}</p>}
     {state.mode === 'preview' && <p className="technical-only">Browser design preview — example requirements only. There is no diagnostics fixture, native owner or observed host here.</p>}
@@ -136,6 +123,22 @@ export function EnvironmentDiagnostics({ state, controller, compact = false, loa
         </dl>
       </details>
       <p className="save-note">Observation basis: {result.assurance.basis}. Project files/code, repository state, SDK completeness, credentials and Store access were not checked. OS/tool-cache effects: {result.assurance.toolCacheEffects}.</p>
+    </>}
+    {!compact && <>
+      <p className={state.mode === 'preview' ? 'technical-only' : undefined}><strong>{guidance.title}</strong></p><p className={state.mode === 'preview' ? 'technical-only' : undefined}>{guidance.body}</p>
+      {stagedTools && <StagedToolSources {...stagedTools} />}
+      <details id="environment-xcode-prerequisites" className="diagnostic-disclosure">
+        <summary>iOS: exact Xcode setup steps</summary>
+        <p><strong>Known setup requirements — not a physical or native check.</strong></p>
+        <p>{xcodePrerequisites.setup}</p><p>{xcodePrerequisites.version}</p>
+        <p>{xcodePrerequisites.selection}</p><p>{xcodePrerequisites.protection}</p>
+        <p className="review-caution">{xcodePrerequisites.boundary}</p>
+        <ol>{(state.platform === 'ios' && guidance.steps.length ? guidance.steps : xcodePreparationSteps(null)).map((step) => <li key={step}>{step}</li>)}</ol>
+      </details>
+      <details className="diagnostic-disclosure"><summary>Advanced: what this check does</summary>
+      <p>Startup and all work share a <strong>6-second work limit</strong>. The original native owner has a fixed <strong>10-second total finality cutoff</strong> from admission, including cleanup. Each call gets at most 3 seconds within that shared budget. A slow tool may be incomplete or time out; this is not the full CLI doctor.</p>
+      <p className="save-note">At most four commands, with 16 KiB aggregate stdout + stderr per command. No builds, Gradle or wrapper commands, project hooks, SDK inventory, repository queries, signing, credential access, installations, license acceptance, report files or network actions are requested. Administratively trusted host tools can still have OS or tool-cache effects; this is not a malware sandbox.</p>
+      </details>
     </>}
   </section>;
 }

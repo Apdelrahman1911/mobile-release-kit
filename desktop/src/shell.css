@@ -463,3 +463,36 @@
 /* A review rail only needs its own column while it contains a review. */
 .shell-settings-layout:not(:has(.native-save-panel)) { grid-template-columns: minmax(0, 1fr); }
 .shell-settings-layout:not(:has(.native-save-panel)) .shell-settings-review { position: static; }
+
+.environment-diagnostics .environment-controls > div {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.environment-diagnostics .environment-controls {
+  gap: 16px;
+  margin-block: 16px;
+}
+.shell-main .guided-steps li { padding-block: 12px; }
+.shell-main .rp-action { padding-block: 8px; }
+.rehearsal-next-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  padding-block: 4px 18px;
+}
+.rehearsal-next-step p { flex: 1 1 280px; margin: 0; }
+.guided-disclosure > summary::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-inline-start: auto;
+  margin-inline-end: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  color: var(--mrk-muted-foreground);
+  transform: rotate(-45deg);
+}
+.guided-disclosure[open] > summary::after { transform: rotate(45deg); }

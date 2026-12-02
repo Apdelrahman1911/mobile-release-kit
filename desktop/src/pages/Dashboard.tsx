@@ -203,8 +203,8 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
     </div>
 
     <section className="card rp-activity-card" aria-label="Recent project activity">
-      <SectionHeading title="Recent activity" description="Only unresolved work and recovery needs from this app session are listed here. Completed history is separate.">
-        <Badge tone={activityRows.length ? 'warning' : 'neutral'}>{activityRows.length} open</Badge>
+      <SectionHeading title="Recent activity">
+        {activityRows.length > 0 && <Badge tone="warning">{activityRows.length} open</Badge>}
       </SectionHeading>
       {activityRows.length === 0
         ? <EmptyState compact icon="check" title="No unresolved activity in this session" description="Completed builds, Store checks and release history stay in their original pages." />

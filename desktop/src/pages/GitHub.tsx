@@ -162,9 +162,9 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
       </TabsList>
       <TabsContent value="connection">
         <div className="rp-tab-panel">
-          <div className="rp-tab-intro"><strong>Account, repository and local setup files</strong><p>The connection is separate from workflow previews and Git changes. Review the current connection and repository before opening another task.</p></div>
+          <div className="rp-tab-intro technical-only"><strong>Account, repository and local setup files</strong><p>The connection is separate from workflow previews and Git changes. Review the current connection and repository before opening another task.</p></div>
           <section className="card rp-facts-card" aria-label="Entered repository context">
-            <SectionHeading title="Entered repository context" description="Values shown here are caller input or draft data. They do not prove a repository exists, is reachable or is protected." />
+            <SectionHeading title="Entered repository context" description="These settings come from your draft. Check the connection for live repository status." />
             <div className="rp-table-wrap"><table className="rp-table"><tbody>
               <tr><th scope="row">Application repository</th><td><code>{applicationRepository || 'Not entered'}</code></td></tr>
               <tr><th scope="row">Candidate branch in draft</th><td><code>{draftBranch(session, 'source.candidateBranch')}</code></td></tr>
@@ -183,35 +183,20 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
       </TabsContent>
       <TabsContent value="workflows">
         <div className="rp-tab-panel">
-          <section className="card rp-workflow-card" aria-label="Workflow file preview status">
-            <SectionHeading title="Workflow files" description="Fixed setup files for this toolkit. Preview status is not an existing-file observation and does not grant permission to overwrite.">
-              <Badge tone={proposed ? 'info' : 'neutral'}>{proposed ? 'Preview available' : 'No current preview'}</Badge>
-            </SectionHeading>
-            <div className="rp-table-wrap"><table className="rp-table">
-              <thead><tr><th scope="col">File</th><th scope="col">Preview</th><th scope="col" className="technical-only">Bytes</th><th scope="col" className="technical-only">SHA256</th></tr></thead>
-              <tbody>{workflowRows.map((row) => <tr key={row.id}>
-                <td><code>{row.path}</code></td>
-                <td>{row.comparison ? <Badge>{comparisonLabels[row.comparison]}</Badge> : <Badge>Not previewed</Badge>}</td>
-                <td className="technical-only">{row.byteLength ?? '—'}</td>
-                <td className="technical-only">{row.sha256 ? <code>{row.sha256}</code> : '—'}</td>
-              </tr>)}</tbody>
-            </table></div>
-          </section>
-          <div className="notice notice-info"><Icon name="shield" /><div><strong>Prepare workflow files on this computer</strong><p>Choose the template source, then use <strong>Review local workflow files</strong> below. That review has its own confirmation before saving. The optional text preview does not save files or contact GitHub.</p></div></div>
           <form className="card github-form" onSubmit={(event) => { event.preventDefault(); void controller.propose(); }}>
-            <SectionHeading title="Choose workflow templates" description="Enter the Mobile Release Kit repository and full commit to use for local workflow files. This is separate from your app’s repository above; the ? buttons explain where to find both values."><Badge>{state.pending ? 'Preparing optional preview…' : 'Not applied'}</Badge></SectionHeading>
+            <SectionHeading title="Choose workflow templates" description="Enter the toolkit repository and full commit to use for this project."><Badge>{state.pending ? 'Preparing optional preview…' : 'Not applied'}</Badge></SectionHeading>
             <div className="github-draft">
               <strong>{session?.project.name ?? 'No project selected'} · current draft</strong>
               <dl className="github-facts">
                 <div><dt>Candidate branch</dt><dd><code>{draftBranch(session, 'source.candidateBranch')}</code></dd></div>
                 <div><dt>Production branch</dt><dd><code>{draftBranch(session, 'source.productionBranch')}</code></dd></div>
               </dl>
-              <p>These are your draft settings, not checked branch protections. Unsaved changes are kept.</p>
+              <p>Branch protection is checked separately.</p>
               <div className="button-row">
                 <button type="button" className="button small secondary" onClick={() => onNavigate('settings')}>Review project settings<Icon name="arrow" size={15} /></button>
                 <button type="button" className="button small secondary" onClick={() => onNavigate('credentials')}>Open Credentials &amp; Signing<Icon name="arrow" size={15} /></button>
               </div>
-              <p className="github-scope-note">Credentials &amp; Signing shows current native input availability and scope. Local session assets are not automatically GitHub secrets. This passive preview never selects files or provisions secrets. The separate remote setup card can use eligible assigned inputs after explicit review and confirmation.</p>
+              <p className="github-scope-note technical-only">Credentials &amp; Signing shows current native input availability and scope. Local session assets are not automatically GitHub secrets. This passive preview never selects files or provisions secrets. The separate remote setup card can use eligible assigned inputs after explicit review and confirmation.</p>
             </div>
             {state.helpState !== 'current' && <div className="notice notice-warning" role="status"><Icon name="info" /><div><strong>{state.help ? 'Previously loaded core guidance' : 'Core setup guidance unavailable'}</strong><p>{state.help ? 'This admitted guidance is retained only in memory. It is not evidence that the latest service request succeeded or that the service is currently available.' : 'Restore the packaged service and reload guidance. No substitute policy, template source or proposal is generated in this screen.'}</p><button type="button" className="button small secondary" disabled={loading} onClick={onReload}>Reload service and guidance</button></div></div>}
             <div className="form-grid">
@@ -251,6 +236,22 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
           {state.error && <ErrorNotice error={state.error} title="Setup preview unavailable" />}
           {state.result?.state === 'invalid' && <section className="card"><SectionHeading title="Draft needs correction" description="The passive core returned no workflow or settings proposal. This preview saved or applied nothing and did not contact GitHub."><Badge tone="danger">Format invalid</Badge></SectionHeading><Issues issues={state.result.validation.issues} /><button type="button" className="button secondary" onClick={() => onNavigate('settings')}>Review the draft and field guidance</button></section>}
           {nativeReview}
+          <ProgressiveDisclosure title="Workflow file preview status">
+            <section className="card rp-workflow-card" aria-label="Workflow file preview status">
+              <SectionHeading title="Workflow files" description="Preview the local workflow files before reviewing changes.">
+                <Badge tone={proposed ? 'info' : 'neutral'}>{proposed ? 'Preview available' : 'No current preview'}</Badge>
+              </SectionHeading>
+              <div className="rp-table-wrap"><table className="rp-table">
+                <thead><tr><th scope="col">File</th><th scope="col">Preview</th><th scope="col" className="technical-only">Bytes</th><th scope="col" className="technical-only">SHA256</th></tr></thead>
+                <tbody>{workflowRows.map((row) => <tr key={row.id}>
+                  <td><code>{row.path}</code></td>
+                  <td>{row.comparison ? <Badge>{comparisonLabels[row.comparison]}</Badge> : <Badge>Not previewed</Badge>}</td>
+                  <td className="technical-only">{row.byteLength ?? '—'}</td>
+                  <td className="technical-only">{row.sha256 ? <code>{row.sha256}</code> : '—'}</td>
+                </tr>)}</tbody>
+              </table></div>
+            </section>
+          </ProgressiveDisclosure>
           <ProgressiveDisclosure title={`Optional preview: proposed files and checklist${state.result?.state === 'proposed' ? ' · available' : ''}`}
             description="Reference text only, not an Apply plan or proof that GitHub is ready. Opening this section does not run a preview.">
             {state.result?.state === 'proposed' ? <Proposal result={state.result} credentialHelp={credentialHelp} onHelp={onHelp} /> :

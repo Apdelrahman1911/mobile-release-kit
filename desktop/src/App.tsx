@@ -2435,7 +2435,13 @@ export function App() {
     refreshCatalog: () => { toolAcquisition.toolInputsIntent(); return androidBuild.refreshCatalog(); },
     readSavedInputs: () => { externalObserver.beforeWorkspaceAction(); artifactInspection.versionIntent(); androidBuild.versionIntent(); iosArchive.versionIntent(); toolAcquisition.versionIntent(); appleProvisioning.versionIntent(); githubPublication.versionIntent(); return releaseVersion.read(); },
     readSavedInputsReason: releaseVersion.startReason(),
-    openRegistration: () => { const section = androidToolSetupSection.current; section?.focus({ preventScroll: true }); section?.scrollIntoView({ block: 'start' }); },
+    openRegistration: () => {
+      const section = androidToolSetupSection.current;
+      const disclosure = section?.closest('details');
+      if (disclosure) disclosure.open = true;
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView({ block: 'start' });
+    },
   };
 
   return <div data-technical={showTechnicalDetails} className={`app-shell shell-frame${sidebarCollapsed ? ' is-collapsed' : ''}`}>
