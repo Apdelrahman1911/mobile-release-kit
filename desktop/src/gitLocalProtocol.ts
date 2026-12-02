@@ -177,8 +177,11 @@ function prepared(v: unknown): boolean {
   return connectionKeys(v, ['reviewId', 'context', 'action', 'review', 'diff']) && id(v.reviewId) && context(v.context) && fileAction(v.action) &&
     reviewed({ review: v.review, diff: v.diff }, v.action);
 }
+function hasFileDiff(review: GitLocalPrepared): review is Extract<GitLocalPrepared, { readonly diff: GitDiff }> {
+  return Object.hasOwn(review, 'diff');
+}
 export function gitLocalPreparedResult(v: GitLocalPrepared): GitLocalPrepareResult {
-  return 'diff' in v ? { review: v.review, diff: v.diff } :
+  return hasFileDiff(v) ? { review: v.review, diff: v.diff } :
     v.review.action === 'set-upstream' ? { review: v.review } : v.review.action === 'fetch' ? { review: v.review, diff: null } : v.review.action === 'push-new-branch' ? { review: v.review } : v.review.action === 'push' ? { review: v.review } : v.review.action === 'initialize' ? { review: v.review } : v.review.action === 'fast-forward' ? { review: v.review } : v.review.action === 'branch-switch' ? { review: v.review } : v.review.action === 'branch-rename' ? { review: v.review } : { review: v.review };
 }
 export function gitLocalIntentMatchesReview(v: GitLocalIntent, r: GitLocalReview): boolean {

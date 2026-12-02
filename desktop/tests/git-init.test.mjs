@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { isGitInitAction, isGitInitReview, isGitInitIntent, isGitInitMutation, gitInitIssueHelp } from '../src/gitInitProtocol.ts';
-import { createGitLocalApi, gitLocalRequest, parseGitLocalStatus, sameGitLocalAction, gitLocalIntentMatchesReview } from '../src/gitLocalProtocol.ts';
+import { createGitLocalApi, gitLocalPreparedResult, gitLocalRequest, parseGitLocalStatus, sameGitLocalAction, gitLocalIntentMatchesReview } from '../src/gitLocalProtocol.ts';
 import { GitLocalController } from '../src/gitLocalController.ts';
 import { GitRepositoryController } from '../src/gitRepositoryController.ts';
 
@@ -191,4 +191,13 @@ test('known preadmission refusal and observed-only review stay distinct from aut
   h.queue('discard', status(preparedStatus().operation)); assert.equal(await h.controller.discard(), true); assert.equal(h.controller.getSnapshot().review, null);
   for (const reason of ['git-already-present', 'git-init-layout', 'git-init-candidate']) assert.ok(gitInitIssueHelp(reason)?.length > 40);
   assert.equal(gitInitIssueHelp('invented-ready'), null);
+});
+
+test('an initialization review cannot acquire an inherited diff', () => {
+  const row = parseGitLocalStatus(preparedStatus()).review;
+  let reads = 0;
+  const prototype = Object.create(null, { diff: { get() { reads++; return 'PRIVATE'; } } });
+  const inherited = Object.assign(Object.create(prototype), row);
+  assert.deepEqual(gitLocalPreparedResult(inherited), { review: row.review });
+  assert.equal(reads, 0);
 });

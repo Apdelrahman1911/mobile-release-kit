@@ -494,7 +494,11 @@ export class AppleProvisioningController {
   }
   private receive(value: unknown, source: 'event' | 'invoke' | 'read', read?: ReadSlot): AppleProvisioningStatus | null {
     const next = parseAppleProvisioningStatus(value), before = this.status;
-    if (!next) { this.fail('protocol'); return null; }
+    if (!next) {
+      if (source === 'read') this.failedStatusRead('protocol');
+      else this.fail('protocol');
+      return null;
+    }
     if (before && next.statusRevision < before.statusRevision) return next;
     if (before && next.statusRevision === before.statusRevision && !sameOfflineData(before, next)) { this.fail('protocol'); return null; }
     const op = next.operation, a = this.attempt;
@@ -552,14 +556,25 @@ export class AppleProvisioningController {
     if (this.cancelRequested || a?.retired) void this.cancelOriginal();
     this.publish(); return next;
   }
+  private failedStatusRead(issue: Issue): void {
+    if (this.attempt || this.action || this.cancellation || this.preparation || active(this.status?.operation)) {
+      this.fail(issue);
+    } else {
+      // Require fresh availability without claiming an operation or requesting STOP.
+      this.initialized = false;
+    }
+  }
   checkStatus = (): Promise<void> => {
     if (this.read) return this.read.promise ?? Promise.resolve();
     const api = this.original; if (!api || this.connectionRetired && this.settled()) return Promise.resolve();
     const slot: ReadSlot = { mutation: this.mutation, afterInvoke: (!this.action || this.action.joined) && (!this.cancellation || this.cancellation.joined), original: null, promise: null };
     this.read = slot;
     slot.promise = (async () => {
-      try { slot.original = api.status(); this.receive(await slot.original, 'read', slot); this.initialized = true; }
-      catch { this.fail(); }
+      try {
+        slot.original = api.status();
+        const status = this.receive(await slot.original, 'read', slot);
+        if (status && status.statusRevision === this.status?.statusRevision) this.initialized = true;
+      } catch { this.failedStatusRead('unconfirmed'); }
       finally { if (this.read === slot) this.read = null; this.cleanupListener(); this.publish(); }
     })(); this.publish(); return slot.promise;
   };
