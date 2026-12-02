@@ -1,8 +1,8 @@
 # Desktop UI test results
 
-On December 2, 2026, the Vite browser preview passed **52 of 52** interactive checks. The runner printed `ui-test-actions: 52/52 checks passed` and exited 0. Both provider reply journeys reached approval and canceled with the original reviews intact.
+On December 2, 2026, the expanded Vite browser preview run passed **69 of 72 checks** on application revision `e2868ef9b1423f2812090acbf85b1a806d18b8b2`. All 52 original checks passed, including both Cancel-button journeys. Two Escape interactions and the browser error check failed. The runner exited 1. Both write-call checks passed.
 
-The run used the built-in Northstar Notes example, a fresh headless Chrome for Testing profile at 1440 × 1000, Chrome and ChromeDriver 153.0.8010.12, and ui-test-actions v4.4.2 at `8d1fdc28f271bcc12778255d803723ab76a0c033`. Browser input used the project's loopback WebDriver connection. Navigation checks used its semantic matcher and structural diff against Chromium's accessibility headings. The signed macOS app, native sheets, live stores and owner accounts were outside this browser run.
+The run used the built-in Northstar Notes example, a fresh headless Chrome for Testing profile with an initial 1440 × 1000 window and a second 1024 × 700 CSS viewport, Chrome and ChromeDriver 153.0.8010.12, and ui-test-actions v4.4.2 at `8d1fdc28f271bcc12778255d803723ab76a0c033`. Browser input used the project's loopback WebDriver connection. Navigation checks used its semantic matcher and structural diff against Chromium's accessibility headings. The signed macOS app, native sheets, live stores and owner accounts were outside this browser run.
 
 ## Store Console fixes
 
@@ -13,7 +13,7 @@ The run used the built-in Northstar Notes example, a fresh headless Chrome for T
 | Google Play sections | Six named tabs keep the overview accessible and expose one detail panel at a time. Reviews shows an unanswered count. | Each click selects its associated panel. ArrowRight wraps from Capabilities to release tracks and moves focus and selection through all six tabs. |
 | Portfolio filters | The results line uses the full portfolio app count. A zero-match search offers Reset filters in the empty state. | A provider filter shows 1 of 2 apps, a missing name shows 0 of 2, and resetting from the empty state restores both rows. Unit coverage also verifies the account setup message for a portfolio with zero apps. |
 
-## Interactive results
+## Original 52 checks
 
 Each count corresponds to a separately recorded runner outcome. Combined checks require every operation listed in the row to succeed.
 
@@ -27,7 +27,7 @@ Each count corresponds to a separately recorded runner outcome. Combined checks 
 | Signing & accounts | Vault & Storage, Android, Apple, Providers | 4 passed |
 | Store listing | Store text, Screenshots & images, Locale settings, Requirements | 4 passed |
 | Project settings | All four groups, active group target, cross-group search by Android application ID and a search with zero matches | 1 passed |
-| Portfolio | App Store, Google Play, Both providers, zero-match search, Reset filters and each provider's Details link | 1 passed |
+| Portfolio | App Store, Google Play, Both providers, zero-match search, Reset filters and each provider’s Details link. Compared the row’s bundle or package identifier with the selected provider app after navigation | 1 passed |
 | Store Console views | Portfolio, App Store Connect, Google Play | 3 passed |
 | App Store Connect sections | Overview & Metadata, Versions & Screenshots, Builds & TestFlight, Ratings & Reviews, Monetization, Analytics & Quality, API Capabilities & Console Links | 7 passed |
 | Apple review filters | Search, four-star rating, unanswered, clear and restore original reviews | 1 passed |
@@ -36,6 +36,28 @@ Each count corresponds to a separately recorded runner outcome. Combined checks 
 | Google Play sub-tabs | Check the unanswered badge, cycle through all six tabs by keyboard, and verify the active heading | 1 passed |
 | Play review filters | Search, four-star rating, unanswered, clear and restore original reviews | 1 passed |
 | Play reply approval | Open, prepare, inspect exact draft, check approval gate, cancel and compare original reviews | 1 passed |
+
+## Expanded interactive matrix
+
+| Area | Interaction and observation | Outcome |
+| --- | --- | --- |
+| Keyboard tablists | Enter each tablist with Tab. Check Home, End, a complete ArrowRight cycle, and a complete ArrowLeft cycle with wraparound. After each key, verify focus, selected state, and the visible content panel’s label. Covered all 3 console views, 7 Apple sections and 6 Play sections. | 3 passed |
+| Show technical details | Toggle the header checkbox on and off. Verify the Overview project-folder value, GitHub workflow SHA256 column heading, both portfolio app identifiers, and Play’s retained artifact hash values become visible and hide again. The GitHub example has no populated digest. | 4 passed |
+| Portfolio filters | More filters expands and collapses both labelled date inputs. Combining Google Play with a matching search shows 1 of 2 apps. Extending the query to a miss shows 0 of 2. Reset clears both controls and restores 2 of 2 rows. | 2 passed |
+| Project settings draft | Append `.qa` to a Group 1 app identifier. Switch to Version & build, return to App & platforms, then search from Version & build. The edited field retains its value throughout. | 1 passed |
+| Review approval | Prepare a response for each provider, toggle acknowledgment back off, then press Escape with focus inside the dialog. Check dismissal, original review cards and focus on the originating review action. | 2 failed |
+| 1024 × 700 viewport | Visit Overview, Store Console, GitHub, Project settings and Build & release. Check root and main content widths, click through the console, GitHub and build tabs, collapse and expand the sidebar, and exercise Command+B and Control+B on each screen. | 5 passed |
+| Full-run observers | Inspect Chrome’s browser log for severe messages including page errors and unhandled rejections. Compare desktop and provider preview API calls with the expected read and preparation operations. Check HTTP request methods across reloads. | 2 passed, 1 failed |
+
+The example contains one app per provider. Both Details links reached the provider tab with the matching identifier selected. Switching between two apps within the same provider remains unverified. The existing Play sub-tab check also verified the visible **1 unanswered** badge.
+
+## Reproducible failures
+
+1. **App Store Connect loses keyboard focus after Escape.** In Ratings & Reviews, choose Respond for FieldWriter, enter a draft, choose Review response and press Escape from the acknowledgment checkbox. The dialog closes and both original review cards are intact. Focus lands on the document body. It should return to the review’s Respond button so keyboard users can continue from that review.
+2. **Google Play keeps the approval dialog open on Escape.** In Reviews, choose Prepare a reply for Alex M., enter text, choose Prepare reply and press Escape from the acknowledgment checkbox. The dialog remains open. Its Cancel button dismisses it and preserves both reviews in the separate Cancel test.
+3. **The preview emits a console error on startup.** A fresh Chrome profile requests `/favicon.ico` and the preview server returns HTTP 404. This was the sole severe browser log entry. The full run recorded no uncaught JavaScript errors or unhandled rejections.
+
+The temporary build records operation names at the desktop API and both provider fixture boundaries before dispatch. The observer verified receipt of the example-project call and both reply preparations. No unexpected API call or HTTP write method was observed. Display preferences and unsaved in-memory draft edits are part of these journeys.
 
 ## Packaged release observer
 
