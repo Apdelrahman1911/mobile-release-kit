@@ -273,8 +273,8 @@ impl DocumentBinding {
     /// encrypted-vault key lease are rechecked before this copy is made. The
     /// caller must drop the Zeroizing buffer after its single child write.
     #[cfg(feature = "desktop-shell")]
-    pub(crate) fn play_dashboard_service_account(&self, package_name: &str)
-        -> Result<zeroize::Zeroizing<Vec<u8>>, BridgeError> {
+    pub(crate) fn play_dashboard_service_account(&self, package_name: &str, prepare_only: bool)
+        -> Result<(crate::dashboard_boundary::Fingerprint, Option<zeroize::Zeroizing<Vec<u8>>>), BridgeError> {
         let mut state = self.lock();
         let now = Instant::now();
         self.expire(&mut state, now);
@@ -313,10 +313,14 @@ impl DocumentBinding {
         let bytes = payload.material.as_ref().filter(|material| material.observation.is_observed())
             .map(|material| material.bytes()).filter(|bytes| !bytes.is_empty()
                 && bytes.len() <= 16 * 1024).ok_or_else(refused)?;
+        let selection = crate::dashboard_boundary::fingerprint(&[key.id.0.as_bytes(),
+            &key.revision.to_be_bytes(), &native.revision.to_be_bytes(), native.project_id.as_bytes(),
+            &state.revision.to_be_bytes()]);
+        if prepare_only { return Ok((selection, None)); }
         let mut loan = zeroize::Zeroizing::new(Vec::new());
         loan.try_reserve_exact(bytes.len()).map_err(|_| refused())?;
         loan.extend_from_slice(bytes);
-        Ok(loan)
+        Ok((selection, Some(loan)))
     }
 
     /// One bounded plaintext loan for the fixed App Store Connect dashboard
@@ -363,7 +367,10 @@ impl DocumentBinding {
         key_copy.try_reserve_exact(key_bytes.len())
             .map_err(|_| crate::asc_dashboard::unavailable())?;
         key_copy.extend_from_slice(key_bytes);
-        crate::asc_dashboard::Material::new(key_id, issuer_id, key_copy)
+        let selection = crate::dashboard_boundary::fingerprint(&[key.id.0.as_bytes(),
+            &key.revision.to_be_bytes(), &native.revision.to_be_bytes(), native.project_id.as_bytes(),
+            &state.revision.to_be_bytes()]);
+        crate::asc_dashboard::Material::new(key_id, issuer_id, key_copy, selection)
     }
 }
 

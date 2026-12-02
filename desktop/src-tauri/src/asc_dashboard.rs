@@ -53,6 +53,7 @@ use tokio::process::Command;
 use zeroize::Zeroizing;
 
 use crate::error::BridgeError;
+use crate::dashboard_boundary::{fingerprint, Fingerprint, PreparedReply};
 
 pub(crate) const REQUEST_LIMIT: usize = 64 * 1024;
 pub(crate) const RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
@@ -83,10 +84,11 @@ pub(crate) struct Material {
     key_id: String,
     issuer_id: String,
     private_key: Zeroizing<Vec<u8>>,
+    selection: Fingerprint,
 }
 
 impl Material {
-    pub(crate) fn new(key_id: String, issuer_id: String, private_key: Vec<u8>) -> Result<Self, BridgeError> {
+    pub(crate) fn new(key_id: String, issuer_id: String, private_key: Vec<u8>, selection: Fingerprint) -> Result<Self, BridgeError> {
         if key_id.len() != 10 || !key_id.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
             || issuer_id.len() != 36
             || !issuer_id.bytes().enumerate().all(|(index, byte)| {
@@ -96,7 +98,7 @@ impl Material {
         {
             return Err(invalid());
         }
-        Ok(Self { key_id, issuer_id, private_key: Zeroizing::new(private_key) })
+        Ok(Self { key_id, issuer_id, selection, private_key: Zeroizing::new(private_key) })
     }
 }
 
@@ -147,11 +149,12 @@ pub(crate) trait Owner: Send + Sync {
 }
 
 pub(crate) struct NativeState {
+    approval: tokio::sync::Mutex<PreparedReply>,
     owner: Arc<dyn Owner>,
 }
 
 impl NativeState {
-    pub(crate) fn new(owner: Arc<dyn Owner>) -> Self { Self { owner } }
+    pub(crate) fn new(owner: Arc<dyn Owner>) -> Self { Self { owner, approval: Default::default() } }
 }
 
 pub(crate) fn invalid() -> BridgeError {
@@ -230,6 +233,7 @@ const OPERATIONS: &[OperationSpec] = &[
     OperationSpec { operation: "submitResponse", args: &[
         ("reviewId", ArgKind::Id), ("responseId", ArgKind::Id), ("body", ArgKind::ReviewBody),
         ("confirmed", ArgKind::Confirmation)] },
+    OperationSpec { operation: "prepareDelete", args: &[("responseId", ArgKind::Id)] },
     OperationSpec { operation: "deleteResponse", args: &[
         ("responseId", ArgKind::Id), ("confirmed", ArgKind::Confirmation)] },
     OperationSpec { operation: "purchases", args: &[
@@ -313,6 +317,7 @@ pub(crate) fn parse_request(value: &Value) -> Result<Request, BridgeError> {
         validate_arg(kind, value)?;
         args.insert(name.to_owned(), value.clone());
     }
+    if spec.operation == "prepareDelete" && !args.contains_key("responseId") { return Err(invalid()); }
     if spec.operation == "submitResponse" {
         if args.get("confirmed") != Some(&Value::Bool(true))
             || !args.contains_key("reviewId") || !args.contains_key("body")
@@ -501,6 +506,99 @@ pub(crate) fn validate_response(value: &Value) -> Result<(), BridgeError> {
     }
 }
 
+fn row_fields(shape: &str) -> &'static str {
+    match shape {
+        "apps" | "app" => "id type name bundleId sku primaryLocale contentRightsDeclaration isOrEverWasMadeForKids appStoreIcon builds appStoreVersions buildsIds buildsCount appStoreVersionsIds appStoreVersionsCount latestBuild latestBuildId latestBuildVersion latestBuildState liveVersion liveVersionId liveVersionString liveVersionState status versionString appStoreState platform iconUrl icon portfolioDetail",
+        "versions" | "appStoreVersions" | "liveVersion" => "id type platform versionString appStoreState appVersionState copyright reviewType releaseType earliestReleaseDate downloadable createdDate build buildId appStoreVersionLocalizations appStoreVersionLocalizationsIds appStoreVersionLocalizationsCount",
+        "localizations" | "appStoreVersionLocalizations" => "id type locale description keywords marketingUrl promotionalText supportUrl whatsNew appScreenshotSets appPreviewSets",
+        "appInfos" => "id type appStoreState state appStoreAgeRating australiaAgeRating brazilAgeRating brazilAgeRatingV2 franceAgeRating koreaAgeRating appInfoLocalizations primaryCategory primaryCategoryId secondaryCategory secondaryCategoryId",
+        "appInfoLocalizations" => "id type locale name subtitle privacyPolicyUrl privacyPolicyText privacyChoicesUrl",
+        "availability" => "id type availableInNewTerritories territoryAvailabilities territoryCount availableTerritories territories",
+        "territoryAvailabilities" => "id type available releaseDate preOrderEnabled preOrderPublishDate contentStatuses territoryCode territoryId",
+        "pricing" => "id type prices priceCount manualPrices automaticPrices baseTerritory baseTerritoryId baseTerritoryCode baseTerritoryCurrency pricePointIds customerPrice",
+        "prices" | "manualPrices" | "automaticPrices" => "id type manual startDate endDate appPricePoint appPricePointId territory territoryId territoryCode customerPrice",
+        "territory" | "baseTerritory" | "appPricePoint" => "id type currency customerPrice",
+        "screenshots" | "previews" | "appScreenshotSets" | "appPreviewSets" | "appScreenshots" | "appPreviews" => "id type screenshotDisplayType previewType screenshots screenshotsCount screenshotCount appScreenshotsCount previews previewsCount previewCount appPreviewsCount appScreenshots appPreviews fileName fileSize imageAsset assetToken assetType previewFrameTimeCode mimeType videoUrl sourceFileChecksum localizationId deviceType fileUrl imageUrl",
+        "builds" | "build" | "latestBuild" => "id type version uploadedDate expirationDate expired minOsVersion lsMinimumSystemVersion computedMinMacOsVersion computedMinVisionOsVersion processingState buildAudienceType usesNonExemptEncryption preReleaseVersion preReleaseVersionId preReleaseVersionString buildBetaDetail betaDetail betaAppReviewSubmission review betaBuildLocalizations notes icons warnings iconUrl whatsNew notesLocales betaBuildLocalizationsCount",
+        "preReleaseVersion" => "id type version platform",
+        "buildBetaDetail" | "betaDetail" => "id type autoNotifyEnabled internalBuildState externalBuildState",
+        "betaAppReviewSubmission" | "review" => "id type betaReviewState submittedDate",
+        "betaBuildLocalizations" | "notes" => "id type whatsNew locale",
+        "icons" | "appStoreIcon" => "id type iconAsset iconType masked name",
+        "iconAsset" | "imageAsset" => "templateUrl width height",
+        "warnings" => "code",
+        "betaGroups" => "id type name createdDate isInternalGroup hasAccessToAllBuilds publicLinkEnabled publicLinkId publicLinkLimitEnabled publicLinkLimit publicLink feedbackEnabled app builds buildsCount betaTesters betaTestersCount testerCount buildCount",
+        "testers" | "betaTesters" => "id type firstName lastName email inviteType state apps betaGroups builds appsIds appsCount betaGroupsIds betaGroupsCount buildsIds buildsCount displayName groupIds appIds groupCount appCount buildCount summary",
+        "summary" => "state inviteType groups apps builds",
+        "reviews" => "id type rating title body reviewerNickname createdDate territory response responseId hasResponse responseBody responseState",
+        "response" | "submitResponse" => "id type responseBody lastModifiedDate state reviewId submitted",
+        "deleteResponse" => "id responseId deleted",
+        "purchases" => "id type name productId inAppPurchaseType state reviewNote familySharable contentHosting",
+        "subscriptionGroups" => "id type referenceName subscriptions subscriptionsCount subscriptionCount",
+        "subscriptions" => "id type name productId familySharable state subscriptionPeriod reviewNote groupLevel groupId groupName",
+        "sales" => "id rowNumber reportType provider providerCountry sku developer title version productTypeIdentifier units developerProceeds beginDate endDate customerCurrency countryCode currencyOfProceeds appleIdentifier customerPrice promoCode parentIdentifier subscription period category device supportedPlatforms proceedsReason preservedPricing client orderType",
+        "analyticsRequests" => "id type accessType stoppedDueToInactivity",
+        "analyticsReports" => "id type name category",
+        "analyticsInstances" => "id type granularity processingDate",
+        "analyticsSegments" => "id type checksum sizeInBytes url",
+        "metrics" => "id platform metricCategory version metrics insights identifier name type metric unit value datasets dataPoints count average percentile latestValue p50",
+        "datasets" => "filterCriteria points",
+        "filterCriteria" => "device deviceType platform percentile deviceFamily",
+        "unit" => "identifier symbol name",
+        "points" | "dataPoints" => "version value count average percentile",
+        "insights" => "identifier unit value metricCategory metrics",
+        "diagnostics" => "id type diagnosticType signature weight insight",
+        "capabilities" => "id name operation label description kind roles roleSource consoleLinks limitations requiresConfirmation supported endpoints consoleUrl",
+        "consoleLinks" => "label url",
+        _ => "",
+    }
+}
+
+fn reply_text(request: &Request) -> &str {
+    let body = &request.args["body"];
+    body.as_str().or_else(|| body.as_object()?.values().next()?.as_str())
+        .expect("validated review body")
+}
+
+fn project_response(mut value: Value, request: &Request) -> Result<Value, BridgeError> {
+    validate_response(&value)?;
+    crate::dashboard_boundary::inspect(&value, 0)?;
+    if value["ok"] == false {
+        let error = &mut value["error"];
+        if !matches!(error["code"].as_str(), Some("unauthorized" | "forbidden" | "not_found" |
+            "rate_limited" | "rate-limited" | "review-response-conflict" | "invalid_credentials" |
+            "invalid_request" | "invalid_response" | "response_too_large" | "redirect_refused" |
+            "network_error" | "timeout" | "asc_transport_error" | "http_error" | "closed" |
+            "clock_error" | "internal_error" | "protocol_error")) {
+            error["code"] = Value::from("asc_dashboard_failed");
+        }
+        error["message"] = Value::from("The App Store Connect request did not complete.");
+    } else if request.operation == "prepareResponse" {
+        let id = &request.args["reviewId"];
+        let expected = serde_json::json!({"ok":true,"data":{"hasMore":false,"items":[{
+            "id":id,"reviewId":id,"method":"POST","path":"/v1/customerReviewResponses",
+            "preview":true,"requiresConfirmation":true,"review":{"id":id},
+            "body":{"data":{"type":"customerReviewResponses","attributes":{"responseBody":reply_text(request).trim()},
+                "relationships":{"review":{"data":{"type":"customerReviews","id":id}}}}}
+        }]}});
+        if value != expected { return Err(BridgeError::protocol()); }
+    } else {
+        let items = value["data"]["items"].as_array().expect("validated page");
+        match request.operation.as_str() {
+            "submitResponse" if items.len() != 1 || items[0]["reviewId"] != request.args["reviewId"]
+                || items[0]["submitted"] != true => return Err(BridgeError::protocol()),
+            "deleteResponse" if items.len() != 1 || items[0]["responseId"] != request.args["responseId"]
+                || items[0]["id"] != request.args["responseId"] || items[0]["deleted"] != true =>
+                return Err(BridgeError::protocol()),
+            _ => (),
+        }
+        for item in value["data"]["items"].as_array_mut().expect("validated page") {
+            crate::dashboard_boundary::project(item, &request.operation, row_fields);
+        }
+    }
+    Ok(value)
+}
+
 fn safe_code(value: Option<&str>) -> bool {
     value.is_some_and(|code| {
         !code.is_empty() && code.len() <= 64 && code.is_ascii()
@@ -571,7 +669,7 @@ async fn read_bounded<R: AsyncRead + Unpin>(mut reader: R, limit: usize) -> Resu
     Ok((output, exceeded))
 }
 
-pub(crate) async fn run(runtime: &SealedRuntime, material: &Material, request: &Request)
+async fn run(runtime: &SealedRuntime, material: &Material, request: &Request)
     -> Result<Value, BridgeError> {
     let frame = frame(request, material)?;
     let mut command = Command::new(&runtime.python);
@@ -608,9 +706,9 @@ pub(crate) async fn run(runtime: &SealedRuntime, material: &Material, request: &
             return Err(failed());
         }
         let raw = output.strip_suffix(b"\n").unwrap_or(&output);
-        let value: Value = serde_json::from_slice(raw).map_err(|_| BridgeError::protocol())?;
-        validate_response(&value)?;
-        Ok(value)
+        let value = crate::protocol::strict_json_with_limits(raw, 200_000, 32)
+            .map_err(|_| BridgeError::protocol())?;
+        project_response(value, request)
     };
     match tokio::time::timeout(Duration::from_secs(WORK_SECONDS), work).await {
         Ok(result) => result,
@@ -624,21 +722,57 @@ pub(crate) async fn run(runtime: &SealedRuntime, material: &Material, request: &
 /// The Tauri-side adapter used by the command and by owner tests. The material
 /// is obtained before any runtime selection or spawn, and any owner-specific
 /// failure becomes the fixed unavailable envelope rather than its detail.
-pub(crate) async fn handle_request(owner: &dyn Owner, input: RequestInput<'_>) -> Value {
+pub(crate) async fn handle_request(state: &NativeState, input: RequestInput<'_>) -> Value {
     let parsed = match input.parse() {
         Ok(value) => value,
         Err(error) => return error_value(&error),
     };
-    let material = match owner.material() {
+    let mutation = matches!(parsed.operation.as_str(), "prepareResponse" | "submitResponse" | "prepareDelete" | "deleteResponse");
+    let mut approval = if mutation {
+        match state.approval.try_lock() {
+            Ok(slot) => Some(slot),
+            Err(_) => return error_value(&invalid()),
+        }
+    } else { None };
+    let material = match state.owner.material() {
         Ok(value) => value,
-        Err(_) => return error_value(&unavailable()),
+        Err(_) => {
+            if let Some(slot) = approval.as_mut() { slot.clear(); }
+            return error_value(&unavailable());
+        }
     };
-    let runtime = match owner.runtime() {
+    let mut prepared = None;
+    if let Some(slot) = approval.as_mut() {
+        let (kind, target, text) = match parsed.operation.as_str() {
+            "prepareResponse" | "submitResponse" => ("publish", &parsed.args["reviewId"], reply_text(&parsed)),
+            _ => ("delete", &parsed.args["responseId"], ""),
+        };
+        let subject = fingerprint(&[&material.selection, material.key_id.as_bytes(), material.issuer_id.as_bytes(),
+            kind.as_bytes(), target.as_str().expect("validated target").as_bytes(), text.as_bytes()]);
+        match parsed.operation.as_str() {
+            "prepareDelete" => {
+                slot.record(subject);
+                return serde_json::json!({"ok":true,"data":{"items":[{"id":target}],"hasMore":false}});
+            }
+            "prepareResponse" => {
+                slot.clear();
+                prepared = Some(subject);
+            }
+            _ if !slot.consume(subject) => return error_value(&invalid()),
+            _ => (),
+        }
+    }
+    let runtime = match state.owner.runtime() {
         Ok(value) => value,
         Err(_) => return error_value(&unavailable()),
     };
     match run(&runtime, &material, &parsed).await {
-        Ok(value) => value,
+        Ok(value) => {
+            if let (Some(slot), Some(subject)) = (approval.as_mut(), prepared) {
+                if value["ok"] == true { slot.record(subject); }
+            }
+            value
+        }
         Err(error) => error_value(&error),
     }
 }
@@ -656,7 +790,7 @@ pub(crate) async fn asc_dashboard(webview: tauri::Webview, request: tauri::ipc::
         tauri::ipc::InvokeBody::Json(value) => RequestInput::Json(value),
         tauri::ipc::InvokeBody::Raw(bytes) => RequestInput::Raw(bytes),
     };
-    Ok(handle_request(state.owner.as_ref(), input).await)
+    Ok(handle_request(&state, input).await)
 }
 
 #[cfg(test)]
@@ -765,9 +899,9 @@ mod tests {
     #[test]
     fn material_and_worker_arguments_never_place_the_key_in_argv() {
         let material = Material::new("ABCDEFGHIJ".into(),
-            "12345678-1234-1234-1234-123456789abc".into(), b"synthetic private key bytes".to_vec()).unwrap();
+            "12345678-1234-1234-1234-123456789abc".into(), b"synthetic private key bytes".to_vec(), [0;32]).unwrap();
         assert_eq!(format!("{material:?}"), "Material(private)");
-        assert!(Material::new("short".into(), "12345678-1234-1234-1234-123456789abc".into(), vec![1]).is_err());
+        assert!(Material::new("short".into(), "12345678-1234-1234-1234-123456789abc".into(), vec![1], [0;32]).is_err());
         let cwd = Path::new(crate::test_absolute_path!("/runtime"));
         let runtime = SealedRuntime::new(cwd.join("python/bin/python3"),
             cwd.join("asc_dashboard_bootstrap.py"), cwd.join("core.zip"), cwd.into()).unwrap();
@@ -799,7 +933,7 @@ mod tests {
     #[test]
     fn frame_is_private_stdin_json_for_the_fixed_worker() {
         let material = Material::new("ABCDEFGHIJ".into(),
-            "12345678-1234-1234-1234-123456789abc".into(), b"synthetic private key bytes".to_vec()).unwrap();
+            "12345678-1234-1234-1234-123456789abc".into(), b"synthetic private key bytes".to_vec(), [0;32]).unwrap();
         let request = parse_request(&json!({"request":{"operation":"apps","args":{"maxPages":1}}})).unwrap();
         let encoded = frame(&request, &material).unwrap();
         let value: Value = serde_json::from_slice(&encoded).unwrap();
@@ -823,6 +957,44 @@ mod tests {
             "message":"The App Store Connect dashboard request is invalid."}}));
     }
 
+    #[test]
+    fn worker_rows_are_projected_and_diagnostics_are_local() {
+        let request = parse_request(&json!({"request":{"operation":"reviews","args":{}}})).unwrap();
+        let row = |row: Value| json!({"ok":true,"data":{"items":[row],"hasMore":false}});
+        assert_eq!(project_response(row(json!({"id":"r1","unlisted":"opaque",
+            "response":{"responseBody":"Thank you","unlisted":"opaque"}})), &request).unwrap(),
+            row(json!({"id":"r1","response":{"responseBody":"Thank you"}})));
+        for suspect in [json!({"unknown":{"client_secret":"opaque"}}), json!("Bearer sensitive"),
+            json!("-----BEGIN PRIVATE KEY-----"), json!("eyJabc.def.ghi"), json!("ya29.example")] {
+            assert!(project_response(row(json!({"id":"r1","unknown":suspect})), &request).is_err());
+        }
+        let error = project_response(json!({"ok":false,"error":{"code":"opaque","message":"opaque"}}), &request).unwrap();
+        assert!(!error.to_string().contains("opaque"));
+    }
+
+    #[tokio::test]
+    async fn delete_preparation_is_scoped_and_spent_before_runtime_selection() {
+        struct TestOwner(std::sync::atomic::AtomicU8);
+        impl Owner for TestOwner {
+            fn material(&self) -> Result<Material, BridgeError> {
+                Material::new("ABCDEFGHIJ".into(), "12345678-1234-1234-1234-123456789abc".into(),
+                    vec![1], [self.0.load(std::sync::atomic::Ordering::SeqCst); 32])
+            }
+            fn runtime(&self) -> Result<SealedRuntime, BridgeError> { Err(unavailable()) }
+        }
+        let owner = Arc::new(TestOwner(0.into()));
+        let state = NativeState::new(owner.clone());
+        let prepare = json!({"request":{"operation":"prepareDelete","args":{"responseId":"r1"}}});
+        let delete = json!({"request":{"operation":"deleteResponse","args":{"responseId":"r1","confirmed":true}}});
+        assert_eq!(handle_request(&state, RequestInput::Json(&delete)).await, error_value(&invalid()));
+        assert_eq!(handle_request(&state, RequestInput::Json(&prepare)).await["ok"], true);
+        owner.0.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(handle_request(&state, RequestInput::Json(&delete)).await, error_value(&invalid()));
+        assert_eq!(handle_request(&state, RequestInput::Json(&prepare)).await["ok"], true);
+        assert_eq!(handle_request(&state, RequestInput::Json(&delete)).await, error_value(&unavailable()));
+        assert_eq!(handle_request(&state, RequestInput::Json(&delete)).await, error_value(&invalid()));
+    }
+
     struct PanicOwner;
     impl Owner for PanicOwner {
         fn material(&self) -> Result<Material, BridgeError> {
@@ -840,7 +1012,7 @@ mod tests {
             RequestInput::Raw(b"not-json"),
             RequestInput::Raw(br#"{"request":{"operation":"list_apps","args":{}}}"#),
         ] {
-            let value = handle_request(&PanicOwner, input).await;
+            let value = handle_request(&NativeState::new(Arc::new(PanicOwner)), input).await;
             assert_eq!(value["ok"], false);
         }
     }
@@ -857,7 +1029,7 @@ mod tests {
 
     #[tokio::test]
     async fn owner_failure_stops_before_runtime_and_is_sanitized() {
-        let value = handle_request(&LeakyOwner,
+        let value = handle_request(&NativeState::new(Arc::new(LeakyOwner)),
             RequestInput::Raw(br#"{"request":{"operation":"apps","args":{}}}"#)).await;
         assert_eq!(value, error_value(&unavailable()));
         assert!(!value.to_string().contains("/secret"));

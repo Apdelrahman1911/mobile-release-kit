@@ -49,13 +49,17 @@ interface Inflight {
   readonly generation: number;
 }
 
-export const DEFAULT_ASC_INVOKER: AscInvoker = async (command, payload) => {
-  // Imported lazily so contract tests and browser previews can load this module
-  // without a Tauri globals shim. A real call still uses the fixed command name
-  // and sends the Raw UTF-8 body the Rust command parses.
+const nativeInvoke: AscInvoker = async (command, payload) => {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<unknown>(command, encodeAscInvokeBody(payload.request));
 };
+
+export const DEFAULT_ASC_INVOKER: AscInvoker = Object.assign(nativeInvoke, {
+  async prepareDelete(responseId: string): Promise<unknown> {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<unknown>('asc_dashboard', encodeAscInvokeBody({ operation: 'prepareDelete', args: { responseId } }));
+  },
+});
 
 function isAppId(value: unknown): value is string {
   return typeof value === 'string' && APP_ID.test(value);
@@ -100,6 +104,7 @@ export class AscController {
   private revision = 0;
   private tokenCounter = 0;
   private activeApproval: Promise<AscMutationResult> | null = null;
+  private deletePreparation: Promise<boolean> | null = null;
   private disposed = false;
 
   constructor(options: AscControllerOptions = {}) {
@@ -586,6 +591,12 @@ export class AscController {
       state: 'review',
       attempted: false,
     });
+    // Keep the review dialog synchronous. A native submission must wait for
+    // admission of this exact selection, even if the user confirms immediately.
+    this.deletePreparation = this.invoke?.prepareDelete?.(String(args.responseId)).then((raw) => {
+      const result = parseAscDashboardResponse(raw);
+      return !!result?.ok && result.data.items[0]?.id === prepared.responseId;
+    }).catch(() => false) ?? null;
     this.commit({
       prepared,
       mutation: freezeMutation('review', null, 'Review the exact response to delete, then explicitly approve deletion.'),
@@ -675,6 +686,14 @@ export class AscController {
     const run = async (): Promise<AscMutationResult> => {
       let raw: unknown;
       try {
+        if (operation === 'deleteResponse' && this.deletePreparation) {
+          const ready = await this.deletePreparation;
+          if (!ready || this.disposed || generation !== this.generation ||
+              this.state.prepared?.token !== submitting.token) {
+            const failure = ascError('re-prepare-required', 'Review this response again before deleting it.');
+            return this.failApproval(submitting, failure, failure.message);
+          }
+        }
         raw = await this.request(operation, args);
       } catch (error) {
         if (this.disposed) return { ok: false, prepared: submitting, error: ascErrorFrom(error), message: 'The dashboard closed before the original reply returned.' };

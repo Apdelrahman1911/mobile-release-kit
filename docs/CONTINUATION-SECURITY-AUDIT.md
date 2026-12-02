@@ -1,6 +1,6 @@
 # Continuation security audit
 
-Reviewed the desktop Store Console, portfolio, shared UI and performance utilities, dashboard IPC handlers, isolated Python workers and Apple and Google transports from base `7b4edcd3`. Verification used synthetic data. Two findings remain open in the native Rust IPC handlers.
+Reviewed the desktop Store Console, portfolio, shared UI and performance utilities, dashboard IPC handlers, isolated Python workers and Apple and Google transports from base `7b4edcd3`. Verification used synthetic data. All five findings are closed.
 
 ## Fixed in this branch
 
@@ -22,17 +22,22 @@ Reviewed the desktop Store Console, portfolio, shared UI and performance utiliti
 - Native-mode page mount, portfolio search, filtering and quick-jump navigation do not publish or delete store content. ASC reads can run on mount. A Play refresh can create a temporary edit after the user acknowledges that risk. The worker attempts deletion in cleanup and reports failure. Review publication has a separate prepare, review and confirm flow. Preview uses fixture invokers.
 - The generic performance request cache uses in-memory Maps, a pending-read limit and invalidation checks. Reserved names and NUL-containing keys remain distinct. No production dashboard credential path calls this cache. UI timing uses fixed milestone names.
 
-## Open findings in native Rust code
+## Native Rust findings closed
 
-1. **Native approval provenance.** At `desktop/src-tauri/src/asc_dashboard.rs:317` and `:323`, and `desktop/src-tauri/src/play_dashboard.rs:99`, the native owner checks the renderer's confirmation flag. It has no native record tying a submission to a prior review of the same account, target and text. The normal UI enforces review. Independent enforcement against a hostile main renderer would require native ownership of that approval.
-2. **Worker output reaches IPC before frontend filtering.** `desktop/src-tauri/src/play_dashboard.rs:334` returns a bounded success object without an action-specific field projection. The ASC row check at `desktop/src-tauri/src/asc_dashboard.rs:471` admits bounded nested data, and the message check at `:486` admits arbitrary printable diagnostic text. Play also interpolates worker-controlled diagnostic tokens at `desktop/src-tauri/src/play_dashboard.rs:225`. A faulty worker can therefore return sensitive text to the invoking renderer. Frontend filtering protects ordinary dashboard state, but cannot withdraw the original IPC reply.
+1. **Native approval provenance.** Each dashboard owner retains one prepared mutation for up to ten minutes. ASC publication and Play replies require a successful preparation for the same native credential selection, review ID and exact reply text. Play also binds the package and auth mode. ASC deletion prepares the selected response ID locally when its review dialog opens. Vault-backed selections bind the project, document revision, context revision and credential record revision. ADC binds the credential document supplied to the worker. A confirmed submission consumes the matching grant before the worker starts, including when the worker later fails. The native check establishes the prepare/submit sequence. Human acknowledgement still takes place in the renderer.
+2. **Worker output before IPC.** Both owners parse bounded JSON, screen nested keys and strings for credential markers, and project named fields for the requested operation before responding to the WebView. Native reply preparation verifies the worker preview against the request. Play error categories use a closed vocabulary. Worker messages, HTTP reasons and unknown error codes are discarded. ASC retains bounded retry metadata. Public review text and other designated provider content remain visible.
 
 ## Verification
 
 | Check | Result |
 | --- | --- |
-| Desktop TypeScript and full npm suite | Passed. 2,561 desktop tests and 3 command-palette tests. |
+| Native dashboard tests | Rust 1.98.1 passed 12 ASC and 6 Play tests. |
+| macOS shell compilation | Development and installed shell profiles passed. The installed shell enables `desktop-shell,custom-protocol` and links the `mrk-macos-installed-native` dependency. |
+| Cross-platform compilation | Cargo checked the library and test targets for x86_64 Windows MSVC and Linux GNU. |
+| Desktop TypeScript and full npm suite | Passed. 2,562 main-suite tests and 14 command-palette and UI tests. |
 | Desktop production build | Passed with zero Vite chunk warnings. |
+| Browser preview | 97/97 ui-test-actions checks passed, including the Apple and Play approval dialogs. |
+| Python 3.14 compilation | All 1,115 tracked Python files compiled with SyntaxWarning treated as an error. |
 | Requested Python 3.14 ASC and Play dashboard suites | 52 passed. |
 | Additional ASC transport and Play auth suites | 59 passed. |
 | Offline transport checks | Alternate and malformed auth and Play API ports and embedded controls rejected before connection. Malformed statuses and numeric retry headers handled. Token response representation and public ASC exception headers omit the synthetic marker. |

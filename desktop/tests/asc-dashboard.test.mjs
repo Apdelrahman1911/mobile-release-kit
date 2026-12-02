@@ -1008,3 +1008,28 @@ test('worker diagnostics and credential fields stay outside Apple state and quer
     assert.equal(parseAscResponse({ ok: true, data: { items: [entry], hasMore: false } }), null);
   }
 });
+
+test('native deletion waits for preparation of the selected response', async () => {
+  for (const returnedId of ['7001', '7002']) {
+    const pending = deferred();
+    const writes = [];
+    const invoke = Object.assign(async (_command, { request }) => {
+      writes.push(request.operation);
+      return success([]);
+    }, {
+      prepareDelete(id) {
+        assert.equal(id, '7001');
+        return pending.promise;
+      },
+    });
+    const controller = new AscController({ invoke });
+    controller.selectApp('111');
+    const selection = controller.prepareDelete('7001', '5001');
+    const approval = controller.approve(selection.prepared);
+    assert.deepEqual(writes, []);
+    pending.resolve(success([{ id: returnedId }]));
+    assert.equal((await approval).ok, returnedId === '7001');
+    assert.deepEqual(writes, returnedId === '7001' ? ['deleteResponse'] : []);
+    controller.dispose();
+  }
+});

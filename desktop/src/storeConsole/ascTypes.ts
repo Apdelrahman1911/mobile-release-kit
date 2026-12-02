@@ -106,10 +106,12 @@ export interface AscRequest {
   readonly args: AscArgs;
 }
 
-export type AscInvoker = (
+export type AscInvoker = ((
   command: 'asc_dashboard',
   payload: { readonly request: AscRequest },
-) => Promise<unknown>;
+) => Promise<unknown>) & {
+  readonly prepareDelete?: (responseId: string) => Promise<unknown>;
+};
 
 export type AscScalar = string | number | boolean | null;
 
