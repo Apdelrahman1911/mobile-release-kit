@@ -421,7 +421,7 @@ Recommended ordering:
 
 | Gate | Why it blocks platform work | Current state |
 | --- | --- | --- |
-| [#26] Green release-branch baseline | Windows/Linux package workflows are still bound to verification branches; Phase 2 needs one commit green on all platform pipelines | Open; recorded as “ready” and the first Phase 2 prerequisite |
+| [#26] Green release-branch baseline | Windows/Linux package workflows are still bound to verification branches; Phase 2 needs one commit green on all platform pipelines | Open; recorded as “ready” with #72/#74, and the first integration prerequisite |
 | [#20] Version/tag/channel decision | MSI ProductVersion, Debian version, macOS package version and release naming all depend on it | Open owner decision |
 | [#27] Single version source | Prevents package versions diverging from the Desktop version | Open |
 | [#29] Third-party notices | Windows and macOS packages need complete notices before distribution | Open |
@@ -444,16 +444,17 @@ adds [#71], [#79], [#28], [#30], [#57] and the Phase 4 acceptance gates.
 ## 7. Recommended Phase 2/4 sequence
 
 This is a dependency-aware recommendation, not a commitment to dates or a
-readiness claim. Platform streams can run in parallel after #26; shared files
-(`runtime.rs`, workflows) must remain serialized per the existing ownership
-rules.
+readiness claim. Platform streams can run in parallel; #72 and #74 are already
+recorded as ready to start, while package/build integration follows #26. Shared
+files (`runtime.rs`, workflows) must remain serialized per the existing
+ownership rules.
 
 | Stage | Work | Exit evidence | Depends on |
 | --- | --- | --- | --- |
 | 0. Decisions and baseline | #20, #26, #27, #29, #30, #52 planning, #24 inventory | One green release-branch baseline; recorded version/tag/channel; protected signing plan | Owner decisions |
-| 1a. macOS foundation | #72 macOS 15 minimum/API/runtime gate/CI; #73 Intel production package | macOS 15 and Intel signed/notarized packages with architecture evidence | #26, #52 |
+| 1a. macOS foundation | #72 macOS 15 minimum/API/runtime gate/CI (can start now); #73 Intel production package | macOS 15 and Intel signed/notarized packages with architecture evidence | #26 for #73, #52 |
 | 1b. Windows foundation | #31 production MSI; #22/#32 signing; #33 engine/project; #35 visible refusal | Ordinary unsigned MSI installs; signed MSI verifies; installed project/engine readback | #26, #22, #52 |
-| 1c. Linux foundation | #74 matrix; #40 kernel profiles; #89 Btrfs/provider identity; #43 Secret Service | Matrix document; installed runtime admits reviewed distro defaults; vault lifecycle on supported providers | #26 |
+| 1c. Linux foundation | #74 matrix (can start now); #40 kernel profiles; #89 Btrfs/provider identity; #43 Secret Service | Matrix document; installed runtime admits reviewed distro defaults; vault lifecycle on supported providers | #26 for build/install work |
 | 2a. Windows features | #36 save/edit, #37 vault, #38 GitHub, #39 diagnostics/Android, #34 lifecycle, #81 elevated, #80 CLI | Installed Windows fixture journeys; N-1 upgrade/data; CLI on PATH; both privilege modes | #31/#33/#35, #83 |
 | 2b. Linux features | #44 metadata, #77 Debian widening, #75 RPM, #76 other format, #42 installed cases, #78 Android, #41 lifecycle, #80 CLI | Installed DEB/RPM/other-format journeys; upgrade/purge; local Android; CLI on PATH | #40/#43/#74, #83 |
 | 3. Unified candidate | [#57] draft candidate from verified platform runs; [#53]–[#56] provenance/docs | One exact candidate with platform artifacts and hashes | All Phase 2 |
