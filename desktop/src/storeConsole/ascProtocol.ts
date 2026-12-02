@@ -117,7 +117,7 @@ const RESOURCE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 const VENDOR_NUMBER = /^[A-Za-z0-9-]{1,32}$/u;
 const APPLE_NUMERIC_ID = /^[0-9]{1,20}$/u;
 const CAMEL_FIELD = /^[a-z][A-Za-z0-9]{0,127}$/u;
-const MAX_NESTED_DEPTH = 6;
+const MAX_NESTED_DEPTH = 10;
 const MAX_NESTED_NODES = 5000;
 const MAX_COLLECTION_ITEMS = 200;
 

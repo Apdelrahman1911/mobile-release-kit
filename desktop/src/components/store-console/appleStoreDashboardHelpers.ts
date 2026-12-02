@@ -467,7 +467,28 @@ export function metricRows(item: AscItem | null | undefined): readonly AscMetric
   if (!item) return Object.freeze([]);
   const output: AscMetricRow[] = [];
   if (Array.isArray(item.metrics)) {
-    item.metrics.slice(0, 20).forEach((entry, index) => output.push(metricEntryRow(entry, index)));
+    for (const [index, entry] of item.metrics.slice(0, 20).entries()) {
+      const base = metricEntryRow(entry, index);
+      const metric = recordValue(entry);
+      if (!Array.isArray(metric?.datasets) || metric.datasets.length === 0) {
+        output.push(base);
+        continue;
+      }
+      for (const dataset of metric.datasets) {
+        const series = recordValue(dataset);
+        if (!Array.isArray(series?.points)) continue;
+        const point = recordValue(series.points.at(-1));
+        if (!point) continue;
+        const value = recordText(point, 'value');
+        if (!value) continue;
+        const criteria = recordValue(series.filterCriteria);
+        const context = criteria ? Object.entries(criteria).map(([name, v]) =>
+          scalarText(v) ? `${humanizeField(name)} ${scalarText(v)}` : '').filter(Boolean) : [];
+        const version = recordText(point, 'version');
+        if (version) context.push(version);
+        output.push({ label: [base.label, ...context].join(' · '), value, unit: base.unit });
+      }
+    }
   }
   if (output.length === 0) {
     const direct = metricValue(item);
@@ -557,9 +578,9 @@ export type AscTone = 'positive' | 'warning' | 'danger' | 'info' | 'neutral';
 
 export function statusTone(value: string): AscTone {
   const state = value.toLowerCase();
-  if (/(ready|approved|active|available|published|complete|success|valid)/u.test(state)) return 'positive';
+  if (/(reject|error|invalid|expired|removed|failed|blocked|delete|unavailable)/u.test(state)) return 'danger';
   if (/(review|wait|pending|processing|prepare|hold|missing)/u.test(state)) return 'warning';
-  if (/(reject|error|invalid|expired|removed|failed|blocked|delete)/u.test(state)) return 'danger';
+  if (/(ready|approved|active|available|published|complete|success|valid)/u.test(state)) return 'positive';
   if (/(beta|testflight|internal|external|new)/u.test(state)) return 'info';
   return 'neutral';
 }

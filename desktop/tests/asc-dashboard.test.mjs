@@ -40,6 +40,7 @@ import {
   filterAndSortReviews,
   humanizeField,
   humanizeState,
+  statusTone,
   mediaImages,
   mediaPreviews,
   metricRows,
@@ -525,6 +526,11 @@ test('review helpers filter, sort, search, count and distribute without mutating
   assert.equal(humanizeField('appStoreVersionState'), 'App Store Version State');
   assert.equal(humanizeState('READY_FOR_SALE'), 'Ready for sale');
   assert.equal(humanizeState('inProgress'), 'In Progress');
+  assert.equal(statusTone('INVALID'), 'danger');
+  const metric = { id: 'launch', metrics: [{ identifier: 'launchTime', unit: { identifier: 'ms' },
+    datasets: [{ filterCriteria: { device: 'iPhone' }, points: [{ version: '2.0', value: 420 }] }] }] };
+  assert.ok(parseAscResponse({ ok: true, data: { items: [metric], hasMore: false } }));
+  assert.deepEqual(metricRows(metric).map(row => [row.value, row.unit]), [['420', 'ms']]);
   assert.equal(appName({ id: '1', bundleId: 'com.example' }), 'com.example');
   assert.equal(versionLabel({ id: '1', versionString: '2.0' }), '2.0');
   assert.deepEqual(detailFields({ id: '1', name: 'A', zeta: true }).map((row) => row.key), ['name', 'zeta']);
