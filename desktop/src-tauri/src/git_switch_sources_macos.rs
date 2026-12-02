@@ -151,7 +151,7 @@ impl GitLocalSources {
         checkpoint(stop)?;
         let after=self.switch_parent(parent,stop)?;
         self.switch.as_mut().ok_or(Reason::SourceChanged)?.parent_locked=Some(after);
-        if !switch::parent_transition(before,after)||identity.common.mode!=0o100600||identity.common.uid!=native.uid
+        if !wire::apfs_parent_transition(before,after,1)||identity.common.mode!=0o100600||identity.common.uid!=native.uid
             ||identity.nlink!=1||identity.size!=0||held.st_flags!=0 {return Err(Reason::SourceChanged)}
         self.check_switch_lock(stop)?;
         let state=self.switch.as_ref().ok_or(Reason::SourceChanged)?;
@@ -307,7 +307,7 @@ impl GitLocalSources {
         let after=match self.switch_parent(parent,&mut ||expired(first)) {Ok(v)=>v,Err(_)=>return false};
         let absent=match self.book.fd(parent) {Ok(fd)=>matches!(stat::fstatat(fd,OsStr::from_bytes(&self.book.slots[index].name),AtFlags::AT_SYMLINK_NOFOLLOW),
             Err(nix::errno::Errno::ENOENT)),Err(_)=>false};
-        if !switch::parent_transition(before,after)||!absent||expired(first)
+        if !wire::apfs_parent_transition(before,after,-1)||!absent||expired(first)
             ||self.switch_parent(parent,&mut ||expired(first)).ok()!=Some(after) {return false}
         self.switch.as_mut().unwrap().unlinked=true;
         // Missing/uncertain post-unlink observation above keeps these ORIGINAL

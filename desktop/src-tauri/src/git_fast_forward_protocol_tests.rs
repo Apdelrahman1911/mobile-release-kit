@@ -55,7 +55,9 @@ pub(crate) fn intent() -> Intent {
     }
 }
 fn sources() -> Sources {
-    let old = old::sources();
+    let mut old = old::sources();
+    // Fast-forward has its own tracking-lock protocol.
+    old.target_lock.parent_locked.5 = old.target_lock.parent_before.5;
     Sources {
         target_lock: old.target_lock,
         head_log: old.head_log.clone(),

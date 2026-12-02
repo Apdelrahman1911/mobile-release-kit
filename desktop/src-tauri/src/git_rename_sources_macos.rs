@@ -259,7 +259,7 @@ impl GitLocalSources {
             state.parent_before = Some(before);
             state.parent_current = Some(before);
         }
-        for name in [old, new] {
+        for (added, name) in [old, new].into_iter().enumerate() {
             self.check_rename_locks(stop)?;
             let name = format!(
                 "{}.lock",
@@ -296,7 +296,7 @@ impl GitLocalSources {
                 .as_mut()
                 .ok_or(Reason::SourceChanged)?
                 .parent_current = Some(after);
-            if !rename::parent_transition(before, after)
+            if !wire::apfs_parent_transition(before, after, added as i64 + 1)
                 || identity.common.mode != 0o100600
                 || identity.common.uid != native.uid
                 || identity.nlink != 1
@@ -802,7 +802,7 @@ impl GitLocalSources {
                 ),
                 Err(_) => false,
             };
-            if !rename::parent_transition(before, after)
+            if !wire::apfs_parent_transition(before, after, -1)
                 || !absent
                 || expired(first)
                 || self.rename_parent(parent, &mut || expired(first)).ok() != Some(after)

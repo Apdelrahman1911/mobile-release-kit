@@ -35,7 +35,7 @@ def row(*, phase="prepare"):
         parent = [1, 3, stat.S_IFDIR | 0o700, 1001, 1001, 1, 32, 123, 456]
         lock = [1, 4, stat.S_IFREG | 0o600, 1001, 1001, 1, 0, 123, 456]
         file = {"identity": [1, 5, stat.S_IFREG | 0o644, 1001, 1001, 1, 12, 123, 456], "sha256": "2" * 64}
-        value["switch"] = {"targetLock": {"identity": lock, "parentBefore": list(parent), "parentLocked": list(parent)},
+        value["switch"] = {"targetLock": {"identity": lock, "parentBefore": list(parent), "parentLocked": [*parent[:5], parent[5] + 1, *parent[6:]]},
                            "headLog": file, "files": [{"path": "a.txt", "snapshot": file}]}
     return value
 
@@ -44,6 +44,14 @@ class SwitchProtocolTests(unittest.TestCase):
     def setUp(self):
         denied = patch("subprocess.Popen", side_effect=AssertionError("No process in codec tests"))
         denied.start(); self.addCleanup(denied.stop)
+
+    def test_parent_count_tracks_exact_lock_creations(self):
+        for wrong_delta in (-1, 0, 2):
+            value = row(phase="apply")
+            locks = value["switch"]["targetLock"]
+            locks["parentLocked"][5] = locks["parentBefore"][5] + wrong_delta
+            with self.assertRaises(wire.ProtocolError):
+                wire.parse_request(old_wire.frame(value))
 
     def test_switch_only_exact_tag_and_extra_sealed_sources_preserve_old_shapes(self):
         for phase in ("prepare", "apply"):
@@ -125,11 +133,12 @@ class SwitchWorkerTests(unittest.TestCase):
         native = None
         if phase == "apply":
             # Actual disposable lock only; stands in for NO native authority.
-            lock = tx.TargetLock(self.root, "refs/heads/next"); lock.acquire()
-            parent = lambda stamp: (stamp[0], stamp[1], stamp[2], stamp[6], stamp[7],
-                                    lock.path.parent.stat().st_nlink, stamp[3], stamp[4], stamp[5])
-            native = codec.Sources(codec.TargetLock(fields.identity(lock.path.stat()), parent(lock.parent_before),
-                                  parent(lock.parent_locked)), snapshot(self.root / ".git/logs/HEAD") if (self.root / ".git/logs/HEAD").exists() else None,
+            lock = tx.TargetLock(self.root, "refs/heads/next")
+            before = fields.identity(lock.path.parent.stat())
+            lock.acquire()
+            after = fields.identity(lock.path.parent.stat())
+            native = codec.Sources(codec.TargetLock(fields.identity(lock.path.stat()), before,
+                                  after), snapshot(self.root / ".git/logs/HEAD") if (self.root / ".git/logs/HEAD").exists() else None,
                                   tuple(snapshot(self.root / name) for name in review.plan.changed))
         # Explicit fake DATA for UID/root/provider projections only. Production
         # rejects UID0/non-provider; no fixture becomes a native capability.

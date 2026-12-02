@@ -82,7 +82,7 @@ fn sources() -> Sources {
             source_identity: (1, 9, 0o100600, 1001, 1001, 1, 0, 123, 456),
             target_identity: (1, 10, 0o100600, 1001, 1001, 1, 0, 123, 456),
             parent_before: (1, 11, 0o40700, 1001, 1001, 2, 4096, 100, 100),
-            parent_locked: (1, 11, 0o40700, 1001, 1001, 2, 4096, 200, 200),
+            parent_locked: (1, 11, 0o40700, 1001, 1001, 4, 4096, 200, 200),
         },
         reference: read::Snapshot {
             identity: (1, 12, 0o100600, 1001, 1001, 1, 41, 123, 456),

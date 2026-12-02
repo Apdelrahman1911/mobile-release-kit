@@ -285,7 +285,7 @@ impl Sources {
                 != (locks.target_identity.0, locks.target_identity.1)
             && parent(locks.parent_before, native.uid)
             && parent(locks.parent_locked, native.uid)
-            && parent_transition(locks.parent_before, locks.parent_locked)
+            && local::apfs_parent_transition(locks.parent_before, locks.parent_locked, 2)
             && match (&self.branch_log, &self.head_log) {
                 (None, None) => !r.logging,
                 (Some(a), Some(b)) => {

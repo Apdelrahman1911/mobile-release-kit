@@ -136,6 +136,13 @@ pub(crate) struct Prepare {
 pub(crate) struct Apply {
     pub(crate) project_id: String, pub(crate) expected_document_revision: u32, pub(crate) review_id: String,
 }
+// Installed branch writes admit local APFS. Its directory link count includes
+// file entries, so the reviewed lock creates/unlinks have an exact signed delta.
+pub(crate) fn apfs_parent_transition(before: read::FileIdentity, after: read::FileIdentity, entries: i64) -> bool {
+    (before.0, before.1, before.2, before.3, before.4) == (after.0, after.1, after.2, after.3, after.4)
+        && before.5.checked_add_signed(entries) == Some(after.5)
+}
+
 pub(crate) enum Command { Prepare(Prepare), Apply(Apply), Discard(String), Status, Cancel(String) }
 pub(crate) fn decode_command(name: &str, raw: &[u8]) -> Result<Command, BridgeError> {
     let limit = if name == "git_local_prepare" {REQUEST_LIMIT} else {1024};
