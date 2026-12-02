@@ -4,6 +4,7 @@ import { documentPaths, evidenceStages, releaseEvidenceHelp, SAVED_EVIDENCE_WARN
 import { evidenceHelp, evidenceProblemText } from '../candidateEvidence.ts';
 import { Badge, ErrorNotice, HelpButton, SectionHeading } from './Common.tsx';
 import { Icon } from './Icon.tsx';
+import { TechnicalDetails } from './TechnicalDetails.tsx';
 
 const outcomeLabels = { consistent: 'Documents agree', incomplete: 'Some documents are missing', invalid: 'A document needs attention', inconsistent: 'The documents do not agree' };
 const artifactNames: Record<string, string> = {
@@ -31,7 +32,7 @@ function EvidenceResult({ value, onHelp }: { value: LifecycleEvidence; onHelp: (
       </div></li>)}</ol>
     </>}
     {value.stage !== 'production-submit' && <p className="subtle-note">Not supplied: {evidenceStages.slice(evidenceStages.indexOf(value.stage) + 1).map((stage) => stageLabels[stage]).join(', ')}. These stages are not assessed.</p>}
-    <details><summary>Document status and technical details</summary>
+    <TechnicalDetails label="Document status and technical details">
       <p>No artifact bytes, signing, GitHub authenticity, Store state, release readiness or recovery safety are established here. All six assurance flags remain false.</p>
       <ul className="plain-list">{value.documents.map((document) => <li key={document.path}>
         <code>{document.path}</code><Badge tone={document.state === 'valid' ? 'info' : 'warning'}>{document.state === 'valid' ? 'Format + self-digest valid' : document.state === 'missing' ? 'Missing' : 'Invalid'}</Badge>
@@ -54,7 +55,7 @@ function EvidenceResult({ value, onHelp }: { value: LifecycleEvidence; onHelp: (
         </div>)}
         <p className="subtle-note">Manifest and receipt run roles are kept separate. A recorded operator-authorized outcome does not grant this app recovery authority. Production checks compare repeated candidate document bytes, not the whole evidence inventory.</p>
       </>}
-    </details>
+    </TechnicalDetails>
   </>;
 }
 export function ReleaseEvidence({ state, controller, projectName, onHelp }: {
@@ -68,14 +69,14 @@ export function ReleaseEvidence({ state, controller, projectName, onHelp }: {
   const canCancel = state.mode === 'native' && !state.integrityFailed && !state.cancelling && status?.operation && (active || status.phase === 'unknown');
   return <>
     <section className="card">
-      <SectionHeading title="Saved release evidence" description="Inspect one selected final folder. Choosing evidence never saves or discards a project draft."><HelpButton content={releaseEvidenceHelp} onHelp={onHelp} /></SectionHeading>
+      <SectionHeading title="Choose an evidence folder" description="Inspect one selected final folder. Choosing evidence never saves or discards a project draft."><HelpButton content={releaseEvidenceHelp} onHelp={onHelp} /></SectionHeading>
       <p className="review-caution"><Icon name="shield" size={16} /> {SAVED_EVIDENCE_WARNING}</p>
       <p>{releaseEvidenceHelp.where}</p>
       <label className="field-label" htmlFor="release-evidence-stage">Evidence stage</label>
       <select id="release-evidence-stage" value={stage} disabled={reason !== null} onChange={(event) => controller.setStage(event.target.value as EvidenceStage)}>
         {evidenceStages.map((value) => <option key={value} value={value}>{stageLabels[value]}</option>)}
       </select>
-      <p className="subtle-note">Expected at the top level: {documentPaths[stage].filter((path) => !path.includes('/')).map((path) => <code key={path}>{path} </code>)} · Keep the nested <code>operation/</code> folder.</p>
+      <p className="subtle-note technical-only">Expected at the top level: {documentPaths[stage].filter((path) => !path.includes('/')).map((path) => <code key={path}>{path} </code>)} · Keep the nested <code>operation/</code> folder.</p>
       <p><strong>Source project:</strong> {projectName ?? 'None selected'} <span className="muted">· unchanged by evidence selection</span></p>
       <p><strong>Evidence folder:</strong> {status?.selection ? `${status.selection.displayName} · ${stageLabels[status.selection.stage]}` : 'Not selected'}</p>
       <div className="button-row">
@@ -98,7 +99,7 @@ export function ReleaseEvidence({ state, controller, projectName, onHelp }: {
       <p className="review-caution">Historical display only. It is not the current selection or observation and cannot authorize any action.</p>
       <EvidenceResult value={state.stale.result} onHelp={onHelp} />
     </details></section>}
-    {!current && !state.stale && <section className="card"><SectionHeading title="No current document observation" description="An empty view does not mean a candidate was never released or that recovery is safe. Existing release evidence remains unchanged." /></section>}
+    {!current && !state.stale && <section className="card"><SectionHeading title="No evidence inspected for this selection" description="An empty view does not mean a candidate was never released or that recovery is safe. Existing release evidence remains unchanged." /></section>}
   </>;
 }
 /** Read the SAME controller snapshot; navigation performs no inspection. */

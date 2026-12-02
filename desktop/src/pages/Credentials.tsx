@@ -10,7 +10,7 @@ import type { AssetSessionController } from '../assetSessionController.ts';
 import type { ProjectSession } from '../drafts.ts';
 import { ReleaseInputGuidance } from '../components/ReleaseInputGuidance.tsx';
 import { sessionPreparationKind } from '../releaseInputGuidance.ts';
-import { isAssetFileKind } from '../assetSessionProtocol.ts';
+import { ASSET_REASON_HELP, isAssetFileKind } from '../assetSessionProtocol.ts';
 import type { ReleaseInputGuidanceController, ReleaseInputGuidanceState, ReleaseInputPreparationTarget } from '../releaseInputGuidance.ts';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/index.ts';
 import '../release-pages.css';
@@ -61,10 +61,10 @@ function VaultStatus({ state }: { state: AssetDisplayState }) {
       </Badge>
     </SectionHeading>
     <div className="rp-kpi-grid rp-kpi-grid-compact">
-      <div className="rp-stat"><span>Storage mode</span><strong>{storageModeLabel(status?.mode)}</strong><p className={reason && reason !== 'none' ? undefined : 'technical-only'}>{status?.capability.available ? 'Private-input capability is available for this session.' : reason && reason !== 'none' ? `Unavailable · ${reason}` : 'No native capability observed.'}</p></div>
+      <div className="rp-stat"><span>Storage mode</span><strong>{storageModeLabel(status?.mode)}</strong><p className={reason && reason !== 'none' ? undefined : 'technical-only'}>{status?.capability.available ? 'Private-input capability is available for this session.' : reason && reason !== 'none' ? ASSET_REASON_HELP[reason] : 'No native capability observed.'}</p></div>
       <div className="rp-stat"><span>Vault persistence</span><strong>{persistenceLabel(status?.persistence?.state)}</strong><p className="technical-only">Key access: {keyAccessLabel(status?.persistence?.keyAccess)}</p></div>
       <div className="rp-stat"><span>Stored records</span><strong>{records.length}</strong><p className="technical-only">{assigned} assigned to the current context; storage is not assignment.</p></div>
-      <div className="rp-stat"><span>Backup support</span><strong>{!status ? 'Not observed' : backup ? backup.available ? 'Available' : 'Unavailable' : 'Not reported'}</strong><p className={backup && !backup.available ? undefined : 'technical-only'}>{backup && !backup.available ? <code>{backup.reason}</code> : 'Backup action availability is separate from whether a backup exists.'}</p></div>
+      <div className="rp-stat"><span>Backup support</span><strong>{!status ? 'Not observed' : backup ? backup.available ? 'Available' : 'Unavailable' : 'Not reported'}</strong><p className={backup && !backup.available ? undefined : 'technical-only'}>{backup && !backup.available ? ASSET_REASON_HELP[backup.reason] : 'Backup action availability is separate from whether a backup exists.'}</p></div>
     </div>
     <div className="rp-badge-row technical-only" aria-label="Security boundaries">
       <Badge tone="info">Private inputs are not project settings</Badge>
@@ -91,11 +91,11 @@ function PlatformReference({ tab, guide, requirements, onHelp }: {
   const kinds = guide?.kinds.filter((kind) => kind.platform === platform) ?? [];
   const catalogRows = requirements.filter((entry) => requirementPlatformMatches(entry.platform, tab));
   return <div className="rp-tab-panel" aria-label={`${tab} credential reference`}>
-    <div className="rp-tab-intro"><strong>{tab === 'android' ? 'Android signing and account inputs' : tab === 'apple' ? 'Apple signing and account inputs' : 'Provider and project-level inputs'}</strong><p>Reference guidance from the connected core. It does not read a file, check a credential, sign in to an account or assign anything to the current draft.</p></div>
+    <div className="rp-tab-intro"><strong>{tab === 'android' ? 'Android signing and account inputs' : tab === 'apple' ? 'Apple signing and account inputs' : 'Provider and project-level inputs'}</strong><p>Use this guide to find the files you need. Opening it does not check files, sign in or assign credentials.</p></div>
     {kinds.length === 0
-      ? <section className="card"><EmptyState compact icon="key" title="No guide entries for this area" description="The connected core did not return reference guidance for these items. Session controls and their own status remain authoritative." /></section>
+      ? <section className="card"><EmptyState compact icon="key" title="No guide entries for this area" description="Check the Vault tab for available signing controls." /></section>
       : <section className="card rp-reference-card">
-        <SectionHeading title="Reference fields" description="Format, location and requiredness only. Presence and validity are unknown until the native session checks a supplied input." />
+        <SectionHeading title="Reference fields" description="See where to find each item and when you need it." />
         {kinds.map((kind) => <article className="rp-reference-group" key={kind.id}>
           <div className="rp-reference-heading"><h3>{kind.label}</h3><Badge>{kind.platform === 'project' ? 'Project / provider' : kind.platform === 'ios' ? 'Apple' : 'Android'}</Badge></div>
           <div className="rp-table-wrap"><table className="rp-table">
@@ -111,7 +111,7 @@ function PlatformReference({ tab, guide, requirements, onHelp }: {
         <p className="save-note">Format checks can inspect a supplied envelope, identifiers or document shape. They do not prove signing, certificate validity, account ownership, Store permission or release readiness.</p>
       </section>}
     <section className="card rp-reference-card">
-      <SectionHeading title="Core requirement catalogue" description="Names and conditional requirements supplied by the core. Status below is a reference label, not a check of your files." />
+      <SectionHeading title="Signing requirements" description="See which steps may need each credential. Your files haven’t been checked." />
       {catalogRows.length === 0
         ? <EmptyState compact icon="key" title="No catalogue rows for this area" description="The connected core did not return credential names for this platform. This is not proof that no credential is ever needed." />
         : <div className="rp-table-wrap"><table className="rp-table">
@@ -231,7 +231,7 @@ export function Credentials({ catalog, state, controller, project, inputState, i
 
     <details className="card progressive-disclosure">
       <summary>Help: every file and key the app can use</summary>
-      <section className="card"><SectionHeading title="Core requirement catalogue" description="Conditional requirements are guidance, not proof that credentials exist or work."><label className="search-field"><Icon name="search" size={16} /><span className="sr-only">Find a credential requirement</span><input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Find a requirement…" /></label></SectionHeading>
+      <section className="card"><SectionHeading title="Signing requirements" description="Conditional requirements are guidance, not proof that credentials exist or work."><label className="search-field"><Icon name="search" size={16} /><span className="sr-only">Find a credential requirement</span><input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Find a requirement…" /></label></SectionHeading>
         {credentials.length ? <div className="credential-list">{credentials.map((credential, index) => <article key={`${credential.name}-${index}`}><div className="credential-row-heading"><div className="inline-heading"><h3>{credential.name}</h3><HelpButton content={{ ...credential, label: credential.name }} onHelp={currentHelp} /></div><Badge>Not verified</Badge></div><p>{credential.what}</p><div className="credential-meta"><span>{credential.platform}</span><span>{credential.kind}</span><span>{credential.stages.join(' · ')}</span></div><p className="credential-when">{credential.requiredWhen}</p></article>)}</div> : <EmptyState compact icon="key" title={filter ? 'No matching requirement' : 'No native credential catalogue loaded'} description={filter ? 'Try a platform name or a different keyword.' : 'The connected core supplies exact credential names, conditional requiredness, formats, and recovery guidance. Browser examples never invent credential status.'} />}
       </section>
     </details>

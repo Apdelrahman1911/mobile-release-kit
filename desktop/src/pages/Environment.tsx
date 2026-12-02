@@ -89,9 +89,8 @@ export function Environment({ info, api, preparationController, preview, session
     </>}
     {toolDelegation}
     <ProgressiveDisclosure title="Required tools & versions"
-      description="See what this project asks for. This list does not check what is installed on your computer."
       needsAttention={state.pending !== null || state.error !== null || (result !== null && state.stale)}>
-    <div className="notice notice-info"><Icon name="info" /><div><strong>{preview ? 'Browser design preview — example data only' : 'Requirements are not verification'}</strong><p>{preview ? 'The example rows and baselines below are illustrative, not a core assessment. No host, draft or tool has been checked.' : 'Expected versions describe toolkit policy, not installed versions. The computer check above is separate; neither proves signing, accounts or release readiness.'}</p></div></div>
+    <div className="notice notice-info"><Icon name="info" /><div><strong>{preview ? 'Browser design preview — example data only' : 'Requirements are not verification'}</strong><p>{preview ? 'These examples show what a project might need. Your computer and project haven’t been checked.' : 'Use the computer check above to see what’s installed. Signing, accounts and release readiness need separate checks.'}</p></div></div>
     <section className="card tool-status-panel">
       <SectionHeading title="Tools required by your draft" description={session ? `${session.project.name} · current draft ${session.revision}` : 'Select a project before loading its requirements.'} />
       <div className="button-row"><button type="button" className="button secondary" disabled={loading || reason !== null} onClick={() => void controller.refresh()}><Icon name="list" size={17} />{state.pending ? 'Loading requirements…' : preview ? 'Show example requirements' : 'Show required tools'}</button><button type="button" className="button secondary" onClick={onSettings}>Project settings</button></div>
@@ -99,7 +98,7 @@ export function Environment({ info, api, preparationController, preview, session
       {state.error && <ErrorNotice error={state.error} title="Requirements were not loaded" />}
       {state.error?.code === 'environment_draft_invalid' && <p>Correct the current draft in Project settings, then load requirements again. No files were saved.</p>}
     </section>
-    {state.stale && <div className="notice notice-warning" role="status"><Icon name="refresh" /><div><strong>Earlier requirements are stale</strong><p>The selected project, draft, activity or core connection changed, or a refresh did not complete. {result ? 'The earlier rows below are retained only for reference.' : 'Rows from another project are not shown here.'} Load requirements again for the current context.</p></div></div>}
+    {state.stale && <div className="notice notice-warning" role="status"><Icon name="refresh" /><div><strong>Requirements need a refresh</strong><p>{result ? 'The earlier rows below are retained only for reference.' : 'Rows from another project are not shown here.'} Load requirements again for your current project and activity.</p></div></div>}
     {result && <section className="card tool-status-panel" aria-busy={state.pending !== null}>
       <SectionHeading title={resultPreview ? 'Example prerequisite cards' : activity(result.context.operation)} description={`${result.context.platform === 'ios' ? 'iOS' : 'Android'} · draft ${state.resultBinding?.draftRevision ?? 'unknown'} · ${state.stale ? 'earlier context' : resultPreview ? 'illustration only' : 'requirements only'}`} />
       <div className="button-row"><Badge tone={state.stale || resultPreview ? 'warning' : 'neutral'}>{resultPreview ? 'Example only · not verified' : state.stale ? 'Stale · not verified' : 'Tools not checked'}</Badge><Badge>Release readiness unknown</Badge><span className="save-note">{resultPreview ? 'Host not observed in browser preview' : `${state.stale ? 'Earlier core host' : 'Core host'}: ${result.hostPlatform}`}</span></div>
@@ -110,8 +109,8 @@ export function Environment({ info, api, preparationController, preview, session
           {result.requirements.map((row) => <article className="tool-status-row" key={row.id}>
             <div className="tool-status-identity"><div className="environment-tool-heading"><h3>{row.help.label}</h3><HelpButton content={row.help} onHelp={onHelp} /></div><div className="button-row"><Badge>Not checked</Badge>{row.help.requiredness === 'conditional' && <Badge>Conditional</Badge>}</div></div>
             <div className="tool-status-baseline"><span className="tool-status-label">{row.baseline.kind === 'workflow-reference' ? 'Workflow reference · not a local compatibility rule' : row.baseline.kind === 'exact-pin' ? 'Expected toolkit baseline · not observed' : row.baseline.kind === 'project-defined' ? 'Defined by your project' : 'Defined by the native platform'}</span><strong>{row.baseline.version ?? 'No universal version inferred'}{row.baseline.build && ` · build ${row.baseline.build}`}</strong>
-              {row.baseline.sha256 && <><span className="tool-status-label">Expected SHA-256</span><code>{row.baseline.sha256}</code></>}
-              {row.baseline.maxBytes !== null && <><span className="tool-status-label">Maximum helper bytes</span><span>{row.baseline.maxBytes.toLocaleString()}</span></>}
+              {row.baseline.sha256 && <><span className="tool-status-label technical-only">Expected SHA-256</span><code className="technical-only">{row.baseline.sha256}</code></>}
+              {row.baseline.maxBytes !== null && <><span className="tool-status-label technical-only">Maximum helper bytes</span><span className="technical-only">{row.baseline.maxBytes.toLocaleString()}</span></>}
             </div>
             <div className="tool-status-detail"><p>{row.help.what}</p>{row.help.requiredWhen && <p className="save-note">{row.help.requiredWhen}</p>}
               <details className="diagnostic-disclosure"><summary>Where to find it</summary><p>{row.help.where}</p></details>
