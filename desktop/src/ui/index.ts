@@ -3,6 +3,7 @@ export * from './approval-guard.tsx';
 export * from './badge.tsx';
 export * from './button.tsx';
 export * from './card.tsx';
+export * from './command-palette.tsx';
 export * from './data-table.tsx';
 export * from './dialog.tsx';
 export * from './display.tsx';
