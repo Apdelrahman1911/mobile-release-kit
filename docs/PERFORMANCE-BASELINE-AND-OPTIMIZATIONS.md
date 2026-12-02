@@ -108,3 +108,76 @@ node desktop/tools/verify_redesigned_ui.mjs --root "$REDESIGN_DESKTOP" \
 ```
 
 Brave rendered 11 screens in the redesigned tree at `9c16a7a1c307f9ab1d1e0448de826eda2669623f`, with the Northstar Notes synthetic project, in light and dark at 1440×900, 1280×800 and 1024×700. All 66 combinations passed. The sidebar narrowed from 264 px to 72 px and restored. The two 1440 px body backgrounds were rgb(255, 255, 255) and rgb(9, 9, 11). The run produced 66 PNGs with zero recorded console errors, uncaught page errors or horizontal overflow. Store Console showed the synthetic project identifiers. Provider panels still awaited integration in that checkout. The tools-only Store responses cover synthetic Apple apps, versions and reviews, and a Google Play snapshot. Their direct fixture checks exercised package identity, review parsing and refusal of reply submission.
+
+## Round 2 — Post-Redesign & Chunk-Splitting Verification
+
+Measured on the same M4 and toolchain as above, starting at `b1b3b6c2` with Store Console and Quick Jump. Both production modes previously emitted two oversized scripts. After splitting the runtime and component layers by domain, the largest scripts are **378,172 bytes native** and **372,172 bytes in browser preview**. Both builds completed without warnings at Vite's default limit.
+
+| Desktop measurement | Before | After |
+| --- | ---: | ---: |
+| Native JS and CSS combined | 4,315,896 B | 4,317,849 B |
+| Preview JS and CSS combined | 4,343,280 B | 4,353,157 B |
+| Native startup JS files | 6 | 22 |
+| Native startup JS, raw / gzip-9 bytes | 3,851,463 / 939,088 | 3,862,442 / 952,673 |
+| Startup JS parse proxy, five-process median | 29.744 ms | 28.521 ms |
+| Native Vite build, 446 modules | 2.12 s | 1.55 s |
+| Native `npm run build`, including TypeScript | 14.68 s | 10.66 s |
+| `npm run typecheck` | 11.57 s | 8.95 s |
+| `npm test`, 2,552 passed | 16.69 s | 14.52 s |
+
+The split added 10,979 raw bytes to the startup scripts. The parse proxy excludes module evaluation and WebView startup. Build and test times are single wall-clock observations. The final typecheck, test suite and native build ran consecutively with no warnings, including React act or Suspense diagnostics.
+
+<details>
+<summary>Exact minified JS and CSS sizes in bytes</summary>
+
+| Asset (content hash omitted) | Native before | Native after | Preview before | Preview after |
+| --- | ---: | ---: | ---: | ---: |
+| feature-components-build.js | — | 256,694 | — | 256,685 |
+| feature-components-configuration.css | — | 2,855 | — | 2,855 |
+| feature-components-configuration.js | — | 189,132 | — | 189,086 |
+| feature-components-git.js | — | 262,364 | — | 262,364 |
+| feature-components-shared.js | — | 16,049 | — | 16,048 |
+| feature-components.css | 6,972 | 4,118 | 6,972 | 4,118 |
+| feature-components.js | 946,049 | 224,148 | 946,049 | 224,148 |
+| feature-guided-configuration.css | 2,637 | 2,637 | 2,637 | 2,637 |
+| feature-guided-configuration.js | 7,455 | 7,930 | 7,455 | 7,886 |
+| feature-pages.css | 6,538 | 6,538 | 6,538 | 6,538 |
+| feature-pages.js | 104,682 | 94,126 | 104,682 | 94,125 |
+| feature-runtime-agents.js | — | 171,847 | — | 163,701 |
+| feature-runtime-android.js | — | 335,751 | — | 324,174 |
+| feature-runtime-apple.js | — | 171,115 | — | 166,287 |
+| feature-runtime-artifacts.js | — | 146,394 | — | 139,765 |
+| feature-runtime-configuration.js | — | 297,250 | — | 293,235 |
+| feature-runtime-git.js | — | 174,521 | — | 168,701 |
+| feature-runtime-github-protocols.js | — | 170,072 | — | 161,926 |
+| feature-runtime-github.js | — | 378,172 | — | 372,172 |
+| feature-runtime-metadata.js | — | 311,833 | — | 308,245 |
+| feature-runtime-tools.js | — | 78,612 | — | 77,733 |
+| feature-runtime.js | 2,445,229 | 215,245 | 2,351,163 | 178,163 |
+| feature-store-console.css | 40,517 | 40,517 | 40,517 | 40,517 |
+| feature-store-console.js | 242,271 | 232,769 | 242,271 | 242,915 |
+| feature-ui.js | — | 10,994 | — | 10,994 |
+| index.css | 158,043 | 158,043 | 158,043 | 158,043 |
+| index.js | 132,463 | 133,973 | 132,463 | 134,017 |
+| preload.js | — | 1,110 | — | 1,110 |
+| preview.js | — | — | 121,517 | 121,996 |
+| vendor-react.js | 221,715 | 221,715 | 221,715 | 221,715 |
+| vendor-tauri.js | 1,325 | 1,325 | 1,258 | 1,258 |
+
+</details>
+
+From `desktop`, `node --test tests/vite-chunks.test.mjs` builds both modes, checks every JS and CSS asset against 500,000 bytes and traverses static and dynamic chunk imports to detect cycles. Both cases passed. Rollup included `preview.ts` and `storeConsole/previewFixtures.ts` only in preview mode. A native rebuild over the preview output also removed the previous preview files. The synthetic Store SKU `NORTHSTAR-IOS-01`, present in the original native bundle, occurred only in the final preview build.
+
+| Python measurement | Before | After |
+| --- | ---: | ---: |
+| CLI import inside interpreter | 12.414 ms | 10.627 ms |
+| CLI cumulative importtime, single run | 11,503 µs | 11,204 µs |
+| CLI help, process start to exit | 45.934 ms | 39.041 ms |
+| Discovery with Git | 1,199.467 ms | 1,047.193 ms |
+| Discovery without Git | 3.569 ms | 5.085 ms |
+| Configuration load | 0.178 ms | 0.150 ms |
+| Local Git context | 1,010.362 ms | 846.412 ms |
+| AAB structural inspection | 2.130 ms | 3.949 ms |
+| iOS snapshot and inspection | 40.464 ms | 36.702 ms |
+
+Python measurements repeat the five-sample fixture protocols above on the same Python sources. The spread reflects run-to-run variation. The untimed Git-free discovery probe made four `Path.is_file` calls on both runs.
