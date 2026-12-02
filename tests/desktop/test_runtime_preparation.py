@@ -283,6 +283,9 @@ class MacStdlibBytecodeDataTests(unittest.TestCase):
 
     def test_importer_uses_checked_bytecode_and_never_runs_a_stale_one(self):
         rows = dict(self.derive())
+        # The fixture uses this interpreter's magic and a simulated supplier
+        # cache tag. Have its real importer look up that same cache filename.
+        self.enterContext(patch.object(sys.implementation, "cache_tag", self.profile().implementation.cache_tag))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name, content in {**self.sources, **rows}.items():
