@@ -33,6 +33,31 @@ async function harness(){const calls=[],others=[],listeners=new Set();let entry,
  h.start=async()=>{await h.read();assert.equal(entry.setConsent(true),true);assert.equal(entry.start(),true)};
  h.pending=async()=>{await h.start();h.last('github_device_start').resolve(status('pending'));await flush()};return h}
 
+test('an idle retry after the initial availability read fails permits a consented sign-in',async()=>{
+ const h=await harness();
+ assert.equal(h.entry.read(),true);
+ h.last('github_device_status').reject(new Error('status unavailable'));
+ await flush();
+ assert.equal(h.entry.start(),false);
+ await h.read(status('idle'));
+ assert.equal(h.entry.ownerReason(),null);
+ assert.equal(h.entry.start(),false);
+ assert.equal(h.entry.setConsent(true),true);
+ assert.equal(h.entry.start(),true);
+ assert.equal(h.count('github_device_start'),1);
+});
+test('an idle read after a failed Stop of an observed login keeps sign-in blocked',async()=>{
+ const h=await harness();
+ await h.read(status('pending'));
+ assert.equal(h.entry.cancel(),true);
+ h.last('github_device_cancel').reject(new Error('stop unavailable'));
+ await flush();
+ await h.read(status('idle'));
+ await h.read(status('idle'));
+ assert.equal(h.entry.getSnapshot().issue,'unconfirmed');
+ assert.equal(h.entry.setConsent(true),false);
+ assert.equal(h.entry.start(),false);
+});
 test('strict public DATA excludes private fields and malformed relations',()=>{
  assert.ok(parseDeviceStatus(status('pending')));assert.ok(parseDeviceStatus(status('cleanup-unknown')));
  for(const bad of [{...status(),deviceCode:'private'},status('pending',{code:{...status('pending').code,token:'private'}}),status('pending',{http:HTTP}),status('settled',{http:null}),status('idle',{operationId:'old'}),status('pending',{code:{...status('pending').code,verificationUri:DEVICE_URI+'?code=1234'}})])assert.equal(parseDeviceStatus(bad),null);
