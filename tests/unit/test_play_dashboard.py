@@ -358,7 +358,9 @@ class ClientTests(unittest.TestCase):
         self.assertTrue(edit_requests[-1].path.endswith("/edits/" + EDIT))
         publisher_requests = [request for request in self.fixture.requests
                               if request.path.startswith("/androidpublisher/")]
-        self.assertFalse(any(request.path.endswith(":commit") for request in publisher_requests))
+        self.assertEqual([(request.method, request.path) for request in publisher_requests
+                          if request.method != "GET"],
+                         [("POST", PUBLISHER + "/edits"), ("DELETE", PUBLISHER + "/edits/" + EDIT)])
 
     def test_edit_is_deleted_even_when_a_read_fails(self):
         self.fixture.fail["details"] = (403, "forbidden", "The caller lacks Play Console access")
