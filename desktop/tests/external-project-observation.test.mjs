@@ -389,3 +389,12 @@ test('reentrant-context-subscriber-cannot-start-two-original-reads', async () =>
   h.controller.setVisible(true); assert.equal(h.reads.length, 1); assert.equal(h.maxActive, 1);
   read.resolve(snapshot()); await h.controller.whenSettled(); assert.equal(h.outcomes.length, 0);
 });
+
+test('a display exception cannot interrupt the original project observation', async () => {
+  const h = harness();
+  h.controller.subscribe(() => { throw Error('private display detail'); });
+  await h.open();
+  assert.equal(h.reads.length, 1);
+  assert.equal(h.controller.passiveBusyReason(), null);
+  h.controller.dispose();
+});

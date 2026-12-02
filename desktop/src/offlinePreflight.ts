@@ -77,7 +77,9 @@ export class OfflinePreflightController {
   private update(patch: Partial<OfflinePreflightState>): void {
     if (this.disposed) return;
     this.state = freeze({ ...this.state, ...patch });
-    for (const listener of this.listeners) listener();
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* A display error cannot interrupt the original operation. */ }
+    }
   }
   private advance(field: 'connectionGeneration' | 'selectionGeneration' | 'contextGeneration' | 'requestGeneration'): Partial<OfflinePreflightState> {
     const next = this.state[field] + 1;
@@ -172,13 +174,7 @@ export class OfflinePreflightController {
     if (api.mode !== 'native') return;
     const observer: Observer = { api, active: true, generation: this.state.connectionGeneration, unlisten: null, reading: null, status: null };
     this.observer = observer;
-    try {
-      const unlisten = await api.subscribeOfflinePreflight((value) => { if (observer.active) this.receive(observer, value); });
-      if (!observer.active || this.observer !== observer || this.disposed && !this.needsOriginal(observer)) { unlisten(); return; }
-      observer.unlisten = unlisten;
-      this.update({ listening: true });
-      await this.checkStatus();
-    } catch (error) { if (observer.active) this.fail(error); }
+    await this.checkStatus();
   }
   private matches(attempt: Attempt): boolean {
     const p = this.state.project, b = attempt.binding;
@@ -296,6 +292,19 @@ export class OfflinePreflightController {
     const work = Promise.resolve().then(async () => {
       if (!observer.active) return;
       try {
+        if (!observer.unlisten) {
+          let observing = true;
+          try {
+            const off = await observer.api.subscribeOfflinePreflight((value) => {
+              if (observing && observer.active) this.receive(observer, value);
+            });
+            if (typeof off !== 'function') { observing = false; if (observer.active) this.fail({ code: 'offline_preflight_protocol' }, true); return; }
+            if (!observer.active || this.disposed && !this.needsOriginal(observer)) { off(); return; }
+            observer.unlisten = off;
+            this.update({ listening: true });
+          } catch (error) { observing = false; throw error; }
+        }
+        if (!observer.active) return;
         const status = this.receive(observer, await observer.api.offlinePreflightStatus());
         if (status && status.statusRevision >= (observer.status?.statusRevision ?? 0) && !this.state.integrityFailed)
           this.update({ observationIssue: null, error: null });
@@ -321,7 +330,8 @@ export class OfflinePreflightController {
     if (project.saveRecoveryRequired) return 'This project needs its original configuration-save recovery procedure. Offline checks cannot reset that attention.';
     if (project.snapshotPending) return 'Wait for the explicit saved snapshot request to settle.';
     if (!project.savedConfig) return 'Explicitly refresh a format-valid saved configuration observation. Saving or editing a draft does not supply its exact-byte fingerprint.';
-    return this.context.otherOperationReason();
+    try { return this.context.otherOperationReason(); }
+    catch { return 'Check the other operation’s status before reviewing saved checks.'; }
   }
   prepareReason = (): string | null => this.commonReason() ?? offlinePreflightOwnerReason(this.state) ??
     (this.state.status?.availability === 'busy' ? offlineAvailabilityText.busy : null);

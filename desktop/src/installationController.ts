@@ -3,6 +3,10 @@ import { installationCheckActive, installationCheckError, parseInstallationStatu
 import { installationPreparationActive, installationPreparationError, parseInstallationPreparationStatus, PREPARE_QUIT_CONFIRMATION,
   type InstallationPreparationStatus } from './installation.ts';
 
+function notifyView<T>(listener: ((view: T) => void) | null | undefined, view: T): void {
+  try { listener?.(view); } catch { /* A display error cannot interrupt the original operation. */ }
+}
+
 export type InstallationCheckApi = Pick<DesktopApi, 'installationStatus' | 'inspectInstallation' | 'cancelInstallation'>;
 export interface InstallationCheckView {
   status: InstallationStatus | null; error: ApiError | null; action: 'starting' | 'cancelling' | null; refreshing: boolean;
@@ -23,12 +27,12 @@ export class InstallationCheckController {
   snapshot(): InstallationCheckView { return this.view; }
   attach(listener: (view: InstallationCheckView) => void): void {
     if (this.disposed || this.started) return;
-    this.started = true; this.listener = listener; listener(this.view);
+    this.started = true; this.listener = listener; notifyView(listener, this.view);
     if (this.enabled && this.api) void this.refresh();
   }
   private update(change: Partial<InstallationCheckView>): void {
     if (this.disposed) return;
-    this.view = { ...this.view, ...change }; this.listener?.(this.view);
+    this.view = { ...this.view, ...change }; notifyView(this.listener, this.view);
   }
   private accept(value: unknown): void {
     const next = parseInstallationStatus(value);
@@ -135,7 +139,7 @@ export class InstallationPreparationController {
   attach(listener: (view: InstallationPreparationView) => void): () => void {
     if (this.disposed) return () => {};
     const subscription = { listener };
-    this.subscription = subscription; listener(this.view);
+    this.subscription = subscription; notifyView(listener, this.view);
     if (!this.disposed && this.subscription === subscription && this.enabled && this.api) void this.refresh();
     return () => {
       if (this.subscription !== subscription) return;
@@ -147,7 +151,7 @@ export class InstallationPreparationController {
   }
   private update(change: Partial<InstallationPreparationView>): void {
     if (this.disposed) return;
-    this.view = { ...this.view, ...change }; this.subscription?.listener(this.view);
+    this.view = { ...this.view, ...change }; notifyView(this.subscription?.listener, this.view);
   }
   private clearTimer(): void {
     if (this.timer !== null) clearTimeout(this.timer);

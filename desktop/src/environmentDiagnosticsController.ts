@@ -76,7 +76,9 @@ export class EnvironmentDiagnosticsController {
   private update(patch: Partial<EnvironmentDiagnosticsState>): void {
     if (this.disposed) return;
     this.state = freeze({ ...this.state, ...patch });
-    for (const listener of this.listeners) listener();
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* A display error cannot interrupt the original operation. */ }
+    }
   }
   private advance(field: 'connectionGeneration' | 'selectionGeneration' | 'contextGeneration'): Partial<EnvironmentDiagnosticsState> {
     const next = this.state[field] + 1;
@@ -119,25 +121,32 @@ export class EnvironmentDiagnosticsController {
     if (this.disposed) return;
     if (this.api) this.beginConnection();
     this.api = api;
-    const generation = this.state.connectionGeneration;
     this.update({ mode: api.mode });
-    if (api.mode !== 'native') return;
-    try {
-      const unlisten = await api.subscribeEnvironmentDiagnostics((value) => {
-        if (!this.disposed && this.api === api && this.state.connectionGeneration === generation) this.receive(value, 'event');
-      });
-      if (this.disposed || this.api !== api || this.state.connectionGeneration !== generation) { unlisten(); return; }
-      this.unlisten = unlisten; this.update({ listening: true });
-      await this.checkStatus();
-    } catch (error) {
-      if (!this.disposed && this.api === api && this.state.connectionGeneration === generation) this.failed(error);
-    }
+    await this.checkStatus();
   }
   async checkStatus(): Promise<void> {
     if (this.disposed || this.api?.mode !== 'native') return;
     if (this.reading) return this.reading;
     const api = this.api, generation = this.state.connectionGeneration;
     const work = Promise.resolve().then(async () => {
+      const current = () => !this.disposed && this.api === api && this.state.connectionGeneration === generation;
+      if (!current()) return;
+      if (!this.unlisten) {
+        let observing = true;
+        try {
+          const off = await api.subscribeEnvironmentDiagnostics((value) => {
+            if (observing && current()) this.receive(value, 'event');
+          });
+          if (typeof off !== 'function') throw { code: 'environment_diagnostics_status_invalid' };
+          if (!current()) { off(); return; }
+          this.unlisten = off;
+          this.update({ listening: true });
+        } catch (error) {
+          observing = false;
+          if (current()) this.failed(error);
+        }
+      }
+      if (!current()) return;
       try {
         const status = await api.environmentDiagnosticsStatus();
         if (!this.disposed && this.api === api && this.state.connectionGeneration === generation) this.receive(status, 'read');
@@ -233,7 +242,8 @@ export class EnvironmentDiagnosticsController {
     if (state.readPending) return 'The original native status is being read.';
     if (!state.status.capability.available) return diagnosticsAvailabilityText[state.status.capability.reason];
     if (state.status.statusRevision >= ENVIRONMENT_DIAGNOSTICS_COUNTER_MAX) return 'The native status counter cannot advance. No sequence or run will be reused.';
-    const other = peers ? this.context.otherOperationReason() : null; if (other) return other;
+    try { const other = peers ? this.context.otherOperationReason() : null; if (other) return other; }
+    catch { return 'Check the other operation’s status before checking tools.'; }
     if (!state.visible || state.selectionPending) return 'Return to Environment and finish choosing a project before checking tools.';
     if (!state.project?.hasDraft || !this.draft) return 'Select a project and prepare a current configuration draft first.';
     return null;

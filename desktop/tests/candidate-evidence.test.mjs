@@ -811,3 +811,30 @@ test('evidence help is complete optional guidance about documents, not provenanc
   assert.match(evidenceHelp.digests.format, /integrity field excluded, not the SHA-256 of the raw JSON file/);
   assert.match(evidenceHelp.digests.failure, /does not authenticate.*forged set can still be locally consistent/);
 });
+
+test('evidence actions stay retryable after a peer availability exception', async (t) => {
+  const h = harness(t);
+  await h.ready;
+  let unavailable = true;
+  const controller = new CandidateEvidenceController(() => {
+    if (unavailable) throw Error('private peer detail');
+    return null;
+  });
+  t.after(() => controller.dispose());
+  await controller.connect(h.api);
+  await controller.choose();
+  assert.ok(controller.startReason());
+  assert.equal(h.count('choose'), 0);
+  unavailable = false;
+  assert.equal(controller.startReason(), null);
+});
+
+test('a display exception cannot latch an evidence status read', async (t) => {
+  const h = harness(t);
+  await h.ready;
+  const off = h.controller.subscribe(() => { throw Error('private display detail'); });
+  await h.controller.check();
+  off();
+  assert.equal(h.state.checking, false);
+  assert.equal(h.count('status'), 2);
+});

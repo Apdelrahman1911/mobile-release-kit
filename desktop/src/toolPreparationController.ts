@@ -25,7 +25,10 @@ export class ToolPreparationController {
   getSnapshot = (): ToolPreparationState => this.state;
   subscribe = (listener: () => void): (() => void) => { if (!this.disposed) this.listeners.add(listener); return () => this.listeners.delete(listener); };
   private publish(change: Partial<ToolPreparationState>): void {
-    this.state = freeze({ ...this.state, ...change }); this.listeners.forEach((listener) => listener());
+    this.state = freeze({ ...this.state, ...change });
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* Display errors cannot interrupt the original read or action. */ }
+    }
   }
   select(selection: Omit<ToolPreparationRequest, 'schemaVersion'> | null): void {
     if (this.disposed) return;
