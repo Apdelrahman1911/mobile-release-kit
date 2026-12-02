@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import http.client
-import json
-import math
 import re
 import ssl
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+from ._desktop_github_engine import _decode_json, _JsonError
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _ORIGINS = {
@@ -26,27 +26,17 @@ def _require(condition: bool, message: str = "The Google Play response was refus
         raise PlayTransportError(message)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class HttpResponse:
     status: int
     headers: dict
     body: bytes
 
 
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        _require(key not in result, "The Google Play response was refused")
-        result[key] = value
-    return result
-
-
 def _json(raw: bytes):
-    _require(type(raw) is bytes, "The Google Play response was refused")
     try:
-        return json.loads(raw.decode("utf-8", "strict"), object_pairs_hook=_pairs,
-                          parse_constant=lambda _: _require(False))
-    except (ValueError, UnicodeError, RecursionError):
+        return _decode_json(raw, limit=MAX_RESPONSE_BYTES, nodes=200_000, depth=64)
+    except _JsonError:
         raise PlayTransportError("The Google Play response was refused") from None
 
 

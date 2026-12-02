@@ -390,13 +390,21 @@ _SERVICE_ACCOUNT_FIELDS = {
 }
 
 
+def _credential_bytes(raw: object, limit: int) -> bytes:
+    try:
+        if type(raw) is str:
+            raw = raw.encode("utf-8")
+        elif type(raw) is dict:
+            raw = json.dumps(raw, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    except (ValueError, TypeError, RecursionError):
+        raise ProtocolError("The Google credential document was refused") from None
+    _require(type(raw) is bytes and 0 < len(raw) <= limit,
+             "The Google credential document was refused")
+    return raw
+
+
 def parse_service_account(raw: bytes | str | Mapping[str, object]) -> ServiceAccount:
-    if type(raw) is str:
-        raw = raw.encode("utf-8")
-    elif type(raw) is dict:
-        raw = json.dumps(raw, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-    _require(type(raw) is bytes and 0 < len(raw) <= SERVICE_ACCOUNT_LIMIT,
-             "The service-account document was refused")
+    raw = _credential_bytes(raw, SERVICE_ACCOUNT_LIMIT)
     value = _decode_json(raw, limit=SERVICE_ACCOUNT_LIMIT, depth_limit=4, nodes_limit=64)
     _require(type(value) is dict and set(value) <= _SERVICE_ACCOUNT_FIELDS,
              "The service-account document was refused")
@@ -534,24 +542,27 @@ class VaultServiceAccountTokenProvider(ServiceAccountTokenProvider):
 def _read_private_file(path: str, *, maximum: int) -> bytes:
     _require(type(path) is str and 0 < len(path) <= 4096 and path.startswith("/")
              and "\x00" not in path, "The Google credential file was refused")
-    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
-        facts = os.fstat(descriptor)
-        _require(stat.S_ISREG(facts.st_mode) and facts.st_size > 0 and facts.st_size <= maximum
-                 and facts.st_uid == os.getuid() and facts.st_mode & 0o077 == 0,
-                 "The Google credential file was refused")
-        blocks, total = [], 0
-        while True:
-            block = os.read(descriptor, min(32768, maximum + 1 - total))
-            if not block:
-                break
-            blocks.append(block)
-            total += len(block)
-            _require(total <= maximum, "The Google credential file was refused")
-        _require(total == facts.st_size and total > 0, "The Google credential file was refused")
-        raw = b"".join(blocks)
-    finally:
-        os.close(descriptor)
+        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            facts = os.fstat(descriptor)
+            _require(stat.S_ISREG(facts.st_mode) and facts.st_size > 0 and facts.st_size <= maximum
+                     and facts.st_uid == os.getuid() and facts.st_mode & 0o077 == 0,
+                     "The Google credential file was refused")
+            blocks, total = [], 0
+            while True:
+                block = os.read(descriptor, min(32768, maximum + 1 - total))
+                if not block:
+                    break
+                blocks.append(block)
+                total += len(block)
+                _require(total <= maximum, "The Google credential file was refused")
+            _require(total == facts.st_size and total > 0, "The Google credential file was refused")
+            raw = b"".join(blocks)
+        finally:
+            os.close(descriptor)
+    except (OSError, UnicodeError):
+        raise ProtocolError("The Google credential file was refused") from None
     return raw
 
 
@@ -582,7 +593,8 @@ def _external_account(value: dict) -> _ExternalAccount:
     _require(value.get("type") == "external_account"
              and type(audience) is str
              and _WIF_AUDIENCE.fullmatch(audience) is not None
-             and value.get("subject_token_type") in _SUBJECT_TOKEN_TYPES
+             and type(value.get("subject_token_type")) is str
+             and value["subject_token_type"] in _SUBJECT_TOKEN_TYPES
              and value.get("token_url", STS_ENDPOINT) == STS_ENDPOINT
              and value.get("universe_domain", "googleapis.com") == "googleapis.com",
              "The ADC credential document was refused")
@@ -642,9 +654,7 @@ def _subject_token(account: _ExternalAccount) -> str:
             raise ProtocolError("The ADC subject token was refused") from None
     _require(type(value) is str, "The ADC subject token was refused")
     token = value.strip() if account.field is None else value
-    _require(type(token) is str and 0 < len(token.encode("utf-8")) <= SUBJECT_TOKEN_LIMIT
-             and "\x00" not in token, "The ADC subject token was refused")
-    return token
+    return _text(token, SUBJECT_TOKEN_LIMIT)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -714,13 +724,7 @@ class AdcTokenProvider(_TokenProviderBase):
             _require(type(path) is str and path.startswith("/")
                      and len(path) <= 4096, "The ADC credential document was refused")
             credentials = _read_private_file(path, maximum=ADC_LIMIT)
-        if type(credentials) is str:
-            credentials = credentials.encode("utf-8")
-        elif type(credentials) is dict:
-            credentials = json.dumps(credentials, ensure_ascii=True,
-                                     separators=(",", ":")).encode("ascii")
-        _require(type(credentials) is bytes and 0 < len(credentials) <= ADC_LIMIT,
-                 "The ADC credential document was refused")
+        credentials = _credential_bytes(credentials, ADC_LIMIT)
         value = _decode_json(credentials, limit=ADC_LIMIT, depth_limit=8, nodes_limit=512)
         _require(type(value) is dict, "The ADC credential document was refused")
         self._service_account: ServiceAccount | None = None

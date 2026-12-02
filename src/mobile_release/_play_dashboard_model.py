@@ -100,7 +100,7 @@ def format_google_datetime(value: object) -> str | None:
                             integer(value.get("seconds")) or 0)
     try:
         return datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    except ValueError:
+    except (OverflowError, ValueError):
         return None
 
 

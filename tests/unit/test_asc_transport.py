@@ -268,6 +268,11 @@ class CredentialTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 AscCredentials(KEY_ID, ISSUER, bad)
 
+    def test_invalid_unicode_key_has_a_private_diagnostic(self):
+        with self.assertRaises(AscCredentialError) as caught:
+            parse_private_key("fixture-marker-é")
+        self.assertNotIn("fixture-marker", repr(caught.exception))
+
     def test_repr_and_pickle_do_not_reveal_key_material(self):
         subject = credentials()
         self.assertEqual(repr(subject), "<AscCredentials private>")
@@ -435,6 +440,11 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(AscInvalidRequestError):
             transport.request("GET", "/v1/apps", body={"x": 1})
 
+    def test_unencodable_text_body_has_private_diagnostic(self):
+        with self.assertRaises(AscInvalidRequestError) as caught:
+            self.transport(FakeHTTP([])).request("POST", "/v1/apps", body="fixture-marker-\ud800")
+        self.assertNotIn("fixture-marker", repr(caught.exception))
+
     def test_response_and_body_bounds(self):
         transport = self.transport(FakeHTTP([(200, {}, b"x" * 65)]), max_response_bytes=64)
         with self.assertRaises(AscResponseTooLargeError):
@@ -460,7 +470,8 @@ class RequestTests(unittest.TestCase):
         self.assertNotIn("private", caught.exception.message)
 
     def test_malformed_or_non_object_json_is_refused(self):
-        for body in (b"not json", b"[]", b"null", b'"text"'):
+        for body in (b'{"n":1e400}', b'{"n":1,"n":2}', br'{"s":"\ud800"}', b'{"n":"\xff"}', b'{"n":"a\0b"}',
+                     b"not json", b"[]", b"null", b'"text"'):
             transport = self.transport(FakeHTTP([(200, {}, body)]))
             with self.assertRaises(AscProtocolError):
                 transport.request("GET", "/v1/apps")
@@ -513,6 +524,14 @@ class CacheTests(unittest.TestCase):
         transport.request("GET", "/v1/apps")
         self.assertNotIn("If-None-Match", http.calls[4]["headers"])
 
+    def test_invalidation_uses_the_same_query_order_as_cache_lookup(self):
+        http = FakeHTTP([json_response({"data": [1]}), json_response({"data": [2]})])
+        transport = self.transport(http, [100.0])
+        query = {"limit": 10, "cursor": "first"}
+        transport.request("GET", "/v1/apps", query)
+        transport.invalidate_cache("/v1/apps", query)
+        self.assertEqual(transport.request("GET", "/v1/apps", query)["data"], [2])
+
     def test_explicit_invalidation_and_close_clear_memory_cache(self):
         clock = [100.0]
         http = FakeHTTP([
@@ -564,6 +583,20 @@ class PaginationTests(unittest.TestCase):
                 json_response(page([{"id": "2"}])),
             ])
             self.transport(missing).pages("/v1/apps", {"limit": 2}, max_pages=2)
+
+    def test_invalid_next_query_at_page_limit_is_refused(self):
+        for link in ("/v1/apps?cursor=%00", "/v1/apps?cursor=%FF"):
+            http = FakeHTTP([json_response(page(next_link=link))])
+            with self.subTest(link=link), self.assertRaises(AscProtocolError):
+                self.transport(http).pages("/v1/apps", max_pages=1)
+            self.assertEqual(len(http.calls), 1)
+
+    def test_cycle_at_page_limit_is_refused(self):
+        http = FakeHTTP([json_response(page(next_link="/v1/apps?cursor=B")),
+                         json_response(page(next_link="/v1/apps?cursor=A"))])
+        with self.assertRaises(AscProtocolError):
+            self.transport(http).pages("/v1/apps", {"cursor": "A"}, max_pages=2)
+        self.assertEqual(len(http.calls), 2)
 
     def test_max_pages_stops_and_reports_has_more(self):
         next_link = "/v1/apps?limit=1&cursor=next"

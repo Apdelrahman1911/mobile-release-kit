@@ -115,15 +115,27 @@ def _integer(value: object) -> int | None:
 
 
 def _number(value: object) -> float | None:
-    if type(value) in (int, float) and math.isfinite(value):
-        return float(value)
-    if type(value) is str:
+    if type(value) in (int, float, str):
         try:
             number = float(value)
-        except ValueError:
+        except (OverflowError, ValueError):
             return None
         return number if math.isfinite(number) else None
     return None
+
+
+def _next_token(page: dict, seen: set[str], *, maximum: int, publisher: bool = False) -> str | None:
+    pagination = page.get("tokenPagination", page) if publisher else page
+    if type(pagination) is not dict:
+        raise PlayApiError("invalid-response")
+    token = pagination.get("nextPageToken")
+    if token is None:
+        return None
+    if (type(token) is not str or not 0 < len(token) <= maximum or token in seen
+            or not token.isprintable()):
+        raise PlayApiError("invalid-response")
+    seen.add(token)
+    return token
 
 
 def _timestamp(value: object) -> str | None:
@@ -488,9 +500,9 @@ class PlayDashboardClient:
 
     def _create_edit(self, package_name: str) -> str:
         value = self._publisher(package_name, "/edits", method="POST", body={})
-        _require(type(value) is dict and type(value.get("id")) is str
-                 and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value["id"], re.ASCII) is not None,
-                 "The Google Play edit response was refused")
+        if (type(value) is not dict or type(value.get("id")) is not str
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value["id"], re.ASCII) is None):
+            raise PlayApiError("invalid-response")
         return value["id"]
 
     def _delete_edit(self, package_name: str, edit: str) -> None:
@@ -503,6 +515,7 @@ class PlayDashboardClient:
         return self._publisher(package_name, "/edits/" + quote(edit, safe="") + suffix)
 
     def _reviews(self, package_name: str) -> tuple[list[dict], bool]:
+        seen_tokens: set[str] = set()
         rows, token, pages = [], None, 0
         while pages < 20:
             pages += 1
@@ -515,10 +528,7 @@ class PlayDashboardClient:
             if type(page) is not list or len(rows) + len(page) > 10_000:
                 raise PlayApiError("invalid-response", "The Google Play reviews response was refused")
             rows.extend(page)
-            token = value.get("tokenPagination", {}).get("nextPageToken") if type(
-                value.get("tokenPagination")) is dict else value.get("nextPageToken")
-            _require(token is None or type(token) is str and 0 < len(token) <= 4096,
-                     "The Google Play reviews response was refused")
+            token = _next_token(value, seen_tokens, maximum=4096, publisher=True)
             if not token:
                 break
         return normalize_reviews(rows), not token
@@ -529,7 +539,7 @@ class PlayDashboardClient:
         _require(type(max_results) is int and 1 <= max_results <= 100,
                  "The review page was refused")
         _require(token is None or type(token) is str and 0 < len(token) <= 4096
-                 and not any(ord(character) < 0x21 for character in token),
+                 and token.isprintable() and " " not in token,
                  "The review page was refused")
         query = {"maxResults": str(max_results)}
         if token:
@@ -551,10 +561,13 @@ class PlayDashboardClient:
                  "The app limit was refused")
         _require(type(max_pages) is int and 1 <= max_pages <= 20,
                  "The app page limit was refused")
+        if max_results == 0:
+            return []
         result: list[dict] = []
+        seen_tokens: set[str] = set()
         token = None
         for _ in range(max_pages):
-            query = {"pageSize": str(min(1000, max(1, max_results - len(result))))}
+            query = {"pageSize": str(min(1000, max_results - len(result)))}
             if token:
                 query["pageToken"] = token
             value = self._request("GET", REPORTING_ORIGIN + "/v1beta1/apps:search",
@@ -570,9 +583,7 @@ class PlayDashboardClient:
                 result.append({"packageName": package,
                                "displayName": _text(app.get("displayName"), 512),
                                "name": _text(app.get("name"), 512)})
-            token = value.get("nextPageToken")
-            _require(token is None or type(token) is str and 0 < len(token) <= 2048,
-                     "The Google Play apps response was refused")
+            token = _next_token(value, seen_tokens, maximum=2048)
             if not token or len(result) >= max_results:
                 break
         return result[:max_results]
@@ -586,6 +597,10 @@ class PlayDashboardClient:
         if any((ord(character) < 32 and character not in "\n\t") or ord(character) == 127
                for character in text):
             raise PlayDashboardError("The Google Play review reply was refused")
+        try:
+            text.encode("utf-8")
+        except UnicodeError:
+            raise PlayDashboardError("The Google Play review reply was refused") from None
         return {"packageName": package, "reviewId": review, "text": text}
 
     def submit_review_reply(self, prepared: dict, confirmed: bool = False) -> dict:
@@ -712,7 +727,7 @@ class PlayDashboardClient:
                 _require(type(value) is dict and type(value.get("images", [])) is list,
                          "The Google Play image response was refused")
                 for image in value.get("images", [])[:64]:
-                    if len(result) >= _MAX_IMAGES or type(image) is not dict:
+                    if type(image) is not dict:
                         continue
                     url = _text(image.get("url"), 2048)
                     result.append({"language": language, "imageType": image_type,
@@ -721,6 +736,8 @@ class PlayDashboardClient:
                                    "urls": [url] if url else [],
                                    "sha1": _text(image.get("sha1"), 128),
                                    "sha256": _text(image.get("sha256"), 128)})
+                    if len(result) >= _MAX_IMAGES:
+                        return result
         return result
 
     def _countries(self, package: str, edit: str, tracks: list[dict]) -> list[str]:
@@ -763,6 +780,7 @@ class PlayDashboardClient:
         return result
 
     def _products(self, package: str) -> list[dict]:
+        seen_tokens: set[str] = set()
         result, token, pages = [], None, 0
         while pages < 20:
             pages += 1
@@ -777,14 +795,14 @@ class PlayDashboardClient:
                     product = normalize_product(row)
                     if product is not None:
                         result.append(product)
-            token = value.get("tokenPagination", {}).get("nextPageToken") if type(
-                value.get("tokenPagination")) is dict else value.get("nextPageToken")
+            token = _next_token(value, seen_tokens, maximum=4096, publisher=True)
             if not token:
                 break
         return result
 
     def _subscriptions(self, package: str) -> list[dict]:
         rows: list[dict] = []
+        seen_tokens: set[str] = set()
         token = None
         for _ in range(20):
             query = {"pageSize": "1000"}
@@ -794,9 +812,7 @@ class PlayDashboardClient:
             _require(type(value) is dict and type(value.get("subscriptions", [])) is list,
                      "The Google Play subscriptions response was refused")
             rows.extend(row for row in value.get("subscriptions", [])[:1000] if type(row) is dict)
-            token = value.get("nextPageToken")
-            _require(token is None or type(token) is str and 0 < len(token) <= 2048,
-                     "The Google Play subscriptions response was refused")
+            token = _next_token(value, seen_tokens, maximum=2048)
             if not token or len(rows) >= 1000:
                 break
         result = []
@@ -848,10 +864,7 @@ class PlayDashboardClient:
             for row in sorted(rows, key=lambda r: r.get("startTime") or "", reverse=True):
                 for metric in row.get("metrics", []):
                     if metric.get("metric") != "distinctUsers" and metric.get("value") is not None:
-                        try:
-                            display_value = float(metric["value"])
-                        except (TypeError, ValueError):
-                            display_value = None
+                        display_value = _number(metric["value"])
                         break
                 if display_value is not None:
                     break

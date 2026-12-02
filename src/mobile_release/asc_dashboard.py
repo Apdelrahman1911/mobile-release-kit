@@ -16,6 +16,7 @@ from __future__ import annotations
 import gzip
 import io
 import re
+import zlib
 from datetime import datetime, timedelta, timezone
 from typing import (Any, Callable, Generic, Literal, TypedDict, TypeVar,
                     cast, overload)
@@ -390,7 +391,7 @@ _BETA_REVIEW_FIELDS = "betaReviewState,submittedDate"
 _BETA_BUILD_LOCALIZATION_FIELDS = "whatsNew,locale"
 _BUILD_ICON_FIELDS = "iconAsset,iconType,masked,name"
 
-_LIVE_VERSION_STATES = frozenset({"READY_FOR_SALE", "PREORDER_READY_FOR_SALE"})
+_LIVE_VERSION_STATES = ("READY_FOR_SALE", "PREORDER_READY_FOR_SALE")
 _REPORT_VERSIONS = {"SALES": "1_0", "SUBSCRIPTION": "1_3"}
 _FREQUENCIES = frozenset({"DAILY", "WEEKLY", "MONTHLY", "YEARLY"})
 _METRIC_TYPES = frozenset({"DISK", "HANG", "BATTERY", "LAUNCH", "MEMORY", "ANIMATION", "TERMINATION",
@@ -670,6 +671,10 @@ def _response_body(value: object) -> str:
     _need(1 <= len(text) <= MAX_REVIEW_RESPONSE_CHARS, "A review response body is required")
     _need(not any(ord(character) < 32 and character not in "\n\r\t" for character in text),
           "A review response body contains unsupported control characters")
+    try:
+        text.encode("utf-8")
+    except UnicodeError:
+        raise AscDashboardError("A review response body contains invalid Unicode") from None
     return text
 
 
@@ -710,10 +715,14 @@ def _review_summary(value: Json, review_id: str) -> ReviewSummary:
     return cast(ReviewSummary, _safe(summary))
 
 
+def _date_key(value: object) -> str:
+    return value if type(value) is str else ""
+
+
 def _latest_build(builds: list[Json]) -> Json | None:
     if not builds:
         return None
-    return max(builds, key=lambda value: value.get("uploadedDate") or "")
+    return max(builds, key=lambda value: _date_key(value.get("uploadedDate")))
 
 
 def _live_version(versions: list[Json]) -> Json | None:
@@ -722,7 +731,7 @@ def _live_version(versions: list[Json]) -> Json | None:
     live = [value for value in versions
             if value.get("appVersionState") == "READY_FOR_DISTRIBUTION"
             or value.get("appStoreState") in _LIVE_VERSION_STATES]
-    return max(live, key=lambda value: value.get("createdDate") or "", default=None)
+    return max(live, key=lambda value: _date_key(value.get("createdDate")), default=None)
 
 
 def _territory_code(value: Json) -> str | None:
@@ -1440,7 +1449,7 @@ class AscDashboard(AscTransport):
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
                 data = stream.read(MAX_SALES_UNCOMPRESSED_BYTES + 1)
-        except (OSError, EOFError):
+        except (OSError, EOFError, zlib.error):
             raise AscDashboardError("Sales report gzip data was invalid") from None
         _need(0 < len(data) <= MAX_SALES_UNCOMPRESSED_BYTES, "Sales report gzip data was too large")
         try:
@@ -1454,6 +1463,7 @@ class AscDashboard(AscTransport):
         _need(0 < len(header) <= 64 and all(column.strip() for column in header),
               "Sales report header was malformed")
         names: list[str] = []
+        used_names = {"id", "rowNumber", "reportType"}
         for column in header:
             name = re.sub(r"[^A-Za-z0-9]+", " ", column).strip().lower().split()
             normalized = (name[0] + "".join(part.capitalize() for part in name[1:])) if name else "column"
@@ -1461,9 +1471,10 @@ class AscDashboard(AscTransport):
                 normalized = "column"
             candidate = normalized
             suffix = 2
-            while candidate in names:
+            while candidate in used_names:
                 candidate = f"{normalized}{suffix}"
                 suffix += 1
+            used_names.add(candidate)
             names.append(candidate)
         items: list[Json] = []
         for index, line in enumerate(lines, start=1):

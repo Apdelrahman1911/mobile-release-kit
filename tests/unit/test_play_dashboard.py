@@ -362,6 +362,68 @@ class ClientTests(unittest.TestCase):
                           if request.method != "GET"],
                          [("POST", PUBLISHER + "/edits"), ("DELETE", PUBLISHER + "/edits/" + EDIT)])
 
+    def test_missing_edit_id_refuses_the_snapshot(self):
+        with patch.object(self.fixture, "request_json", return_value={}) as send:
+            with self.assertRaises(dashboard.PlayApiError) as caught:
+                self.snapshot()
+            self.assertEqual(caught.exception.kind, "invalid-response")
+            self.assertEqual(send.call_count, 1)
+
+    def test_unexpected_reader_failure_still_deletes_the_edit(self):
+        with patch.object(self.client, "_tracks", side_effect=RuntimeError("reader stopped")):
+            with self.assertRaises(RuntimeError):
+                self.snapshot()
+        deletes = [r.path for r in self.fixture.requests if r.method == "DELETE"]
+        self.assertEqual(deletes, [PUBLISHER + "/edits/" + EDIT])
+
+    def test_zero_app_budget_skips_the_request(self):
+        self.assertEqual(self.client.accessible_apps(max_results=0), [])
+        self.assertEqual(self.fixture.requests, [])
+
+    def test_image_budget_stops_new_reads(self):
+        with patch.object(dashboard, "_MAX_IMAGES", 1), patch.object(
+                self.client, "_edit_read", return_value={"images": [{"id": "image"}]}) as read:
+            images = self.client._images(PACKAGE, EDIT, [{"language": "en-US"}])
+        self.assertEqual([image["id"] for image in images], ["image"])
+        self.assertEqual(read.call_count, 1)
+
+    def test_collection_readers_refuse_cyclic_page_tokens(self):
+        for read, args, nested in ((self.client._reviews, (PACKAGE,), True),
+                                   (self.client._products, (PACKAGE,), True),
+                                   (self.client._subscriptions, (PACKAGE,), False),
+                                   (self.client.accessible_apps, (), False)):
+            pages = [{"nextPageToken": token} for token in ("A", "B", "A")]
+            if nested:
+                pages = [{"tokenPagination": page} for page in pages]
+            with self.subTest(reader=read.__name__), patch.object(
+                    self.fixture, "request_json", side_effect=pages) as send:
+                with self.assertRaises(dashboard.PlayApiError) as caught:
+                    read(*args)
+                self.assertEqual(caught.exception.kind, "invalid-response")
+                self.assertEqual(send.call_count, 3)
+
+    def test_products_refuse_malformed_continuations(self):
+        for token in ([], 1, "A\0B", "\ud800"):
+            with self.subTest(token=token), patch.object(self.fixture, "request_json",
+                    return_value={"tokenPagination": {"nextPageToken": token}}) as send:
+                with self.assertRaises(dashboard.PlayApiError) as caught:
+                    self.client._products(PACKAGE)
+                self.assertEqual(caught.exception.kind, "invalid-response")
+                self.assertEqual(send.call_count, 1)
+
+    def test_out_of_range_optional_numbers_leave_other_data_available(self):
+        with patch.object(self.client, "_edit_read", return_value={"tracks": [
+                {"track": "internal", "releases": [{"userFraction": 10 ** 400}]}]}):
+            tracks = self.client._tracks(PACKAGE, EDIT)
+        self.assertIsNone(tracks[0]["releases"][0]["userFraction"])
+        with patch.object(self.client, "_request", return_value={"rows": [
+                {"startTime": {"year": 10 ** 100, "month": 1, "day": 1},
+                 "metrics": [{"metric": "rate", "decimalValue": {"value": "1e400"}}]}]}):
+            vitals = self.client._vitals(PACKAGE, date(2026, 12, 2))
+        for entry in vitals.values():
+            self.assertIsNone(entry["rows"][0]["startTime"])
+            self.assertIsNone(entry["value"])
+
     def test_edit_is_deleted_even_when_a_read_fails(self):
         self.fixture.fail["details"] = (403, "forbidden", "The caller lacks Play Console access")
         value = self.snapshot()
@@ -452,8 +514,12 @@ class ClientTests(unittest.TestCase):
             self.client.list_reviews(PACKAGE, max_results=0)
         with self.assertRaises(dashboard.PlayDashboardError):
             self.client.list_reviews(PACKAGE, max_results=1, token="bad\ntoken")
+        with self.assertRaises(dashboard.PlayDashboardError):
+            self.client.list_reviews(PACKAGE, token="bad\ud800")
 
     def test_review_reply_prepare_and_exact_boolean_approval(self):
+        with self.assertRaises(dashboard.PlayDashboardError):
+            self.client.prepare_review_reply(PACKAGE, "review-1", "text\ud800")
         prepared = self.client.prepare_review_reply(PACKAGE, "review-1", "  Thanks for the report  ")
         self.assertEqual(prepared, {"packageName": PACKAGE, "reviewId": "review-1",
                                     "text": "  Thanks for the report  "})
@@ -743,12 +809,25 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("Authorization", str(error))
         self.assertNotIn("token=SECRET", str(error))
 
+    def test_response_repr_omits_private_headers_and_body(self):
+        response = HttpResponse(200, {"X-Request": "private-header"}, b"private-body")
+        self.assertNotIn("private-header", repr(response))
+        self.assertNotIn("private-body", repr(response))
+
     def test_oversized_response_is_refused(self):
         with patch.object(self.transport, "send",
                           return_value=HttpResponse(200, {}, b"x" * (MAX_RESPONSE_BYTES + 1))):
             with self.assertRaises(dashboard.PlayApiError) as raised:
                 self.transport.request_json("GET", "https://example.invalid/path", {}, None)
         self.assertEqual(raised.exception.kind, "response-too-large")
+
+    def test_nonfinite_and_malformed_wire_values_are_refused(self):
+        for body in (b'{"n":1e400}', b'{"n":1,"n":2}', br'{"s":"\ud800"}', b'{"n":"\xff"}', b'{"n":"a\0b"}'):
+            with self.subTest(body=body), patch.object(self.transport, "send",
+                    return_value=HttpResponse(200, {}, body)):
+                with self.assertRaises(dashboard.PlayApiError) as caught:
+                    self.transport.request_json("GET", "https://example.invalid/", {}, b"")
+                self.assertEqual(caught.exception.kind, "invalid-response")
 
     def test_invalid_json_is_refused_without_reflection(self):
         with patch.object(self.transport, "send",
