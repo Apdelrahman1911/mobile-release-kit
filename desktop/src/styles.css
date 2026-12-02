@@ -780,6 +780,8 @@ main:focus { outline: none; }
   .save-outcome-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .save-actions .button { white-space: normal; }
 }
+.github-form > details > summary { min-height: 28px; padding-block: 4px; cursor: pointer; }
+.github-form > details + details { margin-block-start: 8px; }
 .github-form, .github-proposal, .github-workflow, .github-environment { min-width: 0; }
 .github-draft { padding: 17px; background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 24px; }
 .github-draft > strong { font-size: 14px; }
