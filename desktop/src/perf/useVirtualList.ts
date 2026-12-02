@@ -124,7 +124,9 @@ export function computeVirtualWindow(options: VirtualWindowOptions): VirtualWind
     return { start: 0, end: 0, visibleStart: 0, visibleEnd: 0, totalHeight: 0 };
   }
   const visibleStart = Math.min(count, Math.floor(scrollTop / rowHeight));
-  const visibleEnd = Math.min(count, Math.max(visibleStart, Math.ceil((scrollTop + viewportHeight) / rowHeight)));
+  const visibleEnd = viewportHeight === 0
+    ? visibleStart
+    : Math.min(count, Math.ceil((scrollTop + viewportHeight) / rowHeight));
   return {
     start: Math.max(0, visibleStart - overscan),
     end: Math.min(count, visibleEnd + overscan),

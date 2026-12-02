@@ -11,16 +11,32 @@ function enabled(): boolean {
   }
 }
 
+const noop = () => {};
+
 export function beginUiTiming(name: 'workspace-mount' | 'configuration-load', active = enabled()): () => void {
-  const clock = globalThis.performance;
-  if (!active || typeof clock?.mark !== 'function' || typeof clock.measure !== 'function') return () => {};
-  const label = `mrk:${name}`;
-  const start = `${label}:start`;
-  clock.clearMarks(start);
-  const started = clock.mark(start).startTime;
-  return () => {
-    clock.clearMeasures(label);
-    clock.measure(label, { start: started });
+  if (!active || (name !== 'workspace-mount' && name !== 'configuration-load')) return noop;
+
+  try {
+    const clock = globalThis.performance;
+    if (typeof clock?.mark !== 'function' || typeof clock.measure !== 'function' ||
+        typeof clock.clearMarks !== 'function' || typeof clock.clearMeasures !== 'function') return noop;
+
+    const label = `mrk:${name}`;
+    const start = `${label}:start`;
     clock.clearMarks(start);
-  };
+    const started = clock.mark(start)?.startTime;
+    clock.clearMarks(start);
+    if (!Number.isFinite(started)) return noop;
+
+    return () => {
+      try {
+        clock.clearMeasures(label);
+        clock.measure(label, { start: started });
+      } catch {
+        // Some webviews expose User Timing without numeric-start measure support.
+      }
+    };
+  } catch {
+    return noop;
+  }
 }

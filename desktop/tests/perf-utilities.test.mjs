@@ -261,3 +261,168 @@ test('request cache treats prototype names and control characters as distinct ma
   }
   assert.equal(cache.size, 4);
 });
+
+test('512 readers share one refresh at expiry and can retry after a shared rejection', async () => {
+  let now = 0;
+  const cache = new RequestCache({ now: () => now, ttlMs: 10, maxPending: 1 });
+  await cache.get('status', () => 'old');
+  now = 10;
+  const refresh = Promise.withResolvers();
+  let loads = 0;
+  const readers = Array.from({ length: 512 }, () => cache.get('status', () => {
+    loads++;
+    return refresh.promise;
+  }));
+  assert.equal(new Set(readers).size, 1);
+  assert.equal(cache.peek('status'), undefined);
+  assert.equal(cache.pendingCount, 1);
+  await assert.rejects(cache.get('other', () => assert.fail('ran excess loader')), RangeError);
+  const error = new Error('refresh failed');
+  refresh.reject(error);
+  const outcomes = await Promise.allSettled(readers);
+  assert.ok(outcomes.every(result => result.status === 'rejected' && result.reason === error));
+  assert.equal(loads, 1);
+  assert.equal(cache.pendingCount, 0);
+  assert.equal(cache.size, 0);
+  const retry = Promise.withResolvers();
+  const fresh = cache.get('status', () => retry.promise);
+  now = 40;
+  retry.resolve('fresh');
+  assert.equal(await fresh, 'fresh');
+  now = 49;
+  assert.equal(cache.peek('status'), 'fresh');
+  now = 50;
+  assert.equal(cache.has('status'), false);
+});
+
+test('LRU pressure preserves a repeatedly accessed key and the most recent inserts', async () => {
+  const cache = new RequestCache({ maxEntries: 4, now: () => 0 });
+  await cache.get('hot', () => 'keep');
+  for (let i = 0; i < 200; i++) {
+    assert.equal(cache.peek('hot'), 'keep');
+    await cache.get(String(i), () => i);
+  }
+  assert.deepEqual(cache.keys(), ['197', '198', 'hot', '199']);
+});
+
+test('zero and negative TTL overrides leave live entries in a full cache', async () => {
+  for (const ttlMs of [0, -5]) {
+    const cache = new RequestCache({ maxEntries: 1, now: () => 0 });
+    await cache.get('keep', () => 'retained');
+    assert.equal(await cache.get('once', () => 'ephemeral', { ttlMs }), 'ephemeral');
+    assert.deepEqual(cache.keys(), ['keep']);
+  }
+});
+
+test('zero and negative maxEntries still coalesce pending reads', async () => {
+  for (const maxEntries of [0, -3]) {
+    const cache = new RequestCache({ maxEntries });
+    const first = cache.get('item', () => 1);
+    assert.equal(cache.get('item', () => assert.fail('duplicate load')), first);
+    assert.equal(await first, 1);
+    assert.equal(cache.size, 0);
+    assert.equal(await cache.get('item', () => 2), 2);
+  }
+});
+
+test('a rejection after exact or prefix invalidation preserves the replacement pending read', async () => {
+  for (const invalidate of [cache => cache.invalidate('set:a'), cache => cache.invalidatePrefix('set:')]) {
+    const cache = new RequestCache({ maxPending: 1 });
+    const old = Promise.withResolvers();
+    const retired = cache.get('set:a', () => old.promise);
+    invalidate(cache);
+    const replacement = Promise.withResolvers();
+    const current = cache.get('set:a', () => replacement.promise);
+    old.reject(new Error('retired'));
+    await assert.rejects(retired, /retired/);
+    assert.equal(cache.get('set:a', () => assert.fail('lost replacement')), current);
+    replacement.resolve(42);
+    assert.equal(await current, 42);
+    assert.equal(cache.peek('set:a'), 42);
+    assert.equal(cache.pendingCount, 0);
+  }
+});
+
+test('virtual windows clamp extreme offsets and overscan for small and large lists', () => {
+  for (const [count, scrollTop, start, end, visibleStart, visibleEnd] of [
+    [0, -100, 0, 0, 0, 0], [1, 100, 0, 1, 0, 1],
+    [100_000, -100, 0, 8, 0, 5], [100_000, 500_001, 24_997, 25_009, 25_000, 25_006],
+    [100_000, Number.MAX_SAFE_INTEGER, 99_992, 100_000, 99_995, 100_000],
+  ]) {
+    assert.deepEqual(computeVirtualWindow({ count, scrollTop, rowHeight: 20, viewportHeight: 100, overscan: 3 }),
+      { start, end, visibleStart, visibleEnd, totalHeight: count * 20 });
+  }
+});
+
+test('nonpositive viewports have no visible rows even between row boundaries', () => {
+  for (const viewportHeight of [0, -10]) {
+    assert.deepEqual(computeVirtualWindow({ count: 10, rowHeight: 20, viewportHeight, scrollTop: 23, overscan: 2 }),
+      { start: 0, end: 3, visibleStart: 1, visibleEnd: 1, totalHeight: 200 });
+  }
+});
+
+test('nonpositive row heights use one pixel and negative overscan uses zero rows', () => {
+  for (const rowHeight of [0, -10]) {
+    assert.deepEqual(computeVirtualWindow({ count: 12, rowHeight, viewportHeight: 5, scrollTop: 100, overscan: -3 }),
+      { start: 7, end: 12, visibleStart: 7, visibleEnd: 12, totalHeight: 12 });
+  }
+});
+
+test('a 100,000-row hook materializes keys and markup only for its eight rendered rows', () => {
+  const keys = [];
+  function Probe() {
+    const { virtualItems, getItemProps } = useVirtualList({
+      count: 100_000, rowHeight: 20, viewportHeight: 100, overscan: 3,
+      getItemKey(index) { keys.push(index); return index; },
+    });
+    return virtualItems.map(({ index, key }) => createElement('div', { ...getItemProps(index), key }));
+  }
+  const html = renderToStaticMarkup(createElement(Probe));
+  assert.deepEqual(keys, [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.equal((html.match(/role="listitem"/g) ?? []).length, 8);
+  assert.match(html, /aria-setsize="100000"/);
+});
+
+test('metrics retain one measure per fixed milestone under repeated and unknown inputs', () => {
+  const names = ['workspace-mount', 'configuration-load'];
+  const labels = names.map(name => 'mrk:' + name);
+  const unknown = 'unknown-milestone';
+  try {
+    for (let i = 0; i < 256; i++) beginUiTiming(names[i % 2], true)();
+    beginUiTiming(unknown, true)();
+    for (const label of labels) assert.equal(performance.getEntriesByName(label, 'measure').length, 1);
+    assert.equal(performance.getEntriesByName('mrk:' + unknown).length, 0);
+  } finally {
+    for (const label of [...labels, 'mrk:' + unknown]) performance.clearMeasures(label);
+  }
+});
+
+test('nonfinite mark timestamps never reach measure', t => {
+  for (const startTime of [NaN, Infinity, -Infinity]) {
+    const measure = t.mock.fn();
+    t.mock.method(performance, 'mark', () => ({ startTime }));
+    t.mock.method(performance, 'measure', measure);
+    beginUiTiming('workspace-mount', true)();
+    assert.equal(measure.mock.callCount(), 0);
+    t.mock.restoreAll();
+  }
+});
+
+test('missing or throwing user timing methods never interrupt the caller', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+  const complete = { mark: () => ({ startTime: 0 }), measure() {}, clearMeasures() {}, clearMarks() {} };
+  try {
+    for (const method of Object.keys(complete)) {
+      for (const substitute of [undefined, () => { throw new Error(method); }]) {
+        Object.defineProperty(globalThis, 'performance', { configurable: true, value: { ...complete, [method]: substitute } });
+        assert.doesNotThrow(() => beginUiTiming('workspace-mount', true)(), method);
+      }
+    }
+    for (const clock of [undefined, { ...complete, mark() {} }]) {
+      Object.defineProperty(globalThis, 'performance', { configurable: true, value: clock });
+      assert.doesNotThrow(() => beginUiTiming('workspace-mount', true)());
+    }
+  } finally {
+    Object.defineProperty(globalThis, 'performance', original);
+  }
+});
