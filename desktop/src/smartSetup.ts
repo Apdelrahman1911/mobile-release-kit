@@ -73,20 +73,28 @@ export function parseSetupAnalysis(input: unknown): SetupAnalysis | null {
   } catch { return null; }
 }
 
+function snapshotField(value: unknown, key: string): unknown {
+  try {
+    if (!record(value)) return undefined;
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    return field?.enumerable && Object.hasOwn(field, 'value') ? field.value : undefined;
+  } catch { return undefined; }
+}
+
 export interface SetupGuidanceView { analysis: SetupAnalysis | null; savedOnly: boolean; reason: string | null }
 export function setupGuidanceView(session: ProjectSession | null, preview: boolean, refreshReason: string | null): SetupGuidanceView {
   const unavailable = (reason: string): SetupGuidanceView => ({ analysis: null, savedOnly: false, reason });
   if (preview) return unavailable('Example only. Choose your project to read its setup requirements.');
   if (refreshReason !== null) return unavailable('The original project operation prevents a current read. Finish it before using setup guidance.');
   if (!session?.snapshot || session.observedAt === null) return unavailable('Read the selected project to see its local setup requirements.');
-  if (session.snapshot.root !== session.project.path || session.snapshotRequest !== null || session.snapshotError ||
+  if (snapshotField(session.snapshot, 'root') !== session.project.path || session.snapshotRequest !== null || session.snapshotError ||
       session.snapshotPredatesSave || session.sourceChanged || session.saveRecoveryRequired || session.saveRecoveryNeedsReload) {
     return unavailable('The saved observation is not current. Keep your draft and finish or refresh the original operation first.');
   }
   // An optional old snapshot is unavailable, not an empty/completed checklist.
-  const descriptor = Object.getOwnPropertyDescriptor(session.snapshot, 'setupAnalysis');
-  const analysis = descriptor?.enumerable && Object.hasOwn(descriptor, 'value') ? parseSetupAnalysis(descriptor.value) : null;
-  if (!analysis || analysis.configurationState !== session.snapshot.config.state || analysis.discoveryPartial !== session.snapshot.discovery.partial) {
+  const analysis = parseSetupAnalysis(snapshotField(session.snapshot, 'setupAnalysis'));
+  if (!analysis || analysis.configurationState !== snapshotField(snapshotField(session.snapshot, 'config'), 'state') ||
+      analysis.discoveryPartial !== snapshotField(snapshotField(session.snapshot, 'discovery'), 'partial')) {
     return unavailable('Setup guidance is unavailable for this saved observation. Read the project again when safe.');
   }
   if (analysis.configurationState === 'format-valid') {
