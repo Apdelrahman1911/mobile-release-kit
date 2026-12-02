@@ -692,6 +692,24 @@ class TransportTests(unittest.TestCase):
     def setUp(self):
         self.transport = PlayHttpTransport(timeout=5)
 
+    def test_default_and_explicit_https_ports_use_443(self):
+        with (patch("mobile_release._play_dashboard_http._tls_context") as context,
+              patch("mobile_release._play_dashboard_http.http.client.HTTPSConnection") as connect):
+            for authority in ("androidpublisher.googleapis.com", "androidpublisher.googleapis.com:443"):
+                with self.subTest(authority=authority):
+                    self.transport.send("GET", f"https://{authority}/path", {}, b"")
+                    connect.assert_called_with("androidpublisher.googleapis.com", 443, timeout=5,
+                                               context=context.return_value)
+
+    def test_invalid_ports_are_refused_before_connecting(self):
+        with patch("mobile_release._play_dashboard_http.http.client.HTTPSConnection") as connect:
+            for origin in (dashboard.PUBLISHER_ORIGIN, dashboard.REPORTING_ORIGIN):
+                for port in ("8443", "0", "65536", "opaque", "", "4\t43"):
+                    with self.subTest(origin=origin, port=port):
+                        with self.assertRaisesRegex(PlayTransportError, "^The Google Play request was refused$"):
+                            self.transport.request_json("GET", f"{origin}:{port}/path", {}, b"")
+            connect.assert_not_called()
+
     def test_empty_trust_store_is_refused_before_connecting(self):
         class EmptyContext:
             def get_ca_certs(self):

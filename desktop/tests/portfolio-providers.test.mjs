@@ -448,6 +448,18 @@ test('concurrent loads share one in-flight package read and Play snapshots never
   assert.equal(maxActive, 1, 'serialized for a bridge with one temporary-edit slot');
 });
 
+test('portfolio warnings and task identifiers expose only local provider diagnostics', async () => {
+  const marker = 'xg783yvb2';
+  const apple = appleHarness(() => { throw Object.assign(new Error(marker), { code: marker }); });
+  const play = playHarness({ handler: () => { throw { code: 'network-unavailable', message: marker }; } });
+  const loader = createPortfolioLoader({ apple: apple.controller, play: play.controller, editConsent: () => true });
+  const source = await loader(context('acme', [APPLE_A], [{ packageName: PACKAGE_ONE, authMode: 'adc' }]));
+  assert.equal(source.tasks.length, 2);
+  assert.ok(source.tasks.some(task => task.detail === 'The provider read did not complete.'));
+  assert.ok(source.tasks.some(task => task.detail === 'The provider could not be reached.'));
+  assert.equal(JSON.stringify(source).includes(marker), false);
+});
+
 test('first-load partial failure returns the healthy provider and an explicit critical task', async () => {
   const apple = appleHarness(() => appleFailure('network-unavailable', 'App Store Connect is offline.'));
   const play = playHarness();

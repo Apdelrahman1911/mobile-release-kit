@@ -127,11 +127,18 @@ class PlayHttpTransport:
         _require(timeout is None or type(timeout) is int and 1 <= timeout <= 300,
                  "The Google Play timeout was refused")
         bound = self.timeout if timeout is None else min(self.timeout, timeout)
-        parsed = urlsplit(url)
+        _require(all(ord(char) >= 0x21 and ord(char) != 0x7f for char in url),
+                 "The Google Play request was refused")
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+        except ValueError:
+            raise PlayTransportError("The Google Play request was refused") from None
         _require(parsed.scheme == "https" and parsed.hostname in _ORIGINS
+                 and port in (None, 443) and not parsed.netloc.endswith(":")
                  and parsed.username is None and parsed.password is None,
                  "The Google Play request was refused")
-        connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443,
+        connection = http.client.HTTPSConnection(parsed.hostname, 443,
                                                  timeout=bound, context=_tls_context())
         try:
             target = parsed.path + (("?" + parsed.query) if parsed.query else "")
@@ -150,6 +157,5 @@ class PlayHttpTransport:
     def request_json(self, method: str, url: str, headers: dict, body: bytes, *,
                      timeout: int | None = None):
         # A caller deadline may narrow, never widen, the transport's own bound.
-        endpoint = urlsplit(url).path
-        return decode_http_response(self.send(method, url, headers, body, timeout=timeout),
-                                    endpoint=endpoint)
+        response = self.send(method, url, headers, body, timeout=timeout)
+        return decode_http_response(response, endpoint=urlsplit(url).path)
