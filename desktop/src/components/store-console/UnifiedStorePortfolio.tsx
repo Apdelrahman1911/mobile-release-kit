@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Badge, EmptyState, SectionHeading } from '../Common.tsx';
+import { Dialog, DialogContent, DialogTitle } from '../../ui/dialog.tsx';
 import { Icon } from '../Icon.tsx';
 import type { Tone } from '../../certainty.ts';
 import type {
@@ -91,7 +92,7 @@ function FilterBar({ filters, actions }: { filters: UnifiedStoreFilters; actions
   const update = (patch: Partial<UnifiedStoreFilters>) => actions.updateFilters?.(patch);
   return <div className="unified-filters" role="group" aria-label="Portfolio filters">
     <label className="unified-search">Search
-      <input type="search" value={filters.search} maxLength={200} disabled={disabled} placeholder="App, bundle, package, version or account"
+      <input type="search" value={filters.search} maxLength={200} disabled={disabled} placeholder="Name, ID or version"
         onChange={(event) => update({ search: event.target.value })} />
     </label>
     <label>Provider
@@ -106,7 +107,7 @@ function FilterBar({ filters, actions }: { filters: UnifiedStoreFilters; actions
       </select>
     </label>
     <button type="button" className="button small secondary" aria-controls={extraId} aria-expanded={more} onClick={() => setMore(!more)}>More filters{extraCount > 0 ? ` (${extraCount})` : ''}</button>
-    <button type="button" className="text-button" disabled={disabled} onClick={() => actions.resetFilters?.()}>Reset filters</button>
+    <button type="button" className="text-button" disabled={!actions.resetFilters} onClick={actions.resetFilters}>Reset filters</button>
     <div className="portfolio-extra-filters" id={extraId} hidden={!more}>
       <label>Platform
         <select value={filters.platform} disabled={disabled} onChange={(event) => update({ platform: event.target.value as UnifiedStoreFilters['platform'] })}>
@@ -124,8 +125,10 @@ function FilterBar({ filters, actions }: { filters: UnifiedStoreFilters; actions
 }
 
 function AppActions({ app, nav }: { app: UnifiedStoreApp; nav: Partial<UnifiedStoreNavigation> }) {
+  const identityId = useId();
   return <div className="unified-row-actions">
-    <button type="button" className="text-button" disabled={!nav.details} onClick={() => nav.details?.(app)}>Details</button>
+    <span hidden id={identityId}>{app.name} on {providerLabel(app.provider)}</span>
+    <button type="button" className="text-button" aria-describedby={identityId} disabled={!nav.details} onClick={() => nav.details?.(app)}>Details</button>
     <details><summary>More actions</summary>
       <button type="button" className="text-button" disabled={!nav.build} onClick={() => nav.build?.(app)}>Build</button>
       <button type="button" className="text-button" disabled={!nav.listing} onClick={() => nav.listing?.(app)}>Listing</button>
@@ -153,7 +156,7 @@ function AppTable({ apps, nav }: { apps: UnifiedStoreApp[]; nav: Partial<Unified
         <td>{app.rating === null ? 'No rating' : `${app.rating} / 5`}<small>{app.reviewCount.toLocaleString()} reviews · {app.unansweredReviews.toLocaleString()} unanswered</small></td>
         <td>{app.warningCount + app.taskCount + app.issueCount > 0
           ? <span>{app.warningCount} warning{app.warningCount === 1 ? '' : 's'} · {app.taskCount} task{app.taskCount === 1 ? '' : 's'} · {app.issueCount} issue{app.issueCount === 1 ? '' : 's'}</span>
-          : app.unansweredReviews > 0 ? <span>{app.unansweredReviews} review{app.unansweredReviews === 1 ? '' : 's'} need a reply</span> : <span>None reported</span>}</td>
+          : app.unansweredReviews > 0 ? <span>{app.unansweredReviews} {app.unansweredReviews === 1 ? 'review needs' : 'reviews need'} a reply</span> : <span>None reported</span>}</td>
         <td>{formatDate(app.updatedAt)}</td>
         <td><AppActions app={app} nav={nav} /></td>
       </tr>;
@@ -162,7 +165,7 @@ function AppTable({ apps, nav }: { apps: UnifiedStoreApp[]; nav: Partial<Unified
 }
 
 function AttentionList({ items, apps, nav }: { items: UnifiedAttentionItem[]; apps: UnifiedStoreApp[]; nav: Partial<UnifiedStoreNavigation> }) {
-  if (items.length === 0) return <EmptyState compact icon="check" title="No attention records were returned" description="No warnings, tasks, issues or unanswered reviews were returned for this selection." />;
+  if (items.length === 0) return <EmptyState compact icon="check" title="No items need attention in this view" description="No warnings, tasks, issues or unanswered reviews were returned for this selection." />;
   return <ul className="unified-attention">{items.map((item) => {
     const app = item.appId === null ? undefined : apps.find((entry) => entry.provider === item.provider && entry.appId === item.appId);
     return <li key={item.id}>
@@ -191,10 +194,10 @@ export function UnifiedReviewReplyApproval({ review, text, acknowledged, onTextC
   const textReason = playReplyTextReason(text);
   const google = review.provider === 'google';
   const canSubmit = textReason === null && acknowledged && submitReason === null;
-  return <div className="play-modal-backdrop">
-    <div className="play-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+  return <Dialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
+    <DialogContent size="lg" showClose={false} aria-describedby={undefined}>
       <div className="play-modal-heading">
-        <div><span className="eyebrow">EXPLICIT STORE REVIEW REPLY APPROVAL</span><h2 id={titleId}>Reply on {providerLabel(review.provider)}</h2></div>
+        <div><span className="eyebrow">EXPLICIT STORE REVIEW REPLY APPROVAL</span><DialogTitle>Reply on {providerLabel(review.provider)}</DialogTitle></div>
         <button type="button" className="icon-button" aria-label="Close review reply approval" onClick={onCancel}><Icon name="close" /></button>
       </div>
       <div className="play-modal-review">
@@ -212,9 +215,9 @@ export function UnifiedReviewReplyApproval({ review, text, acknowledged, onTextC
         <div>
           <strong>{google ? 'Submitting publishes this reply as public Google Play content.' : 'Submitting publishes an App Store Connect response.'}</strong>
           <p>{google
-            ? 'The reply is submitted through an exact confirmed provider action. A Play snapshot read may have used a temporary read edit; that edit is never committed and is deleted separately. No edit is opened by this modal itself.'
-            : 'The response becomes public App Store content. Review response write support depends on the linked App Store Connect account integration; this modal only records explicit approval for the parent route.'}</p>
-          <p>Closing this modal does not undo a submission already sent. The parent must not retry an uncertain submission automatically.</p>
+            ? 'Check the review and your reply before publishing to Google Play.'
+            : 'Check the review and your reply before publishing to the App Store.'}</p>
+          <p>If publication is interrupted, check the store before submitting again.</p>
         </div>
       </div>
       <label className="play-acknowledgement">
@@ -228,8 +231,8 @@ export function UnifiedReviewReplyApproval({ review, text, acknowledged, onTextC
         <button type="button" className="button secondary" onClick={onCancel}>Cancel</button>
         <button type="button" className="button primary" disabled={!canSubmit} onClick={onSubmit}>Submit approved reply</button>
       </div>
-    </div>
-  </div>;
+    </DialogContent>
+  </Dialog>;
 }
 
 function ReviewList({ reviews, onSubmitReply, onOpenReview }: {
@@ -241,7 +244,7 @@ function ReviewList({ reviews, onSubmitReply, onOpenReview }: {
   const close = () => setDraft(null);
   return <>
     {reviews.length === 0
-      ? <EmptyState compact icon="list" title="No provider reviews match these filters" description="This can mean the selected packages returned no reviews, the filters exclude them, or the provider did not report reviews. It is not proof that reviews do not exist." />
+      ? <EmptyState compact icon="list" title="No provider reviews match these filters" description="Check your filters or open the store dashboard for the latest reviews." />
       : <ul className="unified-review-list">{reviews.map((review) => <li key={review.key}>
           <div className="unified-review-heading">
             <div><Badge tone={review.provider === 'apple' ? 'neutral' : 'info'}>{providerLabel(review.provider)}</Badge><strong>{review.appName}</strong></div>
@@ -252,14 +255,13 @@ function ReviewList({ reviews, onSubmitReply, onOpenReview }: {
           <p className="unified-review-text">{review.text || 'No review text was returned.'}</p>
           {review.reply && <div className="play-review-reply"><strong>Existing reply</strong><p>{review.reply.text}</p><span>{formatDate(review.reply.updatedAt)}</span></div>}
           <div className="unified-review-actions">
-            <button type="button" className="button small secondary" onClick={() => setDraft({ review, text: review.reply?.text ?? '', acknowledged: false })}>
+            {onSubmitReply && <button type="button" className="button small secondary" aria-haspopup="dialog" onClick={() => setDraft({ review, text: review.reply?.text ?? '', acknowledged: false })}>
               {review.reply ? 'Approve updated reply' : 'Approve reply'}
-            </button>
+            </button>}
             {onOpenReview && <button type="button" className="text-button" onClick={() => onOpenReview(review)}>Open review</button>}
           </div>
         </li>)}</ul>}
-    {draft && reviews.some(review => review.key === draft.review.key) && <UnifiedReviewReplyApproval review={draft.review} text={draft.text} acknowledged={draft.acknowledged}
-      submitReason={onSubmitReply ? null : 'Reply submission is not wired to a provider action in this view.'}
+    {onSubmitReply && draft && reviews.some(review => review.key === draft.review.key) && <UnifiedReviewReplyApproval review={draft.review} text={draft.text} acknowledged={draft.acknowledged}
       onTextChange={(text) => setDraft((current) => current ? { ...current, text, acknowledged: false } : null)}
       onAcknowledge={(acknowledged) => setDraft((current) => current ? { ...current, acknowledged } : null)}
       onSubmit={() => {
@@ -282,8 +284,6 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
   const filteredApps = state.apps;
   const reviews = state.reviews;
   const attention = state.attention;
-  const totalWarnings = state.warnings.length + state.apps.reduce((sum, app) => sum + app.warningCount, 0);
-  const totalTasks = state.tasks.length + state.apps.reduce((sum, app) => sum + app.taskCount, 0);
   const title = state.configuration?.accountLabel ?? 'Unified Store portfolio';
   const hasFilters = state.filters.provider !== 'all' || state.filters.platform !== 'all' || state.filters.status !== 'all'
     || state.filters.search !== '' || state.filters.updatedFrom !== '' || state.filters.updatedTo !== '';
@@ -308,18 +308,19 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
       </div>
     </div>}
     {state.error && !state.stale && <div className="notice notice-danger" role="alert">
-      <Icon name="info" /><div><strong>The Store portfolio could not be read</strong><p>{state.error.message}</p><p>No app, review or warning records are inferred. Check the account and package configuration before retrying.</p></div>
+      <Icon name="info" /><div><strong>The Store portfolio could not be read</strong><p>{state.error.message}</p><p>Check your account and app settings, then refresh the portfolio.</p></div>
     </div>}
     {state.stale && state.error && <div className="notice notice-warning" role="status">
       <Icon name="info" /><div><strong>Showing the last successful portfolio</strong><p>Refresh failed: {state.error.message}</p>
         <p>Successful read {formatDate(state.fetchedAt)}. Statuses, versions and review replies may have changed since then.</p></div>
     </div>}
-    {state.loading && <div className="card"><EmptyState icon="clock" title="Reading the Store portfolio" description="The parent-owned provider load is still running. Nothing is approved, replied to or changed while it waits." /></div>}
+    {state.loading && <div className="card" role="status"><EmptyState icon="clock" title="Reading the Store portfolio" description="Getting apps, reviews and release information from your stores." /></div>}
 
-    {!state.loading && <>
+    {!state.loading && !state.error && state.fetchedAt === null && <EmptyState icon="refresh" title="Load your store portfolio" description="Refresh the portfolio to see apps and reviews from your configured stores." />}
+    {!state.loading && state.fetchedAt !== null && <>
       <KpiGrid kpis={state.kpis} />
       <FilterBar filters={state.filters} actions={actions} />
-      <p className="unified-result-line">Showing {filteredApps.length} of {state.kpis.totalApps} apps · {reviews.length} reviews shown · {totalWarnings + totalTasks + state.apps.reduce((sum, app) => sum + app.issueCount, 0)} attention record{totalWarnings + totalTasks + state.apps.reduce((sum, app) => sum + app.issueCount, 0) === 1 ? '' : 's'} reported
+      <p className="unified-result-line" role="status">Showing {filteredApps.length} of {state.kpis.totalApps} apps · {reviews.length} reviews shown · {attention.length} attention item{attention.length === 1 ? '' : 's'}
         {hasFilters ? ' · filters active' : ''}</p>
 
       <section className="store-console-section">
@@ -336,25 +337,25 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
       </section>
 
       <section className="store-console-section">
-        <SectionHeading title="Warnings & tasks" description="Provider warnings, explicit tasks and issue records are never converted into a pass.">
+        <SectionHeading title="Warnings & tasks" description="Items to check for the apps shown above.">
           <Badge tone={attention.some((item) => item.severity === 'critical') ? 'danger' : attention.length > 0 ? 'warning' : 'neutral'}>{attention.length} shown</Badge>
         </SectionHeading>
         <AttentionList items={attention} apps={state.apps} nav={nav} />
       </section>
 
       <section className="store-console-section">
-        <SectionHeading title="Reviews from both providers" description="Reply approval is explicit per review. No reply is sent by opening this panel, changing filters or acknowledging the risk.">
+        <SectionHeading title="Reviews from both providers" description={onSubmitReviewReply ? "Review each reply before publishing it." : "To reply, open the app’s store dashboard and choose Reviews."}>
           <Badge tone="neutral">{reviews.length} shown</Badge>
         </SectionHeading>
-        <div className="unified-review-warning">
+        {onSubmitReviewReply && <div className="unified-review-warning">
           <Icon name="shield" size={18} />
           <p>Replies become public Store content. Google Play reply submission requires an exact confirmation; a Play snapshot read may have used a temporary edit that is never committed and is deleted separately. App Store submissions depend on the linked account integration. An uncertain submit must be checked in the provider console, not repeated automatically.</p>
-        </div>
+        </div>}
         <ReviewList key={JSON.stringify(state.configuration)} reviews={reviews} onSubmitReply={onSubmitReviewReply} onOpenReview={onOpenReview} />
       </section>
 
-      <section className="store-console-section">
-        <SectionHeading title="Limitations" description="The portfolio is a read projection with an approval surface, not a Store console." />
+      <section className="store-console-section technical-only">
+        <SectionHeading title="About this portfolio" />
         <ul className="play-limitations">
           <li><strong>No automatic refresh or retry.</strong> A TTL cache can reuse a successful read. A failed refresh leaves the previous records visible and marks them stale; it does not silently clear them.</li>
           <li><strong>No cross-provider status equivalence.</strong> “Live”, “in review” and review counts come from each provider’s own record. Apple and Google schemas are normalized for display only.</li>

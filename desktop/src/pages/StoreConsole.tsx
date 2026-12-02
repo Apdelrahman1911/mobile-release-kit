@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { Page } from '../types.ts';
 import { PageHeading } from '../components/Common.tsx';
@@ -134,20 +134,22 @@ export function StoreConsole(props: StoreConsoleProps) {
     cancelReply: () => { controllers.play.cancelReply(); },
   }), [controllers.play]);
 
+  const consoleRoot = useRef<HTMLDivElement>(null);
   const openDetails = (app: UnifiedStoreApp) => {
     if (app.provider === 'apple') {
       controllers.asc.selectApp(app.appId);
-      setActiveTab('app-store');
     } else {
       controllers.play.selectPackage(app.appId);
-      setActiveTab('google-play');
     }
+    const tab = app.provider === 'apple' ? 'app-store' : 'google-play';
+    setActiveTab(tab);
+    consoleRoot.current?.querySelector<HTMLButtonElement>(`[role="tab"][data-value="${tab}"]`)?.focus();
   };
 
   const openAccounts = (_provider: StoreProvider) => onNavigate('credentials');
 
   return (
-    <div className="store-console">
+    <div className="store-console" ref={consoleRoot}>
       <PageHeading
         eyebrow="WORKSPACE"
         title="Store Console"
