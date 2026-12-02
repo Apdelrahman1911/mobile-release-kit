@@ -4,6 +4,8 @@ On December 2, 2026, the integrated Wave 3 production browser preview of applica
 
 The run used the built-in Northstar Notes example, a fresh headless Chrome for Testing profile with an initial 1440 × 1000 window and a second 1024 × 700 CSS viewport, Chrome and ChromeDriver 153.0.8010.12, and ui-test-actions v4.4.2 at `8d1fdc28f271bcc12778255d803723ab76a0c033`. Browser input used the project's loopback WebDriver connection. Navigation checks used its semantic matcher and structural diff against Chromium's accessibility headings. The signed macOS app, native sheets, live stores and owner accounts were outside this browser run.
 
+After the fixes in `1d2ba5c9`, axe-core reported zero WCAG A/AA violations on **11/11 browser-preview screens** in both light and dark themes. Store Console’s “Review delete” button reached 9.59:1 contrast in dark mode. GitHub form disclosure targets have a minimum height of 28 px.
+
 ## Final Wave 3 checks
 
 | Check | Verified behavior |

@@ -39,7 +39,7 @@ reclassified by this roadmap.
 
 ### Branch verification on `qualification/0213-continuation`
 
-Source and line references below use `a08eee24`. The packaging changes in `fdae6c46` and `c06f44ed` are merged. These local checks used that source on macOS. The installed runs in §8 identify their own, earlier commits.
+The checks below ran on macOS at `a08eee24`, including the packaging changes from `fdae6c46` and `c06f44ed`. The installed runs in §8 identify their own, earlier commits.
 
 | Track | Verification on this tree |
 | --- | --- |
@@ -64,12 +64,12 @@ The Ubuntu publisher now checks the current Desktop version and the seven local 
 
 **Do not infer readiness from the green cross-platform source matrix.** That run
 executes library tests and one embedded-frontend shell build per native target;
-it does not build or install the Windows MSI or Linux DEB. [desktop-ci.yml](../.github/workflows/desktop-ci.yml#L203)
+it does not build or install the Windows MSI or Linux DEB. [desktop-ci.yml](../.github/workflows/desktop-ci.yml#L204)
 
 ### GitHub Device Flow and optional PAT ([#70], [#71])
 
 1. **Register the app.** The owner enables device flow on the GitHub App, chooses repository permissions and supplies its public client ID and a test installation. The Rust source currently sets `CLIENT_ID = None`. The worker requests the OAuth `repo` scope and its decoder expects an OAuth-style token response. Align request, consent text and response handling with the registered App's permission and token-expiry policy. Keep the client ID and verification URL build-controlled. [Rust configuration](../desktop/src-tauri/src/github_device_protocol.rs#L12) · [Worker protocol](../src/mobile_release/github_device_protocol.py#L154)
-2. **Wire each installed runtime.** Preserve the controller’s explicit start, browser-open, check and cancel actions. The device runtime checks macOS bindings today. Add verified Windows/Linux runtime and browser adapters, with the same project, repository and operation binding. PAT entry already performs a single native handoff and clears the field. Update the current session-only UX when adding vault-backed retention. Store retained credentials only in the qualified Keychain, Windows vault (#37) or Secret Service (#43). Keep tokens out of status replies, logs, fixtures and project files. [Device controller](../desktop/src/githubDeviceConnectionController.ts#L22) · [Installed gate](../desktop/src-tauri/src/runtime.rs#L2033) · [PAT form](../desktop/src/components/GitHubConnection.tsx#L75) · [Native PAT entry](../desktop/src-tauri/src/asset_session.rs#L4738)
+2. **Wire each installed runtime.** Preserve the controller’s explicit start, browser-open, check and cancel actions. The device runtime checks macOS bindings today. Add verified Windows/Linux runtime and browser adapters, with the same project, repository and operation binding. PAT entry already performs a single native handoff and clears the field. Update the current session-only UX when adding vault-backed retention. Store retained credentials only in the qualified Keychain, Windows vault (#37) or Secret Service (#43). Keep tokens out of status replies, logs, fixtures and project files. [Device controller](../desktop/src/githubDeviceConnectionController.ts#L22) · [Installed gate](../desktop/src-tauri/src/runtime.rs#L2010) · [PAT form](../desktop/src/components/GitHubConnection.tsx#L75) · [Native PAT entry](../desktop/src-tauri/src/asset_session.rs#L4738)
 3. **Exit gate.** On installed macOS, Windows 11 x64 and Linux x86_64, use both methods to verify the selected account and repository. Exercise pending/slow-down, denial, expiry, cancellation, changed project, insufficient permissions and locked vault. Verify disconnect and restart behavior against the chosen retention policy, inspect redacted diagnostics, and record the build and platform for each method. [Acceptance scope](release/AGENT-ASSIGNMENTS.md#L785)
 
 ## 3. macOS 15 and Intel
@@ -107,7 +107,7 @@ it does not build or install the Windows MSI or Linux DEB. [desktop-ci.yml](../.
   the #72 inventory identified as the one API change required for 15.0.
 - CI enforces the same deployment target: Desktop CI exports
   `MACOSX_DEPLOYMENT_TARGET=26.0`
-  ([desktop-ci.yml](../.github/workflows/desktop-ci.yml#L200)), and the packaged
+  ([desktop-ci.yml](../.github/workflows/desktop-ci.yml#L201)), and the packaged
   macOS workflow sets it at job and script level, for example
   [desktop-macos-installed.yml](../.github/workflows/desktop-macos-installed.yml#L295).
 - The current release guide scopes 0.2.13 to Apple Silicon/macOS 26 and explicitly
@@ -162,7 +162,7 @@ For #72, change the staged CPython minimum and final plist verifier alongside th
   pins package version `0.2.13` and release `macos26-x86_64-desktop-19`.
 - Desktop CI has a `macos-26-intel` matrix job and a separate
   `macos-intel` selection
-  ([desktop-ci.yml](../.github/workflows/desktop-ci.yml#L167)).
+  ([desktop-ci.yml](../.github/workflows/desktop-ci.yml#L168)).
 - The component workflow has an Intel “resident release build without signing”
   job ([desktop-macos-components.yml](../.github/workflows/desktop-macos-components.yml#L138)).
 - The installed candidate workflow accepts both `aarch64-apple-darwin` and
@@ -258,14 +258,14 @@ For #73, stage Intel from the current x86_64 supplier inputs, retain the target 
   `capabilities`, `catalog`, `project.snapshot`, `config.validate`,
   `config.suggest` and `config.preview`, plus `credentials.assess` only when the
   original installed session is present
-  ([runtime_windows_version.rs](../desktop/src-tauri/src/runtime_windows_version.rs#L179),
+  ([runtime_windows_version.rs](../desktop/src-tauri/src/runtime_windows_version.rs#L180),
   [runtime.rs](../desktop/src-tauri/src/runtime.rs#L1571)). It does not expose
   save, vault, GitHub, diagnostics or Android operations.
 - Native security facts admit only an ordinary non-elevated primary token with
   medium integrity, deny-only trusted groups and no unapproved privileges
   ([security.rs](../desktop/native/windows-installed-native/src/security.rs#L245)).
 
-**#31 roster reconciliation.** The 69 MSI inputs comprise the shell, publisher and 67 runtime files. The manifest occupies zero-based ordinal 24. The generated transaction binds every runtime path, size and hash. Windows x64 qualification still requires the ten SYSTEM lifecycle cases and installed smoke. [MSI preparation](../desktop/tools/prepare_windows_msi.py) · [Native transaction](../desktop/packaging/windows/native-transaction/transaction.cpp)
+**#31 roster reconciliation.** In `a8a50a0c`, runtime files increased from 65 to 67 and MSI inputs from 67 to 69, including the shell and publisher. The manifest occupies zero-based ordinal 24. The generated transaction binds every runtime path, size and hash. Windows x64 qualification still requires the ten SYSTEM lifecycle cases and installed smoke. [MSI preparation](../desktop/tools/prepare_windows_msi.py) · [Native transaction](../desktop/packaging/windows/native-transaction/transaction.cpp)
 
 A shipping receipt also requires the ordinary MSI path, timestamped Authenticode under #22/#32 and an installed N-1 upgrade with retained data.
 
@@ -273,7 +273,7 @@ A shipping receipt also requires the ordinary MSI path, timestamped Authenticode
 
 | Issue | Current gap |
 | --- | --- |
-| [#31] Production MSI | The generated package still has `LaunchCondition 0` with “NONSHIPPING” text ([prepare_windows_msi.py](../desktop/tools/prepare_windows_msi.py#L326)); `--build` still refuses qualification ([same](../desktop/tools/prepare_windows_msi.py#L389)). The tested MSI is renamed `MobileReleaseKit-NONSHIPPING.msi` and installed only through `DISPOSABLE-VALIDATION-ONLY.mst`. |
+| [#31] Production MSI | The generated package still has `LaunchCondition 0` with “NONSHIPPING” text ([prepare_windows_msi.py](../desktop/tools/prepare_windows_msi.py#L327)); `--build` still refuses qualification ([same](../desktop/tools/prepare_windows_msi.py#L390)). The tested MSI is renamed `MobileReleaseKit-NONSHIPPING.msi` and installed only through `DISPOSABLE-VALIDATION-ONLY.mst`. |
 | [#32] Authenticode | No signing step exists in the Windows workflow. The build binds hashes before packaging; signing would have to preserve that ordering. External identity is [#22], protected environment is [#52]. |
 | [#33] Project selection/engine | `project.snapshot` is admitted, but the installed-app smoke only installs, launches, observes text/screenshot, closes, reopens and uninstalls ([Invoke-InstalledAppSmoke.ps1](../desktop/packaging/windows/Invoke-InstalledAppSmoke.ps1#L4)). It does not select a fixture project or read engine-backed data. |
 | [#34] Upgrade/repair/data | The lifecycle `msi` case exercises install, repair, uninstall and reinstall of the *same* build. There is no N-1 install, user-data seed, upgrade and preservation case. Data lives under the user’s Local AppData; no tracked upgrade receipt exists. |

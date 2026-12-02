@@ -27,7 +27,7 @@ Reviewed the desktop Store Console, portfolio, shared UI and performance utiliti
 1. **Native approval provenance.** Each dashboard owner retains one prepared mutation for up to ten minutes. ASC publication and Play replies require a successful preparation for the same native credential selection, review ID and exact reply text. Play also binds the package and auth mode. ASC deletion prepares the selected response ID locally when its review dialog opens. Vault-backed selections bind the project, document revision, context revision and credential record revision. ADC binds the credential document supplied to the worker. A confirmed submission consumes the matching grant before the worker starts, including when the worker later fails. The native check establishes the prepare/submit sequence. Human acknowledgement still takes place in the renderer.
 2. **Worker output before IPC.** Both owners parse bounded JSON, screen nested keys and strings for credential markers, and project named fields for the requested operation before responding to the WebView. Native reply preparation verifies the worker preview against the request. Play error categories use a closed vocabulary. Worker messages, HTTP reasons and unknown error codes are discarded. ASC retains bounded retry metadata. Public review text and other designated provider content remain visible.
 
-## Verification
+## Verification at `16e410f5`
 
 | Check | Result |
 | --- | --- |

@@ -15,7 +15,7 @@ The reference is handover commit `95b5ebecef733d8368540ec22e8bb23b519c6b39`. Mea
 
 ## Startup and render findings
 
-The [application shell](../desktop/src/App.tsx) imports seven page modules and the panels for its ten navigation destinations. Settings and automation are among the views assembled in the shell. The [entry point](../desktop/src/main.tsx) mounts this shell synchronously. Splitting statically imported modules into files allows independent vendor caching. Deferring their evaluation requires an asynchronous boundary in the consuming screen.
+At handover the [application shell](../desktop/src/App.tsx) imported seven page modules and the panels for its ten navigation destinations. Settings and automation were among the views assembled in the shell. The [entry point](../desktop/src/main.tsx) mounts this shell synchronously. Splitting statically imported modules into files allows independent vendor caching. Deferring their evaluation requires an asynchronous boundary in the consuming screen.
 
 The bootstrap obtains app information before checking catalogue availability and loading the catalogue. Controller-specific status reads have different native operation owners, original-operation recovery paths and generations. The [WebKit regression](../desktop/tests/workspace-native-status.test.mjs) checks for exactly one bootstrap across 3,600 status deliveries. A repeated equivalent native read was not established by these measurements.
 
