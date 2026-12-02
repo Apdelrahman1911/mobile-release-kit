@@ -15,26 +15,26 @@ interface PaletteActions {
 const keywords: Record<Page, string> = {
   dashboard: 'home dashboard', releases: 'build release checks', 'store-console': 'testflight play apple google',
   metadata: 'metadata screenshots description', credentials: 'vault key credentials certificates',
-  github: 'git branches history', environment: 'environment toolchain sdk', settings: 'configuration project',
+  github: 'git branches history', environment: 'environment toolchain sdk xcode', settings: 'configuration project',
   artifacts: 'ipa aab apk artifacts archive', recovery: 'recovery resume', automation: 'cli agent',
 };
 
-type Command = { group: 'Pages' | 'Appearance & View'; label: string; terms: string; icon: IconName; select: () => void; shortcut?: string };
+type Command = { id: string; group: 'Pages' | 'Appearance & View'; label: string; terms: string; icon: IconName; select: () => void; shortcut?: string };
 
 export function paletteCommands(actions: PaletteActions, collapsed: boolean, modifier: string): Command[] {
   const pages: Command[] = (Object.keys(workspacePages) as Page[]).map(page => ({
-    ...workspacePages[page], group: 'Pages', terms: workspacePages[page].hint + ' ' + keywords[page],
+    ...workspacePages[page], id: page, group: 'Pages', terms: workspacePages[page].hint + ' ' + keywords[page],
     select: () => actions.onNavigate(page),
   }));
   const themes = { light: 'sun', dark: 'moon', system: 'monitor' } as const;
   const preferences: Command[] = (Object.keys(themes) as Theme[]).map(theme => ({
-    group: 'Appearance & View', label: theme.charAt(0).toUpperCase() + theme.slice(1) + ' theme',
+    id: 'theme-' + theme, group: 'Appearance & View', label: theme.charAt(0).toUpperCase() + theme.slice(1) + ' theme',
     icon: themes[theme], terms: 'appearance color scheme', select: () => actions.onTheme(theme),
   }));
   return [...pages, ...preferences,
-    { group: 'Appearance & View', label: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
+    { id: 'toggle-sidebar', group: 'Appearance & View', label: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
       icon: collapsed ? 'panelLeftOpen' : 'panelLeftClose', terms: 'toggle navigation', shortcut: modifier + 'B', select: actions.onToggleSidebar },
-    { group: 'Appearance & View', label: 'Toggle technical details', icon: 'list', terms: 'show hide advanced', select: actions.onToggleDetails },
+    { id: 'toggle-details', group: 'Appearance & View', label: 'Toggle technical details', icon: 'list', terms: 'show hide advanced', select: actions.onToggleDetails },
   ];
 }
 
@@ -54,24 +54,24 @@ function anotherModalOpen() {
   return document.querySelector('dialog[open]:not(.command-palette), :not(dialog)[role="dialog"], [role="alertdialog"]') !== null;
 }
 
-function CommandResults({ commands, modifier, close }: { commands: Command[]; modifier: string; close: () => void }) {
+export function selectPaletteCommand(command: Command, close: () => void) {
+  if (anotherModalOpen()) return;
+  close();
+  command.select();
+}
+
+export function CommandResults({ commands, modifier, close }: { commands: Command[]; modifier: string; close: () => void }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useId();
   const matches = filterCommands(commands, query);
   const active = matches[index];
-  const optionId = (command: Command) => list + '-' + command.label.replace(/\s+/g, '-');
+  const optionId = (command: Command) => list + '-' + command.id;
   const activeId = active && optionId(active);
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
   }, [activeId]);
-
-  function select(command: Command) {
-    if (anotherModalOpen()) return;
-    close();
-    command.select();
-  }
 
   return <DialogContent className="command-palette" showClose={false} initialFocusRef={input} aria-describedby={undefined}>
     <DialogTitle className="ui-sr-only">Quick jump</DialogTitle>
@@ -88,7 +88,7 @@ function CommandResults({ commands, modifier, close }: { commands: Command[]; mo
             setIndex(moveCommandIndex(index, event.key === 'ArrowDown' ? 1 : -1, matches.length));
           } else if (event.key === 'Enter') {
             event.preventDefault();
-            if (active && !event.repeat) select(active);
+            if (active && !event.repeat) selectPaletteCommand(active, close);
           }
         }} />
       <button type="button" className="command-dismiss" aria-label="Close quick jump" onClick={close}><kbd>Esc</kbd></button>
@@ -98,9 +98,9 @@ function CommandResults({ commands, modifier, close }: { commands: Command[]; mo
         const items = matches.filter(command => command.group === group);
         return items.length > 0 && <div key={group} role="group" aria-label={group}>
           <div className="command-group-title" aria-hidden="true">{group}</div>
-          {items.map(command => <div key={command.label} id={optionId(command)} role="option"
+          {items.map(command => <div key={command.id} id={optionId(command)} role="option"
             aria-selected={command === active} onMouseDown={event => event.preventDefault()}
-            onClick={() => select(command)} className="command-option">
+            onClick={() => selectPaletteCommand(command, close)} className="command-option">
             <Icon name={command.icon} size={16} /><span>{command.label}</span>
             {command.shortcut && <kbd>{command.shortcut}</kbd>}
           </div>)}
@@ -117,16 +117,18 @@ function CommandResults({ commands, modifier, close }: { commands: Command[]; mo
   </DialogContent>;
 }
 
+export function handlePaletteShortcut(event: KeyboardEvent, toggle: () => void) {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey ||
+      !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' || anotherModalOpen()) return;
+  event.preventDefault();
+  if (!event.repeat) toggle();
+}
+
 export function CommandPalette({ collapsed, ...actions }: PaletteActions & { collapsed: boolean }) {
   const [open, setOpen] = useState(false);
   const modifier = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl+';
   useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey ||
-          !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' || anotherModalOpen()) return;
-      event.preventDefault();
-      if (!event.repeat) setOpen(current => !current);
-    }
+    const shortcut = (event: KeyboardEvent) => handlePaletteShortcut(event, () => setOpen(current => !current));
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
