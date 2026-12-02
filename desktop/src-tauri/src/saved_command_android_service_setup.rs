@@ -1380,6 +1380,15 @@ fn setup_prerequisite(observation:Option<wire::ServiceObservation>,failure:Optio
     }
 }
 impl State {
+    pub(super) fn registration_refused(&mut self, reason: wire::Reason) {
+        if let Some(last) = self.last.as_mut() {
+            if reason == wire::Reason::ApprovalRequired && last.prerequisite == wire::Prerequisite::Ready {
+                // Register's own fresh ObserveStatus supersedes earlier readiness.
+                // Keep the earlier setup action and its observation as history.
+                last.prerequisite = wire::Prerequisite::ApprovalRequired;
+            }
+        }
+    }
     pub(super) fn prerequisite(&self)->wire::Prerequisite{
         #[cfg(all(target_os="macos",target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"),not(feature="macos-android-registration-helper")))]
         if !android_wire::Profile::current().is_some_and(crate::android_toolchain_macos_policy::native_catalog_supports) {
@@ -1806,6 +1815,30 @@ mod callback_lifecycle_tests {
         let custody=management::Custody{action:None,phase:None,cell:CellCustody::Consumed,service:ServiceCustody::Settled,
             observation:Some(observation),..deferred()};
         CallbackReturned{native:Some((management::Progress::Finished(observation),custody)),failure:CapturedFailure::default(),at,registration_return:None}
+    }
+
+    #[test]
+    fn fresh_registration_approval_requirement_retires_cached_readiness() {
+        let context = android_wire::prepare(&serde_json::json!({
+            "projectId":"project-a","draftRevision":0,"baselineGeneration":1,
+            "savedConfig":{"bytes":1,"sha256":"a".repeat(64)},
+            "savedVersion":{"source":"VERSION","bytes":1,"sha256":"b".repeat(64),"name":"1.0","build":1},
+            "artifactValidation":{"mode":"structure-and-version","uploadCertificateSha256":null}
+        })).unwrap();
+        let observation = wire::ServiceObservation { state:wire::ServiceState::Enabled,
+            outcome:wire::ServiceOutcome::Observed,mutation_entered:false,mutation_returned:false,
+            mutation_uncertain:false,native_settled:true,registration_return:None };
+        let mut state = State::default();
+        state.last = Some(Completed { data:wire::ServiceOperation {operation_id:"c".repeat(32),
+            setup_generation:1,source_generation:0,action:wire::ServiceAction::Check,context},
+            phase:wire::ServicePhase::Complete,reason:wire::Reason::None,prerequisite:wire::Prerequisite::Ready,
+            observation:Some(observation),identity_failure:None });
+        state.registration_refused(wire::Reason::ServiceUnavailable);
+        assert_eq!(state.last.as_ref().unwrap().prerequisite, wire::Prerequisite::Ready);
+        state.registration_refused(wire::Reason::ApprovalRequired);
+        let last = state.last.as_ref().unwrap();
+        assert_eq!(last.prerequisite, wire::Prerequisite::ApprovalRequired);
+        assert_eq!(last.observation, Some(observation));
     }
 
     #[cfg(not(feature="desktop-shell"))]

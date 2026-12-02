@@ -573,6 +573,13 @@ impl ServiceManager {
             let decoded=(returned==1).then(||decode(raw,action,phase)).flatten().filter(|_| {
                 #[cfg(feature="e2-native-fixture")]
                 if self.report.fixture_lookup.observed() && raw.fixture_lookup!=self.report.fixture_lookup { return false; }
+                // Release closes the held SMAppService. It performs no status query
+                // or registration and cannot supply a different result.
+                if phase == Phase::ReleaseService && raw.unknown == 0
+                    && (raw.status, raw.outcome, raw.entered, raw.returned)
+                        != (self.report.status, self.report.outcome, self.report.entered, self.report.returned) {
+                    return false;
+                }
                 raw.entered>=self.report.entered && raw.returned>=self.report.returned
                     && (self.report.version!=4 || self.report.reserved==0
                         || raw.version==4 && raw.reserved==self.report.reserved)
@@ -857,7 +864,7 @@ mod tests {
     struct NativeData {
         report:Report,entries:Vec<Phase>,bad_mutation_return:bool,error_status:bool,
         missing_status:bool,nil_acquire:bool,unentered_retired:bool,
-        mutation_outcome:Option<u32>,result_status:Option<u32>,
+        mutation_outcome:Option<u32>,result_status:Option<u32>,release_status:Option<u32>,
         reservation_refused_at:Option<Phase>,bad_retire:bool,
     }
     impl Native for NativeData {
@@ -886,7 +893,10 @@ mod tests {
                     if let Some(outcome)=self.mutation_outcome {self.report.outcome=outcome;}
                 },
                 Phase::ObserveResult=>self.report.status=self.result_status.unwrap_or(1),
-                Phase::ReleaseService=>{ self.report.service_state=4;self.report.cleanup_known=1; },
+                Phase::ReleaseService=>{
+                    self.report.service_state=4;self.report.cleanup_known=1;
+                    if let Some(status)=self.release_status { self.report.status=status; }
+                },
                 _=>unreachable!(),
             }
             if self.reservation_refused_at==Some(stage) {
@@ -903,6 +913,14 @@ mod tests {
             else { assert_eq!(self.report.phase,6);assert_eq!(self.report.service_state,4); }
             i32::from(!self.bad_retire)
         }
+    }
+    #[test]
+    fn registration_release_cannot_replace_pending_approval_with_enabled() {
+        let mut manager=ServiceManager::new();
+        let mut native=NativeData {result_status:Some(2),release_status:Some(1),..NativeData::default()};
+        assert!(matches!(manager.perform_with(Action::RequestRegistration,&mut |_|Decision::Proceed,&mut native),
+            Progress::Unknown(_)));
+        assert_eq!(native.entries.iter().filter(|phase| **phase==Phase::Mutate).count(),1);
     }
     #[test]
     fn explicit_registration_after_not_found_still_requires_the_original_native_return_and_status() {

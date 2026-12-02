@@ -1598,6 +1598,9 @@ impl Registration {
                     drop(book);original.control.mark_unknown(at);return true;
                 };
                 if source.review.is_some() || !client.finalize_preparation(&mut self.service){drop(book);original.control.mark_unknown(at);return true;}
+                if phase == wire::Phase::Refused {
+                    self.service.registration_refused(reason);
+                }
                 self.last=Some(Last{data:original.data.clone(),phase,reason,report:Some(report)});
                 self.review=None;original.accepted.store(true,Ordering::SeqCst);
                 book.original=None;book.cohort=None;self.active=None;

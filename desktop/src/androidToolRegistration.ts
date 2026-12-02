@@ -343,8 +343,10 @@ function serviceObservation(value: unknown, action: AndroidToolServiceAction): A
       || data.mutationReturned && !data.mutationEntered || data.mutationUncertain && (!data.mutationEntered || data.mutationReturned)
       || data.nativeSettled && (data.mutationUncertain || data.outcome === 'unknown')
       || action === 'check' && (data.mutationEntered || data.mutationReturned || data.mutationUncertain)
-      || data.outcome === 'observed' && action !== 'check'
+      || data.outcome === 'observed' && (action !== 'check' || data.state === 'unavailable' || data.state === 'error')
       || ['registration-requested', 'denied-by-user'].includes(data.outcome) && (action !== 'request-registration' || !data.mutationReturned)
+      || data.outcome === 'needs-approval' && data.state !== 'requires-approval'
+      || data.outcome === 'already-registered' && !data.mutationReturned && data.state !== 'enabled'
       || ['already-registered', 'needs-approval'].includes(data.outcome) && action !== 'request-registration'
       || data.outcome === 'settings-requested' && (action !== 'open-approval-settings' || !data.mutationReturned)) return null;
   return { state: data.state, outcome: data.outcome, mutationEntered: data.mutationEntered,

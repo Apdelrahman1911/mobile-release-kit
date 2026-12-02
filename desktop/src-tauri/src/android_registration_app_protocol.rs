@@ -358,10 +358,14 @@ impl ServiceObservation {
             || self.native_settled && (self.mutation_uncertain || self.outcome == ServiceOutcome::Unknown)
             || action == ServiceAction::Check && (self.mutation_entered || self.mutation_returned || self.mutation_uncertain) { return false; }
         match self.outcome {
-            ServiceOutcome::Observed => action == ServiceAction::Check,
+            ServiceOutcome::Observed => action == ServiceAction::Check
+                && !matches!(self.state, ServiceState::Unavailable | ServiceState::Error),
             ServiceOutcome::RegistrationRequested | ServiceOutcome::DeniedByUser =>
                 action == ServiceAction::RequestRegistration && self.mutation_returned,
-            ServiceOutcome::AlreadyRegistered | ServiceOutcome::NeedsApproval => action == ServiceAction::RequestRegistration,
+            ServiceOutcome::AlreadyRegistered => action == ServiceAction::RequestRegistration
+                && (self.mutation_returned || self.state == ServiceState::Enabled),
+            ServiceOutcome::NeedsApproval => action == ServiceAction::RequestRegistration
+                && self.state == ServiceState::RequiresApproval,
             ServiceOutcome::SettingsRequested => action == ServiceAction::OpenApprovalSettings && self.mutation_returned,
             _ => true,
         }
