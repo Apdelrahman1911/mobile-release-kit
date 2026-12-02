@@ -70,7 +70,7 @@ export function DraftField({ field, draft, context, contextFresh = false, pathPi
       aria-label={`Browse existing ${field.label}`} aria-describedby={`${id}-browse-reason`} onClick={() => pathPicker.onBrowse(pathField)}>
       {pathPicker.pendingField === pathField ? 'Browsing…' : 'Browse existing…'}</button></div> : control}
     {pathField && <p id={`${id}-browse-reason`} className="toolbar-reason">{browseReason ?? 'Optional: select an existing item inside this project. Only this draft field changes; saving remains separate.'}</p>}
-    <div className="field-bottom"><p id={descriptionId}>{field.what}</p>{showClear && <button type="button" className="clear-field" aria-label={`Unset ${field.label} in this draft and retain an undo copy`} onClick={() => update(undefined)}>Clear</button>}</div>
+    <div className="field-bottom"><p id={descriptionId}>{field.what}</p>{showClear && <button type="button" className="clear-field" aria-label={`Clear ${field.label} in this draft and retain an undo copy`} onClick={() => update(undefined)}>Clear</button>}</div>
     <div className="field-context">{(parent || !['Not set', 'Set'].includes(presence)) && <span className="field-presence">{parent ? 'Parent needs review' : presence}</span>}{contextFresh && context && <p className={context.state === 'forbidden' && context.present || context.state === 'unknown' ? 'context-warning' : ''}>{context.reason}{context.state === 'forbidden' && context.present ? ' Your value is retained until you explicitly unset it.' : ''}</p>}</div>
   </div>;
 }

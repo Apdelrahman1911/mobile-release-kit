@@ -173,26 +173,27 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
 }) {
   const titleId = useId();
   const busy = reply.phase === 'preparing' || reply.phase === 'submitting';
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { dialogRef.current?.focus(); }, []);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || busy) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCancel();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [busy, onCancel]);
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  const dismiss = () => {
+    dialogRef.current?.close();
+    onCancel();
+  };
   const textReason = playReplyTextReason(reply.draftText);
   const canPrepare = !busy && reply.phase !== 'review' && reply.phase !== 'submitted' && textReason === null && prepareReason === null;
   const canSubmit = reply.phase === 'review' && reply.acknowledged && !busy && submitReason === null;
   return <div className="play-modal-backdrop">
-    <div ref={dialogRef} tabIndex={-1} className="play-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <dialog ref={dialogRef} onCancel={event => {
+      event.preventDefault();
+      if (!busy) dismiss();
+    }} className="play-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="play-modal-heading">
         <div><span className="eyebrow">EXPLICIT REVIEW REPLY APPROVAL</span><h2 id={titleId}>{reply.phase === 'submitted' ? 'Reply submitted' : 'Reply to this Play review'}</h2></div>
-        <button type="button" className="icon-button" aria-label="Close reply approval" disabled={busy} onClick={onCancel}><Icon name="close" /></button>
+        <button type="button" className="icon-button" aria-label="Close reply approval" disabled={busy} onClick={dismiss}><Icon name="close" /></button>
       </div>
       <div className="play-modal-review">
         <p><strong>{reply.authorName}</strong> · {reply.rating === null ? 'No rating reported' : `${reply.rating} of 5 stars`}</p>
@@ -221,7 +222,7 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
               </div>
             </div>}
             {reply.phase === 'review' && <label className="play-acknowledgement">
-              <input type="checkbox" checked={reply.acknowledged} disabled={busy}
+              <input type="checkbox" autoFocus checked={reply.acknowledged} disabled={busy}
                 onChange={(event) => onAcknowledge(event.target.checked)} />
               <span>I understand the snapshot read used a temporary, never-committed Google Play edit and that submitting publishes this exact reply publicly. I have reviewed the text above.</span>
             </label>}
@@ -229,7 +230,7 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
             {prepareReason && reply.phase !== 'review' && <p className="play-inline-reason" role="status">{prepareReason}</p>}
             {submitReason && reply.phase === 'review' && <p className="play-inline-reason" role="status">{submitReason}</p>}
             <div className="play-modal-actions">
-              <button type="button" className="button secondary" disabled={busy} onClick={onCancel}>Cancel</button>
+              <button type="button" className="button secondary" disabled={busy} onClick={dismiss}>Cancel</button>
               {reply.phase === 'review'
                 ? <button type="button" className="button primary" disabled={!canSubmit} onClick={onSubmit}>{'Submit approved reply'}</button>
                 : <button type="button" className="button primary" disabled={!canPrepare} onClick={onPrepare}>
@@ -237,7 +238,7 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
                   </button>}
             </div>
           </>}
-    </div>
+    </dialog>
   </div>;
 }
 
