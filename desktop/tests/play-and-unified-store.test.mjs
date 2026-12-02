@@ -339,6 +339,48 @@ test('Play controller uses the exact native call, TTL reuse and forced increment
   controller.dispose();
 });
 
+test('a Play bulk refresh discards earlier results after switching accounts and back', async () => {
+  const fake = controlledInvoke();
+  const controller = new PlayController(fake.invoke, {
+    account: 'account-a', packages: [APP, OTHER], readEditConsent: true,
+  });
+  const reading = controller.refreshAll();
+  await flush();
+  fake.pending[0].resolve(snapshot(APP));
+  await flush();
+  assert.equal(fake.calls.length, 2);
+  controller.setAccount('account-b');
+  controller.setAccount('account-a');
+  fake.pending[1].resolve(snapshot(OTHER));
+  assert.deepEqual(await reading, []);
+  assert.equal(controller.getSnapshot().packages[1].snapshot, null);
+  controller.dispose();
+});
+
+test('disposing Play clears the snapshot and reply and discards a pending refresh', async () => {
+  const fake = controlledInvoke();
+  const controller = new PlayController(fake.invoke, {
+    account: 'account-a', packages: [APP], readEditConsent: true,
+  });
+  const initial = controller.refreshSelected();
+  await flush();
+  fake.pending[0].resolve(snapshot());
+  await initial;
+  assert.ok(controller.startReply(controller.currentSnapshot().reviews[0].reviewId));
+  const pending = controller.refreshSelected({ force: true });
+  await flush();
+  controller.dispose();
+  const cleared = controller.getSnapshot();
+  assert.deepEqual(cleared.packages, []);
+  assert.equal(cleared.reply, null);
+  assert.equal(cleared.selectedPackageName, null);
+  assert.equal(cleared.readEditConsent, false);
+  assert.equal(controller.currentSnapshot(), null);
+  fake.pending[1].reject(new Error('offline'));
+  assert.deepEqual(await pending, []);
+  assert.equal(controller.getSnapshot(), cleared);
+});
+
 test('Play refresh deduplicates in-flight reads and ignores a late response after auth/account changes', async () => {
   let now = 10_000;
   const fake = controlledInvoke();
@@ -360,7 +402,7 @@ test('Play refresh deduplicates in-flight reads and ignores a late response afte
   assert.equal(fake.pending.length, 2);
   controller.setPackageAuthMode(APP, 'vault');
   fake.pending[1].resolve(snapshot());
-  await staleRead;
+  assert.deepEqual(await staleRead, []);
   assert.equal(controller.getSnapshot().packages[0].authMode, 'vault');
   assert.equal(controller.getSnapshot().packages[0].snapshot, null, 'the old ADC response is never shown for the vault scope');
   assert.equal(fake.calls[1].args.request.authMode, 'adc');

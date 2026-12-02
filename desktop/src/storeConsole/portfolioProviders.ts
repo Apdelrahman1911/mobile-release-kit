@@ -137,17 +137,25 @@ function uniqueWarnings(values: readonly string[]): string[] {
   });
 }
 
-function normalizeFailure(value: unknown, fallbackCode = 'provider-unavailable'): PlayFailure {
-  const rawCode = firstText(value, ['code', 'kind'], 120);
-  const code = rawCode !== null && /^[a-z0-9][a-z0-9._-]*$/i.test(rawCode)
-    ? rawCode.toLowerCase() : fallbackCode;
-  const rawMessage = firstText(value, ['message'], 1_024)
-    ?? (typeof value === 'string' ? trimmedText(value, 1_024) : null)
-    ?? (value instanceof Error ? trimmedText(value.message, 1_024) : null)
-    ?? 'The provider read did not complete. No records were inferred.';
+const PROVIDER_FAILURE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
+  'account-changed': 'The provider account changed during the read.',
+  'auth-changed': 'The provider authentication mode changed during the read.',
+  'not-configured': 'The requested provider resource is not configured.',
+  'network-unavailable': 'The provider could not be reached.',
+  'rate-limited': 'The provider limited the request.',
+  unauthorized: 'The provider refused authentication.',
+  forbidden: 'The provider refused access to the requested resource.',
+  'response-invalid': 'The provider returned an invalid response.',
+  'provider-unavailable': 'The provider read did not complete.',
+});
+
+function normalizeFailure(value: unknown): PlayFailure {
+  const candidate = firstText(value, ['code', 'kind'], 120)?.toLowerCase();
+  const code = candidate && Object.hasOwn(PROVIDER_FAILURE_MESSAGES, candidate)
+    ? candidate : 'provider-unavailable';
   return {
     code,
-    message: rawMessage,
+    message: PROVIDER_FAILURE_MESSAGES[code]!,
     retryable: booleanValue(own(value, 'retryable')) ?? false,
   };
 }
@@ -739,7 +747,7 @@ export function createPortfolioLoader(options: PortfolioLoaderOptions = {}): Por
   function seedCache<T>(key: string, value: T, fetchedAt: number | null, stale: boolean, error: PlayFailure | null): void {
     const existing = cachedValue<T>(key);
     if (existing?.value != null) return;
-    cache.set(key, { value, fetchedAt, stale, error });
+    cache.set(key, { value, fetchedAt, stale, error: error ? normalizeFailure(error) : null });
   }
 
   async function readPart<T>(input: {

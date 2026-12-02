@@ -1,6 +1,6 @@
 # Continuation security audit
 
-Reviewed the desktop Store Console, portfolio, shared UI and performance utilities, dashboard IPC handlers, isolated Python workers and Apple and Google transports from base `7b4edcd3`. Verification used synthetic data. Several native and provider boundaries remain open.
+Reviewed the desktop Store Console, portfolio, shared UI and performance utilities, dashboard IPC handlers, isolated Python workers and Apple and Google transports from base `7b4edcd3`. Verification used synthetic data. Two findings remain open in the native Rust IPC handlers.
 
 ## Fixed in this branch
 
@@ -11,6 +11,9 @@ Reviewed the desktop Store Console, portfolio, shared UI and performance utiliti
 | IPC and cache inputs | ASC uses data-only array elements, rejects credential-bearing fields and recognizable credential text in rows, and restricts sales and metric option names before forming read-cache keys. Play checks depth, node count, aggregate text length, data properties, finite numbers and reserved keys before projecting injected snapshots or reply results. The raw native frames have independent byte limits. |
 | State and approval | Unknown status strings cannot resolve to inherited object properties. An unrelated Play capability entry cannot enable replies. Invalid action labels and explicit failures cannot become successful reply acknowledgements. The portfolio rejects malformed account identifiers, suppresses obsolete refresh results after reconfiguration and clears its snapshots on disposal. |
 | Transport | Google authentication requests reject controls, malformed ports and alternate ports before connecting. Token responses require an integer success status. ASC ignores malformed numeric retry headers without exposing a conversion exception. |
+| Portfolio errors (finding 3) | The provider adapter maps recognized error codes to local messages and uses a fixed fallback code and message. Warnings, task details and task IDs use those local diagnostics. |
+| Play API transport origin (finding 4) | The Publisher and Reporting transport validates the port before opening a connection. Omitted and explicit default ports connect to 443. Alternate and malformed ports produce a fixed error. |
+| Play snapshot lifetime (finding 5) | Account, package and auth-mode changes invalidate pending reads. A superseded bulk refresh discards its entire result, including packages already read. Disposal clears the cache, reply draft and published snapshot. |
 
 ## Paths verified
 
@@ -19,22 +22,20 @@ Reviewed the desktop Store Console, portfolio, shared UI and performance utiliti
 - Native-mode page mount, portfolio search, filtering and quick-jump navigation do not publish or delete store content. ASC reads can run on mount. A Play refresh can create a temporary edit after the user acknowledges that risk. The worker attempts deletion in cleanup and reports failure. Review publication has a separate prepare, review and confirm flow. Preview uses fixture invokers.
 - The generic performance request cache uses in-memory Maps, a pending-read limit and invalidation checks. Reserved names and NUL-containing keys remain distinct. No production dashboard credential path calls this cache. UI timing uses fixed milestone names.
 
-## Open findings outside the permitted edit scope
+## Open findings in native Rust code
 
 1. **Native approval provenance.** At `desktop/src-tauri/src/asc_dashboard.rs:317` and `:323`, and `desktop/src-tauri/src/play_dashboard.rs:99`, the native owner checks the renderer's confirmation flag. It has no native record tying a submission to a prior review of the same account, target and text. The normal UI enforces review. Independent enforcement against a hostile main renderer would require native ownership of that approval.
 2. **Worker output reaches IPC before frontend filtering.** `desktop/src-tauri/src/play_dashboard.rs:334` returns a bounded success object without an action-specific field projection. The ASC row check at `desktop/src-tauri/src/asc_dashboard.rs:471` admits bounded nested data, and the message check at `:486` admits arbitrary printable diagnostic text. Play also interpolates worker-controlled diagnostic tokens at `desktop/src-tauri/src/play_dashboard.rs:225`. A faulty worker can therefore return sensitive text to the invoking renderer. Frontend filtering protects ordinary dashboard state, but cannot withdraw the original IPC reply.
-3. **Portfolio errors.** `desktop/src/storeConsole/portfolioProviders.ts:140` preserves free-form thrown messages from injected providers and uses them in warnings and tasks. An opaque token in such text cannot be reliably recognized. This adapter needs a local failure-message mapping at its own boundary.
-4. **Play API transport origin.** `src/mobile_release/_play_dashboard_http.py:130` checks scheme and hostname but accepts the parsed port. Production dashboard URLs are assembled from fixed origins. Direct transport callers still lack the port-443 restriction now present in the auth transport.
-5. **Play snapshot lifetime.** `desktop/src/storeConsole/playController.ts:297` can return a completed read to its original caller after an account switch. The display cache keys include the account and auth mode. Disposal at line 505 invalidates pending writes but retains the previous snapshot while the disposed controller is referenced. The unified controller now discards obsolete completions and clears its own state.
 
 ## Verification
 
 | Check | Result |
 | --- | --- |
-| Desktop TypeScript and full npm suite | Passed. 2,558 desktop tests and 3 command-palette tests. |
-| Requested Python 3.14 ASC and Play dashboard suites | 50 passed. |
+| Desktop TypeScript and full npm suite | Passed. 2,561 desktop tests and 3 command-palette tests. |
+| Desktop production build | Passed with zero Vite chunk warnings. |
+| Requested Python 3.14 ASC and Play dashboard suites | 52 passed. |
 | Additional ASC transport and Play auth suites | 59 passed. |
-| Offline transport checks | Alternate and malformed auth ports and embedded controls rejected before connection. Malformed statuses and numeric retry headers handled. Token response representation and public ASC exception headers omit the synthetic marker. |
+| Offline transport checks | Alternate and malformed auth and Play API ports and embedded controls rejected before connection. Malformed statuses and numeric retry headers handled. Token response representation and public ASC exception headers omit the synthetic marker. |
 | Source layout | 399 tracked Python modules under `src/mobile_release/`. |
 
 No live account, store mutation or packaged desktop runtime was exercised. The source review and synthetic tests establish the behavior of the inspected paths. They cannot establish that arbitrary provider-authored text contains no opaque secrets.

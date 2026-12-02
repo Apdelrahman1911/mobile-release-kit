@@ -54,6 +54,7 @@ export class PlayDashboardController {
   private issues: PlayConfigurationIssue[] = [];
   private readEditConsent: boolean;
   private reply: PlayReplyView | null = null;
+  private readGeneration = 0;
   private replyEpoch: object = {};
   private disposed = false;
   private state: PlayDashboardView;
@@ -86,6 +87,7 @@ export class PlayDashboardController {
     if (!nextAccount) return [issue('', 'Enter a non-empty Play account identifier without control characters.')];
     const issues = this.applyPackages(packages);
     if (nextAccount.id !== this.account.id) {
+      this.invalidateReads();
       this.readEditConsent = false;
       this.retireReply();
     }
@@ -100,6 +102,7 @@ export class PlayDashboardController {
     const next = accountValue(account);
     if (!next) return [issue('', 'Enter a non-empty Play account identifier without control characters.')];
     if (next.id !== this.account.id) {
+      this.invalidateReads();
       this.readEditConsent = false;
       this.retireReply();
     } else {
@@ -123,6 +126,7 @@ export class PlayDashboardController {
     if (index < 0 || (authMode !== 'adc' && authMode !== 'vault')) return false;
     const prior = this.packages[index]!;
     if (prior.authMode === authMode) return true;
+    this.invalidateReads();
     this.packages = this.packages.map((entry, offset) => offset === index ? { ...entry, authMode } : entry);
     if (this.reply?.packageName === packageName) this.retireReply();
     this.publish();
@@ -168,9 +172,18 @@ export class PlayDashboardController {
     }
     const replyPackage = this.reply?.packageName;
     const priorMode = this.config(replyPackage)?.authMode;
+    if (accepted.length !== this.packages.length || accepted.some((entry, i) =>
+      entry.packageName !== this.packages[i]?.packageName || entry.authMode !== this.packages[i]?.authMode)) {
+      this.invalidateReads();
+    }
     this.packages = accepted;
     if (replyPackage && this.config(replyPackage)?.authMode !== priorMode) this.retireReply();
     return issues;
+  }
+
+  private invalidateReads(): void {
+    this.readGeneration += 1;
+    this.cache.invalidateAll();
   }
 
   private reconcileSelection(): void {
@@ -251,18 +264,18 @@ export class PlayDashboardController {
         error: playFailure({ code: 'invalid-input', message: 'This package is not part of the current Play configuration.' }) }];
     }
     if (!this.readEditConsent) {
-      this.publish();
       return configs.map((config) => ({
         packageName: config.packageName, fromCache: false, snapshot: this.cache.get(this.key(config)).value,
         error: playFailure({ code: 'edit-consent-required' }),
       }));
     }
-    const accountId = this.account.id;
+    const generation = this.readGeneration;
     const results: PlayRefreshResult[] = [];
     for (const config of configs) {
-      if (this.disposed || this.account.id !== accountId || !this.readEditConsent) break;
-      if (this.config(config.packageName)?.authMode !== config.authMode) continue;
-      results.push(await this.loadPackage(config, options.force === true));
+      if (!this.readEditConsent) break;
+      const result = await this.loadPackage(config, options.force === true, generation);
+      if (this.disposed || this.readGeneration !== generation) return [];
+      results.push(result);
     }
     return results;
   }
@@ -275,12 +288,13 @@ export class PlayDashboardController {
     return this.selectedPackage === null ? Promise.resolve([]) : this.refresh(this.selectedPackage, options);
   }
 
-  private async loadPackage(config: PlayPackageConfig, force: boolean): Promise<PlayRefreshResult> {
+  private async loadPackage(config: PlayPackageConfig, force: boolean, generation: number): Promise<PlayRefreshResult> {
     const key = this.key(config);
     const fromCache = !force && this.cache.isFresh(key);
     let promise: Promise<PlayDashboardSnapshot>;
     try {
       promise = this.cache.load(key, async () => {
+        if (this.disposed || generation !== this.readGeneration || !this.readEditConsent) throw playFailure({ code: 'cancelled' });
         const args = playInvokeArgs(createPlaySnapshotRequest(config.packageName, config.authMode, true));
         if (!args) throw playFailure({ code: 'invalid-input', message: 'The Play snapshot request is invalid. Nothing was sent.' });
         const raw = await this.invoke(PLAY_DASHBOARD_COMMAND, args);
@@ -501,8 +515,14 @@ export class PlayDashboardController {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.replyEpoch = {};
-    this.cache.invalidateAll();
+    this.retireReply();
+    this.cache.clear();
+    this.account = { id: 'default', label: 'Default account' };
+    this.packages = [];
+    this.selectedPackage = null;
+    this.issues = [];
+    this.readEditConsent = false;
+    this.state = this.buildView();
     this.listeners.clear();
   }
 }
