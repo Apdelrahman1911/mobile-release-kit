@@ -100,9 +100,16 @@ class Browser:
         self.post("/element/" + option[ELEMENT] + "/click", {})
         require(self.read("return arguments[0].value", select) == value, f"Did not select {value}")
 
+    def shortcut(self, modifier, letter):
+        keys = {"Meta": "\ue03d", "Control": "\ue009"}
+        self.post("/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": [
+            {"type": "keyDown", "value": keys[modifier]}, {"type": "keyDown", "value": letter},
+            {"type": "keyUp", "value": letter}, {"type": "keyUp", "value": keys[modifier]},
+        ]}]})
+
     def key(self, name):
         value = {"ArrowRight": "\ue014", "ArrowLeft": "\ue012", "Home": "\ue011",
-                 "End": "\ue010", "Escape": "\ue00c", "Tab": "\ue004"}[name]
+                 "ArrowDown": "\ue015", "ArrowUp": "\ue013", "Enter": "\ue007", "End": "\ue010", "Escape": "\ue00c", "Tab": "\ue004"}[name]
         self.post("/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": [
             {"type": "keyDown", "value": value}, {"type": "keyUp", "value": value},
         ]}]})
@@ -159,13 +166,76 @@ def sidebar(ui, *, narrow=False):
         no_overflow(ui)
     ui.click("button", "Expand sidebar")
     wait(lambda: width() == expanded, "Sidebar did not expand")
-    for modifier in ("\ue03d", "\ue009"):  # Meta, Control
+    for modifier in ("Meta", "Control"):
         for name in ("Expand sidebar", "Collapse sidebar"):
-            ui.post("/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": [
-                {"type": "keyDown", "value": modifier}, {"type": "keyDown", "value": "b"},
-                {"type": "keyUp", "value": "b"}, {"type": "keyUp", "value": modifier},
-            ]}]})
+            ui.shortcut(modifier, "b")
             ui.element("button", name)
+
+
+CURRENT_WORKSPACE_PAGE = 'nav[aria-label="Workspace navigation"] [aria-current=page]'
+PALETTE_INPUT = 'dialog[open] input[role=combobox]'
+
+
+def palette_search(ui, query, expected, group):
+    ui.click("button", "Quick jump")
+    ui.enter(PALETTE_INPUT, query)
+    labels = ui.read("""
+        return [...document.querySelectorAll('dialog[open] [role=option]')]
+            .filter(o => o.checkVisibility())
+            .map(o => [o.closest('[role=group]').ariaLabel, o.querySelector('span').textContent]);
+    """)
+    require(labels == [[group, expected]], f"Search {query!r} returned {labels}")
+
+
+def palette_alias(ui, query, page):
+    palette_search(ui, query, page, "Pages")
+    ui.key("Enter")
+    ui.element(CURRENT_WORKSPACE_PAGE, page)
+    ui.element('h1', PAGE_HEADINGS[page])
+    ui.element('.command-trigger[aria-expanded=false]')
+
+
+def palette_expand_sidebar(ui):
+    ui.click("button", "Collapse sidebar")
+    palette_search(ui, "Expand sidebar", "Expand sidebar", "Appearance & View")
+    ui.key("Enter")
+    ui.element("button", "Collapse sidebar")
+
+
+def palette_keyboard(ui):
+    ui.click("button", "Quick jump")
+    ui.key("Escape")
+    ui.element('.command-trigger:focus[aria-expanded=false]')
+    # Navigation places focus on the new page's main region.
+    ui.page("Overview")
+    trigger = ui.element("main:focus")
+    for modifier in ("Meta", "Control"):
+        ui.shortcut(modifier, "k")
+        ui.element(PALETTE_INPUT + ":focus")
+        ui.key("Escape")
+        ui.element('.command-trigger[aria-expanded=false]')
+        require(ui.read("return document.activeElement === arguments[0]", trigger),
+                f"{modifier}+K then Escape lost the original focus")
+
+
+def palette_arrows(ui):
+    ui.click("button", "Quick jump")
+    ui.enter(PALETTE_INPUT, "theme")
+    for key, label in [("ArrowUp", "System theme"), ("ArrowDown", "Light theme")]:
+        ui.key(key)
+        active = ui.read("""
+            const opt = document.getElementById(document.activeElement.getAttribute('aria-activedescendant'));
+            return opt?.ariaSelected === 'true' && opt.innerText.trim();
+        """)
+        require(active == label, f"{key} expected {label}, got {active}")
+    ui.key("Escape")
+    ui.click("button", "Quick jump")
+    ui.enter(PALETTE_INPUT, "build")
+    ui.key("ArrowDown")
+    ui.element('dialog [role=option][aria-selected=true]', "Build tools")
+    ui.key("Enter")
+    ui.element(CURRENT_WORKSPACE_PAGE, "Build tools")
+    ui.element("h1", PAGE_HEADINGS["Build tools"])
 
 
 def theme(ui):
@@ -267,10 +337,15 @@ def keyboard_tabs(ui, group, names, provider=None):
         require(actual == name, f"{key} expected focused and selected {name}, got {actual}")
 
 
-def disclosure(ui, page, selector, pattern, *tabs):
+def disclosure(ui, page, selector, pattern, *tabs, section=None):
     ui.page(page)
     for tab in tabs:
         ui.tab(tab)
+    if section:
+        summary = ui.element("details > summary", section)
+        require(ui.read("return !arguments[0].parentElement.open", summary), f"{section} started expanded")
+        ui.click_element(summary)
+        require(ui.read("return arguments[0].parentElement.open", summary), f"{section} stayed closed")
     toggle = '.app-topbar .tech-toggle input[type=checkbox]'
     ui.element('.tech-toggle', 'Show technical details')
     for shown in (False, True, False):
@@ -428,6 +503,14 @@ def reviews(ui, apple, *, prepare, escape=False):
     ui.click('[role="dialog"] input[type=checkbox]')
     ui.element('[role="dialog"] button:disabled', submit)
     if escape:
+        focused = ui.element('[role=dialog] input[type=checkbox]:focus')
+        for modifier in ("Meta", "Control"):
+            ui.shortcut(modifier, "k")
+            require(ui.read("""return document.activeElement === arguments[0]
+                && arguments[0].closest('[role=dialog]').checkVisibility()
+                && !document.querySelector('dialog.command-palette[open]')
+                && document.querySelector('.command-trigger').ariaExpanded === 'false'""", focused),
+                    f"{modifier}+K interrupted the approval dialog")
         ui.key("Escape")
     else:
         ui.click('[role="dialog"] button', "Cancel")
@@ -472,6 +555,18 @@ def run(ui):
                 ui.page(name)
                 ui.tab(tab)
             check(name + " / " + tab, visit_tab)
+    for group, labels in [("Pages", PAGE_HEADINGS), ("Appearance & View", [
+            "Light theme", "Dark theme", "System theme", "Collapse sidebar", "Toggle technical details"])]:
+        for label in labels:
+            def search_label():
+                palette_search(ui, label, label, group)
+                ui.key("Escape")
+            check("Quick jump search / " + label, search_label)
+    check("Quick jump search / Expand sidebar", lambda: palette_expand_sidebar(ui))
+    for alias, page in [("testflight", "Store Console"), ("vault", "Signing & accounts"), ("aab", "Build files")]:
+        check("Quick jump alias / " + alias, lambda: palette_alias(ui, alias, page))
+    check("Quick jump shortcuts, Escape and focus", lambda: palette_keyboard(ui))
+    check("Quick jump arrows and Enter", lambda: palette_arrows(ui))
     check("Settings groups and search", lambda: settings(ui))
     check("Portfolio filters, reset and both Details links", lambda: portfolio(ui))
     ui.page("Store Console")
@@ -513,10 +608,11 @@ def run(ui):
         check("Keyboard / " + group, lambda: keyboard_tabs(ui, group, names, provider))
     for page, selector, pattern, *tabs in [
         ("Overview", ".rp-overview .rp-kpi:first-child > p", r"Example workspace.*"),
-        ("GitHub", ".rp-workflow-card th:last-child", "SHA256", "Workflows & CI"),
         ("Store Console", ".unified-app-cell code", r"com\.example\.northstar", "Portfolio"),
     ]:
         check("Technical details / " + page, lambda: disclosure(ui, page, selector, pattern, *tabs))
+    check("Technical details / GitHub", lambda: disclosure(ui, "GitHub", ".rp-workflow-card th:last-child",
+          "SHA256", "Workflows & CI", section="Workflow file preview status"))
     check("Technical details / Play artifact hashes", lambda: disclosure(ui, "Store Console",
           ".play-artifacts tbody td:last-child code", r"[0-9a-f]{64}", "Google Play", "Release tracks & rollouts"))
     check("Portfolio date disclosure", lambda: more_filters(ui))
