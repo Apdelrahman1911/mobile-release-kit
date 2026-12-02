@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import mobile_release
 from mobile_release.config import (ConfigurationError, ReleaseConfig, load_config, parse_key_value_file,
                                    parse_key_value_text, release_version_from_values)
 from mobile_release.discovery import (
     _candidate_files,
+    _read_small,
     discover_android,
     discover_ios,
     discover_project,
@@ -64,6 +69,42 @@ class ConfigDiscoveryTests(unittest.TestCase):
             path.write_bytes(b"x" * (600 * 1024))
             with self.assertRaisesRegex(ConfigurationError, "unexpectedly large"):
                 load_config(path)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
+    def test_config_rejects_fifo_without_waiting_for_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "config.json"
+            os.mkfifo(path)
+            result = subprocess.run(
+                [sys.executable, "-B", "-m", "mobile_release", "explain", "--config", str(path)],
+                env={**os.environ, "PYTHONPATH": str(Path(mobile_release.__file__).resolve().parents[1])},
+                capture_output=True, text=True, timeout=5,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not a regular file", result.stderr)
+
+    def test_disappearing_discovery_candidate_supplies_no_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            self.assertEqual(_read_small(Path(temporary) / "gone.gradle"), "")
+
+    def test_discovery_ignores_linked_version_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            real = root / "inputs"
+            real.mkdir()
+            (real / "version.properties").write_text("VERSION_NAME=1.2.3\nBUILD_NUMBER=1\n")
+            (root / "release").symlink_to(real, target_is_directory=True)
+            self.assertEqual(discover_version_source(root)["versionSource"], "inputs/version.properties")
+
+    def test_discovery_ignores_linked_gradle_catalog(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            catalog = root / "catalog.toml"
+            catalog.write_text('[plugins]\nandroid-app = { id = "com.android.application" }\n')
+            (root / "gradle").mkdir()
+            (root / "gradle/libs.versions.toml").symlink_to(catalog)
+            (root / "build.gradle.kts").write_text("plugins { alias(libs.plugins.android.app) }\n")
+            self.assertIsNone(discover_android(root))
 
     def test_loads_unverified_identity_without_store_policy(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -176,7 +217,7 @@ class ConfigDiscoveryTests(unittest.TestCase):
 
             config = load_config(write_project(root / "app", android_config()))
             version_path = root / "app/release/version.properties"
-            for build in ("0", "00", "042", "+42", "2100000001"):
+            for build in ("0", "00", "042", "+42", "2100000001", "9" * 5000):
                 version_path.write_text(
                     f"VERSION_NAME=1.2.3\nBUILD_NUMBER={build}\n", encoding="utf-8"
                 )
