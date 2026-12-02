@@ -2,16 +2,25 @@
 
 This GitHub copy omits personal paths, private oversight links, and provider account identifiers. Exact public receipts and candidate hashes are linked below.
 
-State verified **December 2, 2026 UTC**. This is an internal engineering and validation handoff. **Release recommendation is HOLD.** Protected `main` and the latest verified signed Apple Silicon candidate are `61f6a0ce34ac3ed496f9c14026574a9e4c5ee783`. The 0.2.13 GitHub release is an unpublished draft. The qualification is unfinished and the newest local source includes two commits that the signed candidate does not contain.
+State verified **December 2, 2026 UTC**. This is an internal engineering and validation handoff. **Release recommendation is HOLD.** Protected `main` and the latest verified signed Apple Silicon candidate are `61f6a0ce34ac3ed496f9c14026574a9e4c5ee783`. The 0.2.13 GitHub release is an unpublished draft. The qualification is unfinished and the backed-up qualification branch includes two product commits outside the signed candidate.
 
 | Read | Contents |
 | --- | --- |
-| [This document](#1-project-overview-and-objectives) | Current state, instructions, architecture, authorities, priorities and continuation |
+| [START HERE](#start-here--instructions-for-the-next-agent) | Ordered independent continuation and approval gates |
+| [Project status](PROJECT-STATUS.md) | Exact Git state, feature status, issues, and owner decisions |
+| [Architecture](ARCHITECTURE.md) | Core, Desktop, native Installer, removal, security and process authority |
+| [Remaining work](REMAINING-WORK.md) | Priorities, failure ownership, and all 102 non-full acceptance cases |
+| [Release 0.2.13 status](RELEASE-0213-STATUS.md) | Immutable candidate, .12 predecessor, signing and publication gates |
+| [Test matrix](TEST-MATRIX.md) | Hosted and physical distinction, exact lifecycle evidence and reproduction |
+| [Known issues](KNOWN-ISSUES.md) | Proven findings, outstanding root causes and previous unsuccessful routes |
+| [Development runbook](DEVELOPMENT-RUNBOOK.md) | Clone, tools, controlled builds/tests, Actions and recovery commands |
+| [Backup and recovery](BACKUP-AND-RECOVERY.md) | Verified compact private archives, cleanup holds and restoration |
+| [Ready-to-send prompt](NEXT-AGENT-PROMPT.md) | Continuation text for a new agent |
 | [History and technical notes](handover/HISTORY-AND-TECHNICAL-NOTES.md) | Timeline, approval and PR history, release-tool changes, defects, experiments, unsuccessful routes and lessons |
 | [Exact candidate and execution evidence](handover/EXACT-CANDIDATE-EVIDENCE.md) | Immutable identities and hashes, CI and Actions receipts, integrity checks, performance, security and recovery commands |
 | [119 behaviors and both checklists](handover/BEHAVIOR-LEDGER.md) | Actual accounting and evidence links for every verified row, precise residual work per behavior, current 102-row queue, fixed historical 95-row membership |
 
-All three companion files are part of the handover. Preserve this folder structure when moving them to a new workspace. Absolute links point to evidence on the original Mac, and remote artifact links remain usable only while available to the relevant GitHub identity. The source repo, receipt IDs and hashes allow independent re-verification. This document was written from the visible conversation, recovered T3 summaries, live Git and GitHub metadata, preserved source and local test records. A missing original log, run receipt or prior agent transcript is called out where it changes a claim.
+All ten documents and the three existing companion files are part of this handover. Keep their relative layout. The source tree, exact receipts, public run links and hashes support independent verification. Artifacts have retention limits. The private paths and archives required for full historical restoration are described in the backup map.
 
 ## 1. Project overview and objectives
 
@@ -56,18 +65,18 @@ See the [chronological work history](handover/HISTORY-AND-TECHNICAL-NOTES.md). I
 
 | Item | Verified status |
 | --- | --- |
-| Product `origin/main` | Protected `61f6a0ce34ac3ed496f9c14026574a9e4c5ee783`, tree `a718efa9d1c045ba86bf6faae899a6d9014169fe`, strict required check `test`. Local `main` is stale at `dddc25916bf9e89eb4a31c558382e0822bbe3b94`, and local `origin/main` matches live remote. |
+| Product `origin/main` | Protected `61f6a0ce34ac3ed496f9c14026574a9e4c5ee783`, tree `a718efa9d1c045ba86bf6faae899a6d9014169fe`, strict required check `test`. Read live main from GitHub instead of relying on a possibly stale local branch. |
 | Installed signed validation candidate | Desktop **0.2.13**, `aarch64-apple-darwin`, above exact source and tree, producer `macos26-arm64-desktop-19`. Build `46379704766` and frozen carrier/attestation `46399475759` succeeded. |
-| Current product checkout | `qualification/0213-release-gates` at `3af23f78747b631a9e1fa0ad4fb846d4d0de7f15`, tree `603e54053908fbde88ace1385b8f05229a5c40a6`. No upstream branch with that name at verification. |
+| Current product checkout | `qualification/0213-release-gates` in `~/Projects/mobile-release-kit-fresh-0213`. The verified pre-handoff root was `90283bc6abef94571024e733f9b77a703541bbcb`. Documentation-only descendants preserve product baseline `3af23f78747b631a9e1fa0ad4fb846d4d0de7f15`. |
 | Unintegrated dependency fix | `f2aef6e216eb77c194a018416ca5193032ab7f12`, tree `3296e5d819c5a1629bbc36b711b5ee96ca085e09`. Small guarded updates to two Rust lockfiles passed focused unsigned validation. |
-| Unintegrated test-tool pin | `3af23f78` pins the workflow and Python client together to v4.4.2. Tool overlays already used for selected evidence. Upstream latest at this handover is v4.5.1. Neither local commit is included in the signed media. |
-| Product working status | Clean before creating this handover. New untracked `HANDOVER.md` and companion Markdown comprise this turn’s change. This is the historical qualification snapshot. The recovery copy is stored on this qualification branch. |
+| Unintegrated test-tool pin | `3af23f78` pins the workflow and Python client together to v4.4.2. Tool overlays already used for selected evidence. Upstream v4.5.2 was observed at handoff. Neither qualification-branch product commit is included in the signed media. |
+| Product working status | Fresh qualification checkout and its exact GitHub branch were verified before authoring. This handoff adds documentation. The previous checkout contains private uncommitted audit and handover context. |
 | Draft release | GitHub release ID `460076477`, `draft=true`, `published_at=null`, configured tag name `desktop-v0.2.13`, with four attached filenames. Direct remote tag checks found no `desktop-v0.2.13` or `v0.2.13` ref. A draft tag label alone is not a tag or publication. Frozen carrier is the authoritative validation source. |
 | Public sandboxes | Both test repos `public` and default branch `main`. Product repo metadata also said `public`. No visibility action in this handoff. |
 | CI and ongoing work | No queued or in-progress Actions jobs returned on the product or either sandbox at verification. `#106–#110` are merged, none are waiting for review, no successor PR opened for the two local commits. |
 | Decision | **HOLD.** Signed authenticity passed, as did the original capacity-limited listing-image recovery, with still-open product gaps and current dependency findings. |
 
-[Exact signed media provenance](handover/EXACT-CANDIDATE-EVIDENCE.md) · [Protected merge #110](https://github.com/Apdelrahman1911/mobile-release-kit/pull/110) · [Frozen candidate artifact](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/46399475759/artifacts/15371281055) · [UI Test Actions v4.5.1](https://github.com/ui-test-actions/ui-test-actions/releases/tag/v4.5.1)
+[Exact signed media provenance](handover/EXACT-CANDIDATE-EVIDENCE.md) · [Protected merge #110](https://github.com/Apdelrahman1911/mobile-release-kit/pull/110) · [Frozen candidate artifact](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/46399475759/artifacts/15371281055) · [UI Test Actions v4.5.2](https://github.com/ui-test-actions/ui-test-actions/releases/tag/v4.5.2)
 
 | Current ledger subset | Fully | Partially | Untested | Blocked | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -98,7 +107,7 @@ See [per-defect evidence and failed approaches](handover/HISTORY-AND-TECHNICAL-N
 
 | Surface | Location and role |
 | --- | --- |
-| Product worktree | mobile-release-kit-macos-release-015 (see private evidence archive), zsh, user timezone Africa/Cairo. Other local worktrees were left alone. [Product repository](https://github.com/Apdelrahman1911/mobile-release-kit) |
+| Product worktree | `~/Projects/mobile-release-kit-fresh-0213` is the clean GitHub checkout. The earlier workspace keeps private audit data. [Product repository](https://github.com/Apdelrahman1911/mobile-release-kit) |
 | App architecture | `desktop/src` React controllers/protocols and UI, `desktop/src-tauri/src` Rust auth/operations, `desktop/native` platform adapters and native UI runners, `desktop/helpers` executable helpers, `desktop/tools` CLI and packaging/harness scripts. Native application and nested runtimes have separate identity and custody requirements. |
 | Core and release tooling | `src/mobile_release`, `schemas`, `templates`, `fastlane` and `tests`. Release Kit CI uses source and installed-wheel checks and native partitions. Typical app adds `release/mobile-release.json` and the four reviewed workflow callers. |
 | Native input and lifecycle | [Desktop docs](docs/desktop.md) · [Security](SECURITY.md) · [Verification](docs/verification.md) · [Ordinary macOS app runner](desktop/native/macos-normal-ui/README.md) |
@@ -106,7 +115,7 @@ See [per-defect evidence and failed approaches](handover/HISTORY-AND-TECHNICAL-N
 | Source dependencies | Product Python requirement `>=3.11`, packaged/test runtime receipt tracks the admitted interpreter. Previous local Node suites needed CPython `3.14.6` on `PATH`. Node `>=22.12.0`, Tauri JS `2.11.1`, React `19.3.0`, Vite `7.3.1`, TypeScript `5.9.3`. Pinned source Rust `1.98.0`; recorded local focused unsigned check ran `1.98.1`. Store tool requirements from repo are Ruby `3.3.12`, Fiddle `1.1.2` and Bundler `4.0.16` with pinned Fastlane. |
 | Test repos | [Sandbox](https://github.com/Apdelrahman1911/mobile-release-kit-sandbox-0213) · [Legacy acceptance](https://github.com/Apdelrahman1911/mobile-release-kit-legacy-acceptance-0213). Sparse local sandbox checkout and cached tools are in the retained session root below. |
 | Active work data | Exact evidence directory (see private evidence archive) · Previous candidate evidence (see private evidence archive). |
-| Harness session | Session pointer (see private evidence archive) currently names `/private/tmp/<qualification-session>`. The linked sparse `sandbox` is on `verify/batched-0213-feature-coverage` at `af3241b68273bcfcc571d3a25b77c6ac28d9b4a7` with only two untracked `__pycache__` directories from verification. |
+| Harness session | On the source Mac the private QA pointer is `/private/tmp/mrk-0213-511c6b6d.latest`. Generated cache outputs are rebuildable. Use exact sandbox receipt identities when reconstructing the harness. |
 | Source/helper branch references | `qualification/0213-apfs-recovery` at approved `3f24e626…`, `verify/desktop-macos-candidate-consume` at `e2d11882da019030ec7779f5799642d8eb529715` for native Android exact package consume. Neither is a successor release source. |
 
 Open issue cluster verified live `#62` Android journeys, `#63` iOS Mac journeys, `#64` authenticated remote non-publishing journeys, `#65` crash/interruption/data integrity, `#66` resource baseline. Product `#17` GitCli(Checked) deadline is distinct from upstream UI Test Actions `#17` macOS focus (closed). Product `#30` remains open for security/dependency review. Product `#73` production Intel, `#84` oldest supported macOS 15 acceptance and `#90` capability detection are related backlog, not evidence of qualified .13 features. Product PR `#92` targeting `release/desktop-production` was the single open PR in the checked listing and had failing checks. It is unrelated to the current signed candidate unless independently adjudicated. [Product issue tracker](https://github.com/Apdelrahman1911/mobile-release-kit/issues) · [Unrelated PR #92](https://github.com/Apdelrahman1911/mobile-release-kit/pull/92) · [Upstream focus issue #17](https://github.com/ui-test-actions/ui-test-actions/issues/17) · [Upstream WebKit click issue #46 (closed)](https://github.com/ui-test-actions/ui-test-actions/issues/46)
@@ -139,9 +148,19 @@ No sub-agent was created for this handover or for the latest restricted MRK qual
 - Old stock hosted Xcode ownership and newer compatibility failures were tried. Root/admin requirements apply only on the explicitly disposable Mac. Do not change the owner's Xcode or Keychain. Archive trust and other readback failures need their own diagnostics even on physical hardware.
 - Public Actions fixed prior billing, but a successful public runner job does not permit peeking at secret-bearing workflows or changing permission protections. Keep private inputs confined and public outputs explicitly redacted.
 - The historical 95 list was reconstructed as a fixed membership from the previous retained evidence, not defined as “all currently unpaid work.” All 119 rows and 102 not-full rows are independently enumerable in the bundle.
-- The private evidence cleanup audit gives exact retention and proposed deletion paths. Preserve the source-bound `FROZEN-ACTIONS-TRANSPORT.zip` for `61f6a0ce` and the compact receipts named there. The same-named draft release images have different hashes. The pinned Git fixture in the legacy acceptance repository preserves the original 0.1.4 package. The plan is awaiting approval, and the audit left the evidence in place.
+- The private evidence cleanup audit gives exact retention and proposed deletion paths. Preserve the source-bound `FROZEN-ACTIONS-TRANSPORT.zip` for `61f6a0ce` and the compact receipts named there. The same-named draft release images have different hashes. The pinned Git fixture in the legacy acceptance repository preserves the original 0.1.4 package. Approved cleanup reached 4.27 GiB in scope and verified both private backups. Some permission-denied cleanup remains separate from qualification. [Recovery map](BACKUP-AND-RECOVERY.md)
 
-## 10. Continuation instructions to the next agent
+## START HERE — Instructions for the Next Agent
+
+1. Open the [repository](https://github.com/Apdelrahman1911/mobile-release-kit) at `qualification/0213-release-gates` in `~/Projects/mobile-release-kit-fresh-0213`, or use an independent clone. Use the final documented branch tip supplied with this transfer. Verify ancestry from `90283bc6abef94571024e733f9b77a703541bbcb` and product baseline `3af23f78747b631a9e1fa0ad4fb846d4d0de7f15`. Protected `61f6a0ce34ac3ed496f9c14026574a9e4c5ee783` is the tested signed source. These roles are distinct.
+2. Verify toolchain, remote branch, release draft and ZIP against the [runbook](DEVELOPMENT-RUNBOOK.md), [release identity](RELEASE-0213-STATUS.md) and [backup map](BACKUP-AND-RECOVERY.md). Use credential-free scoped source checks locally and a disposable hosted runner for broader native work. Do not run process discovery or a real install on the owner Mac.
+3. Start [MRK-01](REMAINING-WORK.md#mrk-01), original delegated Version Prepare. Study the established same-process deny before adding bounded per-transition observation. Preserve exact native review and separate Save. Work security integration checks, Git finality, Inspector and independent APFS/UI replay in parallel where the original fixtures and scopes are independent.
+4. Follow [the ordered backlog](REMAINING-WORK.md) for native Android, iOS, provider reads, runtime, file/Keychain/lifecycle and remaining UI. Owner participation may be required for a spare Apple Silicon Mac, real Installer/admin prompts, reboot and admitted Xcode. Continue independent hosted work while waiting.
+5. Repeat affected tests and negatives after fixes. Use the original exact installed app and update the [verification ledger](TEST-MATRIX.md). Keep previous pass data tied to its own bytes. Avoid repeating private Actions billing, stale straightforward locator retries, already-confirmed standalone archive parsing, filler-only ENOSPC or duplicate signing. Investigate only the current original boundary.
+6. Obtain exact new protected review/signing approval. Follow [publication sequence](RELEASE-0213-STATUS.md#publication-sequence) and run full actual-main gates with final signed hosted and physical acceptance. Then reconcile draft assets and request explicit final production authorization. Use the same frozen bytes. No final tag, issue closure or Store upload follows automatically.
+7. Declare production-ready only when supported exact native lifecycle, security, recovery, user journeys and the applicable 119-row evidence close, with documented separate scope. Hosted, physical, source and provider proofs remain distinct. Send the [continuation prompt](NEXT-AGENT-PROMPT.md) along with the chosen published commit.
+
+### Additional continuation context
 
 Open the existing product checkout and read the candidate identity, security result and the signed failed trajectories before making changes. Check the live base and draft with read-only commands. Continue from the local qualification branch at its latest verified state. Keep the strict audit boundary, original install identity, candidate evidence and user approvals attached to each action. Schedule compatible test batches around the original native authority and use independent runner work while waiting. Fix defects at the owner/runtime boundary once identified. Evaluate the new UI Test Actions release using the prior exact successful test paths and the blocked control cases. Work past a single harness failure with a distinct, safe driver and a reusable correction.
 
