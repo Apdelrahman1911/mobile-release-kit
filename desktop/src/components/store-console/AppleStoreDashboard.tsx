@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { AscController } from '../../storeConsole/ascController.ts';
 import type {
   AscArgs,
@@ -798,11 +798,13 @@ function ReviewDistribution({ items, onSelectRating }: {
   );
 }
 
-function ReviewCard({ store, review }: {
+function ReviewCard({ store, review, returnFocus }: {
+  readonly returnFocus: RefObject<HTMLButtonElement | null>;
   readonly store: AscController;
   readonly review: AscItem;
 }): ReactNode {
   const composeId = useId();
+  const respondButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
@@ -815,6 +817,7 @@ function ReviewCard({ store, review }: {
       setError('Write a response before reviewing it.');
       return;
     }
+    returnFocus.current = respondButton.current;
     setBusy(true);
     setError(null);
     const result = await store.preparePublish(review.id, body);
@@ -826,8 +829,9 @@ function ReviewCard({ store, review }: {
       setError(result.error?.message ?? 'The response draft could not be prepared.');
     }
   };
-  const remove = (): void => {
+  const remove = (trigger: HTMLButtonElement): void => {
     if (!responseId) return;
+    returnFocus.current = trigger;
     const result = store.prepareDelete(responseId, review.id);
     if (!result.ok) setError(result.error?.message ?? 'The delete review could not be created.');
     else setError(null);
@@ -852,12 +856,12 @@ function ReviewCard({ store, review }: {
         </div>
       )}
       <div className="asc-review__actions">
-        <button type="button" className="asc-button asc-button--secondary" aria-expanded={open} aria-controls={composeId}
+        <button type="button" ref={respondButton} className="asc-button asc-button--secondary" aria-expanded={open} aria-controls={composeId}
           disabled={busy} onClick={() => setOpen((value) => !value)}>
           {answered ? 'Update response' : 'Respond'}
         </button>
         {responseId && (
-          <button type="button" className="asc-button asc-button--danger" disabled={busy} onClick={remove}>Review delete</button>
+          <button type="button" className="asc-button asc-button--danger" disabled={busy} onClick={(event) => remove(event.currentTarget)}>Review delete</button>
         )}
       </div>
       {open && (
@@ -926,7 +930,8 @@ function ReviewStatisticsPanel({ reviews }: { readonly reviews: readonly AscItem
   );
 }
 
-function ReviewsTab({ store, appId }: {
+function ReviewsTab({ store, appId, returnFocus }: {
+  readonly returnFocus: RefObject<HTMLButtonElement | null>;
   readonly store: AscController;
   readonly appId: string;
 }): ReactNode {
@@ -993,7 +998,7 @@ function ReviewsTab({ store, appId }: {
               <ReviewStatisticsPanel reviews={filtered} />
               {filtered.length === 0
                 ? <EmptyState title="No reviews match" detail="Change the search or filters to see the returned reviews." />
-                : <ul className="asc-review-list">{filtered.map((review) => <ReviewCard key={review.id} store={store} review={review} />)}</ul>}
+                : <ul className="asc-review-list">{filtered.map((review) => <ReviewCard key={review.id} store={store} review={review} returnFocus={returnFocus} />)}</ul>}
               {reviews.hasMore && <p className="asc-note">Only the bounded first page is shown. Open App Store Connect for the complete review history.</p>}
             </>
           )}
@@ -1426,7 +1431,8 @@ function CapabilitiesTab({ store, appId, app }: {
   );
 }
 
-function MutationDialog({ store, prepared, mutation }: {
+function MutationDialog({ store, prepared, mutation, returnFocus }: {
+  readonly returnFocus: RefObject<HTMLButtonElement | null>;
   readonly store: AscController;
   readonly prepared: AscPreparedAction;
   readonly mutation: AscViewState['mutation'];
@@ -1435,17 +1441,16 @@ function MutationDialog({ store, prepared, mutation }: {
   const descriptionId = useId();
   const checkboxId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const submitting = prepared.state === 'submitting' || mutation.phase === 'submitting';
   const success = prepared.state === 'success' || mutation.phase === 'success';
   const error = mutation.error;
   useEffect(() => {
-    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const trigger = returnFocus.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setReviewed(false);
     dialogRef.current?.focus();
-    return () => { previousFocus.current?.focus(); };
-  }, [prepared.token]);
+    return () => { trigger?.focus(); };
+  }, [prepared.token, returnFocus]);
   const close = (): void => { store.discardPrepared(); };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'Escape' && !submitting) {
@@ -1558,6 +1563,7 @@ export function AppleStoreDashboard({
   const app = findById(state.apps.items, state.selectedAppId);
   const tabBase = useId();
   const autoSelected = useRef(false);
+  const returnFocus = useRef<HTMLButtonElement>(null);
 
   useEffect(() => { void store.ensure('apps'); }, [store]);
   useEffect(() => {
@@ -1599,7 +1605,7 @@ export function AppleStoreDashboard({
       case 'builds':
         return <BuildsTab store={store} appId={state.selectedAppId} />;
       case 'reviews':
-        return <ReviewsTab store={store} appId={state.selectedAppId} />;
+        return <ReviewsTab returnFocus={returnFocus} store={store} appId={state.selectedAppId} />;
       case 'monetization':
         return <MonetizationTab store={store} appId={state.selectedAppId} />;
       case 'analytics':
@@ -1629,7 +1635,7 @@ export function AppleStoreDashboard({
         aria-labelledby={`${tabBase}-tab-${state.tab}`} tabIndex={0}>
         {content()}
       </div>
-      {state.prepared && <MutationDialog store={store} prepared={state.prepared} mutation={state.mutation} />}
+      {state.prepared && <MutationDialog returnFocus={returnFocus} store={store} prepared={state.prepared} mutation={state.mutation} />}
     </section>
   );
 }

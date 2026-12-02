@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Badge, EmptyState, SectionHeading } from '../Common.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs.tsx';
@@ -139,7 +139,7 @@ function RatingCounts({ filters, onChange }: { filters: PlayReviewFilters; onCha
   </div>;
 }
 
-function ReviewRow({ review, disabledReason, onReply }: { review: PlayReview; disabledReason: string | null; onReply?: () => void }) {
+function ReviewRow({ review, disabledReason, onReply }: { review: PlayReview; disabledReason: string | null; onReply?: (trigger: HTMLButtonElement) => void }) {
   return <li className="play-review">
     <div className="play-review-heading">
       <div><strong>{review.authorName}</strong> <span className="play-review-rating">{ratingLabel(review)}</span></div>
@@ -155,7 +155,7 @@ function ReviewRow({ review, disabledReason, onReply }: { review: PlayReview; di
     {review.reply && <div className="play-review-reply"><strong>Developer reply</strong><p>{review.reply.text}</p><span>{formatDate(review.reply.updatedAt)}</span></div>}
     {onReply && <button type="button" className="button small secondary" disabled={disabledReason !== null}
       aria-describedby={disabledReason ? `play-review-reply-reason-${review.reviewId}` : undefined}
-      onClick={onReply}>{review.reply ? 'Prepare an updated reply' : 'Prepare a reply'}</button>}
+      onClick={(event) => onReply(event.currentTarget)}>{review.reply ? 'Prepare an updated reply' : 'Prepare a reply'}</button>}
     {onReply && disabledReason && <p id={`play-review-reply-reason-${review.reviewId}`} className="play-inline-reason">{disabledReason}</p>}
     {!onReply && <p className="play-inline-reason">Reply actions are not wired for this view.</p>}
   </li>;
@@ -173,11 +173,23 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
 }) {
   const titleId = useId();
   const busy = reply.phase === 'preparing' || reply.phase === 'submitting';
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { dialogRef.current?.focus(); }, []);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || busy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [busy, onCancel]);
   const textReason = playReplyTextReason(reply.draftText);
   const canPrepare = !busy && reply.phase !== 'review' && reply.phase !== 'submitted' && textReason === null && prepareReason === null;
   const canSubmit = reply.phase === 'review' && reply.acknowledged && !busy && submitReason === null;
   return <div className="play-modal-backdrop">
-    <div className="play-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div ref={dialogRef} tabIndex={-1} className="play-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="play-modal-heading">
         <div><span className="eyebrow">EXPLICIT REVIEW REPLY APPROVAL</span><h2 id={titleId}>{reply.phase === 'submitted' ? 'Reply submitted' : 'Reply to this Play review'}</h2></div>
         <button type="button" className="icon-button" aria-label="Close reply approval" disabled={busy} onClick={onCancel}><Icon name="close" /></button>
@@ -326,6 +338,7 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
 
 export function GooglePlayDashboard({ state, actions = {}, prepareReason = null, submitReason = null, onNavigate, onOpenConsole }: GooglePlayDashboardProps) {
   const titleId = useId();
+  const replyTrigger = useRef<HTMLButtonElement>(null);
   const readConsentId = `${titleId}-read-consent`;
   const [reviewFilters, setReviewFilters] = useState<PlayReviewFilters>({ ...DEFAULT_PLAY_REVIEW_FILTERS });
   const selected = state.packages.find((entry) => entry.packageName === state.selectedPackageName) ?? null;
@@ -567,7 +580,10 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
                   : reviews.length === 0
                     ? <EmptyState compact icon="search" title="No reviews match these filters" description="Clear the rating, reply or search filters to see the reviews returned in this snapshot." />
                     : <ul className="play-review-list">{reviews.map((review) => <ReviewRow key={review.reviewId} review={review}
-                        disabledReason={replyBlocked} onReply={actions.startReply ? () => actions.startReply?.(review.reviewId) : undefined} />)}</ul>}
+                        disabledReason={replyBlocked} onReply={actions.startReply ? (trigger) => {
+                          replyTrigger.current = trigger;
+                          actions.startReply?.(review.reviewId);
+                        } : undefined} />)}</ul>}
               </section>
             </TabsContent>
             <TabsContent value="vitals">
@@ -602,7 +618,10 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
     {state.reply && <PlayReviewReplyApproval reply={state.reply} prepareReason={prepareReason} submitReason={submitReason}
       onTextChange={(text) => actions.setReplyText?.(text)} onPrepare={() => actions.prepareReply?.()}
       onAcknowledge={(checked) => actions.acknowledgeEditRisk?.(checked)} onSubmit={() => actions.submitReply?.()}
-      onCancel={() => actions.cancelReply?.()} />}
+      onCancel={() => {
+        actions.cancelReply?.();
+        replyTrigger.current?.focus();
+      }} />}
   </section>;
 }
 
