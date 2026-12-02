@@ -225,7 +225,7 @@ pub struct DesktopBridge {
     #[cfg(feature = "desktop-shell")]
     store_dashboard_runtime: RuntimeConfig,
     #[cfg(feature = "desktop-shell")]
-    play_dashboard_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+    play_dashboard_gate: std::sync::Arc<tokio::sync::Mutex<crate::dashboard_boundary::PreparedReply>>,
     installed_project_selection_available: bool,
     installed_project_path_selection_available: bool,
     installed_android_source_selection_available: bool,
@@ -301,7 +301,7 @@ impl DesktopBridge {
             #[cfg(feature = "desktop-shell")]
             store_dashboard_runtime: runtime.clone(),
             #[cfg(feature = "desktop-shell")]
-            play_dashboard_gate: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            play_dashboard_gate: Default::default(),
             ios_archive: crate::ios_archive_owner::IOSArchiveOwner::new(runtime),
             installed_project_selection_available,
             installed_project_path_selection_available,
@@ -331,7 +331,7 @@ impl DesktopBridge {
     #[cfg(feature = "desktop-shell")]
     pub(crate) fn play_dashboard_guard(
         &self,
-    ) -> Result<tokio::sync::OwnedMutexGuard<()>, BridgeError> {
+    ) -> Result<tokio::sync::OwnedMutexGuard<crate::dashboard_boundary::PreparedReply>, BridgeError> {
         self.play_dashboard_gate.clone().try_lock_owned()
             .map_err(|_| crate::play_dashboard::busy())
     }

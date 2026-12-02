@@ -554,11 +554,11 @@ def main() -> int:
             and all(original is None or closed for original, closed in zip(unexpected, unexpected_closed)))
         if not record["allSocketsClosed"] or not record["inputsCheckedClosed"] or not completion["closed"]:
             record["status"], record["code"] = "failed", "cleanup"
-        if module is not None:
-            try:
-                module.emit(record)
-            except BaseException:
-                return 74
+    if module is not None:
+        try:
+            module.emit(record)
+        except BaseException:
+            return 74
     return 0 if record["status"] == "passed" else 71
 
 

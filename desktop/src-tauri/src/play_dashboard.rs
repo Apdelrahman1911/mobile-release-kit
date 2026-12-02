@@ -201,38 +201,143 @@ fn trust_path(runtime: &VerifiedRuntime) -> Result<PathBuf, BridgeError> {
     Ok(path)
 }
 
-fn safe_kind(value: &str) -> bool {
-    (1..=64).contains(&value.len())
-        && value.as_bytes()[0].is_ascii_lowercase()
-        && value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()
-            || matches!(byte, b'.' | b'-'))
-}
-
-fn safe_reason(value: &str) -> bool {
-    (1..=128).contains(&value.len()) && value.bytes().all(|byte| {
-        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-')
-    })
-}
-
 fn worker_failure(error: &Value) -> BridgeError {
     if error.get("code").and_then(Value::as_str) != Some("play_dashboard_refused") {
         return BridgeError::protocol();
     }
-    let kind = error.get("kind").and_then(Value::as_str).filter(|value| safe_kind(value));
-    let Some(kind) = kind else {
-        return BridgeError::new("play_dashboard_refused",
-            "The Google Play dashboard request was refused.");
+    let Some(kind) = known_failure(error["kind"].as_str()) else {
+        return BridgeError::new("play_dashboard_refused", "The Google Play dashboard request was refused.");
     };
-    let status = error.get("status").and_then(Value::as_i64).filter(|value| (100..=599).contains(value));
-    let reason = error.get("reason").and_then(Value::as_str).filter(|value| safe_reason(value));
-    let detail = match (status, reason) {
-        (Some(status), Some(reason)) => format!("Google Play request failed ({kind}, HTTP {status}, {reason})."),
-        (Some(status), None) => format!("Google Play request failed ({kind}, HTTP {status})."),
-        (None, _) => format!("Google Play request failed ({kind})."),
-    };
-    let mut failure = BridgeError::new(&format!("play_dashboard_refused_{kind}"), &detail);
+    let mut failure = BridgeError::new(&format!("play_dashboard_refused_{kind}"),
+        "The Google Play dashboard request was refused.");
     failure.retryable = matches!(kind, "rate-limited" | "network-unavailable" | "transport-unavailable");
     failure
+}
+
+fn known_failure(value: Option<&str>) -> Option<&str> {
+    match value {
+        Some(kind @ ("auth-unavailable" | "transport-unavailable" | "unauthorized" | "forbidden" |
+            "rate-limited" | "network-unavailable" | "not-found" | "invalid-response" |
+            "response-too-large" | "approval-required" | "edit-conflict" | "deadline-exceeded" |
+            "tls-failed" | "reply-outcome-unconfirmed" | "unavailable" | "not-run")) => Some(kind),
+        _ => None,
+    }
+}
+
+fn snapshot_fields(shape: &str) -> &'static str {
+    match shape {
+        "snapshot" => "packageName details tracks bundles apks listings images countries testers reviews reviewSummary products subscriptions vitals anomalies errorIssues warnings capabilities",
+        "error" | "cleanupError" => "kind",
+        "details" => "available error packageName defaultLanguage contactEmail developerEmail contactPhone contactWebsite websiteUrl title",
+        "tracks" => "track releases countryAvailability",
+        "releases" => "name versionCodes status userFraction inAppUpdatePriority releaseNotes countryTargeting countries",
+        "releaseNotes" => "language text",
+        "countryAvailability" | "countryTargeting" => "countries restOfWorld syncWithProduction includeRestOfWorld",
+        "bundles" | "apks" => "versionCode sha1 sha256",
+        "listings" => "language title shortDescription fullDescription video languageCode description benefits",
+        "images" => "language imageType id url urls sha1 sha256",
+        "testers" => "track googleGroups",
+        "reviews" => "reviewId authorName starRating rating text originalText reviewerLanguage language device androidOsVersion appVersionCode appVersionName thumbsUpCount thumbsDownCount lastModified updatedAt replied developerComment reply developerReply",
+        "developerComment" | "reply" | "developerReply" => "text lastModified",
+        "reviewSummary" => "available complete total rated replied answered unreplied unanswered averageRating starDistribution ratingCounts replyRate error",
+        "starDistribution" | "ratingCounts" => "1 2 3 4 5",
+        "products" => "sku productId packageName title status purchaseType defaultLanguage defaultPrice price currency",
+        "defaultPrice" | "price" => "currency priceMicros",
+        "subscriptions" => "productId packageName title status listings basePlanIds basePlans",
+        "basePlans" => "basePlanId id name state regionalConfigs installmentsBasePlanType autoRenewingBasePlanType prepaidBasePlanType offers offersAvailable offersError",
+        "offers" => "offerId productId basePlanId state startTime endTime offerTags regionalConfigs phases",
+        "regionalConfigs" => "regionCode newSubscriberAvailability price",
+        "phases" => "duration recurrenceCount regionalConfigs",
+        "vitals" => "crashRate anrRate slowStartRate slowRenderingRate lmkRate excessiveWakeupRate stuckBackgroundWakelockRate",
+        "crashRate" | "anrRate" | "slowStartRate" | "slowRenderingRate" | "lmkRate" |
+        "excessiveWakeupRate" | "stuckBackgroundWakelockRate" => "available rows value unit error",
+        "rows" => "startTime aggregationPeriod dimensions metrics",
+        "metrics" => "metric value confidenceInterval",
+        "dimensions" => "dimension value label",
+        "anomalies" => "name id title description severity status detectedAt metricSet metric timelineSpec dimensions",
+        "timelineSpec" => "aggregationPeriod startTime endTime",
+        "errorIssues" => "name id title description severity status detectedAt type cause location errorReportCount distinctUsers distinctUsersPercent firstAppVersion lastAppVersion firstOsVersion lastOsVersion lastErrorReportTime issueUri sampleErrorReports annotations",
+        "firstAppVersion" | "lastAppVersion" => "versionCode",
+        "firstOsVersion" | "lastOsVersion" => "apiLevel",
+        "annotations" => "title body category",
+        "capabilities" => "entries accountEnumeration bulkReports declarations consoleLinks scopes endpoints editSafety runtime packageName snapshot prepareReply submitReply replyRequiresEditConsent authModes",
+        "entries" => "id area capability supported api reason workaround consoleUrl httpMethod endpoint scope conditional requiresGcsBucket bucketExamples",
+        "accountEnumeration" => "publisher reportingAppsSearch",
+        "publisher" => "supported reason knownPackages temporaryEdit",
+        "reportingAppsSearch" => "supported httpMethod endpoint scope",
+        "bulkReports" => "available conditional configured requiresGcsBucket bucketExamples reason consoleUrl",
+        "declarations" => "supported areas",
+        "scopes" | "endpoints" => "publisher reporting",
+        "editSafety" => "readsRequireTemporaryEdit commitUsed cleanup",
+        "runtime" => "publisher reporting partial",
+        "temporaryEdit" => "created deleted consented cleanupError",
+        "reporting" => "availableMetrics unavailableMetrics partial",
+        _ => "",
+    }
+}
+
+fn redact_section_error(error: &mut Value) {
+    if !error.is_null() {
+        *error = json!({"kind":known_failure(error["kind"].as_str()).unwrap_or("unavailable")});
+    }
+}
+
+fn project_success(mut value: Value, request: &Request) -> Result<Value, BridgeError> {
+    use crate::dashboard_boundary::{inspect, project};
+    inspect(&value, 0)?;
+    if value["packageName"].as_str() != Some(&request.package_name) {
+        return Err(BridgeError::protocol());
+    }
+    match request.action {
+        Action::Snapshot => {
+            let lists = ["tracks", "bundles", "apks", "listings", "images", "countries", "testers",
+                "reviews", "products", "subscriptions", "anomalies", "errorIssues", "warnings"];
+            let records = ["details", "reviewSummary", "vitals", "capabilities"];
+            if !value["reviews"].is_array() || !value["capabilities"].is_object()
+                || lists.iter().any(|key| value.get(*key).is_some_and(|v| !v.is_array()))
+                || records.iter().any(|key| value.get(*key).is_some_and(|v| !v.is_object())) {
+                return Err(BridgeError::protocol());
+            }
+            // Diagnostics from partial reads have their own positions in a
+            // successful snapshot. Keep local categories here as on failure.
+            for path in ["/details/error", "/reviewSummary/error",
+                "/capabilities/runtime/publisher/temporaryEdit/cleanupError"] {
+                if let Some(error) = value.pointer_mut(path) { redact_section_error(error); }
+            }
+            if let Some(metrics) = value.get_mut("vitals").and_then(Value::as_object_mut) {
+                for metric in metrics.values_mut() {
+                    if let Some(error) = metric.get_mut("error") { redact_section_error(error); }
+                }
+            }
+            if let Some(warnings) = value.get_mut("warnings").and_then(Value::as_array_mut) {
+                for warning in warnings {
+                    let safe = match warning.as_str() {
+                        Some("Play temporary edit cleanup failed") => "Play temporary edit cleanup failed",
+                        Some("Reviews limited to the first 20 pages returned by Google Play.") =>
+                            "Reviews limited to the first 20 pages returned by Google Play.",
+                        _ => "A Google Play dashboard section was unavailable.",
+                    };
+                    *warning = Value::from(safe);
+                }
+            }
+            project(&mut value, "snapshot", snapshot_fields);
+        }
+        Action::PrepareReply => {
+            let expected = json!({"packageName":request.package_name, "reviewId":request.review_id, "text":request.text});
+            if value != expected { return Err(BridgeError::protocol()); }
+        }
+        Action::SubmitReply => {
+            if value["reviewId"].as_str() != request.review_id.as_deref()
+                || value["replyText"].as_str() != request.text.as_deref()
+                || !(value["lastEdited"].is_null() || value["lastEdited"].as_str().is_some_and(|s| s.len() <= 80)) {
+                return Err(BridgeError::protocol());
+            }
+            value = json!({"packageName":request.package_name, "reviewId":request.review_id,
+                "replyText":request.text, "lastEdited":value["lastEdited"],
+                "endpoint":format!("applications/{}/reviews/{}:reply",request.package_name,request.review_id.as_deref().unwrap())});
+        }
+    }
+    Ok(value)
 }
 
 fn run_child(runtime: &VerifiedRuntime, request: &Request,
@@ -330,10 +435,11 @@ fn run_child(runtime: &VerifiedRuntime, request: &Request,
         return Err(BridgeError::protocol());
     }
     if let Some(error) = value.get("error") {
+        crate::dashboard_boundary::inspect(&value, 0)?;
         return Err(worker_failure(error));
     }
     if !status.success() { return Err(BridgeError::protocol()); }
-    Ok(value)
+    project_success(value, request)
 }
 
 #[cfg(unix)]
@@ -411,8 +517,17 @@ pub(crate) fn unavailable() -> BridgeError {
 }
 
 pub(crate) fn execute(runtime: &VerifiedRuntime, request: &Request,
-                      material: Option<Zeroizing<Vec<u8>>>) -> Result<Value, BridgeError> {
-    run_child(runtime, request, material)
+                      material: Option<Zeroizing<Vec<u8>>>, account: crate::dashboard_boundary::Fingerprint,
+                      approval: &mut crate::dashboard_boundary::PreparedReply) -> Result<Value, BridgeError> {
+    let mode: &[u8] = match request.auth_mode { AuthMode::Adc => b"adc", AuthMode::Vault => b"vault" };
+    let reply = crate::dashboard_boundary::fingerprint(&[&account, mode, request.package_name.as_bytes(),
+        request.review_id.as_deref().unwrap_or_default().as_bytes(), request.text.as_deref().unwrap_or_default().as_bytes()]);
+    if request.action == Action::SubmitReply && !approval.consume(reply) {
+        return Err(BridgeError::new("play_dashboard_refused_reply-not-prepared", "Prepare the reply again before submitting."));
+    }
+    let result = run_child(runtime, request, material)?;
+    if request.action == Action::PrepareReply { approval.record(reply); }
+    Ok(result)
 }
 
 pub(crate) fn busy() -> BridgeError {
@@ -457,14 +572,14 @@ mod tests {
     }
 
     #[test]
-    fn worker_failure_exposes_only_safe_kind_status_and_reason() {
+    fn worker_failure_exposes_only_closed_categories() {
         let failure = worker_failure(&json!({"code":"play_dashboard_refused",
             "kind":"rate-limited", "status":429, "reason":"rateLimitExceeded",
             "message":"Bearer SECRET-TOKEN"}));
         assert_eq!(failure.code, "play_dashboard_refused_rate-limited");
         assert!(failure.retryable);
-        assert!(failure.message.contains("HTTP 429"));
-        assert!(failure.message.contains("rateLimitExceeded"));
+        assert!(!failure.message.contains("HTTP 429"));
+        assert!(!failure.message.contains("rateLimitExceeded"));
         assert!(!failure.message.contains("SECRET-TOKEN"));
         let hostile = worker_failure(&json!({"code":"play_dashboard_refused",
             "kind":"Bad Kind", "status":"401", "reason":"a\nb"}));
@@ -494,6 +609,32 @@ mod tests {
         assert!(read_adc_file(&link).is_err());
         assert!(read_adc_file(&root.join("missing.json")).unwrap().is_none());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn worker_projection_checks_action_target_text_and_nested_data() {
+        let mut input = json!({"action":"prepareReply","authMode":"adc",
+            "packageName":"com.example.app","reviewId":"r","text":"Thank you"});
+        let prepared = request(input.clone()).unwrap();
+        let ok = json!({"packageName":"com.example.app","reviewId":"r","text":"Thank you"});
+        assert_eq!(project_success(ok.clone(), &prepared).unwrap(), ok);
+        let mut wrong = ok.clone();
+        wrong["text"] = json!("different");
+        assert!(project_success(wrong, &prepared).is_err());
+        input["action"] = json!("submitReply");
+        input["confirmed"] = json!(true);
+        assert!(project_success(ok, &request(input).unwrap()).is_err());
+
+        let snapshot = request(json!({"action":"snapshot","authMode":"vault",
+            "packageName":"com.example.app","editConsent":true})).unwrap();
+        let mut page = json!({"packageName":"com.example.app","reviews":[{"reviewId":"r",
+            "developerReply":{"text":"Hello","extra":"opaque"}}],"capabilities":{"prepareReply":true},
+            "warnings":["opaque"],"extra":"opaque"});
+        let projected = project_success(page.clone(), &snapshot).unwrap();
+        assert_eq!(projected["reviews"][0]["developerReply"], json!({"text":"Hello"}));
+        assert!(!projected.to_string().contains("opaque"));
+        page["extra"] = json!({"accessToken":"sensitive"});
+        assert!(project_success(page, &snapshot).is_err());
     }
 
     #[test]

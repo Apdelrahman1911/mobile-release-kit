@@ -269,7 +269,7 @@ export function ascRequest(operation: unknown, rawArgs: unknown): AscRequest | n
  * the exact `{"request":{"operation","args"}}` frame as UTF-8 bytes; callers
  * can still inject their own invoker for tests or a preview runtime.
  */
-export function encodeAscInvokeBody(request: AscRequest): Uint8Array {
+export function encodeAscInvokeBody(request: AscRequest | { operation: 'prepareDelete', args: { responseId: string } }): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({
     request: { operation: request.operation, args: request.args },
   }));

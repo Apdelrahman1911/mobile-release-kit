@@ -1028,16 +1028,23 @@ async fn play_dashboard(webview: Webview, request: Value, state: State<'_, Shell
     // calls cannot open/clean temporary edits against the same account.
     let guard = bridge.play_dashboard_guard()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = guard;
+        let mut guard = guard;
+        let mut approval = std::mem::take(&mut *guard);
+        // A failed new prepare/read also retires the previous draft.
+        if input.action != Action::SubmitReply { approval.clear(); }
         let runtime = bridge.play_dashboard_runtime()?;
         use crate::play_dashboard::{Action, AuthMode};
-        let material = match (input.action, input.auth_mode()) {
-            (Action::PrepareReply, _) => None,
-            (_, AuthMode::Vault) =>
-                Some(document.play_dashboard_service_account(input.package_name())?),
-            (_, AuthMode::Adc) => crate::play_dashboard::adc_material()?,
+        let prepare = input.action == Action::PrepareReply;
+        let (account, material) = match input.auth_mode() {
+            AuthMode::Vault => document.play_dashboard_service_account(input.package_name(), prepare)?,
+            AuthMode::Adc => {
+                let bytes = crate::play_dashboard::adc_material()?.ok_or_else(crate::play_dashboard::unavailable)?;
+                (crate::dashboard_boundary::fingerprint(&[bytes.as_slice()]), if prepare { None } else { Some(bytes) })
+            }
         };
-        crate::play_dashboard::execute(&runtime, &input, material)
+        let result = crate::play_dashboard::execute(&runtime, &input, material, account, &mut approval)?;
+        *guard = approval;
+        Ok(result)
     }).await.map_err(|_| BridgeError::protocol())?
 }
 
