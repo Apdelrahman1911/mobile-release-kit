@@ -47,7 +47,8 @@ const groupOf = (part: Component): AndroidToolSourceRole => part === 'sdk-platfo
 const sha = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 export function parseStagedToolSources(value: unknown): StagedToolSourcesData | null {
   try {
-    const schema = value && typeof value === 'object' ? Object.getOwnPropertyDescriptor(value, 'schemaVersion')?.value : null;
+    const descriptor = value && typeof value === 'object' ? Object.getOwnPropertyDescriptor(value, 'schemaVersion') : undefined;
+    const schema = descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : null;
     const v = fields(value, ['schemaVersion', 'kind', 'operationId', 'contextSha256', 'referenceSha256', 'projectionSha256',
       'cacheJob', 'lookupScope', 'reusedArchives', 'downloadedArchives', 'groups', 'assurance', ...(schema === 2 ? ['copiedSourceComponents'] : [])]);
     if (!v || ![1, 2].includes(v.schemaVersion as number) || v.kind !== 'staged-tool-sources' || typeof v.operationId !== 'string' ||
@@ -78,7 +79,7 @@ export function parseStagedToolSources(value: unknown): StagedToolSourcesData | 
       parsedGroups.push({ group: role, components: actual, allRequiredComponentsStaged: complete,
         next: complete ? 'choose-native-source' : 'complete-sdk-manually' });
     }
-    return { ...v, reusedArchives: reused, downloadedArchives: downloaded, groups: parsedGroups, assurance } as StagedToolSourcesData;
+    return { ...v, ...(schema === 2 ? { copiedSourceComponents: copied } : {}), reusedArchives: reused, downloadedArchives: downloaded, groups: parsedGroups, assurance } as StagedToolSourcesData;
   } catch { return null; }
 }
 

@@ -245,7 +245,10 @@ export class EvidenceController<S extends EvidenceWireStatus> {
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(patch: Partial<EvidenceView<S>>): void {
     if (this.disposed) return;
-    this.state = freeze({ ...this.state, ...patch }); for (const listener of this.listeners) listener();
+    this.state = freeze({ ...this.state, ...patch });
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* A display error cannot interrupt the original operation. */ }
+    }
   }
   private prior(): EvidenceView<S>['stale'] { const s = this.state.status; return s?.selection && s.result ? { selection: s.selection, result: s.result } : this.state.stale; }
   private clearTimer(): void { if (this.timer !== null) clearTimeout(this.timer); this.timer = null; }
@@ -267,7 +270,8 @@ export class EvidenceController<S extends EvidenceWireStatus> {
     else this.update({ status: null, uncertain: false, error: evidenceError({ code: 'artifact_evidence_unavailable' }) });
   }
   startReason(): string | null {
-    const other = this.otherOperationReason(); if (other) return other;
+    try { const other = this.otherOperationReason(); if (other) return other; }
+    catch { return 'Check the other operation’s status before inspecting evidence.'; }
     if (this.state.mode !== 'native' || this.state.status?.availability === 'unavailable') return messages.artifact_evidence_unavailable!;
     if (this.state.integrityFailed) return messages.artifact_evidence_protocol!;
     if (this.state.status?.phase === 'unknown') return messages.artifact_evidence_cleanup_unknown!;

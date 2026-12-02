@@ -622,3 +622,27 @@ test('actual app connection teardown suppresses unissued Start and late replies 
     assert.equal(h.controller.start(true), false);
   }
 });
+
+test('installation records and errors require own data descriptors', () => {
+  const error = { get code() { throw Error('unexpected code read'); } };
+  let parsed, sanitized;
+  Object.defineProperty(Object.prototype, 'operationId', { configurable: true, writable: true, value: { enumerable: true, value: 7 } });
+  Object.defineProperty(Object.prototype, 'value', { configurable: true, value: 'busy' });
+  try {
+    parsed = parseInstallationCancel({ unrelated: true });
+    sanitized = installationCheckError(error);
+  } finally {
+    delete Object.prototype.value;
+    delete Object.prototype.operationId;
+  }
+  assert.equal(parsed, null);
+  assert.equal(sanitized.code, 'installation_check_unconfirmed');
+});
+
+test('a display exception cannot strand the initial installation status read', async () => {
+  const controller = new InstallationCheckController({ installationStatus: async () => initial() }, true);
+  controller.attach(() => { throw Error('private display detail'); });
+  await flush();
+  assert.equal(controller.snapshot().status.canStart, true);
+  controller.dispose();
+});

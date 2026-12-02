@@ -196,3 +196,12 @@ test('the existing Environment view is wired to the guide and original explicit 
   assert.match(source, /controller\.checkStatus\(\)/); assert.match(source, /if \(compact && !active && !unconfirmed && !unknown && !state\.observationIssue\) return null/);
   assert.doesNotMatch(source, /Open the Mac App Store/);
 });
+
+test('a throwing display subscriber cannot strand a tool plan read', async () => {
+  const h = harness();
+  const off = h.controller.subscribe(() => { throw Error('private render detail'); });
+  assert.equal(await h.controller.refresh(), true);
+  off();
+  assert.equal(await h.controller.refresh(), true);
+  assert.equal(h.reads.length, 2);
+});

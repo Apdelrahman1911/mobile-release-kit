@@ -44,3 +44,10 @@ test('old one-piece reports remain incomplete and never gain a copied component 
   old.groups[0].allRequiredComponentsStaged = true; old.groups[0].next = 'choose-native-source';
   assert.equal(parseStagedToolSources(old), null);
 });
+
+test('parsed SDK components are independent of the original array', () => {
+  const input = report();
+  const parsed = parseStagedToolSources(input);
+  Object.defineProperty(input.copiedSourceComponents, '0', { get() { throw Error('original array read'); } });
+  assert.deepEqual(parsed.copiedSourceComponents, ['sdk-platform']);
+});

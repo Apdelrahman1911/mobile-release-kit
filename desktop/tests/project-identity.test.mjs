@@ -444,3 +444,38 @@ test('comparison preserves array order but ignores harmless JSON object property
   assert.equal(identityDataEqual({ a: [1, 2] }, { a: [2, 1] }), false);
   assert.equal(FIXTURE.android.preview.warnings[0], IDENTITY_NEW_WARNING);
 });
+
+test('an unavailable idle owner snapshot can recover before submission', () => {
+  const h = harness();
+  h.behavior.peek = () => { throw Error('private owner detail'); };
+  h.c.sync();
+  assert.equal(h.state.actions.analyze, false);
+  delete h.behavior.peek;
+  h.c.sync();
+  assert.equal(h.c.analyze(), true);
+});
+
+test('Check Status can restore a failed identity display subscription', () => {
+  const h = harness();
+  let subscriptions = 0;
+  const port = { ...h.port, subscribe(listener) {
+    if (++subscriptions === 1) throw Error('private subscription detail');
+    return h.port.subscribe(listener);
+  } };
+  const c = new ProjectIdentityController(() => h.context, port);
+  allControllers.push(c);
+  c.subscribe(() => {});
+  assert.equal(c.analyze(), false);
+  c.checkStatus();
+  h.publish(null);
+  assert.equal(c.analyze(), true);
+  assert.equal(subscriptions, 2);
+});
+
+test('a display exception cannot permanently retire idle identity actions', () => {
+  const h = harness();
+  const off = h.c.subscribe(() => { throw Error('private display detail'); });
+  h.c.sync();
+  off();
+  assert.equal(h.c.analyze(), true);
+});

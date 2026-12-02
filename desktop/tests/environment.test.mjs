@@ -258,3 +258,28 @@ test('Finder bridge has one fixed empty request, no fallback and no fabricated c
     assert.ok(!JSON.stringify(safe).includes('PRIVATE'));
   }
 });
+
+test('a peer failure after publishing pending releases the unsent environment request', async () => {
+  const h = controlled();
+  let checks = 0;
+  const controller = new EnvironmentController(() => h.selected, () => {
+    if (++checks === 2) throw Error('private peer detail');
+    return null;
+  });
+  controller.setConnection(h.api, info);
+  controller.syncProject();
+  await controller.refresh();
+  assert.equal(controller.getSnapshot().pending, null);
+  assert.equal(h.calls.length, 0);
+  assert.equal(controller.startReason(), null);
+});
+
+test('a display exception cannot latch an environment read', async () => {
+  const h = controlled();
+  h.controller.subscribe(() => { throw Error('private display detail'); });
+  const pending = h.controller.refresh();
+  h.calls[0]?.resolve(fixture(request()));
+  await pending;
+  assert.equal(h.controller.getSnapshot().pending, null);
+  assert.equal(h.calls.length, 1);
+});

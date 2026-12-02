@@ -86,7 +86,10 @@ export class ExternalProjectObservationController {
 
   private update(patch: Partial<ExternalProjectObservationState>): void {
     this.state = Object.freeze({ ...this.state, ...patch });
-    if (!this.disposed) for (const listener of this.listeners) listener();
+    if (this.disposed) return;
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* A display error cannot interrupt the original operation. */ }
+    }
   }
   private clearTimer(): void {
     if (this.timer !== null) this.clock.clearTimeout(this.timer);
