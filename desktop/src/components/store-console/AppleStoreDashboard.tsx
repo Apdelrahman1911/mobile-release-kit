@@ -159,7 +159,7 @@ function ErrorState({ error, onRetry }: {
       <div>
         <strong>Could not read this section</strong>
         <span>{error.message}</span>
-        <code>{error.code}</code>
+        <code className="technical-only">{error.code}</code>
         {error.retryAfter !== undefined && <span>Try again in about {error.retryAfter} seconds.</span>}
       </div>
       {onRetry && <button type="button" className="asc-button asc-button--secondary" onClick={onRetry}>Retry</button>}
@@ -184,7 +184,7 @@ function ResourceBlock({ resource, store, emptyTitle, emptyDetail, skeletonRows 
           code: 'unknown-error',
           message: 'No further detail was returned.',
         }} onRetry={retry} />
-        {resource.items.length > 0 && <div className="asc-stale-data">{children(resource.items)}</div>}
+        {resource.items.length > 0 && <div className="asc-stale-data"><p>Showing the last successful update.</p>{children(resource.items)}</div>}
       </div>
     );
   }
@@ -195,7 +195,7 @@ function ResourceBlock({ resource, store, emptyTitle, emptyDetail, skeletonRows 
     <div aria-busy={resource.status === 'refreshing'}>
       {resource.status === 'refreshing' && <p className="asc-refreshing" role="status">Refreshing…</p>}
       {children(resource.items)}
-      {resource.hasMore && <p className="asc-note">Apple returned a bounded first page. Open App Store Connect for the complete list.</p>}
+      {resource.hasMore && <p className="asc-note">Showing the first page of results. Open App Store Connect for the complete list.</p>}
     </div>
   );
 }
@@ -348,7 +348,7 @@ function BuildSignals({ build }: { readonly build: AscItem }): ReactNode {
                 <li key={`${warning.code}-${index}`}>
                   <Badge value={warning.code} />
                   <div>
-                    <strong>{warning.code}</strong>
+                    <code className="technical-only">{warning.code}</code>
                     <p>{warning.message}</p>
                   </div>
                 </li>
@@ -362,8 +362,8 @@ function BuildSignals({ build }: { readonly build: AscItem }): ReactNode {
         <dl className="asc-detail-list">
           <div><dt>Review state</dt><dd>{review?.state ? <Badge value={review.state} /> : '—'}</dd></div>
           <div><dt>Submitted</dt><dd>{review?.submittedDate ? formatDateTime(review.submittedDate) : '—'}</dd></div>
-          <div><dt>Internal state</dt><dd>{detail?.internalState || '—'}</dd></div>
-          <div><dt>External state</dt><dd>{detail?.externalState || '—'}</dd></div>
+          <div><dt>Internal state</dt><dd>{detail?.internalState ? <>{humanizeState(detail.internalState)}<code className="technical-only"> {detail.internalState}</code></> : '—'}</dd></div>
+          <div><dt>External state</dt><dd>{detail?.externalState ? <>{humanizeState(detail.externalState)}<code className="technical-only"> {detail.externalState}</code></> : '—'}</dd></div>
         </dl>
         {notes.length === 0
           ? <p className="asc-note">No localized “What’s New” notes were returned.</p>
@@ -741,7 +741,7 @@ function BuildsTab({ store, appId }: {
               ? <Badge value={itemBoolean(group, 'isInternalGroup') ? 'internal' : 'external'} />
               : undefined} />
           <ResourceBlock resource={testers} store={store} emptyTitle="No testers"
-            emptyDetail="This group has no tester rows in the bounded response.">
+            emptyDetail="Apple returned no testers for this group.">
             {(items) => (
               <ul className="asc-people-list">
                 {items.map((item) => (
@@ -1063,7 +1063,7 @@ function MonetizationTab({ store, appId }: {
         <section className="asc-panel">
           <SectionTitle title={`Subscriptions · ${groupLabel(group)}`} />
           <ResourceBlock resource={subscriptions} store={store} emptyTitle="No subscriptions"
-            emptyDetail="This group has no subscription rows in the bounded response.">
+            emptyDetail="Apple returned no subscriptions for this group.">
             {(items) => (
               <div className="asc-card-grid">
                 {items.map((item) => (
@@ -1109,7 +1109,7 @@ function ChainLevel({ label, resource, store, selectedId, onSelect, emptyTitle, 
                     <button type="button" className={`asc-chain${item.id === selectedId ? ' is-selected' : ''}`}
                       aria-pressed={item.id === selectedId} onClick={() => onSelect(item.id)}>
                       <span>{itemText(item, 'name', 'title', 'reportName', 'processingDate', 'granularity') || `${label} ${item.id}`}</span>
-                      <code>{item.id}</code>
+                      <code className="technical-only">{item.id}</code>
                     </button>
                   </li>
                 ))}
@@ -1162,7 +1162,7 @@ function AnalyticsExplorer({ store, appId }: {
         <SectionTitle title="Segments" detail="Segment rows for the selected analytics instance." />
         {currentInstanceId
           ? <ResourceBlock resource={segments} store={store} emptyTitle="No segments"
-              emptyDetail="This instance has no segment rows in the bounded response.">
+              emptyDetail="Apple returned no downloadable segments for this report instance.">
               {(items) => (
                 <ul className="asc-link-list" aria-label="Analytics segments">
                   {items.map((item) => {
@@ -1302,11 +1302,12 @@ function AnalyticsTab({ store, appId }: {
           <div className="asc-field">
             <label htmlFor={vendorId}>Vendor number</label>
             <input id={vendorId} inputMode="numeric" autoComplete="off" spellCheck={false} maxLength={20}
-              value={vendor} onChange={(event) => setVendor(event.target.value)} placeholder="e.g. 12345678" />
+              aria-invalid={!!vendorError} aria-describedby={vendorError ? `${vendorId}-error` : undefined}
+              value={vendor} onChange={(event) => { setVendor(event.target.value); setVendorError(null); }} placeholder="e.g. 12345678" />
           </div>
           <button type="submit" className="asc-button asc-button--secondary">Load sales</button>
         </form>
-        {vendorError && <p className="asc-inline-error" role="alert">{vendorError}</p>}
+        {vendorError && <p id={`${vendorId}-error`} className="asc-inline-error" role="alert">{vendorError}</p>}
         {submittedVendor && (
           <ResourceBlock resource={sales} store={store} emptyTitle="No sales rows"
             emptyDetail={`Apple returned no ${submittedReportType} rows for this vendor number.`}>
@@ -1346,7 +1347,7 @@ function CapabilitiesTab({ store, appId, app }: {
       <section className="asc-panel">
         <SectionTitle title="API capabilities" detail="Fixed operations this installed dashboard can request." />
         <ResourceBlock resource={capabilities} store={store} emptyTitle="No capability rows"
-          emptyDetail="The native bridge did not return a capability list. Console links below still open Apple’s official pages.">
+          emptyDetail="Available actions could not be determined. Use the links below to open App Store Connect.">
           {(items) => (
             <ul className="asc-capability-list">
               {items.map((item) => {
@@ -1376,7 +1377,7 @@ function CapabilitiesTab({ store, appId, app }: {
                         </div>
                       )}
                       {stringList(item.endpoints).map((endpoint) => (
-                        <p key={endpoint}><code>{endpoint}</code></p>
+                        <p key={endpoint} className="technical-only"><code>{endpoint}</code></p>
                       ))}
                       {roleSource && <p className="asc-note">{roleSource}</p>}
                       {endpoints.length > 0 && (
@@ -1506,7 +1507,7 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
         </dl>
         {error && (
           <div className="asc-error" role="alert">
-            <div><strong>{error.message}</strong><code>{error.code}</code></div>
+            <div><strong>{error.message}</strong><code className="technical-only">{error.code}</code></div>
           </div>
         )}
         {!success && !error && (
@@ -1549,7 +1550,7 @@ function AppSelectionPrompt({ state, store }: {
     }} onRetry={() => { void store.refresh('apps'); }} />;
   }
   return <EmptyState title="No App Store Connect app selected"
-    detail="Choose an app from the portfolio selector. Reads stay lazy until a section needs them." />;
+    detail={state.apps.items.length ? "Choose an app above to see its store information." : "Check the linked account’s app access, then refresh the app list."} />;
 }
 
 export function AppleStoreDashboard({

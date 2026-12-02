@@ -157,7 +157,7 @@ function ReviewRow({ review, disabledReason, onReply }: { review: PlayReview; di
       aria-describedby={disabledReason ? `play-review-reply-reason-${review.reviewId}` : undefined}
       onClick={(event) => onReply(event.currentTarget)}>{review.reply ? 'Prepare an updated reply' : 'Prepare a reply'}</button>}
     {onReply && disabledReason && <p id={`play-review-reply-reason-${review.reviewId}`} className="play-inline-reason">{disabledReason}</p>}
-    {!onReply && <p className="play-inline-reason">Reply actions are not wired for this view.</p>}
+    {!onReply && <p className="play-inline-reason">Reply in Play Console.</p>}
   </li>;
 }
 
@@ -225,7 +225,7 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
                 onChange={(event) => onAcknowledge(event.target.checked)} />
               <span>I understand the snapshot read used a temporary, never-committed Google Play edit and that submitting publishes this exact reply publicly. I have reviewed the text above.</span>
             </label>}
-            {reply.error && <div className="notice notice-danger" role="alert"><Icon name="info" /><div><strong>{reply.error.code}</strong><p>{reply.error.message}</p></div></div>}
+            {reply.error && <div className="notice notice-danger" role="alert"><Icon name="info" /><div><strong>Could not complete this reply</strong><code className="technical-only">{reply.error.code}</code><p>{reply.error.message}</p></div></div>}
             {prepareReason && reply.phase !== 'review' && <p className="play-inline-reason" role="status">{prepareReason}</p>}
             {submitReason && reply.phase === 'review' && <p className="play-inline-reason" role="status">{submitReason}</p>}
             <div className="play-modal-actions">
@@ -277,7 +277,7 @@ function VitalsSection({ view }: { view: PlayPackageView }) {
   return <>
     {section('Vitals', 'Reported metrics only. A missing metric is not a zero or a pass.',
       snapshot.vitals.metrics.length === 0
-        ? <EmptyState compact icon="info" title="No vital metrics were returned" description="This snapshot did not include crash, ANR, startup or rendering metrics. This is not evidence that the app is healthy." />
+        ? <EmptyState compact icon="info" title="No vital metrics were returned" description="Check Android vitals in Play Console for crash and performance data." />
         : <div className="play-vitals">
             <p className="play-section-note">Period: {snapshot.vitals.period ?? 'not reported'}</p>
             <div className="play-vital-grid">{snapshot.vitals.metrics.map((metric) => <div className="play-vital" key={metric.key}>
@@ -311,7 +311,7 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
     <div className="play-monetization-grid">
       <div>
         <h3>One-time products</h3>
-        {snapshot.products.length === 0 ? <EmptyState compact icon="box" title="No one-time products were returned" description="No product record is not a statement that monetization is disabled." />
+        {snapshot.products.length === 0 ? <EmptyState compact icon="box" title="No one-time products were returned" description="Check one-time products in Play Console for the current catalog." />
           : <div className="store-console-table-wrap"><table className="store-console-table">
               <thead><tr><th>Product</th><th>Status</th><th>Price</th><th>Type</th></tr></thead>
               <tbody>{snapshot.products.map((product) => <tr key={product.productId}>
@@ -323,7 +323,7 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
       </div>
       <div>
         <h3>Subscriptions</h3>
-        {snapshot.subscriptions.length === 0 ? <EmptyState compact icon="box" title="No subscriptions were returned" description="No subscription record is not a statement that billing is inactive." />
+        {snapshot.subscriptions.length === 0 ? <EmptyState compact icon="box" title="No subscriptions were returned" description="Check subscriptions in Play Console for the current catalog." />
           : <div className="store-console-table-wrap"><table className="store-console-table">
               <thead><tr><th>Subscription</th><th>Status</th><th>Base plans</th></tr></thead>
               <tbody>{snapshot.subscriptions.map((subscription) => <tr key={subscription.productId}>
@@ -344,7 +344,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
   const selected = state.packages.find((entry) => entry.packageName === state.selectedPackageName) ?? null;
   const snapshot = selected?.snapshot ?? null;
   const canReply = snapshot !== null && hasPlayReplyCapability(snapshot);
-  const replyBlocked = !actions.startReply ? 'Reply actions are not wired for this view.'
+  const replyBlocked = !actions.startReply ? 'Reply in Play Console.'
     : !snapshot ? 'Read a Play snapshot before replying.'
       : selected?.stale ? 'This snapshot is stale after a failed refresh. Refresh before replying.'
         : !canReply ? 'This Play response did not report reply preparation and submission as available.'
@@ -379,9 +379,9 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
         <label>
           <input type="checkbox" checked={state.readEditConsent} disabled={!actions.acknowledgeReadEditRisk}
             onChange={(event) => actions.acknowledgeReadEditRisk?.(event.target.checked)} />
-          <span>I understand that reading Play publisher data opens a temporary Google Play edit. The dashboard never commits it; the native owner deletes it in cleanup.</span>
+          <span>I understand that reading Play publisher data opens a temporary Google Play edit. The dashboard never commits it; it asks Google Play to delete it when the read finishes.</span>
         </label>
-        <p id={readConsentId}>A read can still fail or leave cleanup uncertain. Refresh is disabled until this exact risk is acknowledged; a temporary edit is not a Store release action.</p>
+        <p id={readConsentId}>If Google Play cannot confirm deletion, check the edit in Play Console before refreshing again.</p>
       </div>
     </div>
 
@@ -400,7 +400,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
     </div>}
 
     {state.packages.length === 0
-      ? <div className="card"><EmptyState icon="android" title="No Play packages are configured" description="Add at least one package and choose application-default or vault authentication in the parent configuration. This dashboard does not guess a package." /></div>
+      ? <div className="card"><EmptyState icon="android" title="No Play packages are configured" description="Set the Android application ID in Project settings, then return here." /></div>
       : <>
         <div className="play-package-list" aria-label="Configured Play packages">
           {state.packages.map((entry) => <PackageSummary key={`${entry.packageName}:${entry.authMode}`} entry={entry}
@@ -418,9 +418,9 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
             <p>Successful read {formatDate(selected.fetchedAt)}. Release, review and reply state may have changed since then.</p>
           </div>
         </div>}
-        {selected?.loading && !snapshot && <div className="card"><EmptyState icon="clock" title="Reading the selected Play package" description="The native snapshot request is still running. No release, review or reply data is inferred while it waits." /></div>}
+        {selected?.loading && !snapshot && <div className="card" role="status"><EmptyState icon="clock" title="Reading the selected Play package" description="Getting release tracks, listings and reviews from Google Play." /></div>}
         {!selected && <div className="card"><EmptyState icon="android" title="Choose a Play package" description="Select a configured package to see its last snapshot. Reading is separated from every reply action." /></div>}
-        {!selected?.loading && !selected?.error && !snapshot && selected && <div className="card"><EmptyState icon="refresh" title="No Play snapshot has been read" description={state.readEditConsent ? 'Refresh this package explicitly. The dashboard does not contact Play, open an edit or create test data on mount.' : 'Acknowledge the temporary read edit risk above, then refresh this package explicitly. No read or edit starts automatically.'} /></div>}
+        {!selected?.loading && !selected?.error && !snapshot && selected && <div className="card"><EmptyState icon="refresh" title="No Play snapshot has been read" description={state.readEditConsent ? 'Choose Refresh selected to load this app from Google Play.' : 'Review the temporary edit notice above, then choose Refresh selected.'} /></div>}
 
         {snapshot && selected && <>
           <section className="store-console-section play-overview">
@@ -491,9 +491,9 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
                   <ConsoleLink packageName={selected.packageName} area="tracks" label="Open release tracks" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
                 </SectionHeading>
                 {snapshot.tracks.length === 0
-                  ? <EmptyState compact icon="rocket" title="No release tracks were returned" description="An empty track list does not prove that no release exists or that the app is unpublished." />
+                  ? <EmptyState compact icon="rocket" title="No release tracks were returned" description="Open release tracks in Play Console to check the latest releases." />
                   : <div className="play-tracks">{snapshot.tracks.map((track) => <div className="play-track" key={track.track}>
-                      <div className="play-track-heading"><div><h3>{track.title}</h3><code>{track.track}</code></div><Badge tone="neutral">{track.releases.length} release{track.releases.length === 1 ? '' : 's'}</Badge></div>
+                      <div className="play-track-heading"><div><h3>{track.title}</h3><code className="technical-only">{track.track}</code></div><Badge tone="neutral">{track.releases.length} release{track.releases.length === 1 ? '' : 's'}</Badge></div>
                       {track.releases.length === 0
                         ? <p className="play-section-note">No releases were returned for this track.</p>
                         : <ul className="play-release-list">{track.releases.map((release, index) => <ReleaseRow key={`${release.name}-${index}`} release={release} packageName={selected.packageName} onNavigate={onNavigate} />)}</ul>}
@@ -515,7 +515,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
                   <ConsoleLink packageName={selected.packageName} area="listings" label="Open store listing" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
                 </SectionHeading>
                 {snapshot.listings.length === 0
-                  ? <EmptyState compact icon="metadata" title="No localized listings were returned" description="This is not proof that the store listing is empty or that all languages are missing." />
+                  ? <EmptyState compact icon="metadata" title="No localized listings were returned" description="Open the store listing in Play Console to check available languages." />
                   : <div className="play-listings">{snapshot.listings.map((listing) => <article className="play-listing" key={listing.language}>
                       <div className="play-listing-heading"><div><Badge tone="neutral">{listing.language}</Badge><h3>{listing.title || 'No title reported'}</h3></div>{listing.video && safeAssetUrl(listing.video) && <a className="text-button" href={safeAssetUrl(listing.video) ?? undefined} target="_blank" rel="noopener noreferrer">Open video ↗</a>}</div>
                       <p><strong>Short description</strong>{listing.shortDescription || 'Not reported'}</p>
@@ -571,7 +571,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
                   })}</div>
                 </div>}
                 <RatingCounts filters={reviewFilters} onChange={setReviewFilters} />
-                <p className="play-section-note">Showing {reviews.length} of {snapshot.reviews.length} returned reviews. Filtering never changes the provider record.</p>
+                <p className="play-section-note" role="status">Showing {reviews.length} of {snapshot.reviews.length} reviews.</p>
                 {snapshot.reviews.length === 0
                   ? <EmptyState compact icon="list" title={snapshot.reviewSummary.available ? 'No reviews were returned' : 'Reviews could not be read'}
                       description={snapshot.reviewSummary.available
