@@ -216,7 +216,7 @@ export class RequestCache {
   }
 
   private store(key: string, value: unknown, ttlMs: number): void {
-    if (this.maxEntries === 0) return;
+    if (this.maxEntries === 0 || ttlMs === 0) return;
     this.entries.delete(key);
     this.entries.set(key, { value, expiresAt: this.readNow() + ttlMs });
     while (this.entries.size > this.maxEntries) {
