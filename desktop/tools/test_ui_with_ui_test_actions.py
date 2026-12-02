@@ -100,6 +100,13 @@ class Browser:
         self.post("/element/" + option[ELEMENT] + "/click", {})
         require(self.read("return arguments[0].value", select) == value, f"Did not select {value}")
 
+    def key(self, name):
+        value = {"ArrowRight": "\ue014", "ArrowLeft": "\ue012", "Home": "\ue011",
+                 "End": "\ue010", "Escape": "\ue00c", "Tab": "\ue004"}[name]
+        self.post("/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": [
+            {"type": "keyDown", "value": value}, {"type": "keyUp", "value": value},
+        ]}]})
+
     def enter(self, selector, value):
         element = self.element(selector)
         self.post("/element/" + element[ELEMENT] + "/value", {"text": value})
@@ -141,13 +148,15 @@ class Browser:
         """, selected), f"Inactive or empty panel for {name}")
 
 
-def sidebar(ui):
+def sidebar(ui, *, narrow=False):
     def width():
         return ui.read("return document.querySelector('aside.app-sidebar').getBoundingClientRect().width")
     expanded = width()
     ui.click("button", "Collapse sidebar")
     ui.element("button", "Expand sidebar")
     wait(lambda: width() < expanded, "Sidebar width did not decrease")
+    if narrow:
+        no_overflow(ui)
     ui.click("button", "Expand sidebar")
     wait(lambda: width() == expanded, "Sidebar did not expand")
     for modifier in ("\ue03d", "\ue009"):  # Meta, Control
@@ -216,13 +225,154 @@ def portfolio(ui):
     require(providers() == expected, "Reset did not restore both apps")
     for provider, tab in (("App Store", "App Store Connect"), ("Google Play", "Google Play")):
         ui.choose('.unified-filters > label:nth-child(2) select', 'apple' if provider == 'App Store' else 'google')
+        identity = ui.read("return document.querySelector('.unified-app-cell code').textContent")
         ui.click(rows + " button", "Details")
         ui.element('[role="tab"][aria-selected="true"]', tab)
+        if provider == "App Store":
+            selected = ui.element(".asc-portfolio select")
+            actual = ui.read("return arguments[0].selectedOptions[0].textContent.split(' · ').pop()", selected)
+        else:
+            selected = ui.element(".play-package-select[aria-pressed=true] code")
+            actual = ui.read("return arguments[0].textContent", selected)
+        require(actual == identity, f"Details for {identity} selected {actual}")
         ui.tab("Portfolio")
     ui.click(".unified-filters button", "Reset filters")
 
 
-def reviews(ui, apple, *, prepare):
+def keyboard_tabs(ui, group, names, provider=None):
+    ui.page("Store Console")
+    if provider:
+        ui.tab(provider)
+    scope = f'[role=tablist][aria-label="{group}"] '
+    # Enter this tablist using the document's actual focus order as well.
+    def focus_list():
+        ui.key("Tab")
+        return ui.read("return document.activeElement.matches(arguments[0])", scope + '[role=tab]')
+    wait(focus_list, f"Tab did not reach {group}")
+    steps = [("Home", names[0]), ("End", names[-1]), ("Home", names[0])]
+    steps += [("ArrowRight", name) for name in [*names[1:], names[0]]]
+    steps += [("ArrowLeft", name) for name in reversed(names)]
+    for key, name in steps:
+        ui.key(key)
+        actual = ui.read("""
+            const list = document.querySelector(arguments[0]), tab = document.activeElement;
+            const panel = document.getElementById(tab.getAttribute('aria-controls'));
+            const selected = list.querySelectorAll('[aria-selected=true]');
+            if (selected.length !== 1 || selected[0] !== tab || tab.tabIndex !== 0 ||
+                !panel?.checkVisibility() || panel.getAttribute('aria-labelledby') !== tab.id ||
+                !panel.innerText.trim()) return null;
+            return [...tab.childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
+                .map(n => n.textContent).join('').trim();
+        """, scope.strip())
+        require(actual == name, f"{key} expected focused and selected {name}, got {actual}")
+
+
+def disclosure(ui, page, selector, pattern, *tabs):
+    ui.page(page)
+    for tab in tabs:
+        ui.tab(tab)
+    toggle = '.app-topbar .tech-toggle input[type=checkbox]'
+    ui.element('.tech-toggle', 'Show technical details')
+    for shown in (False, True, False):
+        if ui.read("return arguments[0].checked", ui.element(toggle)) != shown:
+            ui.click(toggle)
+        items = ui.read("""
+            return [...document.querySelectorAll(arguments[0])]
+                .map(e => [e.textContent.trim(), e.checkVisibility()]);
+        """, selector)
+        require(items and all(re.fullmatch(pattern, value) and visible == shown for value, visible in items),
+                f"Technical details checked={shown}, observed {items}")
+
+
+def more_filters(ui):
+    ui.page("Store Console")
+    ui.tab("Portfolio")
+    button = ui.element(".unified-filters button", "More filters")
+    for step, expanded in enumerate((False, True, False)):
+        if step:
+            ui.click_element(button)
+        dates = ui.read("""
+            const b = arguments[0];
+            const dates = document.getElementById(b.getAttribute('aria-controls')).querySelectorAll('input[type=date]');
+            return [b.ariaExpanded, [...dates].map(e=>[e.labels[0].textContent.trim(), e.checkVisibility()])];
+        """, button)
+        require(dates == [str(expanded).lower(), [["Updated from", expanded], ["Updated to", expanded]]],
+                f"More filters expanded={expanded}: {dates}")
+
+
+def combined_filters(ui):
+    ui.page("Store Console")
+    ui.tab("Portfolio")
+    filters = '.unified-filters'
+    provider = filters + ' > label:nth-child(2) select'
+    search = filters + ' input[type=search]'
+    def count(n):
+        count_text = ui.read("return document.querySelector('.unified-result-line').innerText")
+        rows = ui.read("return document.querySelectorAll('.unified-app-cell').length")
+        require(count_text.startswith(f"Showing {n} of 2 apps") and rows == n, f"{count_text}, {rows} rows")
+    count(2)
+    ui.choose(provider, "google")
+    ui.enter(search, "Northstar")
+    count(1)
+    ui.element(".unified-app-cell .badge", "Google Play")
+    ui.enter(search, "_absent")
+    count(0)
+    ui.click(filters + " button", "Reset filters")
+    count(2)
+    for field, expected in [(provider, "all"), (search, "")]:
+        require(ui.read("return arguments[0].value", ui.element(field)) == expected, "Reset left a filter set")
+
+
+def settings_draft(ui):
+    ui.page("Project settings")
+    groups = 'nav[aria-label="Configuration groups"] button'
+    ui.click(groups + ':nth-child(1)')
+    field = ui.read("""
+        return [...document.querySelectorAll('.guided-config-field input[type=text]')]
+            .find(e => e.checkVisibility() && e.value === 'com.example.northstar');
+    """)
+    require(field, "Missing example app identifier")
+    field_id = ui.read("return arguments[0].id", field)
+    selector = f'.guided-config-field input[id="{field_id}"]'
+    ui.enter(selector, ".qa")
+    def assert_draft():
+        require(ui.read("return arguments[0].value", ui.element(selector)) == 'com.example.northstar.qa',
+                "Edited identifier was lost")
+    assert_draft()
+    ui.click(groups + ':nth-child(2)')
+    ui.element(groups + ':nth-child(2)[aria-current=step]')
+    require(not ui.read("return arguments[0].checkVisibility()", field), "Group 1 field remained visible")
+    ui.click(groups + ':nth-child(1)')
+    assert_draft()
+    ui.click(groups + ':nth-child(2)')
+    label = ui.read("return arguments[0].labels[0].textContent", field)
+    ui.enter('input[placeholder="Find any setting…"]', label)
+    ui.element(".guided-config-field label", label)
+    assert_draft()
+
+
+def narrow_screen(ui, page):
+    ui.page(page)
+    tabs = PAGE_TABS.get(page, [])
+    if page == 'Store Console':
+        tabs = ['Portfolio', 'App Store Connect', 'Google Play']
+    for tab in tabs:
+        ui.tab(tab)
+        no_overflow(ui)
+    no_overflow(ui)
+    sidebar(ui, narrow=True)
+    no_overflow(ui)
+
+
+def no_overflow(ui):
+    sizes = ui.read("""
+        return [innerWidth, innerHeight, ...[document.documentElement, document.querySelector('.shell-main')]
+            .map(e=>[e.scrollWidth, e.clientWidth])];
+    """)
+    require(sizes[:2] == [1024, 700] and all(w <= c for w, c in sizes[2:]), f"Viewport and content sizes: {sizes}")
+
+
+def reviews(ui, apple, *, prepare, escape=False):
     ui.page("Store Console")
     ui.tab("App Store Connect" if apple else "Google Play")
     ui.tab("Ratings & Reviews" if apple else "Reviews")
@@ -277,10 +427,17 @@ def reviews(ui, apple, *, prepare):
     ui.element('[role="dialog"] button:enabled', submit)
     ui.click('[role="dialog"] input[type=checkbox]')
     ui.element('[role="dialog"] button:disabled', submit)
-    ui.click('[role="dialog"] button', "Cancel")
+    if escape:
+        ui.key("Escape")
+    else:
+        ui.click('[role="dialog"] button', "Cancel")
     require(ui.read("return !document.querySelector('[role=dialog]')"), "Dialog remained open")
     require(ui.read("return [...document.querySelectorAll(arguments[0])].map(e=>e.innerText)", cards) == before,
-            "Cancel changed the displayed reviews")
+            "Dismissing approval changed the displayed reviews")
+    if escape:
+        focused = ui.read("return [document.activeElement.tagName, document.activeElement.innerText.slice(0,60)]")
+        require(ui.read("return document.activeElement === arguments[0]", ui.element(scope + "button", action)),
+                f"Expected focus on {action}, found {focused}")
 
 
 def load_example(ui):
@@ -349,7 +506,100 @@ def run(ui):
     check("Play sub-tab navigation", play_navigation)
     check("Play review filters", lambda: reviews(ui, False, prepare=False))
     check("Play reply preparation and cancel", lambda: reviews(ui, False, prepare=True))
+    console = ["Portfolio", "App Store Connect", "Google Play"]
+    for group, names, provider in [("Store console views", console, None),
+                                   ("Store console sections", ASC_TABS, console[1]),
+                                   ("Google Play sections", list(PLAY_SECTIONS), console[2])]:
+        check("Keyboard / " + group, lambda: keyboard_tabs(ui, group, names, provider))
+    for page, selector, pattern, *tabs in [
+        ("Overview", ".rp-overview .rp-kpi:first-child > p", r"Example workspace.*"),
+        ("GitHub", ".rp-workflow-card th:last-child", "SHA256", "Workflows & CI"),
+        ("Store Console", ".unified-app-cell code", r"com\.example\.northstar", "Portfolio"),
+    ]:
+        check("Technical details / " + page, lambda: disclosure(ui, page, selector, pattern, *tabs))
+    check("Technical details / Play artifact hashes", lambda: disclosure(ui, "Store Console",
+          ".play-artifacts tbody td:last-child code", r"[0-9a-f]{64}", "Google Play", "Release tracks & rollouts"))
+    check("Portfolio date disclosure", lambda: more_filters(ui))
+    check("Portfolio provider plus search and reset", lambda: combined_filters(ui))
+    check("Settings draft across groups and search", lambda: settings_draft(ui))
+    for apple in (True, False):
+        ui.post("/refresh", {})
+        load_example(ui)
+        check(("Apple" if apple else "Play") + " approval Escape and return focus",
+              lambda: reviews(ui, apple, prepare=True, escape=True))
+
+    ui.post("/refresh", {})
+    load_example(ui)
+    ui.post("/window/rect", {"width": 1024, "height": 700})
+    # Window decorations consume some of the outer rectangle. Test CSS pixels.
+    ui.post("/goog/cdp/execute", {"cmd": "Emulation.setDeviceMetricsOverride", "params": {
+        "width": 1024, "height": 700, "deviceScaleFactor": 1, "mobile": False}})
+    for page in ["Overview", "Store Console", "GitHub", "Project settings", "Build & release"]:
+        check("1024 × 700 / " + page, lambda: narrow_screen(ui, page))
+    audit(ui, check)
     return outcomes
+
+
+# Wrap the preview API exports in the temporary Vite build. Log operation names
+# before dispatch so a rejected (or silently swallowed) mutation still fails QA.
+AUDITED_BUILD = """
+import {build} from 'vite';
+const trace = `function record(api, op) { console.info('MRK_QA_CALL ' + api + '.' + op); }`;
+const observer = {
+    name: 'preview-call-observer', enforce: 'pre',
+    load(id) {
+        if (id.endsWith('/src/preview.ts')) return `
+            import {previewApi as original} from ${JSON.stringify(id + '?qa-original')};
+            ${trace}
+            export const previewApi = new Proxy(original, {
+                get(target, key) {
+                    const value = target[key];
+                    if (typeof value !== 'function') return value;
+                    return (...args) => { record('desktop', key); return value.apply(target, args); };
+                }
+            });`;
+        if (id.endsWith('/src/storeConsole/previewFixtures.ts')) return `
+            import * as original from ${JSON.stringify(id + '?qa-original')};
+            ${trace}
+            function observe(factory, api, field) {
+                return (...args) => {
+                    const invoke = factory(...args);
+                    return (command, payload) => {
+                        record(api, payload.request[field]);
+                        return invoke(command, payload);
+                    };
+                };
+            }
+            export const createPreviewAscInvoker = observe(original.createPreviewAscInvoker, 'apple', 'operation');
+            export const createPreviewPlayInvoke = observe(original.createPreviewPlayInvoke, 'play', 'action');`;
+    }
+};
+await build({plugins:[observer], build:{outDir:process.argv[1]}});
+"""
+
+
+def audit(ui, check):
+    logs = ui.post("/log", {"type": "browser"})
+    errors = [entry["message"] for entry in logs if entry["level"] == "SEVERE"]
+    check("Zero console and page errors", lambda: require(not errors, errors))
+    calls = {m[1] for entry in logs if (m := re.search(r'MRK_QA_CALL ([\w.]+)', entry["message"]))}
+    # Explicit allowlist of read/prepare operations exercised by these journeys.
+    allowed = {
+        "desktop": "appInfo chooseProject snapshot catalog environmentRequirements",
+        "apple": ("apps versions localizations appInfos availability pricing screenshots previews builds betaGroups "
+                  "testers reviews purchases subscriptionGroups subscriptions metrics diagnostics sales analyticsRequests "
+                  "analyticsReports analyticsInstances analyticsSegments capabilities prepareResponse"),
+        "play": "snapshot prepareReply",
+    }
+    allowed_calls = {f"{api}.{op}" for api, ops in allowed.items() for op in ops.split()}
+    required = {"desktop.chooseProject", "apple.prepareResponse", "play.prepareReply"}
+    def api_calls():
+        require(required <= calls, f"Missing observer controls: {sorted(required - calls)}")
+        require(calls <= allowed_calls, f"Unexpected API calls: {sorted(calls - allowed_calls)}")
+    check("Zero unexpected desktop or provider API calls", api_calls)
+    requests = [json.loads(entry["message"])["message"] for entry in ui.post("/log", {"type": "performance"})]
+    methods = {msg["params"]["request"]["method"] for msg in requests if msg["method"] == "Network.requestWillBeSent"}
+    check("Zero HTTP write requests", lambda: require("GET" in methods and methods <= {"GET", "HEAD", "OPTIONS"}, methods))
 
 
 def launch(stack, argv, pattern, **kwargs):
@@ -391,7 +641,7 @@ def preview_browser(action, driver, browser):
 
     with TemporaryDirectory(prefix="mrk-ui-") as temp, ExitStack() as cleanup:
         out = Path(temp) / "dist"
-        subprocess.run(["node", "node_modules/vite/bin/vite.js", "build", "--outDir", str(out)],
+        subprocess.run(["node", "--input-type=module", "-e", AUDITED_BUILD, str(out)],
                        cwd=DESKTOP, env={**os.environ, "VITE_MRK_BROWSER_PREVIEW": "1"}, check=True,
                        stdout=sys.stderr)
         preview_port = launch(cleanup, [
@@ -403,7 +653,7 @@ def preview_browser(action, driver, browser):
         port = launch(cleanup, [driver, "--port=0"], r"started successfully on port (\d+)")
         client = WebDriverConnection(f"http://127.0.0.1:{port}")
         session = client.request("POST", "/session", {"capabilities": {"alwaysMatch": {
-            "browserName": "chrome", "goog:loggingPrefs": {"browser": "ALL"}, "goog:chromeOptions": {"binary": str(browser.resolve()), "args": [
+            "browserName": "chrome", "goog:loggingPrefs": {"browser": "ALL", "performance": "ALL"}, "goog:chromeOptions": {"binary": str(browser.resolve()), "args": [
                 "--headless", "--window-size=1440,1000", "--password-store=basic", "--use-mock-keychain",
                 "--disable-background-networking", "--no-first-run", "--disable-sync",
                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--no-proxy-server",
@@ -411,6 +661,10 @@ def preview_browser(action, driver, browser):
             ]}}}})
         ui = Browser(client, session["sessionId"])
         cleanup.callback(client.request, "DELETE", ui.prefix)
+        ui.post("/goog/cdp/execute", {"cmd": "Page.addScriptToEvaluateOnNewDocument", "params": {"source": """
+            addEventListener('unhandledrejection', e => console.error('Unhandled rejection', e.reason));
+            addEventListener('error', e => { if (e.message) console.error('Page error', e.message); });
+        """}})
         ui.post("/url", {"url": f"http://127.0.0.1:{preview_port}/"})
         yield ui, session["capabilities"]["browserVersion"]
 
