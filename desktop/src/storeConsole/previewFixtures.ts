@@ -209,20 +209,17 @@ export function createPreviewAscInvoker(bundleIdInput: string, appNameInput: str
           { id: 'reviews', area: 'Ratings & Reviews', supported: true, access: 'read-write-approved', roles: ['Admin', 'App Manager', 'Customer Support'], summary: 'Read customer reviews and prepare approval-gated developer responses.' },
           { id: 'tax-banking', area: 'Agreements, Tax & Banking', supported: false, access: 'console-only', roles: ['Account Holder', 'Finance'], summary: 'Not exposed by App Store Connect public API; open in App Store Connect web console.' },
         ]);
-      case 'prepareResponse':
-        return {
-          ok: true,
-          data: {
-            items: [{
-              reviewId: String(args.reviewId ?? ''),
-              body: typeof args.body === 'string' ? args.body : '',
-              previewOnly: true,
-              requiresExplicitApproval: true,
-            }],
-            total: 1,
-            hasMore: false,
-          },
-        };
+      case 'prepareResponse': {
+        const responseId = `preview-response-${args.reviewId}`;
+        return itemEnvelope([{
+          id: responseId,
+          responseId,
+          reviewId: args.reviewId,
+          responseBody: args.body,
+          previewOnly: true,
+          requiresExplicitApproval: true,
+        }]);
+      }
       default:
         return {
           ok: false,
@@ -367,14 +364,14 @@ export function createPreviewPlayInvoke(packageNameInput: string, appNameInput: 
         ],
       },
       capabilities: {
-        supported: [
-          { area: 'Tracks & Releases', api: 'Android Publisher v3', status: 'supported', note: 'Read-only temporary edit disposed immediately in finally.' },
-          { area: 'Ratings & Reviews', api: 'Android Publisher v3', status: 'supported', note: 'Read reviews and send explicit approval-gated replies.' },
-          { area: 'Android Vitals & Error Issues', api: 'Play Developer Reporting v1beta1', status: 'supported', note: 'Crash/ANR rates, anomalies, and top error groups.' },
-        ],
-        unavailable: [
-          { area: 'Account-wide App Discovery', reason: 'Android Publisher API v3 requires configured packageName(s).', consoleUrl: 'https://play.google.com/console/developers' },
-          { area: 'Policy Center & Data Safety', reason: 'Not exposed by Google Play public APIs.', consoleUrl: 'https://play.google.com/console/developers' },
+        prepareReply: true,
+        submitReply: true,
+        entries: [
+          { id: 'publisher.edits.read', area: 'Tracks & Releases', supported: true, reason: 'Read releases through a temporary edit.' },
+          { id: 'publisher.reviews', area: 'Ratings & Reviews', supported: true, reason: 'Prepare replies and review them before submission.' },
+          { id: 'reporting.vitals', area: 'Android Vitals & Error Issues', supported: true, reason: 'Inspect crash and ANR rates, anomalies, and error groups.' },
+          { id: 'discovery', area: 'Account-wide App Discovery', supported: false, reason: 'Configure each package to read its records.', consoleUrl: 'https://play.google.com/console/developers' },
+          { id: 'policy', area: 'Policy Center & Data Safety', supported: false, reason: 'Available in Play Console.', consoleUrl: 'https://play.google.com/console/developers' },
         ],
       },
       consoleLinks: {

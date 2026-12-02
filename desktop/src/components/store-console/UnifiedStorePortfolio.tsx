@@ -135,8 +135,7 @@ function AppActions({ app, nav }: { app: UnifiedStoreApp; nav: Partial<UnifiedSt
   </div>;
 }
 
-function AppTable({ apps, nav, emptyDescription }: { apps: UnifiedStoreApp[]; nav: Partial<UnifiedStoreNavigation>; emptyDescription: string }) {
-  if (apps.length === 0) return <EmptyState icon="search" title="No apps match these filters" description={emptyDescription} />;
+function AppTable({ apps, nav }: { apps: UnifiedStoreApp[]; nav: Partial<UnifiedStoreNavigation> }) {
   return <div className="store-console-table-wrap"><table className="store-console-table unified-table">
     <thead><tr><th>App</th><th>Status</th><th>Live version</th><th>Reviews</th><th>Attention</th><th>Updated</th><th>Open</th></tr></thead>
     <tbody>{apps.map((app) => {
@@ -320,16 +319,20 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
     {!state.loading && <>
       <KpiGrid kpis={state.kpis} />
       <FilterBar filters={state.filters} actions={actions} />
-      <p className="unified-result-line">{filteredApps.length} of {state.apps.length} apps · {reviews.length} of {state.reviews.length} reviews · {totalWarnings + totalTasks + state.apps.reduce((sum, app) => sum + app.issueCount, 0)} attention record{totalWarnings + totalTasks + state.apps.reduce((sum, app) => sum + app.issueCount, 0) === 1 ? '' : 's'} reported
+      <p className="unified-result-line">Showing {filteredApps.length} of {state.kpis.totalApps} apps · {reviews.length} reviews shown · {totalWarnings + totalTasks + state.apps.reduce((sum, app) => sum + app.issueCount, 0)} attention record{totalWarnings + totalTasks + state.apps.reduce((sum, app) => sum + app.issueCount, 0) === 1 ? '' : 's'} reported
         {hasFilters ? ' · filters active' : ''}</p>
 
       <section className="store-console-section">
         <SectionHeading title="Apps">
           <Badge tone="neutral">{filteredApps.length} shown</Badge>
         </SectionHeading>
-        {state.apps.length === 0
+        {state.kpis.totalApps === 0
           ? <EmptyState icon="box" title="No app records were returned" description="Select an account and configure its apps, then refresh the portfolio." />
-          : <AppTable apps={filteredApps} nav={nav} emptyDescription="Change the provider, platform, status, search or date filters to show other actual records." />}
+          : filteredApps.length === 0
+            ? <EmptyState icon="search" title="No apps match your current filters" description="Reset the filters to see all apps in this portfolio.">
+                <button type="button" className="button secondary" disabled={!actions.resetFilters} onClick={actions.resetFilters}>Reset filters</button>
+              </EmptyState>
+            : <AppTable apps={filteredApps} nav={nav} />}
       </section>
 
       <section className="store-console-section">

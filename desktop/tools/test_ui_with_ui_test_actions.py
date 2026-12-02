@@ -27,8 +27,9 @@ PAGE_TABS = {
 }
 ASC_TABS = ["Overview & Metadata", "Versions & Screenshots", "Builds & TestFlight", "Ratings & Reviews",
             "Monetization", "Analytics & Quality", "API Capabilities & Console Links"]
-PLAY_SECTIONS = ["Release tracks & rollouts", "Listings & assets", "Reviews", "Vitals",
-                 "Monetization", "Limitations and console links"]
+PLAY_SECTIONS = {"Release tracks & rollouts": "Release tracks & rollouts", "Listings & assets": "Listings & assets",
+                 "Reviews": "Reviews", "Vitals": "Vitals", "Monetization": "Monetization",
+                 "Capabilities": "Limitations and console links"}
 
 
 def require(condition, message):
@@ -201,14 +202,20 @@ def portfolio(ui):
     expected = ["App Store", "Google Play"]
     wait(lambda: providers() == expected, "Missing both portfolio fixture rows")
     for key, label in (("apple", "App Store"), ("google", "Google Play"), ("all", "Both providers")):
-        ui.choose('.unified-filters label:first-child select', key)
+        ui.choose('.unified-filters > label:nth-child(2) select', key)
         require(providers() == (expected if key == "all" else [label]), f"Provider filter {label}: {providers()}")
+        count = 2 if key == 'all' else 1
+        require(ui.read("return document.querySelector('.unified-result-line').innerText.startsWith(arguments[0])",
+                        f"Showing {count} of 2 apps"), "Incorrect portfolio app count")
     ui.enter('.unified-filters input[type="search"]', "no_such_store_app")
     require(providers() == [], "Search did not hide both apps")
-    ui.click(".unified-filters button", "Reset filters")
+    ui.element(".unified-portfolio h3", "No apps match your current filters")
+    require(ui.read("return document.querySelector('.unified-result-line').innerText.startsWith('Showing 0 of 2 apps')"),
+            "Filtered-empty portfolio lost its unfiltered total")
+    ui.click(".unified-portfolio .empty-state button", "Reset filters")
     require(providers() == expected, "Reset did not restore both apps")
     for provider, tab in (("App Store", "App Store Connect"), ("Google Play", "Google Play")):
-        ui.choose('.unified-filters label:first-child select', 'apple' if provider == 'App Store' else 'google')
+        ui.choose('.unified-filters > label:nth-child(2) select', 'apple' if provider == 'App Store' else 'google')
         ui.click(rows + " button", "Details")
         ui.element('[role="tab"][aria-selected="true"]', tab)
         ui.tab("Portfolio")
@@ -218,8 +225,7 @@ def portfolio(ui):
 def reviews(ui, apple, *, prepare):
     ui.page("Store Console")
     ui.tab("App Store Connect" if apple else "Google Play")
-    if apple:
-        ui.tab("Ratings & Reviews")
+    ui.tab("Ratings & Reviews" if apple else "Reviews")
     scope = ".asc-dashboard " if apple else ".play-dashboard "
     search = scope + 'input[type="search"]'
     cards = ".asc-review" if apple else ".play-review"
@@ -257,8 +263,20 @@ def reviews(ui, apple, *, prepare):
     error = ui.read("return [...document.querySelectorAll('[role=alert]')].filter(e=>e.checkVisibility()).map(e=>e.innerText)")
     require(not error, str(error))
     ui.element('[role="dialog"]')
-    ui.element('[role="dialog"] button:disabled', "Approve publish" if apple else "Submit approved reply")
-    require(ui.read("const d=document.querySelector('[role=dialog]');return d.innerText.includes(arguments[0]) || d.querySelector('textarea')?.value===arguments[0]", draft), "Exact draft missing")
+    submit = "Approve publish" if apple else "Submit approved reply"
+    ui.element('[role="dialog"] button:disabled', submit)
+    review = ("Works reliably on flights without losing edits." if apple
+              else "Zero lag and completely usable offline on the train.")
+    ui.element('[role="dialog"] p', review)
+    if apple:
+        ui.element(".asc-dialog__body", draft)
+    else:
+        require(ui.read("return arguments[0].value", ui.element(".play-modal textarea:disabled")) == draft,
+                "Exact prepared draft missing")
+    ui.click('[role="dialog"] input[type=checkbox]')
+    ui.element('[role="dialog"] button:enabled', submit)
+    ui.click('[role="dialog"] input[type=checkbox]')
+    ui.element('[role="dialog"] button:disabled', submit)
     ui.click('[role="dialog"] button', "Cancel")
     require(ui.read("return !document.querySelector('[role=dialog]')"), "Dialog remained open")
     require(ui.read("return [...document.querySelectorAll(arguments[0])].map(e=>e.innerText)", cards) == before,
@@ -310,15 +328,24 @@ def run(ui):
     load_example(ui)
     ui.page("Store Console")
     ui.tab("Google Play")
-    for heading in PLAY_SECTIONS:
-        check("Play section / " + heading, lambda: ui.element(".play-dashboard h2,.play-dashboard h3", heading))
+    for tab, heading in PLAY_SECTIONS.items():
+        def visit_section():
+            ui.tab(tab, ".play-dashboard ")
+            ui.element(".play-dashboard [role=tabpanel]:not([hidden]) h2", heading)
+        check("Play section / " + heading, visit_section)
     def play_navigation():
-        scope = ".play-dashboard "
-        tabs = ui.read("return [...document.querySelectorAll('.play-dashboard [role=tab]')].map(e=>e.innerText.trim())")
-        expected = ["Tracks/Releases", "Listings", "Reviews", "Vitals", "Monetization", "Capabilities"]
-        require(set(expected).issubset(tabs), f"Missing Google Play navigation tabs; found {tabs}")
-        for name in expected:
-            ui.tab(name, scope)
+        tabs = ".play-dashboard [role=tab]"
+        require(ui.read("return document.querySelectorAll(arguments[0]).length", tabs) == 6, "Expected six Play tabs")
+        ui.element(tabs + '[data-value=reviews] .tab-count', "1 unanswered")
+        ui.tab("Capabilities", ".play-dashboard ")
+        for name, heading in PLAY_SECTIONS.items():
+            ui.post("/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": [
+                {"type": "keyDown", "value": "\ue014"}, {"type": "keyUp", "value": "\ue014"},
+            ]}]})
+            require(ui.read("return document.activeElement.matches(arguments[0])"
+                            " && document.activeElement.innerText.startsWith(arguments[1])",
+                            tabs + '[aria-selected=true]', name), f"ArrowRight did not select {name}")
+            ui.element(".play-dashboard [role=tabpanel]:not([hidden]) h2", heading)
     check("Play sub-tab navigation", play_navigation)
     check("Play review filters", lambda: reviews(ui, False, prepare=False))
     check("Play reply preparation and cancel", lambda: reviews(ui, False, prepare=True))
@@ -396,4 +423,6 @@ if __name__ == "__main__":
     with preview_browser(args.action, args.driver, args.browser) as (ui, version):
         results = run(ui)
         print(json.dumps({"actionRevision": UI_TEST_ACTION_REVISION, "browserVersion": version, "flows": results}, indent=2))
-        sys.exit(any(result != "Passed" for result in results.values()))
+        passed = sum(result == "Passed" for result in results.values())
+        print(f"ui-test-actions: {passed}/{len(results)} checks passed", file=sys.stderr)
+        sys.exit(passed != len(results))

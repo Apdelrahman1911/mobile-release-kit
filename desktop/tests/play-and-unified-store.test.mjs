@@ -712,6 +712,10 @@ test('components render real empty/error/stale data and approval UI without perf
   unifiedController.configure({ accountId: 'account-1', accountLabel: 'Acme Stores', appleAppIds: ['123456789'], googlePackages: [APP] });
   unifiedController.setSource(appleSource());
   const unifiedState = unifiedController.getSnapshot();
+  unifiedController.updateFilters({ search: 'no_matching_app' });
+  const filtered = unifiedController.getSnapshot();
+  unifiedController.setSource({});
+  const empty = unifiedController.getSnapshot();
 
   const fixture = fileURLToPath(new URL('./helpers/workspace-jsx-loader.mjs', import.meta.url));
   const script = `
@@ -733,6 +737,9 @@ test('components render real empty/error/stale data and approval UI without perf
     const unified = renderToStaticMarkup(createElement(UnifiedStorePortfolio, { state: payload.unifiedState, actions,
       onOpenDetails: () => { calls += 1; }, onOpenBuild: () => { calls += 1; }, onOpenListing: () => { calls += 1; },
       onOpenAccounts: () => { calls += 1; }, onSubmitReviewReply: () => { calls += 1; } }));
+    const renderPortfolio = (state) => renderToStaticMarkup(createElement(UnifiedStorePortfolio, { state, actions }));
+    const filtered = renderPortfolio(payload.filtered);
+    const empty = renderPortfolio(payload.empty);
     const googleReview = payload.unifiedState.reviews.find((review) => review.provider === 'google');
     const appleReview = payload.unifiedState.reviews.find((review) => review.provider === 'apple');
     const googleModal = renderToStaticMarkup(createElement(UnifiedReviewReplyApproval, {
@@ -743,10 +750,10 @@ test('components render real empty/error/stale data and approval UI without perf
       review: appleReview, text: 'Thanks', acknowledged: false, onTextChange: () => { calls += 1; },
       onAcknowledge: () => { calls += 1; }, onSubmit: () => { calls += 1; }, onCancel: () => { calls += 1; },
     }));
-    process.stdout.write(JSON.stringify({ play, unified, googleModal, appleModal, calls }));
+    process.stdout.write(JSON.stringify({ play, unified, filtered, empty, googleModal, appleModal, calls }));
   `;
   const result = spawnSync(process.execPath, ['--import', fixture, '--input-type=module', '--eval', script], {
-    cwd: fileURLToPath(new URL('../', import.meta.url)), input: JSON.stringify({ playState, unifiedState }), encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024,
+    cwd: fileURLToPath(new URL('../', import.meta.url)), input: JSON.stringify({ playState, unifiedState, filtered, empty }), encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024,
   });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, result.stderr);
@@ -766,6 +773,12 @@ test('components render real empty/error/stale data and approval UI without perf
   assert.match(rendered.play, /Stale|last successful|Play Console/);
   assert.match(rendered.play, /com\.example\.app/);
 
+  assert.match(rendered.filtered, /Showing 0 of 2 apps/);
+  assert.match(rendered.filtered, /No apps match your current filters/);
+  assert.doesNotMatch(rendered.filtered, /No app records were returned|configure its apps/);
+  assert.match(rendered.empty, /Showing 0 of 0 apps/);
+  assert.match(rendered.empty, /No app records were returned/);
+  assert.doesNotMatch(rendered.empty, /No apps match your current filters/);
   assert.match(rendered.unified, /APP STORE \+ GOOGLE PLAY/);
   assert.match(rendered.unified, /App Store/);
   assert.match(rendered.unified, /Google Play/);

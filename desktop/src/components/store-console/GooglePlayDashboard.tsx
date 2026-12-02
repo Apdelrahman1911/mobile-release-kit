@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Badge, EmptyState, SectionHeading } from '../Common.tsx';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs.tsx';
 import { Icon } from '../Icon.tsx';
 import type { Tone } from '../../certainty.ts';
 import {
@@ -462,121 +463,139 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
             </div>}
           </section>
 
-          <section className="store-console-section">
-            <SectionHeading title="Release tracks & rollouts" description="Staged rollout percentages and statuses come from the selected snapshot. Changing a rollout is not supported here.">
-              <ConsoleLink packageName={selected.packageName} area="tracks" label="Open release tracks" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
-            </SectionHeading>
-            {snapshot.tracks.length === 0
-              ? <EmptyState compact icon="rocket" title="No release tracks were returned" description="An empty track list does not prove that no release exists or that the app is unpublished." />
-              : <div className="play-tracks">{snapshot.tracks.map((track) => <div className="play-track" key={track.track}>
-                  <div className="play-track-heading"><div><h3>{track.title}</h3><code>{track.track}</code></div><Badge tone="neutral">{track.releases.length} release{track.releases.length === 1 ? '' : 's'}</Badge></div>
-                  {track.releases.length === 0
-                    ? <p className="play-section-note">No releases were returned for this track.</p>
-                    : <ul className="play-release-list">{track.releases.map((release, index) => <ReleaseRow key={`${release.name}-${index}`} release={release} packageName={selected.packageName} onNavigate={onNavigate} />)}</ul>}
-                </div>)}</div>}
-            {(snapshot.bundles.length > 0 || snapshot.apks.length > 0) && <div className="play-artifacts">
-              <h3>Retained build artifacts</h3>
-              <p className="play-section-note">Bundles and APKs are read from the temporary edit. A retained hash does not prove the build is current, signed for release, or uploaded publicly.</p>
-              <div className="store-console-table-wrap"><table className="store-console-table">
-                <thead><tr><th>Kind</th><th>Version code</th><th className="technical-only">SHA-1</th><th className="technical-only">SHA-256</th></tr></thead>
-                <tbody>{[...snapshot.bundles.map((item) => ['Bundle', item] as const), ...snapshot.apks.map((item) => ['APK', item] as const)].map(([kind, artifact]) =>
-                  <tr key={`${kind}-${artifact.versionCode}`}><td>{kind}</td><td>{artifact.versionCode}</td><td className="technical-only"><code>{artifact.sha1 ?? 'Not reported'}</code></td><td className="technical-only"><code>{artifact.sha256 ?? 'Not reported'}</code></td></tr>)}</tbody>
-              </table></div>
-            </div>}
-          </section>
-
-          <section className="store-console-section">
-            <SectionHeading title="Listings & assets" description="Localized text and asset URLs are read-only. Text edits, image uploads and review submissions stay in Play Console.">
-              <ConsoleLink packageName={selected.packageName} area="listings" label="Open store listing" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
-            </SectionHeading>
-            {snapshot.listings.length === 0
-              ? <EmptyState compact icon="metadata" title="No localized listings were returned" description="This is not proof that the store listing is empty or that all languages are missing." />
-              : <div className="play-listings">{snapshot.listings.map((listing) => <article className="play-listing" key={listing.language}>
-                  <div className="play-listing-heading"><div><Badge tone="neutral">{listing.language}</Badge><h3>{listing.title || 'No title reported'}</h3></div>{listing.video && safeAssetUrl(listing.video) && <a className="text-button" href={safeAssetUrl(listing.video) ?? undefined} target="_blank" rel="noopener noreferrer">Open video ↗</a>}</div>
-                  <p><strong>Short description</strong>{listing.shortDescription || 'Not reported'}</p>
-                  <details><summary>Full description</summary><p>{listing.fullDescription || 'Not reported'}</p></details>
-                </article>)}</div>}
-            <div className="play-assets-grid">
-              <div>
-                <h3>Image groups</h3>
-                {snapshot.images.length === 0 ? <p className="play-section-note">No image groups were returned.</p>
-                  : <ul className="play-asset-list">{snapshot.images.map((group, index) => <li key={`${group.language}-${group.imageType}-${index}`}>
-                      <div><strong>{group.imageType}</strong><span>{group.language || 'Language not reported'} · {group.urls.length} URL{group.urls.length === 1 ? '' : 's'}</span></div>
-                      <div className="play-asset-links">{group.urls.map((url, offset) => {
-                        const safe = safeAssetUrl(url);
-                        return safe ? <a key={`${safe}-${offset}`} href={safe} target="_blank" rel="noopener noreferrer">Asset {offset + 1} ↗</a> : <span key={`${url}-${offset}`}>Unsupported URL</span>;
-                      })}</div>
-                    </li>)}</ul>}
-              </div>
-              <div>
-                <h3>Countries & testers</h3>
-                {snapshot.countries.length === 0
-                  ? <p className="play-section-note">No country availability was returned.</p>
-                  : <ul className="play-tester-list">{snapshot.countries.map((entry) => <li key={entry.track || 'countries'}>
-                      <strong>{entry.track || 'Reported countries'}</strong>
-                      <span>{entry.countries.length > 0 ? entry.countries.join(', ') : 'No country codes reported'}
-                        {entry.restOfWorld === true ? ' · rest of world included' : ''}{entry.syncWithProduction === true ? ' · synced with production' : ''}</span>
-                    </li>)}</ul>}
-                {snapshot.testers.length === 0 ? <p className="play-section-note">No tester groups were returned.</p>
-                  : <ul className="play-tester-list">{snapshot.testers.map((tester) => <li key={tester.track}><strong>{tester.track}</strong><span>{tester.googleGroups.length} Google group{tester.googleGroups.length === 1 ? '' : 's'} · {tester.emailAddresses.length} email address{tester.emailAddresses.length === 1 ? '' : 'es'}</span></li>)}</ul>}
-              </div>
-            </div>
-          </section>
-
-          <section className="store-console-section">
-            <SectionHeading title="Reviews" description={snapshot.reviewSummary.available
-              ? `${snapshot.reviewSummary.total.toLocaleString()} reported · ${snapshot.reviewSummary.unanswered.toLocaleString()} unanswered. Reply text is prepared locally and submitted only after the approval checkbox below.`
-              : 'The provider did not return a review summary. Filters and reply controls cannot be treated as complete review state.'}>
-              <ConsoleLink packageName={selected.packageName} area="reviews" label="Open reviews" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
-            </SectionHeading>
-            {!snapshot.reviewSummary.available && <div className="notice notice-warning" role="status">
-              <Icon name="info" /><div><strong>Reviews are unavailable in this snapshot</strong>
-                <p>{snapshot.reviewSummary.error?.message ?? 'No review summary was returned.'}</p>
-                <p>An unavailable summary is not zero reviews and does not prove there are no unanswered reviews.</p></div>
-            </div>}
-            {snapshot.reviewSummary.available && <div className="play-rating-summary">
-              <div><span>Average</span><strong>{snapshot.reviewSummary.averageRating === null ? 'Not reported' : `${snapshot.reviewSummary.averageRating} / 5`}</strong></div>
-              <div><span>Answered</span><strong>{snapshot.reviewSummary.answered.toLocaleString()}</strong></div>
-              <div><span>Unanswered</span><strong>{snapshot.reviewSummary.unanswered.toLocaleString()}</strong></div>
-              <div className="play-rating-bars">{[5, 4, 3, 2, 1].map((star) => {
-                const count = snapshot.reviewSummary.ratingCounts[star as 1 | 2 | 3 | 4 | 5];
-                const total = Object.values(snapshot.reviewSummary.ratingCounts).reduce((sum, value) => sum + value, 0);
-                return <div key={star}><span>{star}★</span><span className="play-rating-bar"><span style={{ width: total === 0 ? '0%' : `${Math.round((count / total) * 100)}%` }} /></span><span>{count}</span></div>;
-              })}</div>
-            </div>}
-            <RatingCounts filters={reviewFilters} onChange={setReviewFilters} />
-            <p className="play-section-note">Showing {reviews.length} of {snapshot.reviews.length} returned reviews. Filtering never changes the provider record.</p>
-            {snapshot.reviews.length === 0
-              ? <EmptyState compact icon="list" title={snapshot.reviewSummary.available ? 'No reviews were returned' : 'Reviews could not be read'}
-                  description={snapshot.reviewSummary.available
-                    ? 'An empty review list is not evidence that the app has no reviews. Ratings and review availability can change in Play Console.'
-                    : 'The provider did not return a review list. This unavailable state is not zero reviews.'} />
-              : reviews.length === 0
-                ? <EmptyState compact icon="search" title="No reviews match these filters" description="Clear the rating, reply or search filters to see the reviews returned in this snapshot." />
-                : <ul className="play-review-list">{reviews.map((review) => <ReviewRow key={review.reviewId} review={review}
-                    disabledReason={replyBlocked} onReply={actions.startReply ? () => actions.startReply?.(review.reviewId) : undefined} />)}</ul>}
-          </section>
-
-          <VitalsSection view={selected} />
-          <MonetizationSection view={selected} />
-
-          <section className="store-console-section">
-            <SectionHeading title="Limitations and console links" description="This frontend is not the Play Console and does not add unreported capabilities." />
-            <ul className="play-limitations">
-              <li><strong>Snapshot, not live state.</strong> A successful read is bounded in time. Release percentages, reviews and policy issues can change immediately after it returns.</li>
-              <li><strong>Temporary read edit.</strong> Publisher details, tracks, artifacts, listings, images, countries and testers are read through a temporary Play edit. The native owner never commits it and deletes it in cleanup; a cleanup failure is shown instead of treated as success.</li>
-              <li><strong>No automatic write.</strong> A review reply is a separate prepare + exact confirmation step. It publishes Store content but does not commit the read edit. Nothing is submitted until the approval checkbox is checked.</li>
-              <li><strong>No credential display.</strong> ADC and vault selection are sent to the native owner. Tokens, service-account JSON and vault contents are never rendered here.</li>
-              <li><strong>Unsupported writes stay in Console.</strong> Uploads, release creation, rollout changes, listing/image edits, pricing, product configuration and review deletion have no controls in this dashboard.</li>
-              <li><strong>Capabilities are reported, not assumed.</strong> If a snapshot does not report reply preparation or submission, the reply control is disabled with an explicit reason.</li>
-              <li><strong>Error and empty states come from actual data.</strong> Missing lists, malformed records and failed refreshes are not filled with examples or treated as passes. A failed review read is unavailable, not zero reviews.</li>
-            </ul>
-            <div className="play-console-links">
-              {(['overview', 'tracks', 'listings', 'reviews', 'vitals', 'monetization', 'testers'] as const).map((area) =>
-                <ConsoleLink key={area} packageName={selected.packageName} area={area} links={snapshot.capabilities.consoleLinksData} label={area === 'overview' ? 'Overview' : statusLabel(area)} onOpenConsole={onOpenConsole} />)}
-            </div>
-            <p className="play-section-note">Console links open the provider in a separate page. They do not carry credentials, approve edits or prove that a Play action completed.</p>
-          </section>
+          <Tabs defaultValue="tracks">
+            <TabsList aria-label="Google Play sections">
+              <TabsTrigger value="tracks">Release tracks &amp; rollouts</TabsTrigger>
+              <TabsTrigger value="listings">Listings &amp; assets</TabsTrigger>
+              <TabsTrigger value="reviews">Reviews{snapshot.reviewSummary.unanswered > 0 && <span className="tab-count" aria-label={`${snapshot.reviewSummary.unanswered} unanswered`}>{snapshot.reviewSummary.unanswered}</span>}</TabsTrigger>
+              <TabsTrigger value="vitals">Vitals</TabsTrigger>
+              <TabsTrigger value="monetization">Monetization</TabsTrigger>
+              <TabsTrigger value="capabilities">Capabilities</TabsTrigger>
+            </TabsList>
+            <TabsContent value="tracks">
+              <section className="store-console-section">
+                <SectionHeading title="Release tracks & rollouts" description="Staged rollout percentages and statuses come from the selected snapshot. Changing a rollout is not supported here.">
+                  <ConsoleLink packageName={selected.packageName} area="tracks" label="Open release tracks" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
+                </SectionHeading>
+                {snapshot.tracks.length === 0
+                  ? <EmptyState compact icon="rocket" title="No release tracks were returned" description="An empty track list does not prove that no release exists or that the app is unpublished." />
+                  : <div className="play-tracks">{snapshot.tracks.map((track) => <div className="play-track" key={track.track}>
+                      <div className="play-track-heading"><div><h3>{track.title}</h3><code>{track.track}</code></div><Badge tone="neutral">{track.releases.length} release{track.releases.length === 1 ? '' : 's'}</Badge></div>
+                      {track.releases.length === 0
+                        ? <p className="play-section-note">No releases were returned for this track.</p>
+                        : <ul className="play-release-list">{track.releases.map((release, index) => <ReleaseRow key={`${release.name}-${index}`} release={release} packageName={selected.packageName} onNavigate={onNavigate} />)}</ul>}
+                    </div>)}</div>}
+                {(snapshot.bundles.length > 0 || snapshot.apks.length > 0) && <div className="play-artifacts">
+                  <h3>Retained build artifacts</h3>
+                  <p className="play-section-note">Bundles and APKs are read from the temporary edit. A retained hash does not prove the build is current, signed for release, or uploaded publicly.</p>
+                  <div className="store-console-table-wrap"><table className="store-console-table">
+                    <thead><tr><th>Kind</th><th>Version code</th><th className="technical-only">SHA-1</th><th className="technical-only">SHA-256</th></tr></thead>
+                    <tbody>{[...snapshot.bundles.map((item) => ['Bundle', item] as const), ...snapshot.apks.map((item) => ['APK', item] as const)].map(([kind, artifact]) =>
+                      <tr key={`${kind}-${artifact.versionCode}`}><td>{kind}</td><td>{artifact.versionCode}</td><td className="technical-only"><code>{artifact.sha1 ?? 'Not reported'}</code></td><td className="technical-only"><code>{artifact.sha256 ?? 'Not reported'}</code></td></tr>)}</tbody>
+                  </table></div>
+                </div>}
+              </section>
+            </TabsContent>
+            <TabsContent value="listings">
+              <section className="store-console-section">
+                <SectionHeading title="Listings & assets" description="Localized text and asset URLs are read-only. Text edits, image uploads and review submissions stay in Play Console.">
+                  <ConsoleLink packageName={selected.packageName} area="listings" label="Open store listing" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
+                </SectionHeading>
+                {snapshot.listings.length === 0
+                  ? <EmptyState compact icon="metadata" title="No localized listings were returned" description="This is not proof that the store listing is empty or that all languages are missing." />
+                  : <div className="play-listings">{snapshot.listings.map((listing) => <article className="play-listing" key={listing.language}>
+                      <div className="play-listing-heading"><div><Badge tone="neutral">{listing.language}</Badge><h3>{listing.title || 'No title reported'}</h3></div>{listing.video && safeAssetUrl(listing.video) && <a className="text-button" href={safeAssetUrl(listing.video) ?? undefined} target="_blank" rel="noopener noreferrer">Open video ↗</a>}</div>
+                      <p><strong>Short description</strong>{listing.shortDescription || 'Not reported'}</p>
+                      <details><summary>Full description</summary><p>{listing.fullDescription || 'Not reported'}</p></details>
+                    </article>)}</div>}
+                <div className="play-assets-grid">
+                  <div>
+                    <h3>Image groups</h3>
+                    {snapshot.images.length === 0 ? <p className="play-section-note">No image groups were returned.</p>
+                      : <ul className="play-asset-list">{snapshot.images.map((group, index) => <li key={`${group.language}-${group.imageType}-${index}`}>
+                          <div><strong>{group.imageType}</strong><span>{group.language || 'Language not reported'} · {group.urls.length} URL{group.urls.length === 1 ? '' : 's'}</span></div>
+                          <div className="play-asset-links">{group.urls.map((url, offset) => {
+                            const safe = safeAssetUrl(url);
+                            return safe ? <a key={`${safe}-${offset}`} href={safe} target="_blank" rel="noopener noreferrer">Asset {offset + 1} ↗</a> : <span key={`${url}-${offset}`}>Unsupported URL</span>;
+                          })}</div>
+                        </li>)}</ul>}
+                  </div>
+                  <div>
+                    <h3>Countries & testers</h3>
+                    {snapshot.countries.length === 0
+                      ? <p className="play-section-note">No country availability was returned.</p>
+                      : <ul className="play-tester-list">{snapshot.countries.map((entry) => <li key={entry.track || 'countries'}>
+                          <strong>{entry.track || 'Reported countries'}</strong>
+                          <span>{entry.countries.length > 0 ? entry.countries.join(', ') : 'No country codes reported'}
+                            {entry.restOfWorld === true ? ' · rest of world included' : ''}{entry.syncWithProduction === true ? ' · synced with production' : ''}</span>
+                        </li>)}</ul>}
+                    {snapshot.testers.length === 0 ? <p className="play-section-note">No tester groups were returned.</p>
+                      : <ul className="play-tester-list">{snapshot.testers.map((tester) => <li key={tester.track}><strong>{tester.track}</strong><span>{tester.googleGroups.length} Google group{tester.googleGroups.length === 1 ? '' : 's'} · {tester.emailAddresses.length} email address{tester.emailAddresses.length === 1 ? '' : 'es'}</span></li>)}</ul>}
+                  </div>
+                </div>
+              </section>
+            </TabsContent>
+            <TabsContent value="reviews">
+              <section className="store-console-section">
+                <SectionHeading title="Reviews" description={snapshot.reviewSummary.available
+                  ? `${snapshot.reviewSummary.total.toLocaleString()} reported · ${snapshot.reviewSummary.unanswered.toLocaleString()} unanswered. Reply text is prepared locally and submitted only after the approval checkbox below.`
+                  : 'The provider did not return a review summary. Filters and reply controls cannot be treated as complete review state.'}>
+                  <ConsoleLink packageName={selected.packageName} area="reviews" label="Open reviews" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
+                </SectionHeading>
+                {!snapshot.reviewSummary.available && <div className="notice notice-warning" role="status">
+                  <Icon name="info" /><div><strong>Reviews are unavailable in this snapshot</strong>
+                    <p>{snapshot.reviewSummary.error?.message ?? 'No review summary was returned.'}</p>
+                    <p>An unavailable summary is not zero reviews and does not prove there are no unanswered reviews.</p></div>
+                </div>}
+                {snapshot.reviewSummary.available && <div className="play-rating-summary">
+                  <div><span>Average</span><strong>{snapshot.reviewSummary.averageRating === null ? 'Not reported' : `${snapshot.reviewSummary.averageRating} / 5`}</strong></div>
+                  <div><span>Answered</span><strong>{snapshot.reviewSummary.answered.toLocaleString()}</strong></div>
+                  <div><span>Unanswered</span><strong>{snapshot.reviewSummary.unanswered.toLocaleString()}</strong></div>
+                  <div className="play-rating-bars">{[5, 4, 3, 2, 1].map((star) => {
+                    const count = snapshot.reviewSummary.ratingCounts[star as 1 | 2 | 3 | 4 | 5];
+                    const total = Object.values(snapshot.reviewSummary.ratingCounts).reduce((sum, value) => sum + value, 0);
+                    return <div key={star}><span>{star}★</span><span className="play-rating-bar"><span style={{ width: total === 0 ? '0%' : `${Math.round((count / total) * 100)}%` }} /></span><span>{count}</span></div>;
+                  })}</div>
+                </div>}
+                <RatingCounts filters={reviewFilters} onChange={setReviewFilters} />
+                <p className="play-section-note">Showing {reviews.length} of {snapshot.reviews.length} returned reviews. Filtering never changes the provider record.</p>
+                {snapshot.reviews.length === 0
+                  ? <EmptyState compact icon="list" title={snapshot.reviewSummary.available ? 'No reviews were returned' : 'Reviews could not be read'}
+                      description={snapshot.reviewSummary.available
+                        ? 'An empty review list is not evidence that the app has no reviews. Ratings and review availability can change in Play Console.'
+                        : 'The provider did not return a review list. This unavailable state is not zero reviews.'} />
+                  : reviews.length === 0
+                    ? <EmptyState compact icon="search" title="No reviews match these filters" description="Clear the rating, reply or search filters to see the reviews returned in this snapshot." />
+                    : <ul className="play-review-list">{reviews.map((review) => <ReviewRow key={review.reviewId} review={review}
+                        disabledReason={replyBlocked} onReply={actions.startReply ? () => actions.startReply?.(review.reviewId) : undefined} />)}</ul>}
+              </section>
+            </TabsContent>
+            <TabsContent value="vitals">
+              <VitalsSection view={selected} />
+            </TabsContent>
+            <TabsContent value="monetization">
+              <MonetizationSection view={selected} />
+            </TabsContent>
+            <TabsContent value="capabilities">
+              <section className="store-console-section">
+                <SectionHeading title="Limitations and console links" description="This frontend is not the Play Console and does not add unreported capabilities." />
+                <ul className="play-limitations">
+                  <li><strong>Snapshot, not live state.</strong> A successful read is bounded in time. Release percentages, reviews and policy issues can change immediately after it returns.</li>
+                  <li><strong>Temporary read edit.</strong> Publisher details, tracks, artifacts, listings, images, countries and testers are read through a temporary Play edit. The native owner never commits it and deletes it in cleanup; a cleanup failure is shown instead of treated as success.</li>
+                  <li><strong>No automatic write.</strong> A review reply is a separate prepare + exact confirmation step. It publishes Store content but does not commit the read edit. Nothing is submitted until the approval checkbox is checked.</li>
+                  <li><strong>No credential display.</strong> ADC and vault selection are sent to the native owner. Tokens, service-account JSON and vault contents are never rendered here.</li>
+                  <li><strong>Unsupported writes stay in Console.</strong> Uploads, release creation, rollout changes, listing/image edits, pricing, product configuration and review deletion have no controls in this dashboard.</li>
+                  <li><strong>Capabilities are reported, not assumed.</strong> If a snapshot does not report reply preparation or submission, the reply control is disabled with an explicit reason.</li>
+                  <li><strong>Error and empty states come from actual data.</strong> Missing lists, malformed records and failed refreshes are not filled with examples or treated as passes. A failed review read is unavailable, not zero reviews.</li>
+                </ul>
+                <div className="play-console-links">
+                  {(['overview', 'tracks', 'listings', 'reviews', 'vitals', 'monetization', 'testers'] as const).map((area) =>
+                    <ConsoleLink key={area} packageName={selected.packageName} area={area} links={snapshot.capabilities.consoleLinksData} label={area === 'overview' ? 'Overview' : statusLabel(area)} onOpenConsole={onOpenConsole} />)}
+                </div>
+                <p className="play-section-note">Console links open the provider in a separate page. They do not carry credentials, approve edits or prove that a Play action completed.</p>
+              </section>
+            </TabsContent>
+          </Tabs>
         </>}
       </>}
 

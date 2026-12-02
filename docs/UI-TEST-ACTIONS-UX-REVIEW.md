@@ -1,17 +1,17 @@
 # Desktop UI test results
 
-On December 2, 2026, the Vite browser preview at app commit `59adf988bbf2d4570ed7e235f7879ec851da6bc8` passed **49 of 52** interactive checks. The runner exited 1. Both provider reply flows stopped before the approval step. No reply was submitted.
+On December 2, 2026, the Vite browser preview passed **52 of 52** interactive checks. The runner printed `ui-test-actions: 52/52 checks passed` and exited 0. Both provider reply journeys reached approval and canceled with the original reviews intact.
 
 The run used the built-in Northstar Notes example, a fresh headless Chrome for Testing profile at 1440 × 1000, Chrome and ChromeDriver 153.0.8010.12, and ui-test-actions v4.4.2 at `8d1fdc28f271bcc12778255d803723ab76a0c033`. Browser input used the project's loopback WebDriver connection. Navigation checks used its semantic matcher and structural diff against Chromium's accessibility headings. The signed macOS app, native sheets, live stores and owner accounts were outside this browser run.
 
-## Findings to fix
+## Store Console fixes
 
-| Priority | Reproduce in the example project | Observed result | Acceptance check |
-| --- | --- | --- | --- |
-| High | Store Console → App Store Connect → Ratings & Reviews → Respond on “Fast offline search”. Enter a draft and choose **Review response**. | The UI reports that the draft reply did not match the bounded protocol. The preview's prepared item lacks the item ID required by the parser and the response identifier needed by the controller. | Return a valid synthetic prepared response. Show the exact draft and review in the approval dialog. Keep Publish disabled until acknowledged. Cancel must dismiss the dialog and preserve both displayed reviews. |
-| High | Store Console → Google Play → Reviews. Find the unanswered review from Alex M. | **Prepare a reply** is disabled. The preview fixture's supported/unavailable lists do not supply the reply capability flags or matrix entries recognized by the Play parser. | Supply the expected capabilities in the example snapshot. Prepare the exact draft, verify submission requires confirmation and cancel back to the original reviews. |
-| Medium | Open Google Play and look for a way to switch between the six requested areas. | All six sections render on one scrolling page. The provider exposes zero section tabs. | Provide named, keyboard-operable section navigation with an active state. Check the selected section and its associated panel. |
-| Medium | In Portfolio, limit to one provider or search for a nonexistent app. | Filtering one of two apps yields a count based on the already-filtered list. A zero-match search displays “No app records were returned” and suggests configuring an account. Reset restores both original rows. | Keep the unfiltered total, distinguish a filtered-out app from an empty account, and offer Reset in the empty state. |
+| Area | Fix | Verified interaction |
+| --- | --- | --- |
+| App Store Connect review replies | The example returns a prepared response with an item ID, response ID, review ID and response body. | The approval dialog shows the original “Fast offline search” review text and the exact draft. Acknowledging enables Approve publish, clearing the checkbox disables it again, and Cancel preserves both reviews. |
+| Google Play review replies | The example supplies explicit prepare and submit capability flags and structured capability entries. | Prepare a reply opens for Alex M. The approval step shows the original review and locks the draft text. The checkbox enables and disables submission, and Cancel preserves both reviews. |
+| Google Play sections | Six named tabs keep the overview accessible and expose one detail panel at a time. Reviews shows an unanswered count. | Each click selects its associated panel. ArrowRight wraps from Capabilities to release tracks and moves focus and selection through all six tabs. |
+| Portfolio filters | The results line uses the full portfolio app count. A zero-match search offers Reset filters in the empty state. | A provider filter shows 1 of 2 apps, a missing name shows 0 of 2, and resetting from the empty state restores both rows. Unit coverage also verifies the account setup message for a portfolio with zero apps. |
 
 ## Interactive results
 
@@ -31,11 +31,11 @@ Each count corresponds to a separately recorded runner outcome. Combined checks 
 | Store Console views | Portfolio, App Store Connect, Google Play | 3 passed |
 | App Store Connect sections | Overview & Metadata, Versions & Screenshots, Builds & TestFlight, Ratings & Reviews, Monetization, Analytics & Quality, API Capabilities & Console Links | 7 passed |
 | Apple review filters | Search, four-star rating, unanswered, clear and restore original reviews | 1 passed |
-| Apple reply approval | Prepare, inspect exact draft, check approval gate, cancel and compare original reviews | 1 failed at preparation |
-| Google Play content | Release tracks & rollouts, Listings & assets, Reviews, Vitals, Monetization, Limitations and console links | 6 passed for visible section headings |
-| Google Play sub-tabs | Switch between the six named areas | 1 failed at tab discovery |
+| Apple reply approval | Prepare, inspect exact draft, check approval gate, cancel and compare original reviews | 1 passed |
+| Google Play content | Release tracks & rollouts, Listings & assets, Reviews, Vitals, Monetization, Limitations and console links | 6 passed |
+| Google Play sub-tabs | Check the unanswered badge, cycle through all six tabs by keyboard, and verify the active heading | 1 passed |
 | Play review filters | Search, four-star rating, unanswered, clear and restore original reviews | 1 passed |
-| Play reply approval | Open, prepare, inspect exact draft, check approval gate, cancel and compare original reviews | 1 failed at the disabled entry control |
+| Play reply approval | Open, prepare, inspect exact draft, check approval gate, cancel and compare original reviews | 1 passed |
 
 ## Packaged release observer
 
