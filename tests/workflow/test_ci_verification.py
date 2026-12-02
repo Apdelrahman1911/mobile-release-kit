@@ -36,6 +36,7 @@ from .workflow_harness import evaluate_condition, load_workflow, simulate_steps
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github/workflows/ci.yml"
+EXPECTED_PACKAGE_MODULES = 399
 _G_LINUX_METHODS = (
     "unit.test_signing_fixture.DelegatedTests.test_alias",
     "unit.test_signing_fixture.DelegatedTests.test_variants",
@@ -6269,7 +6270,7 @@ class CIProductEvidenceContractTests(unittest.TestCase):
                 "metadata-image-help-v1.json", "metadata-images-v1.json", "metadata-text-help-v1.json",
                 "project.schema.json", "release-version-help-v1.json"))}
         self.assertEqual({name for name in files if not name.endswith(".py")}, resources)
-        self.assertEqual(sum(name.endswith(".py") for name in files), 390)
+        self.assertEqual(sum(name.endswith(".py") for name in files), EXPECTED_PACKAGE_MODULES)
         missing = ("__init__.py", "__main__.py", "api/__init__.py", *sorted(resources))
         for relative in missing:
             changed = dict(files)
@@ -6370,7 +6371,7 @@ class CIProductEvidenceContractTests(unittest.TestCase):
                     patch.object(checks.importlib.metadata, "distributions", return_value=()), \
                     patch.object(checks.importlib, "import_module", side_effect=import_module):
                 result = checks.inspect_installed_wheel(ROOT, deadline=deadline)
-                self.assertEqual(result["module_count"], 391)  # 390 real leaves + the inert API main.
+                self.assertEqual(result["module_count"], EXPECTED_PACKAGE_MODULES + 1)  # Includes the inert API main.
                 self.assertEqual(set(actual), set(imports))
                 self.assertEqual(len(actual), len(imports))
                 self.assertNotIn("mobile_release.api.__init__", actual)
@@ -6704,7 +6705,7 @@ class CIProductEvidenceContractTests(unittest.TestCase):
                 observed = checks.inspect_project_wheel(valid, ROOT, deadline=deadline)
                 self.assertEqual(observed["sha256"], hashlib.sha256(valid.read_bytes()).hexdigest())
                 self.assertEqual(observed["member_count"], len(original) + 1)
-                self.assertEqual(observed["module_count"], 390)
+                self.assertEqual(observed["module_count"], EXPECTED_PACKAGE_MODULES)
                 self.assertEqual(observed["runtime_dependencies"], [])
             finally:
                 valid.unlink()
