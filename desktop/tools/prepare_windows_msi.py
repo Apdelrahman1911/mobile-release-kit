@@ -23,7 +23,7 @@ NS = 'http://wixtoolset.org/schemas/v4/wxs'
 LIMIT = 512 * 1024 * 1024
 TOTAL = 1024 * 1024 * 1024
 SOURCE_REQUIRED = {
-    'desktop/github-ca.pem',
+    'desktop/package.json', 'desktop/github-ca.pem',
     'desktop/src-tauri/src/lib.rs',
     'desktop/src-tauri/src/lib_windows_packaging.rs',
     'desktop/src-tauri/src/runtime_manifest_data.rs',
@@ -258,6 +258,9 @@ def validate(source, inputs, binding, expected):
         need(source_total <= 32 * 1024 * 1024, 'source aggregate bound')
         need(digest(data) == hex_value(sha), 'source digest mismatch: ' + name)
     config = decode(read(source / 'desktop/src-tauri/tauri.conf.json', 65536))
+    package = decode(read(source / 'desktop/package.json', 65536))
+    need(package['name'] == 'mobile-release-kit-desktop' and package['version'] == b['version']
+         and config['productName'] == 'Mobile Release Kit', 'desktop package metadata differs')
     need(config['version'] == b['version'] and config['identifier'] == 'dev.mobile-release-kit.desktop' and config['bundle']['active'] is False, 'product mapping')
     expected_paths = {SHELL, PUBLISHER} | {'runtime/' + p for p in roster(source)}
     need(isinstance(b['files'], dict) and set(b['files']) == expected_paths, 'exact 67 input files required')

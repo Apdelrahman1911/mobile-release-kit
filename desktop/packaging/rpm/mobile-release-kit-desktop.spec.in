@@ -1,0 +1,23 @@
+Name:           mobile-release-kit-desktop
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Guided desktop interface for Mobile Release Kit
+# Project license. Review the complete bundled payload before enabling a build.
+License:        MIT
+URL:            https://github.com/Apdelrahman1911/mobile-release-kit
+ExclusiveArch:  x86_64
+
+%description
+Desktop tools for configuring and preparing mobile releases.
+
+%install
+echo "Fedora/RHEL runtime, dependency and notice qualification pending" >&2
+exit 1
+
+%files
+%{_bindir}/mobile-release-kit-desktop
+%{_prefix}/lib/mobile-release-kit/
+%{_datadir}/applications/mobile-release-kit.desktop
+%{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
+%{_docdir}/mobile-release-kit/
+%license %{_licensedir}/%{name}/LICENSE

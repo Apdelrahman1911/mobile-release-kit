@@ -46,7 +46,7 @@ reclassified by this roadmap.
 | macOS Intel | Intel compile/staging inputs and preview path exist | Intel source/build jobs; fixed Intel DATA selection | Signed production Intel package; installed Intel use | [#73], [#61] |
 | Windows x64 | Native SYSTEM transaction owner, WiX assembly, installed smoke, passive profile | Candidate-branch lifecycle and installed-app smoke using a validation transform | Ordinary production MSI; signing; installed features; CLI; elevated mode | [#31]–[#39], [#80], [#81] |
 | Linux Ubuntu 24.04 amd64 | Runtime publisher, Debian assembly, install cases, installed smoke | Candidate-branch `0.2.0-1` DEB build/install/launch/remove | Production metadata; upgrade/purge; Secret Service; Btrfs; local Android; CLI | [#40]–[#44] |
-| Linux other distros | Research and open design only | #74 research comment; no tracked RPM/Arch tree | Every install/use claim outside Ubuntu 24.04 | [#74]–[#77], [#89] |
+| Linux other distros | Fedora/RHEL x86_64 spec metadata | #74 research and source-level RPM template checks | Every install/use claim outside Ubuntu 24.04 | [#74]–[#77], [#89] |
 | Cross-platform source | Desktop CI matrix | Run [46378388428](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/46378388428) on `61f6a0ce`: Linux, Windows, macOS ARM and macOS Intel jobs passed | Any package/install claim | [#26] |
 
 **Do not infer readiness from the green cross-platform source matrix.** That run
@@ -150,6 +150,11 @@ unsupported iOS features are not exposed on a supported macOS 15 host.
   ([desktop-macos-installed.yml](../.github/workflows/desktop-macos-installed.yml#L49)),
   and the preview guide describes separate Apple Silicon and Intel packages
   ([macos-preview.md](../desktop/packaging/macos-preview.md#L10)).
+- Local source tests read both 0.2.13 release inputs, reject cross-target release
+  prefixes and check the current bootstrap inventory, including
+  `asc_dashboard_bootstrap.py` and `play_dashboard_bootstrap.py`. The scripts
+  are shared Python inputs. The target map selects separate release files, runner
+  architectures and Mach-O CPU types. [Platform map](../desktop/macos-installed-inputs/platforms-v1.json)
 - Intel-specific source-slot workflow exists, but its own job name states
   “Fixed Intel DATA selection (not installed or supplier qualification)”
   ([desktop-macos-intel-source-slots.yml](../.github/workflows/desktop-macos-intel-source-slots.yml#L33)).
@@ -218,6 +223,17 @@ different minimum or API set from ARM.
   `NONSHIPPING` MSI and runs ten isolated SYSTEM lifecycle cases plus an
   installed-app smoke
   ([windows-installer-native-transaction.yml](../.github/workflows/windows-installer-native-transaction.yml#L100)).
+- The current runtime preparer includes the Play and App Store Connect dashboard
+  bootstraps. Both are absent from the native publisher's fixed 65-file roster.
+  The producer checks the prepared paths before compiling the publisher or shell.
+  Bringing the roster, loader and native transaction into agreement is a
+  prerequisite for building the 0.2.13 MSI. [Publisher roster](../desktop/native/windows-installed-native/src/publication.rs)
+- Before generating the disposable transform, the producer now checks the
+  compiled MSI property table against its bound product version, product code,
+  upgrade family, manufacturer, product name and per-machine scope. It also
+  verifies the NONSHIPPING launch refusal. A production signing run still needs
+  verified, timestamped publisher binaries before hashing, followed by signing
+  and verifying the final MSI under [#22] and [#32]. [Property checks](../desktop/tools/create_windows_validation_transform.py)
 - The installed Windows profile exposes the passive six-method surface
   `capabilities`, `catalog`, `project.snapshot`, `config.validate`,
   `config.suggest` and `config.preview`, plus `credentials.assess` only when the
@@ -318,11 +334,10 @@ preserved.
   required ([installed_runtime_data.rs](../desktop/src-tauri/src/installed_runtime_data.rs#L179)).
 - Mount observation uses the reviewed `statmount` ABI through a read-only,
   target-gated crate ([linux-mount-observation/lib.rs](../desktop/native/linux-mount-observation/src/lib.rs#L1)).
-- The Debian assembly currently produces `mobile-release-kit-desktop_0.2.0-1_amd64.deb`
-  ([assemble_ubuntu_deb.py](../desktop/tools/assemble_ubuntu_deb.py#L49),
-  [same](../desktop/tools/assemble_ubuntu_deb.py#L157)) with a “nonshipping
-  validation assembly” control description
-  ([same](../desktop/tools/assemble_ubuntu_deb.py#L124)).
+- Preparation, build receipt, ELF dependency overrides, filename and installed
+  version checks use the Desktop version plus Debian revision 1. Both Desktop
+  manifests currently select `mobile-release-kit-desktop_0.2.13-1_amd64.deb`.
+  Assembly admits Ubuntu 24.04 x86_64. [Package metadata](../desktop/tools/linux_package_metadata.py)
 - The candidate workflow builds the DEB and runs eleven install-record cases
   plus an installed launch/close/reopen/remove smoke
   ([desktop-linux-installer-candidate.yml](../.github/workflows/desktop-linux-installer-candidate.yml#L80)).
@@ -335,7 +350,7 @@ preserved.
   ([android_build_protocol.rs](../desktop/src-tauri/src/android_build_protocol.rs#L380))
   and Linux Android toolchain custody
   ([android_toolchain.rs](../desktop/src-tauri/src/android_toolchain.rs#L233)).
-  The current `0.2.0` DEB runtime is explicitly limited to the read-only passive
+  The previously exercised `0.2.0` DEB runtime is explicitly limited to the read-only passive
   family; configuration/workflow edits, GitHub, metadata/version writes,
   recovery, diagnostics and sessions remain closed on that runtime
   ([runtime.rs](../desktop/src-tauri/src/runtime.rs#L795)).
@@ -347,15 +362,23 @@ preserved.
 | [#40] Remove exact-kernel pin | The base runtime floor is 6.8+, but the installed feature profiles still compare the release string to `6.17.0-1022-azure` exactly; the file contains 46 occurrences, starting at [runtime.rs](../desktop/src-tauri/src/runtime.rs#L835). The user’s Ubuntu GA/HWE/cloud kernel and even the current CI kernel can still fall back to read-only drafting. |
 | [#89] Btrfs/oo7/portable kernel | `protected_mount` accepts only ext4 or XFS ([installed_runtime_data.rs](../desktop/src-tauri/src/installed_runtime_data.rs#L101)); `parse_root_mount` maps only `ext4`/`xfs` and refuses other root filesystems ([same](../desktop/src-tauri/src/installed_runtime_data.rs#L344)). The Linux keyring provider still hashes one exact `/usr/bin/gnome-keyring-daemon` build plus its systemd unit/socket ([vault_keyring_linux.rs](../desktop/src-tauri/src/vault_keyring_linux.rs#L1920)); this is the provider-identity problem called out by #43/#89 (GNOME Keyring, oo7, KWallet). |
 | [#43] Secret Service vault | Source files exist, but the keyring header says provider/native qualification remain off ([vault_keyring_linux.rs](../desktop/src-tauri/src/vault_keyring_linux.rs#L3)), and no installed Linux receipt covers initialize, import, replace, delete, restart, locked/unavailable keyring or a non-GNOME provider. |
-| [#44] Production Debian metadata | `control.in` still has the placeholder `Mobile Release Kit contributors <noreply@github.com>` and the development-package sentence ([control.in](../desktop/packaging/debian/control.in#L7)); assembly writes a “nonshipping validation assembly” description and version `0.2.0-1` ([assemble_ubuntu_deb.py](../desktop/tools/assemble_ubuntu_deb.py#L124)). Owner-chosen maintainer contact and #27 version source are still required. |
+| [#44] Production Debian metadata | Staging includes the project copyright under the binary package name and AppStream metadata linked to the installed launcher. The candidate maintainer mailbox still needs owner approval or replacement. Rebuild and inspect the DEB on Ubuntu and qualify the N-1 upgrade and purge before release. |
 | [#41] Upgrade/remove/purge/data | The candidate matrix installs one build and runs install-record failure cases; there is no N-1 package, apt upgrade, remove/purge/reinstall preservation or package-database-state case. `prerm`/`postrm` intentionally retain published versions. |
 | [#42] Installed save/workflow | The installed smoke only launches, closes, reopens and removes ([installed_app_smoke.py](../desktop/packaging/linux/installed_app_smoke.py#L1)). It does not execute configuration save, workflow apply or metadata save. |
 | [#78] Linux Android build/sign | Linux protocol/toolchain scaffolding exists, but there is no installed Linux receipt for SDK/JDK discovery, Gradle build, signing through the Linux vault, export, cancellation or recovery. |
 | [#74] Strategy/matrix | The research result is a GitHub issue comment, not a tracked repository matrix. It contains no installation evidence. Its 2026-11-16 assessment found Fedora/openSUSE blocked by Btrfs, kernel-string, pinned keyring and provider differences; OD-21 subsequently chose expanded support via #89 rather than accepting that limit. |
-| [#75] RPM | No `desktop/packaging/rpm/**` tree or RPM workflow exists. |
+| [#75] RPM | Render the [spec template](../desktop/packaging/rpm/mobile-release-kit-desktop.spec.in) with `python3 desktop/tools/linux_package_metadata.py rpm-spec`. It declares x86_64, the project license, homepage and distribution release suffix. The build stops at payload staging. Fedora and RHEL each need a native dependency and bundled-license inventory, kernel/mount and publisher acceptance, and install, upgrade and erase tests with retained user data. |
 | [#76] Other distro format | No `desktop/packaging/arch/**` or other format tree exists. The #74 research says Flatpak/AppImage cannot carry the privileged design; the chosen format and any documented exclusion are still needed. |
 | [#77] Wider Debian family | The package and admission checks target Ubuntu 24.04 only; there are no Ubuntu 22.04/26.04 or Debian 12/13 jobs. `ubuntu_2404` still requires `ID=ubuntu` and `VERSION_ID=24.04` ([installed_runtime_data.rs](../desktop/src-tauri/src/installed_runtime_data.rs#L364)). |
 | [#80] Installed `mrk` CLI | The DEB owns the launcher and runtime publisher but not the `mrk` CLI ([README.md](../desktop/packaging/debian/README.md#L13)); no Linux package installs or puts `mrk` on `PATH`. |
+
+**Distribution checks for the next candidate**
+
+| Target | Packaging input | Installed evidence still needed |
+| --- | --- | --- |
+| Ubuntu 24.04 amd64 | DEB with dependencies computed from the final ELF files | 0.2.13 install, N-1 upgrade, purge and reinstall with project data and published runtimes retained |
+| Fedora x86_64 | RPM metadata template | Fedora-built payload, dependency and notice closure, default Btrfs root, kernel and Secret Service provider acceptance |
+| RHEL-compatible x86_64 | Same template with a distribution-specific release suffix | Select and record a target major version, verify its WebKitGTK/GTK ABI and kernel capabilities, then exercise publisher, upgrade and erase on an admitted filesystem |
 
 ### 5.3 Qualification evidence
 

@@ -31,7 +31,7 @@ class Preparation(unittest.TestCase):
             data = json.dumps({'target':m.TARGET,'protocolSha256':'b'*64}).encode() if name == 'runtime/manifest.json' else ('INERT:'+name).encode()
             path.write_bytes(data); files[name] = {'size':len(data), 'sha256':m.digest(data)}
         self.b = {'schema':1, 'sourceCommit':'ac506bb3aa663b1389f21d2cc2ff4b9b21ad96e3',
-                  'sourceTree':'e88750f60d1027cd8f7bb5a3f736cbb38ace2770','version':'0.1.4',
+                  'sourceTree':'e88750f60d1027cd8f7bb5a3f736cbb38ace2770','version':json.loads((SOURCE / 'desktop/package.json').read_bytes())['version'],
                   'target':m.TARGET, 'manifestSha256':files['runtime/manifest.json']['sha256'],
                   'protocolSha256':'b'*64, 'sourceFiles':{p:m.digest((SOURCE/p).read_bytes()) for p in m.SOURCE_REQUIRED}, 'files':files}
         self.binding = self.root / 'binding.json'
