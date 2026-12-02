@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 import time
@@ -208,11 +209,17 @@ class ProjectCrashRecoveryTests(unittest.TestCase):
                                                       "clean", "settled", "none"))
                                 for path, new in replacements.items():
                                     target = root / path
-                                    if target.exists():
-                                        self.assertIn(target.read_bytes(), (before[path], new))
-                            for path, new in replacements.items():
-                                expected = new if committed else before[path]
-                                self.assertEqual((root / path).read_bytes() if (root / path).exists() else None, expected)
+                                    try:
+                                        metadata = target.lstat()
+                                    except FileNotFoundError:
+                                        data = None
+                                    else:
+                                        self.assertTrue(stat.S_ISREG(metadata.st_mode), path)
+                                        data = target.read_bytes()
+                                    if action.startswith("crash-"):
+                                        self.assertIn(data, (before[path], new), path)
+                                    else:
+                                        self.assertEqual(data, new if committed else before[path], path)
                             for path, (facts, data) in unrelated.items():
                                 self.assertEqual((_facts(root / path), (root / path).read_bytes()), (facts, data))
                             self.assertFalse(any((root / name).exists() for name in tx.ALL_STATE_NAMES))
