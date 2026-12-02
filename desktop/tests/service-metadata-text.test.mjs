@@ -163,3 +163,11 @@ test('Apply rechecks the same original after both parent publications and the re
   if(action==='edit-restore'){assert.equal(after.revision,before.revision+2,label);assert.equal(after.fields[2].text,before.fields[2].text,label);}
  }
 });
+
+test('rejects accessor-bearing status queries before native dispatch', async () => {
+  let calls = 0, reads = 0;
+  const api = createMetadataServiceApi('native', async () => { calls++; return null; }, async () => () => {});
+  const query = { get requestId() { reads++; return 'unused'; } };
+  await assert.rejects(api.status(query), err => err.code === 'agent_metadata_text_unconfirmed');
+  assert.deepEqual([reads, calls], [0, 0]);
+});

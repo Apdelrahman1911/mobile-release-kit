@@ -75,7 +75,7 @@ export class AgentLocalHistoryController {
   }
   private controls():AgentLocalHistoryContext{return this.ownerReason()&&this.original?this.original:this.read();}
   private permissionReason(c:AgentLocalHistoryContext):string|null {
-    return !this.permission||!same(c,this.permission.context)?'Check permission in this Desktop connection before confirming Allow.':
+    return this.state.stale||!this.permission||!same(c,this.permission.context)?'Check permission in this Desktop connection before confirming Allow.':
       nextStorePermissionRevision(this.permission.revision)===null?'Permission cannot be renewed in this Desktop session. Keep the original Stop controls.':null;
   }
   consentReason():string|null {
@@ -145,8 +145,12 @@ export class AgentLocalHistoryController {
   }
   private async run(w:Work,send:()=>Promise<unknown>,admit:()=>boolean=()=>true):Promise<void>{
     try {if(!admit())return;const p=send();w.original=p;const raw=await p;this.accept(w,raw);}
-    catch{ // Even an unclassified synchronous throw can follow native handoff.
-      if(!this.disposed&&w.generation===this.generation)this.unknown();
+    catch{
+      if(!this.disposed&&w.generation===this.generation){
+        if(w.kind==='status'&&!this.state.unknown&&!this.state.access?.grantId&&!this.preparation){
+          this.patch({stale:true,issue:'Permission status is unavailable. Check permission again.'});
+        }else this.unknown();
+      }
     }finally{if(this.normal===w)this.normal=null;if(this.revokeWork===w)this.revokeWork=null;this.patch();w.finish();}
   }
   async status():Promise<boolean>{this.syncContext();if(this.statusReason())return false;const c=this.controls(),query=this.preparation&&localHistoryPreparationHeld(this.preparation.comparison)?this.preparation.comparison.request.origin:undefined,w=this.begin('status',c,null,null,query);
@@ -156,14 +160,17 @@ export class AgentLocalHistoryController {
     // Pin the ACTUALLY returned revision and native preparation comparison
     // before Work publication; neither is recomputed from a later response.
     const expected=consent.permissionRevision,preparation=consent.preparation;
-    this.attempted=r;const w=this.begin('allow',c,r,expected);let sent=false;
-    await this.run(w,()=>{sent=true;return c.port!.allow(r,expected,preparation?.comparison.request.origin);},()=>{
+    const w=this.begin('allow',c,r,expected);let sent=false;
+    await this.run(w,()=>{this.attempted=r;sent=true;return c.port!.allow(r,expected,preparation?.comparison.request.origin);},()=>{
       const current=()=>{const live=this.read();return !this.disposed&&this.normal===w&&w.generation===this.generation&&!this.revokeWork&&same(c,live)&&this.permission?.revision===expected&&same(this.permission.context,c)&&!live.blockedReason;};
       const live=this.read();if(!current()||!sameLocalHistoryReview(this.selectedReview(live),r))return false;
       if(preparation){return this.preparation===preparation&&!live.reviews.length&&!this.preparationReason(live,r)&&current()&&this.preparation===preparation;}
       // Ordinary GUI Prepare alone has this Attempt-owned one-use handoff.
       // A CLI comparison never constructs or pretends to join such an Attempt.
-      const pin=this.source.delegate(r);return !!pin&&pin()&&current();
+      const pin=this.source.delegate(r);
+      if(!pin)return false;
+      this.attempted=r; // The original GUI review has been handed off.
+      return pin()&&current();
     });return sent;}
   async revoke():Promise<boolean>{if(this.revokeReason())return false;const c=this.controls(),w=this.begin('revoke',c,null);await this.run(w,()=>c.port!.revoke());return true;}
   dispose():void {if(this.disposed)return;this.disposed=true;this.consent=null;this.listeners.clear();/* Both original promises and finally remain retained, no automatic revoke. */}

@@ -216,3 +216,11 @@ test('unknown, null old reply and lost Prepare never enable another invocation o
   assert.equal(h.count('delegated-prepare'),1,kind);assert.equal(h.agent.canAllow(),false,kind);assert.equal(h.prep.retains(),true,kind);
  }
 });
+
+test('rejects accessor-bearing status queries before native dispatch', async () => {
+  let calls = 0, reads = 0;
+  const api = createImagesPrepareApi('native', async () => { calls++; return null; }, async () => () => {});
+  const query = { get requestId() { reads++; return 'unused'; } };
+  await assert.rejects(api.status(query), err => err.code === 'image_preparation_unconfirmed');
+  assert.deepEqual([reads, calls], [0, 0]);
+});

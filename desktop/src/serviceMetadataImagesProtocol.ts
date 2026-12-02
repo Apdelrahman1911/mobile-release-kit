@@ -1,3 +1,4 @@
+import { encodeMetadataServiceRequest } from './serviceMetadataRequest.ts';
 // Closed comparison DATA for one already reviewed local image copy. The
 // native EditOwner, not this summary/hash, owns the original plan and images.
 import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
@@ -121,7 +122,7 @@ type Listen = (event: typeof METADATA_IMAGES_AGENT_EVENT, fn: (v: unknown) => vo
 export function createMetadataImagesAgentApi(mode: string, invoke: Invoke, listen?: Listen): MetadataImagesAgentApi | undefined {
   if (mode !== 'native' || !listen) return undefined;
   const error = () => ({code:'agent_metadata_images_unconfirmed',message:'Keep the original image review and request. Do not resend Apply.',retryable:false});
-  const raw = (v: unknown) => { const b = new TextEncoder().encode(JSON.stringify(v)); if (b.length + 96 > 4096) throw error(); return b; };
+  const raw = (value: unknown) => encodeMetadataServiceRequest(value, error);
   const call = async <T>(command: string, v: unknown, parse: (v: unknown) => T | null): Promise<T> => {
     const result = parse(await invoke(command,raw(v))); if (!result) throw error(); return result;
   };

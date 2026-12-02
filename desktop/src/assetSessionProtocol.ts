@@ -59,14 +59,15 @@ export function assetCounter(value: unknown): value is number { return Number.is
 function token(value: unknown): value is string { return typeof value === 'string' && value.length === 32 && /^[0-9a-f]{32}$/u.test(value); }
 function projectId(value: unknown): value is string { return typeof value === 'string' && value.length >= 1 && value.length <= 64 && /^[A-Za-z0-9_-]+$/u.test(value); }
 function scope(value: unknown, native = true): boolean {
-  const names = object(value) && Object.hasOwn(value, 'executionMode') ? ['platform', 'stage', 'purpose', 'executionMode'] : ['platform', 'stage', 'purpose'];
+  const hasMode = object(value) && Object.hasOwn(value, 'executionMode');
+  const names = hasMode ? ['platform', 'stage', 'purpose', 'executionMode'] : ['platform', 'stage', 'purpose'];
   if (!keys(value, names) || !(one(value.platform, ASSET_PLATFORMS) || native && value.platform === 'both') || !one(value.stage, ASSET_STAGES) ||
-      Object.hasOwn(value, 'executionMode') && !one(value.executionMode, ASSET_EXECUTION_MODES)) return false;
-  if (value.platform === 'both' || value.purpose === 'version-inventory') return native && value.platform === 'both' && value.purpose === 'version-inventory' && value.stage === 'candidate' && value.executionMode === 'local';
+      hasMode && !one(value.executionMode, ASSET_EXECUTION_MODES)) return false;
+  if (value.platform === 'both' || value.purpose === 'version-inventory') return native && value.platform === 'both' && value.purpose === 'version-inventory' && value.stage === 'candidate' && hasMode && value.executionMode === 'local';
   // Apple setup is a separate local scope, not another generic release mode.
   // Omitted executionMode still means GitHub for the existing three purposes.
   return value.purpose === 'provisioning'
-    ? value.platform === 'ios' && value.stage === 'candidate' && value.executionMode === 'local'
+    ? value.platform === 'ios' && value.stage === 'candidate' && hasMode && value.executionMode === 'local'
     : one(value.purpose, ASSET_PURPOSES);
 }
 function list(value: unknown, maximum: number, check: (value: unknown) => boolean): value is unknown[] {
@@ -106,18 +107,18 @@ export function assetJsonFits(value: unknown, limit: number): boolean {
     if (typeof item !== 'object' || seen.has(item)) return false;
     seen.add(item);
     if (Array.isArray(item)) {
-      if (item.length > 20000 || Object.keys(item).length !== item.length || !charge(2 + Math.max(0, item.length - 1))) return false;
+      if (Object.getPrototypeOf(item) !== Array.prototype || item.length > 20000 || Reflect.ownKeys(item).length !== item.length + 1 || !charge(2 + Math.max(0, item.length - 1))) return false;
       for (let index = 0; index < item.length; index += 1) {
         const descriptor = Object.getOwnPropertyDescriptor(item, index);
-        if (!descriptor || !('value' in descriptor) || !visit(descriptor.value, depth + 1)) return false;
+        if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value') || !visit(descriptor.value, depth + 1)) return false;
       }
       return true;
     }
     if (!object(item)) return false;
-    const names = Object.keys(item);
+    const names = Reflect.ownKeys(item);
     return names.length <= 20000 && charge(2 + Math.max(0, names.length - 1) + names.length) && names.every((name) => {
       const descriptor = Object.getOwnPropertyDescriptor(item, name);
-      return !!descriptor && 'value' in descriptor && ++nodes <= 20000 && string(name) && visit(descriptor.value, depth + 1);
+      return typeof name === 'string' && descriptor?.enumerable === true && Object.hasOwn(descriptor, 'value') && ++nodes <= 20000 && string(name) && visit(descriptor.value, depth + 1);
     });
   };
   try { return visit(value, 0); } catch { return false; }
@@ -148,7 +149,7 @@ function assessment(value: unknown): value is CredentialAssessment {
 export function parseAssetStatus(value: unknown): AssetStatus | null {
   try {
     const mode = object(value) ? Object.getOwnPropertyDescriptor(value, 'mode') : undefined;
-    const encrypted = mode && 'value' in mode && mode.value === 'encrypted';
+    const encrypted = mode && Object.hasOwn(mode, 'value') && mode.value === 'encrypted';
     if (!assetJsonFits(value, encrypted ? 131072 : 32768) || !keys(value, ['schemaVersion', 'statusRevision', 'mode', 'persistence', 'capability', 'modes', 'context', 'operation', 'records', 'assignments', ...(object(value) && Object.hasOwn(value, 'backup') ? ['backup'] : [])]) ||
         value.schemaVersion !== 3 || !assetCounter(value.statusRevision) || !one(value.mode, ['closed', 'session', 'encrypted']) ||
         !keys(value.capability, ['available', 'reason']) || typeof value.capability.available !== 'boolean' || !one(value.capability.reason, ASSET_REASONS) ||
@@ -204,7 +205,7 @@ export function parseAssetStatus(value: unknown): AssetStatus | null {
       if (isCredentialBackupOperation(operation.operation) && !one(operation.phase, ['idle', 'admitting', 'picking', 'capturing', 'selected', 'mutating', 'stopping', 'unknown'])) return null;
       if (Object.hasOwn(operation, 'backupDelivered') && (operation.backupDelivered !== true || operation.operation !== 'prepare-backup-export' ||
           operation.phase !== 'idle' || operation.settlement !== 'known' || operation.reason !== 'none' || !one(operation.source, ['not-run', 'captured']) || storage !== null ||
-          !object(value.backup) || value.backup.available !== true || value.mode !== 'encrypted' || !object(value.persistence) ||
+          !Object.hasOwn(value, 'backup') || !object(value.backup) || value.backup.available !== true || value.mode !== 'encrypted' || !object(value.persistence) ||
           value.persistence.state !== 'unlocked' || value.persistence.keyAccess !== 'read-write' || !object(value.context) || value.context.revision === 0 || operation.operationId === 0)) return null;
       if (operation.preview !== null && (!keys(operation.preview, ['token', 'action', 'expiresInMs', 'subject']) || !token(operation.preview.token) ||
           !one(operation.preview.action, ['save', 'bind', 'delete', 'initialize']) || !assetCounter(operation.preview.expiresInMs) || operation.preview.expiresInMs > 300000 ||
@@ -259,6 +260,11 @@ export function parseAssetStatus(value: unknown): AssetStatus | null {
   } catch { return null; }
 }
 
+function draftPlatformEnabled(draft: ObjectValue, platform: 'android' | 'ios'): boolean {
+  if (!Object.hasOwn(draft, platform)) return false;
+  const config = draft[platform];
+  return object(config) && Object.hasOwn(config, 'enabled') && config.enabled === true;
+}
 function recordRef(value: unknown): boolean { return keys(value, ['recordId', 'expectedRevision']) && token(value.recordId) && assetCounter(value.expectedRevision); }
 function fields(value: unknown, names: readonly string[]): boolean {
   return keys(value, names) && names.every((key) => value[key] === null || (typeof value[key] === 'string' && value[key].length <= 4096 &&
@@ -277,11 +283,12 @@ export function assetRequestFits(command: AssetCommand, value: unknown): boolean
     case 'vault_prepare_delete': return recordRef(value);
     case 'vault_backup_export': case 'vault_backup_import': return credentialBackupRequestFits(command, value);
     case 'asset_context': return keys(value, object(value) && Object.hasOwn(value, 'executionMode') ? ['projectId', 'draft', 'platform', 'stage', 'purpose', 'executionMode'] : ['projectId', 'draft', 'platform', 'stage', 'purpose']) && projectId(value.projectId) && object(value.draft) &&
-      assetJsonFits(value.draft, 524288) && (value.platform !== 'both' || object(value.draft.android) && value.draft.android.enabled === true && object(value.draft.ios) && value.draft.ios.enabled === true) && scope({ platform: value.platform, stage: value.stage, purpose: value.purpose, ...(Object.hasOwn(value, 'executionMode') ? { executionMode: value.executionMode } : {}) });
+      assetJsonFits(value.draft, 524288) && (value.platform !== 'both' || draftPlatformEnabled(value.draft, 'android') && draftPlatformEnabled(value.draft, 'ios')) && scope({ platform: value.platform, stage: value.stage, purpose: value.purpose, ...(Object.hasOwn(value, 'executionMode') ? { executionMode: value.executionMode } : {}) });
     case 'asset_choose': return keys(value, ['contextRevision', 'kind', 'replacement']) && assetCounter(value.contextRevision) && isAssetFileKind(value.kind) &&
       (value.replacement === null || recordRef(value.replacement));
     case 'credential_prepare': {
-      if (!object(value) || !assetCounter(value.contextRevision) || !object(value.source)) return false;
+      if (!object(value) || !Object.hasOwn(value, 'contextRevision') || !assetCounter(value.contextRevision) ||
+          !Object.hasOwn(value, 'source') || !object(value.source) || !Object.hasOwn(value.source, 'type')) return false;
       const source = value.source;
       if (source.type === 'record') return keys(value, ['contextRevision', 'source']) && keys(source, ['type', 'recordId', 'expectedRevision']) && token(source.recordId) && assetCounter(source.expectedRevision);
       const labelled = keys(value, ['contextRevision', 'source', 'fields', 'label']) && assetLabelFits(value.label);
@@ -310,7 +317,11 @@ const errorMessages: Record<string, string> = {
   AssetSessionUnavailable: 'Session import is unavailable. No private input was accepted or verified.',
 };
 export function assetError(error: unknown): ApiError {
-  const code = object(error) && typeof error.code === 'string' ? error.code : '';
+  let code = '';
+  try {
+    const field = object(error) ? Object.getOwnPropertyDescriptor(error, 'code') : undefined;
+    if (field && Object.hasOwn(field, 'value') && typeof field.value === 'string') code = field.value;
+  } catch { /* Uninspectable rejections use the generic session error. */ }
   if (code.startsWith('asset_') && ASSET_REASONS.filter((reason) => reason !== 'none').some((reason) => code === `asset_${reason.replaceAll('-', '_')}`)) {
     return { code, message: 'This session action was not completed. See its status reason.', retryable: false };
   }

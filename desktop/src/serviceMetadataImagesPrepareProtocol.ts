@@ -1,3 +1,4 @@
+import { encodeMetadataServiceRequest } from './serviceMetadataRequest.ts';
 // Fixed comparison-only inspection of one already native-opened image Import.
 import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
 import { parseMetadataImagesEditStatus } from './metadataImagesProtocol.ts';
@@ -59,7 +60,7 @@ type Invoke=<T>(c:string,args?:Record<string,unknown>|Uint8Array)=>Promise<T>;
 export function createImagesPrepareApi(mode:string,invoke:Invoke,listen?: (e:typeof IMAGES_PREPARE_EVENT,fn:(v:unknown)=>void)=>Promise<()=>void>):MetadataImagesPrepareApi|undefined {
  if(mode!=='native'||!listen)return undefined;
  const fail=()=>({code:'image_preparation_unconfirmed',message:'Keep this original image request. Do not repeat Prepare.',retryable:false});
- const raw=(v:unknown)=>{const b=new TextEncoder().encode(JSON.stringify(v));if(b.length+96>4096)throw fail();return b;};
+ const raw = (value: unknown) => encodeMetadataServiceRequest(value, fail);
  const call=async<T>(c:string,v:unknown,parse:(v:unknown)=>T|null):Promise<T>=>{const value=parse(await invoke(c,raw(v)));if(value===null)throw fail();return value;};
  return {status:async(q)=>{const v=await invoke('agent_metadata_images_prepare_status',raw(q??{}));if(v===null)return null;const s=parseImagesPreparationStatus(v);if(!s||q&&!sameImagesAgentOrigin(s.origin,q))throw fail();return s;},
  inspect:(q,o)=>call('agent_metadata_images_inspect',{origin:q,original:o},parseImagesPreparationStatus),

@@ -227,3 +227,11 @@ test('Dispose cannot retire image or permission listeners while original Apply/C
   const final=frame('metadata_images',4,null,owner('final',h.state.attempt.prepareRequest));apply.resolve(final);close.resolve(final);revoke.resolve();await flush();
   assert.deepEqual([...h.off].sort(),['agent','edit','selection']);assert.equal(h.count('agent-apply'),1);assert.equal(h.count('revoke'),1);
 });
+
+test('rejects accessor-bearing status queries before native dispatch', async () => {
+  let calls = 0, reads = 0;
+  const api = createMetadataImagesAgentApi('native', async () => { calls++; return null; }, async () => () => {});
+  const query = { get requestId() { reads++; return 'unused'; } };
+  await assert.rejects(api.status(query), err => err.code === 'agent_metadata_images_unconfirmed');
+  assert.deepEqual([reads, calls], [0, 0]);
+});

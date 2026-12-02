@@ -1688,3 +1688,44 @@ test('execution mode changes revoke current context and stale replies for sessio
     h.controller.dispose();
   }
 });
+
+test('asset error mapping reads only an own data code', () => {
+  let reads = 0;
+  const rejection = { get code() { reads++; return 'asset_busy'; } };
+  assert.deepEqual(assetError(rejection), assetError(null));
+  assert.equal(reads, 0);
+  assert.deepEqual(assetError(Object.create({ code: 'asset_busy' })), assetError(null));
+  assert.equal(assetError({ code: 'asset_busy' }).code, 'asset_busy');
+});
+
+test('asset status rejects hidden fields and nonstandard arrays before parsing', () => {
+  const hidden = status();
+  Object.defineProperty(hidden, 'extra', { value: true });
+  assert.equal(parseAssetStatus(hidden), null);
+  const withSymbol = status();
+  withSymbol.assignments[Symbol('extra')] = 1;
+  assert.equal(parseAssetStatus(withSymbol), null);
+  class Records extends Array {}
+  assert.equal(parseAssetStatus(status(1, { records: new Records() })), null);
+});
+
+test('asset request validation ignores missing fields on the default prototype', () => {
+  let reads = 0;
+  const inherited = ['executionMode', 'android', 'enabled', 'contextRevision', 'source', 'type'];
+  try {
+    for (const name of inherited) {
+      Object.defineProperty(Object.prototype, name, { configurable: true, get() { reads++; } });
+    }
+    const request = { projectId: 'p', draft: {}, stage: 'candidate', platform: 'ios', purpose: 'provisioning' };
+    assert.equal(assetRequestFits('asset_context', request), false);
+    const inventory = {...request, platform: 'both', purpose: 'version-inventory', executionMode: 'local'};
+    assert.equal(assetRequestFits('asset_context', inventory), false);
+    assert.equal(assetRequestFits('asset_context', {...inventory, draft: {android: {}, ios: {}}}), false);
+    for (const partial of [{}, {contextRevision: 1}, {contextRevision: 1, source: {}}]) {
+      assert.equal(assetRequestFits('credential_prepare', partial), false);
+    }
+  } finally {
+    for (const name of inherited) delete Object.prototype[name];
+  }
+  assert.equal(reads, 0);
+});
