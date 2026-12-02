@@ -149,6 +149,21 @@ class AppsAndVersionsTests(unittest.TestCase):
         self.assertEqual(params["limit[builds]"], "1")
         self.assertEqual(params["limit[appStoreVersions]"], "5")
 
+    def test_portfolio_ignores_malformed_state_and_date_fields(self):
+        client = FakeDashboard()
+        client.pages_by_path["/v1/apps"] = page([
+            resource("apps", "app", {}, {"appStoreVersions": many("appStoreVersions", "a", "b", "c"),
+                                         "builds": many("builds", "old", "new")})
+        ], [
+            resource("appStoreVersions", "a", {"appStoreState": []}),
+            resource("appStoreVersions", "b", {"appStoreState": "READY_FOR_SALE", "createdDate": 1}),
+            resource("appStoreVersions", "c", {"appStoreState": "READY_FOR_SALE", "createdDate": "2026-01-01"}),
+            resource("builds", "old", {"uploadedDate": 1}),
+            resource("builds", "new", {"uploadedDate": "2026-01-01"}),
+        ])
+        app, = client.dispatch("apps")["items"]
+        self.assertEqual((app["latestBuildId"], app["liveVersionId"]), ("new", "c"))
+
     def test_portfolio_pages_cover_more_than_twenty_five_apps_and_report_has_more(self):
         client = FakeDashboard()
         client.pages_by_path["/v1/apps"] = page(
@@ -542,6 +557,8 @@ class MutationApprovalTests(unittest.TestCase):
             client.prepare_review_response("review-1", "bad\x00text")
         with self.assertRaises(AscDashboardError):
             client.prepare_review_response("review-1", "x" * (dashboard.MAX_REVIEW_RESPONSE_CHARS + 1))
+        with self.assertRaises(AscDashboardError):
+            client.prepare_review_response("review-1", "text\ud800")
         preview = client.prepare_review_response("review-1", {"responseBody": "  Thanks  "})
         self.assertEqual(preview["body"]["data"]["attributes"]["responseBody"], "Thanks")
 
@@ -602,6 +619,33 @@ class SalesTests(unittest.TestCase):
         with patch.object(dashboard, "MAX_SALES_UNCOMPRESSED_BYTES", 8):
             with self.assertRaises(AscDashboardError):
                 client.dispatch("sales", {"vendorNumber": "12345678"})
+
+    def test_sales_byte_limit_counts_all_gzip_members(self):
+        client = FakeDashboard()
+        header, row = b"SKU\n", "café\n".encode()
+        client.requests[("GET", "/v1/salesReports")] = gzip.compress(header) + gzip.compress(row)
+        args = {"vendorNumber": "12345678"}
+        with patch.object(dashboard, "MAX_SALES_UNCOMPRESSED_BYTES", len(header + row)):
+            self.assertEqual(client.dispatch("sales", args)["items"][0]["sku"], "café")
+        with patch.object(dashboard, "MAX_SALES_UNCOMPRESSED_BYTES", len(header + row) - 1):
+            with self.assertRaisesRegex(AscDashboardError, "too large"):
+                client.dispatch("sales", args)
+
+    def test_sales_decoder_errors_use_dashboard_diagnostics(self):
+        import zlib
+        client = FakeDashboard()
+        client.requests[("GET", "/v1/salesReports")] = gzip.compress(b"SKU\n")
+        with patch.object(gzip.GzipFile, "read", side_effect=zlib.error("invalid stream")):
+            with self.assertRaisesRegex(AscDashboardError, "gzip"):
+                client.dispatch("sales", {"vendorNumber": "12345678"})
+
+    def test_sales_headers_preserve_dashboard_identity(self):
+        client = FakeDashboard()
+        client.requests[("GET", "/v1/salesReports")] = gzip.compress(
+            b"ID\tRow Number\tReport Type\na\tb\tc\n")
+        row, = client.dispatch("sales", {"vendorNumber": "12345678"})["items"]
+        self.assertEqual((row["id"], row["rowNumber"], row["reportType"]), ("sales-1", 1, "SALES"))
+        self.assertEqual((row["id2"], row["rowNumber2"], row["reportType2"]), ("a", "b", "c"))
 
     def test_sales_parameters_are_strict(self):
         client = FakeDashboard()

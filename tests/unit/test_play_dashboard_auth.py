@@ -319,6 +319,22 @@ class ExternalAccountTests(unittest.TestCase):
             self.assertEqual(len(transport.calls), 1)
             self.assertEqual(json.loads(transport.calls[0][3])["scope"], auth.PLAY_SCOPE)
 
+    def test_malformed_unicode_credentials_have_private_diagnostics(self):
+        for parse in (auth.parse_service_account, auth.AdcTokenProvider):
+            with self.subTest(parse=parse.__name__):
+                with self.assertRaises(auth.ProtocolError) as caught:
+                    parse("fixture-marker-\ud800")
+                self.assertNotIn("fixture-marker", repr(caught.exception))
+
+    def test_subject_token_file_errors_keep_path_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "fixture-marker")
+            value = self.external(directory, credential_source={"file": path})
+            with self.assertRaises(auth.ProtocolError) as caught:
+                auth.AdcTokenProvider(value).provider((auth.PLAY_SCOPE,))
+            self.assertNotIn("fixture-marker", str(caught.exception))
+            self.assertNotIn("fixture-marker", repr(caught.exception))
+
     def test_arbitrary_or_executable_credential_sources_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             cases = [
@@ -329,6 +345,7 @@ class ExternalAccountTests(unittest.TestCase):
                 self.external(directory, credential_source={"file": "relative"}),
                 self.external(directory, audience="//example.invalid/projects/1"),
                 self.external(directory, subject_token_type="urn:unfixed"),
+                self.external(directory, subject_token_type=[]),
             ]
             for value in cases:
                 with self.subTest(value=value), self.assertRaises(auth.PlayDashboardError):

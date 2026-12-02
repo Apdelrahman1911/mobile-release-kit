@@ -41,6 +41,8 @@ from collections.abc import Mapping
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
+from ._desktop_github_engine import _decode_json, _JsonError, _JsonLimit
+
 APPLE_ORIGIN = "https://api.appstoreconnect.apple.com"
 APPLE_HOST = "api.appstoreconnect.apple.com"
 APPLE_PORT = 443
@@ -272,7 +274,9 @@ def _der_uint(raw: bytes, start: int, end: int) -> int:
 
 def _pem_body(value: bytes | str) -> tuple[str, bytes]:
     if isinstance(value, str):
-        value = value.encode("ascii", "strict")
+        if not value.isascii():
+            raise AscCredentialError("The selected App Store Connect key is malformed.")
+        value = value.encode("ascii")
     if not isinstance(value, (bytes, bytearray)) or not value or len(value) > MAX_PRIVATE_KEY_BYTES:
         raise AscCredentialError("The selected App Store Connect key is missing or too large.")
     raw_value = bytes(value)
@@ -896,8 +900,6 @@ class AscTransport:
         has_more = False
         for index in range(max_pages):
             marker = (current_path, tuple(sorted(current_query.items())))
-            if marker in seen:
-                raise AscProtocolError("The App Store Connect pagination repeated a page.")
             seen.add(marker)
             page = self.request("GET", current_path, current_query)
             if type(page) is not dict:
@@ -922,6 +924,8 @@ class AscTransport:
             if next_path is None:
                 has_more = False
                 break
+            if (next_path, tuple(sorted(next_query.items()))) in seen:
+                raise AscProtocolError("The App Store Connect pagination repeated a page.")
             current_path, current_query = next_path, next_query
             if index + 1 == max_pages:
                 has_more = True
@@ -944,7 +948,8 @@ class AscTransport:
                 self._cache.clear()
                 self._cache_bytes = 0
                 return
-            for key in [key for key in self._cache if key[1] == normalized and key[2] == tuple(query.items())]:
+            query_key = tuple(sorted(query.items()))
+            for key in [key for key in self._cache if key[1] == normalized and key[2] == query_key]:
                 self._drop_cache(key)
 
     # Alias used by callers that think in terms of a single key.
@@ -1026,7 +1031,11 @@ class AscTransport:
         if isinstance(body, bytes):
             value, content_type = body, "application/octet-stream"
         elif isinstance(body, str):
-            value, content_type = body.encode("utf-8"), "text/plain; charset=utf-8"
+            try:
+                value = body.encode("utf-8")
+            except UnicodeError:
+                raise AscInvalidRequestError("The App Store Connect request body is invalid.") from None
+            content_type = "text/plain; charset=utf-8"
         elif isinstance(body, (dict, list)):
             try:
                 value = json.dumps(body, separators=(",", ":"), ensure_ascii=True,
@@ -1093,13 +1102,14 @@ class AscTransport:
         if not body:
             return None
         try:
-            text = body.decode("utf-8")
-            value = json.loads(text, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-        except (UnicodeDecodeError, ValueError, RecursionError):
+            value = _decode_json(body, limit=self.max_response_bytes, nodes=MAX_JSON_NODES,
+                                 depth=MAX_JSON_DEPTH)
+        except _JsonLimit:
+            raise AscResponseShapeError("The App Store Connect JSON response exceeds its bound.") from None
+        except _JsonError:
             raise AscProtocolError("App Store Connect returned malformed JSON.") from None
         if type(value) is not dict:
             raise AscResponseShapeError("App Store Connect returned a non-object JSON response.")
-        _check_json_bounds(value)
         return value
 
     def _next_page(self, path: str, query: dict[str, str], page: dict):
@@ -1128,7 +1138,7 @@ class AscTransport:
             raise AscProtocolError("The App Store Connect next-page link changed the requested path.")
         try:
             pairs = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True,
-                              max_num_fields=MAX_QUERY_FIELDS)
+                              max_num_fields=MAX_QUERY_FIELDS, errors="strict")
         except ValueError:
             raise AscResponseShapeError("The App Store Connect next-page query is invalid.") from None
         if len(pairs) != len(dict(pairs)):
@@ -1143,7 +1153,10 @@ class AscTransport:
             if name in next_query and next_query[name] != value:
                 raise AscProtocolError("The App Store Connect next-page filters changed.")
             next_query[name] = value
-        return path, next_query
+        try:
+            return path, self._normalize_params(next_query)
+        except AscInvalidRequestError:
+            raise AscResponseShapeError("The App Store Connect next-page query is invalid.") from None
 
     def _send(self, method: str, target: str, headers: dict[str, str],
               body: bytes | None, timeout: float):
@@ -1226,20 +1239,6 @@ def _retry_after(headers: dict[str, str]) -> int | None:
         return max(0, min(86_400, seconds))
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-def _check_json_bounds(value) -> None:
-    stack = [(value, 0)]
-    nodes = 0
-    while stack:
-        item, depth = stack.pop()
-        nodes += 1
-        if nodes > MAX_JSON_NODES or depth > MAX_JSON_DEPTH:
-            raise AscResponseShapeError("The App Store Connect JSON response exceeds its bound.")
-        if type(item) is dict:
-            stack.extend((child, depth + 1) for child in item.values())
-        elif type(item) is list:
-            stack.extend((child, depth + 1) for child in item)
 
 
 def _https_request(method: str, target: str, headers: dict[str, str],
