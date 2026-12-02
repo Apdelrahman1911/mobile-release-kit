@@ -67,18 +67,21 @@ test('zero limits mean no retention and no pending de-duplication', async () => 
   assert.equal(cache.pendingCount, 0);
 });
 
-test('pending work is bounded while every caller still receives its own result', async () => {
+test('pending reads coalesce at capacity and excess distinct reads can be retried', async () => {
   const cache = new RequestCache({ maxPending: 2, ttlMs: 1_000, now: () => 0 });
   const resolvers = [];
-  const pending = [0, 1, 2].map((index) => cache.get(`item-${index}`, () => new Promise((resolve) => {
+  const pending = [0, 1].map((index) => cache.get(`item-${index}`, () => new Promise((resolve) => {
     resolvers[index] = resolve;
   })));
   assert.equal(cache.pendingCount, 2);
   await tick();
-  resolvers[0]('zero'); resolvers[1]('one'); resolvers[2]('two');
-  assert.deepEqual(await Promise.all(pending), ['zero', 'one', 'two']);
+  assert.equal(cache.get('item-1', () => assert.fail('duplicate load')), pending[1]);
+  await assert.rejects(cache.get('item-2', () => assert.fail('excess load')), /pending cache reads/);
+  resolvers[0]('zero'); resolvers[1]('one');
+  assert.deepEqual(await Promise.all(pending), ['zero', 'one']);
+  assert.equal(await cache.get('item-2', () => 'two'), 'two');
   assert.equal(cache.pendingCount, 0);
-  assert.ok(cache.size <= 2);
+  assert.equal(cache.size, 3);
 });
 
 test('exact invalidation retires a pending completion instead of letting it repopulate', async () => {

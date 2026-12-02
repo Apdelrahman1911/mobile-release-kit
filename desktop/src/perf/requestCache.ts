@@ -97,6 +97,11 @@ export class RequestCache {
     const existing = this.pending.get(cacheKey);
     if (existing) return existing.promise as Promise<T>;
 
+    // With de-duplication enabled, reject overload before starting a read that
+    // concurrent callers would have no way to join.
+    if (this.maxPending > 0 && this.pending.size >= this.maxPending) {
+      return Promise.reject(new RangeError('Too many pending cache reads'));
+    }
     const ttlMs = normalizedTtl(options.ttlMs ?? options.ttl, this.ttlMs);
     const entry: PendingEntry = { active: false, promise: Promise.resolve(undefined) };
     const track = this.pending.size < this.maxPending;
