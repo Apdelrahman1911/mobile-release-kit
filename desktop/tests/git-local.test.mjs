@@ -137,33 +137,35 @@ test('commit reviews every staged file, retains exact local draft and rejects a 
   assert.equal(other.controller.getSnapshot().uncertain, true); assert.equal(other.controller.getSnapshot().review, null);
 });
 
-test('settled Stage checks fresh read availability only on its post-submission binding', async () => {
-  for (const changed of [false, true]) {
-    let checks = 0;
-    const readBinding = { session: {}, projectId: 'project-1', epoch: 0, blocked: null,
-      api: { status: async () => ({ schemaVersion: 1, documentRevision: ++checks, available: true, operation: null }) } };
-    const reader = new GitReadController({ current: () => readBinding });
-    reader.syncContext();
-    await reader.checkStatus();
-    assert.equal(reader.readReason('project-1'), null);
-    const h = await harness({ reader, onSubmitted: () => {
-      readBinding.epoch++;
-      reader.beforeContextIntent();
-    } });
-    await prepare(h);
-    h.controller.approve(true);
-    const reply = deferred();
-    h.queue('apply', () => reply.promise);
-    const pending = h.controller.apply();
-    assert.equal(reader.readReason('project-1'), 'unavailable');
-    if (changed) { h.binding = { ...h.binding, epoch: h.binding.epoch + 1 }; h.controller.syncContext(); }
-    reply.resolve(started(applied(), request('apply')));
-    await pending;
-    assert.equal(checks, changed ? 1 : 2);
-    assert.equal(reader.readReason('project-1'), changed ? 'unavailable' : null);
-    assert.equal(h.repository.getSnapshot().stale, true);
-  }
-});
+for (const kind of ['stage', 'unstage']) {
+  test(`settled ${kind} checks fresh read availability only on its post-submission binding`, async () => {
+    for (const changed of [false, true]) {
+      let checks = 0;
+      const readBinding = { session: {}, projectId: 'project-1', epoch: 0, blocked: null,
+        api: { status: async () => ({ schemaVersion: 1, documentRevision: ++checks, available: true, operation: null }) } };
+      const reader = new GitReadController({ current: () => readBinding });
+      reader.syncContext();
+      await reader.checkStatus();
+      assert.equal(reader.readReason('project-1'), null);
+      const h = await harness({ reader, onSubmitted: () => {
+        readBinding.epoch++;
+        reader.beforeContextIntent();
+      } });
+      await prepare(h, kind);
+      h.controller.approve(true);
+      const reply = deferred();
+      h.queue('apply', () => reply.promise);
+      const pending = h.controller.apply();
+      assert.equal(reader.readReason('project-1'), 'unavailable');
+      if (changed) { h.binding = { ...h.binding, epoch: h.binding.epoch + 1 }; h.controller.syncContext(); }
+      reply.resolve(started(applied('apply-1', kind), request('apply', kind)));
+      await pending;
+      assert.equal(checks, changed ? 1 : 2);
+      assert.equal(reader.readReason('project-1'), changed ? 'unavailable' : null);
+      assert.equal(h.repository.getSnapshot().stale, true);
+    }
+  });
+}
 
 test('approval is exact and one use; real Apply invalidates read eligibility without adopting its result or replacing draft', async () => {
   const h = await harness(); await prepare(h); const draft = h.repository.getSnapshot().draft, files = h.repository.getSnapshot().observation;

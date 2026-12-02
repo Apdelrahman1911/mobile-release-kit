@@ -15,7 +15,7 @@ import { IOS_ARCHIVE_CONSENT, IOS_ARCHIVE_COUNTER_MAX, IOS_ARCHIVE_EVENT, IOS_AR
   IOS_SIGNED_ARCHIVE_CONSENT, IOS_CANDIDATE_CONSENT, IOS_SIGNED_ARCHIVE_SCOPE, IOS_SIGNED_ARCHIVE_LIMITATIONS, IOS_RECOVERY_CONSENT,
   IOS_ACCOUNT_RECOVERY_CONFIRMATION, IOS_PROJECT_RECOVERY_CONFIRMATION, IOS_RECOVERY_LIMITATIONS,
   copyIOSArchiveRequest, encodeIOSArchiveRequest, parseIOSArchiveStatus, parseIOSSigningPolicy, iosArchiveOperationProgress,
-  iosArchiveError, iosArchiveModeAvailability, IOS_ARCHIVE_STATUS_VERSION } from '../src/iosArchiveProtocol.ts';
+  iosArchiveError, iosArchiveModeAvailability, iosArchiveReasonText, IOS_ARCHIVE_STATUS_VERSION } from '../src/iosArchiveProtocol.ts';
 
 const OP = 'a'.repeat(32), OWNER = 'b'.repeat(32), OTHER = 'c'.repeat(32);
 const CONFIG = { bytes: 512, sha256: 'd'.repeat(64) }, NEW_CONFIG = { bytes: 524, sha256: 'e'.repeat(64) };
@@ -300,6 +300,23 @@ test('descriptors, serialization hooks, cycles and private error text never ente
   assert.equal(parseIOSArchiveStatus({ ...status(), get operation() { effects++; return completed(operation()); } }), null);
   assert.equal(effects, 0);
   assert.ok(!JSON.stringify(iosArchiveError({ code: 'ios_archive_protocol', message: 'PRIVATE FILE CONTENT' })).includes('PRIVATE'));
+});
+
+test('archive Start preserves distinct Xcode and installed runtime refusal guidance', async (t) => {
+  for (const [reason, guidance] of [
+    ['toolchain-unavailable', /Xcode/],
+    ['runtime-unavailable', /installed Desktop runtime/i],
+  ]) {
+    const h = harness(t), op = await reviewed(h);
+    const sent = start(h, op);
+    h.reply(sent.call, status(2, terminal(op, 'refused', reason)));
+    await sent.done;
+    const refused = h.state.status.operation;
+    assert.equal(refused.outcome, 'refused');
+    assert.equal(refused.reason, reason);
+    assert.match(iosArchiveReasonText[refused.reason], guidance);
+    assert.equal(h.state.consent, null);
+  }
 });
 
 test('only native terminal finality publishes exact unsigned result and unused-prepare marker', () => {
