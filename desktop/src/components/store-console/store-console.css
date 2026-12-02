@@ -186,7 +186,7 @@
 .play-reply-field { display: grid; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--sc-ink); }
 .play-reply-field textarea { width: 100%; min-height: 124px; resize: vertical; font-size: 13.5px; line-height: 1.7; font-weight: 400; }
 .store-console .play-reply-field textarea[aria-invalid="true"] { border-color: var(--c-bd8279); }
-.play-edit-warning { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--c-f1e7d0); background: var(--sc-warning-bg); color: var(--sc-warning); border-radius: 8px; padding: 12px 13px; margin: 12px 0; }
+.play-edit-warning { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--c-f1e7d0); background: var(--sc-warning-bg); color: var(--warning-subtle-foreground, var(--sc-warning)); border-radius: 8px; padding: 12px 13px; margin: 12px 0; }
 .play-edit-warning > svg { margin-top: 2px; flex-shrink: 0; }
 .play-edit-warning strong { font-size: 12.5px; }
 .play-edit-warning p { margin-top: 4px; font-size: 12px; line-height: 1.65; color: inherit; }

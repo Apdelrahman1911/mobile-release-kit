@@ -410,22 +410,22 @@
 }
 
 .asc-badge--positive {
-  color: var(--asc-success);
+  color: var(--success-subtle-foreground, var(--asc-success));
   background: var(--asc-success-soft);
 }
 
 .asc-badge--warning {
-  color: var(--asc-warning);
+  color: var(--warning-subtle-foreground, var(--asc-warning));
   background: var(--asc-warning-soft);
 }
 
 .asc-badge--danger {
-  color: var(--asc-danger);
+  color: var(--destructive-subtle-foreground, var(--asc-danger));
   background: var(--asc-danger-soft);
 }
 
 .asc-badge--info {
-  color: var(--asc-info);
+  color: var(--info-subtle-foreground, var(--asc-info));
   background: var(--asc-info-soft);
 }
 
@@ -486,7 +486,7 @@
 }
 
 .asc-button--danger {
-  color: var(--asc-on-accent);
+  color: var(--destructive-foreground, #ffffff);
   background: var(--asc-danger);
 }
 
@@ -517,7 +517,7 @@
 .asc-error {
   border: 1px solid var(--asc-danger);
   background: var(--asc-danger-soft);
-  color: var(--asc-danger);
+  color: var(--destructive-subtle-foreground, var(--asc-danger));
 }
 
 .asc-error > div {
@@ -532,7 +532,7 @@
 }
 
 .asc-inline-error {
-  color: var(--asc-danger);
+  color: var(--destructive-subtle-foreground, var(--asc-danger));
   font-size: 0.82rem;
   line-height: 1.45;
 }
@@ -1003,7 +1003,7 @@
 }
 
 .asc-stars {
-  color: var(--asc-warning);
+  color: var(--warning-subtle-foreground, var(--asc-warning));
   font-size: 0.85rem;
   letter-spacing: 0.06em;
 }
