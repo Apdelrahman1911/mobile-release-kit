@@ -250,7 +250,14 @@ export class PlayDashboardController {
         error: playFailure({ code: 'edit-consent-required' }),
       }));
     }
-    return Promise.all(configs.map((config) => this.loadPackage(config, options.force === true)));
+    const accountId = this.account.id;
+    const results: PlayRefreshResult[] = [];
+    for (const config of configs) {
+      if (this.disposed || this.account.id !== accountId || !this.readEditConsent) break;
+      if (this.config(config.packageName)?.authMode !== config.authMode) continue;
+      results.push(await this.loadPackage(config, options.force === true));
+    }
+    return results;
   }
 
   refreshAll(options: { force?: boolean } = {}): Promise<PlayRefreshResult[]> {
