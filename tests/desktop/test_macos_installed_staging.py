@@ -13069,7 +13069,8 @@ class MacInstalledData(unittest.TestCase):
         current_only = {"project_recovery_bootstrap.py", "github_preflight_bootstrap.py",
                         "ios_archive_bootstrap.py", "github_release_bootstrap.py", "artifact_inspection_bootstrap.py", "github_setup_bootstrap.py", "github_history_bootstrap.py", "local_release_history_bootstrap.py",
                         "github_auth_bootstrap.py", "tool_acquisition_bootstrap.py",
-                        "android_upload_key_bootstrap.py", "git_local_bootstrap.py", "git_push_bootstrap.py", "git_push_helper_bootstrap.py", "git_read_bootstrap.py", "git_remote_bootstrap.py", "git_remote_helper_bootstrap.py", "github_device_bootstrap.py"}
+                        "android_upload_key_bootstrap.py", "git_local_bootstrap.py", "git_push_bootstrap.py", "git_push_helper_bootstrap.py", "git_read_bootstrap.py", "git_remote_bootstrap.py", "git_remote_helper_bootstrap.py", "github_device_bootstrap.py",
+                        "play_dashboard_bootstrap.py"}
         self.assertEqual(TOOL.CURRENT_BOOTSTRAPS, TOOL.BOOTSTRAPS | current_only)
         self.assertEqual(len(TOOL.BOOTSTRAPS), 6)
         self.assertEqual(TOOL.PROTOCOL, "860d1cee0072730a487ac8e632206c69e3ba676cab849b144a61755c4b84e41e")

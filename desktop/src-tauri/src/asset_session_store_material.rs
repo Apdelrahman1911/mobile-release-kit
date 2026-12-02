@@ -267,6 +267,58 @@ impl DocumentBinding {
     }
 }
 
+impl DocumentBinding {
+    /// One bounded plaintext loan for the fixed Play dashboard child. The
+    /// selected document, Android package identity, current assignment and
+    /// encrypted-vault key lease are rechecked before this copy is made. The
+    /// caller must drop the Zeroizing buffer after its single child write.
+    pub(crate) fn play_dashboard_service_account(&self, package_name: &str)
+        -> Result<zeroize::Zeroizing<Vec<u8>>, BridgeError> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        self.expire(&mut state, now);
+        if state.stopping || state.unknown || state.exhausted || state.lock_pending
+            || state.retiring || state.quit_pending || !state.lifetime.original_bound()
+            || !self.native_qualified() || encrypted_mode(&state) && !self.persistence_qualified()
+        {
+            return Err(refused());
+        }
+        let native = state.context.as_ref()
+            .filter(|context| matches!(context.platform, Platform::Android | Platform::Both)
+                && matches!(context.purpose, Purpose::Full | Purpose::Store))
+            .cloned().ok_or_else(refused)?;
+        let draft: serde_json::Value = serde_json::from_slice(&native.draft).map_err(|_| refused())?;
+        let selected = draft.get("android").and_then(|value| value.get("applicationId"))
+            .and_then(serde_json::Value::as_str).filter(|value| *value == package_name);
+        if selected.is_none() || draft.get("android").and_then(|value| value.get("enabled"))
+            .and_then(serde_json::Value::as_bool) == Some(false)
+        {
+            return Err(refused());
+        }
+        let assignment = state.assignments.iter().find(|assignment|
+            assignment.kind == Kind::GoogleServiceAccount
+                && assignment.context_revision == native.revision
+                && assignment_available(&state, assignment))
+            .cloned().ok_or_else(refused)?;
+        let key = RecordKey { id: Token(assignment.record_id.0.clone()),
+            revision: assignment.record_revision };
+        if key.id.0.len() != 32 || !key.id.0.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || key.revision == 0
+        {
+            return Err(refused());
+        }
+        let payload = github_secret::assigned(&state, &key, Kind::GoogleServiceAccount, &native)
+            .ok_or_else(refused)?;
+        let bytes = payload.material.as_ref().filter(|material| material.observation.is_observed())
+            .map(|material| material.bytes()).filter(|bytes| !bytes.is_empty()
+                && bytes.len() <= 16 * 1024).ok_or_else(refused)?;
+        let mut loan = zeroize::Zeroizing::new(Vec::new());
+        loan.try_reserve_exact(bytes.len()).map_err(|_| refused())?;
+        loan.extend_from_slice(bytes);
+        Ok(loan)
+    }
+}
+
 #[cfg(all(test,any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),
     all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
 mod tests {

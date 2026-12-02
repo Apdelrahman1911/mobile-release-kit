@@ -1672,6 +1672,41 @@ impl RuntimeConfig {
             Err(BridgeError::unavailable("Packaged execution is disabled until an immutable, nonblocking runtime-custody backend is qualified. A manifest digest alone cannot enable it."))
         }
     }
+    /// Fixed Play dashboard child selection. It is DATA only: the native Vault
+    /// loan/ADC read and explicit user consent remain separate original decisions.
+    ///
+    /// Supported profiles are deliberately narrow:
+    /// * debug `development-runtime` on macOS/Linux uses the explicit dev Python
+    ///   and core inputs plus `desktop/play_dashboard_bootstrap.py`;
+    /// * the installed macOS profile uses the qualified bundled runtime;
+    /// * packaged Linux/Windows and macOS candidate/installer profiles refuse.
+    /// The worker itself is limited to POSIX (`/dev/fd` key transport, OpenSSL).
+    pub(crate) fn play_dashboard_selection(&self) -> Result<VerifiedRuntime, BridgeError> {
+        #[cfg(all(feature = "development-runtime", debug_assertions,
+            any(target_os = "macos", target_os = "linux")))]
+        {
+            let mut runtime = self.development(
+                Instant::now() + std::time::Duration::from_secs(60))?;
+            runtime.bootstrap = runtime.cwd.join("play_dashboard_bootstrap.py");
+            return Ok(runtime);
+        }
+        #[cfg(not(all(feature = "development-runtime", debug_assertions,
+            any(target_os = "macos", target_os = "linux"))))]
+        {
+            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+            {
+                if !macos_bindings() { return Err(unavailable()); }
+                let cwd = crate::installed_runtime::runtime_root();
+                Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"),
+                    bootstrap: cwd.join("play_dashboard_bootstrap.py"), core: cwd.join("core.zip"), cwd })
+            }
+            #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            {
+                let _ = self;
+                Err(unavailable())
+            }
+        }
+    }
     /// The sole passive installed inspection seam. The caller already owns the
     /// registered original slots and blocking worker; this never returns custody.
     /// All other packaged profiles refuse before descriptor inspection.
