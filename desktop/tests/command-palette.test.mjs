@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { paletteCommands, filterCommands, moveCommandIndex } from '../src/ui/command-palette.tsx';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Dialog } from '../src/ui/dialog.tsx';
+import { CommandPalette, CommandResults, filterCommands, handlePaletteShortcut, moveCommandIndex, paletteCommands, selectPaletteCommand } from '../src/ui/command-palette.tsx';
 
-function fixture(collapsed = false) {
+function fixture(collapsed = false, modifier = '⌘') {
   const calls = [];
-  const commands = paletteCommands({
+  const actions = {
     onNavigate: page => calls.push(['page', page]),
     onTheme: theme => calls.push(['theme', theme]),
     onToggleSidebar: () => calls.push(['sidebar']),
     onToggleDetails: () => calls.push(['details']),
-  }, collapsed, '⌘');
-  return { calls, commands };
+  };
+  return { actions, calls, commands: paletteCommands(actions, collapsed, modifier) };
 }
 
 test('quick jump matches labels, hints and aliases without executing a command', () => {
@@ -35,14 +38,143 @@ test('keyboard selection wraps within the filtered list, including zero or one r
   assert.equal(moveCommandIndex(0, -1, 1), 0);
 });
 
-test('each command invokes only its designated navigation or local display callback', () => {
-  const { commands, calls } = fixture();
-  for (const command of commands) command.select();
-  assert.deepEqual(calls, [
-    ...['dashboard', 'releases', 'store-console', 'metadata', 'credentials', 'github', 'environment',
-      'settings', 'artifacts', 'recovery', 'automation'].map(page => ['page', page]),
-    ['theme', 'light'], ['theme', 'dark'], ['theme', 'system'], ['sidebar'], ['details'],
+test('aliases ignore case and leading or trailing whitespace', () => {
+  const { calls, commands } = fixture();
+  const aliases = [
+    ['TestFlight', 'store-console'], ['VaUlT', 'credentials'], ['AAB', 'artifacts'],
+    ['IpA', 'artifacts'], ['Xcode', 'environment'], ['PLAY', 'store-console'],
+    ['Dark', 'theme-dark'], ['LIGHT', 'store-console', 'theme-light'], // Also matches TestFlight.
+    ['TECHNICAL', 'toggle-details'], ['SideBar', 'toggle-sidebar'],
+  ];
+  for (const [alias, ...ids] of aliases) {
+    assert.deepEqual(filterCommands(commands, ' \t' + alias + '\n ').map(item => item.id), ids, alias);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('metacharacters, embedded NULs and long queries match only literal substrings', () => {
+  const { commands } = fixture();
+  for (const query of ['[.*+?^${}()|[\\]\\]', '.*', 'vault\0key', 'x'.repeat(65_536)]) {
+    assert.deepEqual(filterCommands(commands, query), []);
+    const literal = { ...commands[0], terms: 'before' + query + 'after' };
+    assert.deepEqual(filterCommands([...commands, literal], query), [literal]);
+  }
+});
+
+function renderResults(commands, modifier) {
+  return renderToStaticMarkup(h(Dialog, { open: true }, h(CommandResults, { commands, modifier, close: assert.fail })));
+}
+
+test('an unmatched query renders an empty listbox and announces the empty state', () => {
+  const matches = filterCommands(fixture().commands, 'no-such-command');
+  assert.deepEqual(matches, []);
+  const html = renderResults(matches, 'Ctrl+');
+  assert.match(html, /role="listbox"[^>]*><\/div>/);
+  assert.match(html, /role="status"[^>]*>No matching pages or preferences\.<\/p>/);
+  assert.doesNotMatch(html, /role="option"|aria-activedescendant=/);
+});
+
+for (const [platform, modifier] of [['MacIntel', '⌘'], ['Win32', 'Ctrl+'], ['Linux x86_64', 'Ctrl+']]) {
+  test('quick jump keyboard hints for ' + platform, t => {
+    t.mock.getter(globalThis, 'navigator', () => ({ platform }));
+    const { actions, commands } = fixture(false, modifier);
+    const trigger = renderToStaticMarkup(h(CommandPalette, { ...actions, collapsed: false }));
+    assert.ok(trigger.includes('<kbd>' + modifier + 'K</kbd>'));
+    const footer = renderResults(commands, modifier).match(/<footer\b[^>]*>(.*?)<\/footer>/s)?.[1];
+    assert.ok(footer, 'visible hints footer');
+    const hints = Array.from(footer.matchAll(/<kbd>(.*?)<\/kbd> ([^<]+)/gs), ([, key, action]) =>
+      [key.replace(/<[^>]+>/g, ''), action]);
+    assert.deepEqual(hints, [
+      ['↑↓Up and down arrows', 'Navigate'], ['↵Enter', 'Select'],
+      ['Esc', 'Close'], [modifier + 'B', 'Toggle sidebar after close'],
+    ]);
+    assert.equal(commands.find(command => command.id === 'toggle-sidebar').shortcut, modifier + 'B');
+  });
+}
+
+test('commands have unique IDs and labels and dispatch exactly one designated callback', () => {
+  const pages = ['dashboard', 'releases', 'store-console', 'metadata', 'credentials', 'github',
+    'environment', 'settings', 'artifacts', 'recovery', 'automation'];
+  const expected = new Map([
+    ...pages.map(page => [page, ['page', page]]),
+    ...['light', 'dark', 'system'].map(theme => ['theme-' + theme, ['theme', theme]]),
+    ['toggle-sidebar', ['sidebar']], ['toggle-details', ['details']],
   ]);
-  assert.equal(filterCommands(commands, 'collapse sidebar')[0].shortcut, '⌘B');
-  assert.equal(filterCommands(fixture(true).commands, 'expand sidebar')[0].label, 'Expand sidebar');
+  for (const collapsed of [false, true]) {
+    const { commands, calls } = fixture(collapsed);
+    assert.equal(commands.length, expected.size);
+    assert.deepEqual(new Set(commands.map(item => item.id)), new Set(expected.keys()));
+    const labels = commands.map(item => item.label.trim());
+    assert.ok(labels.every(Boolean));
+    assert.equal(new Set(labels).size, commands.length);
+    for (const command of commands) {
+      const action = expected.get(command.id);
+      assert.equal(command.group, action[0] === 'page' ? 'Pages' : 'Appearance & View', command.id);
+      command.select();
+      assert.deepEqual(calls.splice(0), [action], command.label);
+    }
+    assert.equal(commands.find(item => item.id === 'toggle-sidebar').label, collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  }
+});
+
+test('the combobox references the selected option and each option has its own ID', () => {
+  const { commands } = fixture();
+  const html = renderResults(commands, 'Ctrl+');
+  const options = Array.from(html.matchAll(/<div\b[^>]*role="option"[^>]*>/g), ([option]) => ({
+    id: option.match(/ id="([^"]+)"/)?.[1],
+    selected: option.includes('aria-selected="true"'),
+  }));
+  assert.equal(options.length, commands.length);
+  assert.ok(options.every(option => option.id));
+  assert.equal(new Set(options.map(option => option.id)).size, commands.length);
+  const activeId = html.match(/aria-activedescendant="([^"]+)"/)?.[1];
+  assert.ok(activeId);
+  assert.deepEqual(options.filter(option => option.selected).map(option => option.id), [activeId]);
+});
+
+function replaceGlobal(t, name, value) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+  Object.defineProperty(globalThis, name, { configurable: true, value });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, name, previous);
+    else delete globalThis[name];
+  });
+}
+
+test('the persisted technical-details preference controls the disclosure and its toggle', async t => {
+  const storage = new Map([['mrk.showTechnicalDetails', '1']]);
+  replaceGlobal(t, 'localStorage', {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  });
+  const { technicalDetailsPreference, TechnicalDetails, TechnicalDetailsToggle } =
+    await import('../src/components/TechnicalDetails.tsx');
+
+  assert.equal(technicalDetailsPreference.get(), true);
+  for (const shown of [false, true]) {
+    technicalDetailsPreference.set(shown);
+    assert.equal(storage.get('mrk.showTechnicalDetails'), shown ? '1' : '0');
+    assert.equal(renderToStaticMarkup(h(TechnicalDetails)).includes(' open=""'), shown);
+    assert.equal(renderToStaticMarkup(h(TechnicalDetailsToggle)).includes(' checked=""'), shown);
+  }
+});
+
+test('a competing modal blocks the shortcut and command selection until it closes', t => {
+  let modal;
+  replaceGlobal(t, 'document', { querySelector: () => modal });
+  const calls = [];
+  const command = { select: () => calls.push('select') };
+  const close = () => calls.push('close');
+  const toggle = () => calls.push('toggle');
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    const event = { key: 'k', [modifier]: true, preventDefault: () => calls.push('preventDefault') };
+    modal = {};
+    handlePaletteShortcut(event, toggle);
+    selectPaletteCommand(command, close);
+    assert.deepEqual(calls, [], modifier);
+    modal = null;
+    handlePaletteShortcut(event, toggle);
+    selectPaletteCommand(command, close);
+    assert.deepEqual(calls.splice(0), ['preventDefault', 'toggle', 'close', 'select'], modifier);
+  }
 });
