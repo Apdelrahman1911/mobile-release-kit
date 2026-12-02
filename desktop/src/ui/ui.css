@@ -56,7 +56,10 @@
 
 .ui-button:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border-color: var(--border);
+  box-shadow: none;
 }
 
 .ui-button--default:hover:not(:disabled),
@@ -368,7 +371,7 @@
 
 .ui-tabs__trigger:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  color: var(--muted-foreground);
 }
 
 .ui-tabs__content {
@@ -649,7 +652,7 @@
 }
 
 .ui-modal::backdrop {
-  background: rgb(0 0 0 / 0.5);
+  background: var(--dialog-backdrop);
   backdrop-filter: blur(2px);
 }
 
@@ -832,7 +835,6 @@
   margin: 0;
   font-size: 0.8125rem;
   line-height: 1.55;
-  opacity: 0.92;
 }
 
 /* --------------------------------------------------------------------------
@@ -1003,7 +1005,10 @@
 .ui-textarea:disabled,
 .ui-select:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border-color: var(--border);
+  opacity: 1;
 }
 
 .ui-checkbox {
@@ -1507,6 +1512,29 @@
   flex: 1; width: 0; min-width: 0; padding: .3rem 0; border: 0; outline: none;
   box-shadow: none; background: transparent; color: var(--foreground); font-size: 14px;
 }
+.command-search input[role="combobox"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.command-option[aria-selected="true"] {
+  outline: 1px solid var(--input);
+  outline-offset: -1px;
+}
+.command-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .65rem;
+  padding: .5rem 1rem;
+  border-top: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: .75rem;
+}
+.command-hints > span { white-space: nowrap; }
+.command-hints > span + span::before { content: "·" / ""; margin-inline-end: .5rem; }
+.command-hints kbd { background: var(--card); }
 .command-dismiss { border: 0; background: transparent; padding: 4px; cursor: pointer; }
 .command-list { max-height: min(23rem, calc(100dvh - 7rem)); overflow-y: auto; overscroll-behavior: contain; }
 .command-list [role="group"] { padding: .35rem; }
