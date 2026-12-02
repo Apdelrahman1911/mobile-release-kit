@@ -637,7 +637,7 @@
    "version": "0.9.6"
   },
   {
-   "checksum": "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87",
+   "checksum": "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a",
    "files": [
     {
      "bytes": 10863,
@@ -653,7 +653,7 @@
    "kind": "crate",
    "license": "MIT OR Apache-2.0",
    "name": "cookie",
-   "version": "0.18.2"
+   "version": "0.18.3"
   },
   {
    "checksum": "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6",
@@ -1648,7 +1648,7 @@
    "version": "0.3.1"
   },
   {
-   "checksum": "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
+   "checksum": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
    "files": [
     {
      "bytes": 10847,
@@ -1664,7 +1664,7 @@
    "kind": "crate",
    "license": "MIT OR Apache-2.0",
    "name": "form_urlencoded",
-   "version": "1.2.2"
+   "version": "1.2.3"
   },
   {
    "checksum": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a",
@@ -4421,7 +4421,7 @@
    "version": "0.6.1"
   },
   {
-   "checksum": "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed",
+   "checksum": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
    "files": [
     {
      "bytes": 10847,
@@ -4437,7 +4437,7 @@
    "kind": "crate",
    "license": "MIT OR Apache-2.0",
    "name": "url",
-   "version": "2.5.8"
+   "version": "2.5.9"
   },
   {
    "checksum": "70acd30e3aa1450bc2eece896ce2ad0d178e9c079493819301573dae3c37ba6d",
@@ -4843,15 +4843,15 @@
  ],
  "lockfiles": {
   "desktop/helpers/macos-android-register/Cargo.lock": "b6a71df2106e986755768b594ec2f6e523ef1b0a254d7dcc060bcdda5d19d222",
-  "desktop/helpers/macos-desktop-image/Cargo.lock": "692e024498b75b0fda7549d918333c5354695acf3f8bcb0d86125717c58ee500",
+  "desktop/helpers/macos-desktop-image/Cargo.lock": "4f654de6c5bf8de8c7daa1b227c1cf33726c51ad9c90fa534e4f837b3f83407c",
   "desktop/helpers/macos-github-seal/Cargo.lock": "bed5621628fafce21707d508559b97d4563a3b464af0e1a8054877a0b75ff0a3",
   "desktop/helpers/macos-vault-helper/Cargo.lock": "9bcfd7b513f22676f813218b7b9f4b502fe2fbf0b89326fca0615325afe306f9",
   "desktop/native/macos-installed-native/Cargo.lock": "7af492c0d710ce3ccc1776369d9807bd82aade3d97c9e0bdafb01ec704343117",
   "desktop/package-lock.json": "cff755a78025dafe5f002aca8f59211d9a061a61f2bf0c0e50e286378394093c",
-  "desktop/src-tauri/Cargo.lock": "619efb8eea638a14e3f10d9f1cc701b16b961bab339d2f7ccdeb675cedb0a450"
+  "desktop/src-tauri/Cargo.lock": "941216241b40bb1b16678e10ac30fbdd934c96b165190a4b01a564e527ea996c"
  },
  "noticeBytes": 715140,
- "noticeSha256": "4e79b32c850d62423af999a89c5c7a108dec637ff592ca04c4a895b3a10e1873",
+ "noticeSha256": "ac9ac12095b3a39ae17c210350670731bf9c9a44542d921baa82bd6e7c2f75b7",
  "schemaVersion": 1,
  "targets": [
   "aarch64-apple-darwin",

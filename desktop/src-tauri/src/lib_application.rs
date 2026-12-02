@@ -230,7 +230,9 @@ mod github_browser_protocol;
 mod github_pull_request_protocol;
 mod github_actions_retry_protocol;
 mod github_play_cleanup_protocol;
+#[cfg(any(test, feature = "desktop-shell"))]
 mod asc_dashboard;
+#[cfg(any(test, feature = "desktop-shell"))]
 mod play_dashboard;
 mod service_play_cleanup_protocol;
 mod service_play_cleanup_requests;

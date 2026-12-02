@@ -1007,6 +1007,9 @@ struct ShellAscDashboardOwner {
 
 impl crate::asc_dashboard::Owner for ShellAscDashboardOwner {
     fn material(&self) -> Result<crate::asc_dashboard::Material, BridgeError> {
+        // Refuse an unsupported profile before borrowing any selected key.
+        crate::runtime::RuntimeConfig::installed_store_dashboard_root()
+            .ok_or_else(crate::asc_dashboard::unavailable)?;
         self.document.asc_dashboard_material()
     }
 

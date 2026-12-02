@@ -272,6 +272,7 @@ impl DocumentBinding {
     /// selected document, Android package identity, current assignment and
     /// encrypted-vault key lease are rechecked before this copy is made. The
     /// caller must drop the Zeroizing buffer after its single child write.
+    #[cfg(feature = "desktop-shell")]
     pub(crate) fn play_dashboard_service_account(&self, package_name: &str)
         -> Result<zeroize::Zeroizing<Vec<u8>>, BridgeError> {
         let mut state = self.lock();
@@ -322,6 +323,7 @@ impl DocumentBinding {
     /// worker. Rechecks the original document lifetime, iOS Store context,
     /// current `AscP8` assignment, and encrypted-vault persistence before
     /// copying the key bytes into `asc_dashboard::Material` (zeroized on drop).
+    #[cfg(feature = "desktop-shell")]
     pub(crate) fn asc_dashboard_material(&self)
         -> Result<crate::asc_dashboard::Material, BridgeError> {
         let mut state = self.lock();

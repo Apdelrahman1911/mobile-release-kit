@@ -1672,71 +1672,48 @@ impl RuntimeConfig {
             Err(BridgeError::unavailable("Packaged execution is disabled until an immutable, nonblocking runtime-custody backend is qualified. A manifest digest alone cannot enable it."))
         }
     }
-    /// Fixed Play dashboard child selection. It is DATA only: the native Vault
-    /// loan/ADC read and explicit user consent remain separate original decisions.
-    ///
-    /// Supported profiles are deliberately narrow:
-    /// * debug `development-runtime` on macOS/Linux uses the explicit dev Python
-    ///   and core inputs plus `desktop/play_dashboard_bootstrap.py`;
-    /// * the installed macOS profile uses the qualified bundled runtime;
-    /// * packaged Linux/Windows and macOS candidate/installer profiles refuse.
-    /// The worker itself is limited to POSIX (`/dev/fd` key transport, OpenSSL).
-    pub(crate) fn play_dashboard_selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        #[cfg(all(feature = "development-runtime", debug_assertions,
-            any(target_os = "macos", target_os = "linux")))]
+    /// Only the shipping LP64 Mac shell can select an installed Store worker.
+    /// The release and protocol anchors belong to the compiled target.
+    #[cfg(any(test, feature = "desktop-shell"))]
+    pub(crate) fn installed_store_dashboard_root() -> Option<PathBuf> {
+        #[cfg(all(target_os = "macos", target_pointer_width = "64",
+            any(target_arch = "aarch64", target_arch = "x86_64")))]
         {
-            let mut runtime = self.development(
-                Instant::now() + std::time::Duration::from_secs(60))?;
-            runtime.bootstrap = runtime.cwd.join("play_dashboard_bootstrap.py");
-            return Ok(runtime);
+            // Instrumented shells bypass the ordinary installed entry admission.
+            let observer = cfg!(any(test, feature = "macos-installed-observation",
+                                    feature = "windows-installed-observation"));
+            (!observer && macos_bindings()).then(crate::installed_runtime::runtime_root)
         }
-        #[cfg(not(all(feature = "development-runtime", debug_assertions,
-            any(target_os = "macos", target_os = "linux"))))]
+        #[cfg(not(all(target_os = "macos", target_pointer_width = "64",
+            any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        { None }
+    }
+
+    #[cfg(any(test, feature = "desktop-shell"))]
+    pub(crate) fn play_dashboard_selection(&self) -> Result<VerifiedRuntime, BridgeError> {
+        // The development worker uses POSIX descriptor transport. Windows
+        // refuses before resolving ambient development inputs or reading ADC.
+        #[cfg(all(feature = "desktop-shell", feature = "development-runtime", debug_assertions,
+            any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))))]
         {
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-            {
-                if !macos_bindings() { return Err(unavailable()); }
-                let cwd = crate::installed_runtime::runtime_root();
-                Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"),
-                    bootstrap: cwd.join("play_dashboard_bootstrap.py"), core: cwd.join("core.zip"), cwd })
-            }
-            #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-            {
-                let _ = self;
-                Err(unavailable())
-            }
+            let mut runtime = self.development(Instant::now() + std::time::Duration::from_secs(60))?;
+            runtime.bootstrap = runtime.cwd.join("play_dashboard_bootstrap.py");
+            Ok(runtime)
+        }
+        #[cfg(not(all(feature = "desktop-shell", feature = "development-runtime", debug_assertions,
+            any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))))]
+        {
+            let cwd = Self::installed_store_dashboard_root().ok_or_else(crate::play_dashboard::unavailable)?;
+            Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"),
+                bootstrap: cwd.join("play_dashboard_bootstrap.py"), core: cwd.join("core.zip"), cwd })
         }
     }
-    /// Fixed App Store Connect dashboard sealed runtime selection. Only the
-    /// qualified installed macOS runtime satisfies `SealedRuntime::new`; there
-    /// is no ambient or development fallback.
+
+    #[cfg(any(test, feature = "desktop-shell"))]
     pub(crate) fn asc_dashboard_selection(&self) -> Result<crate::asc_dashboard::SealedRuntime, BridgeError> {
-        let _ = self;
-        #[cfg(all(
-            not(all(feature = "development-runtime", debug_assertions)),
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ))]
-        {
-            if !macos_bindings() { return Err(crate::asc_dashboard::unavailable()); }
-            let cwd = crate::installed_runtime::runtime_root();
-            crate::asc_dashboard::SealedRuntime::new(
-                cwd.join("python/bin/python3"),
-                cwd.join("asc_dashboard_bootstrap.py"),
-                cwd.join("core.zip"),
-                cwd,
-            )
-        }
-        #[cfg(not(all(
-            not(all(feature = "development-runtime", debug_assertions)),
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )))]
-        {
-            Err(crate::asc_dashboard::unavailable())
-        }
+        let cwd = Self::installed_store_dashboard_root().ok_or_else(crate::asc_dashboard::unavailable)?;
+        crate::asc_dashboard::SealedRuntime::new(cwd.join("python/bin/python3"),
+            cwd.join("asc_dashboard_bootstrap.py"), cwd.join("core.zip"), cwd)
     }
     /// The sole passive installed inspection seam. The caller already owns the
     /// registered original slots and blocking worker; this never returns custody.
@@ -2976,6 +2953,23 @@ pub(crate) fn installed_macos_evidence_profile_data_check() -> bool {
 mod tests {
     use super::*;
     include!("runtime_path_tests.rs");
+
+    #[test]
+    fn dashboard_runtime_selection_matches_the_compiled_profile() {
+        let runtime = RuntimeConfig::packaged(PathBuf::from(crate::test_absolute_path!("/unused")));
+        // Even Mac tests compiled with packaging anchors are observers.
+        let error = runtime.asc_dashboard_selection().unwrap_err();
+        assert_eq!(error.code, "asc_dashboard_unavailable");
+
+        // Development Play on supported POSIX shells resolves explicit local
+        // inputs. The installed/unsupported branches require no fixture files.
+        #[cfg(not(all(feature = "desktop-shell", feature = "development-runtime", debug_assertions,
+            any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))))]
+        {
+            let error = runtime.play_dashboard_selection().err().unwrap();
+            assert_eq!(error.code, "runtime_unavailable");
+        }
+    }
 
     #[test]
     fn installed_allowlist_is_exactly_the_read_only_project_draft_guidance_and_saved_services() {

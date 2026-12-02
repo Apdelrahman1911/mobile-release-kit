@@ -7,7 +7,9 @@
 //! appear in argv, environment, WebView DTOs, files or errors.
 use serde_json::{json, Map, Value};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -334,6 +336,7 @@ fn run_child(runtime: &VerifiedRuntime, request: &Request,
     Ok(value)
 }
 
+#[cfg(unix)]
 fn adc_path() -> Result<PathBuf, BridgeError> {
     let path = match std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS") {
         Some(value) => {
@@ -400,7 +403,11 @@ pub(crate) fn adc_material() -> Result<Option<Zeroizing<Vec<u8>>>, BridgeError> 
 
 #[cfg(not(unix))]
 pub(crate) fn adc_material() -> Result<Option<Zeroizing<Vec<u8>>>, BridgeError> {
-    Err(BridgeError::invalid())
+    Err(unavailable())
+}
+
+pub(crate) fn unavailable() -> BridgeError {
+    BridgeError::unavailable("Google Play dashboard access is unavailable in this desktop runtime profile.")
 }
 
 pub(crate) fn execute(runtime: &VerifiedRuntime, request: &Request,
