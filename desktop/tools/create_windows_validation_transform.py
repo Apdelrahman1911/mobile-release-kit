@@ -11,6 +11,23 @@ import os
 from pathlib import Path
 import shutil
 
+import prepare_windows_msi as prep
+
+
+def verify_product_properties(properties, binding):
+    ids = prep.identity(binding)
+    expected = {
+        "ProductName": "Mobile Release Kit",
+        "Manufacturer": "Mobile Release Kit",
+        "ProductVersion": prep.version(binding["version"]),
+        "UpgradeCode": "{" + ids["upgradeCode"] + "}",
+        "ProductCode": "{" + ids["productCode"] + "}",
+        "ALLUSERS": "1",
+    }
+    for key, value in expected.items():
+        prep.need(properties.get(key) == value, "compiled MSI property differs: " + key)
+
+
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--msi',type=Path,required=True);p.add_argument('--transform',type=Path,required=True);a=p.parse_args()
  if os.name!='nt' or os.environ.get('GITHUB_ACTIONS')!='true':raise RuntimeError('disposable Windows CI only')
@@ -34,12 +51,33 @@ def main():
   h=w.UINT();check(m.MsiDatabaseOpenViewW(db,sql,c.byref(h)));handles.append(h.value);check(m.MsiViewExecute(h,0));return h.value
  try:
   reference=database(original,0);changed=database(working,1)
+  binding = prep.decode(prep.read(original.parent / "binding.json", 256 * 1024))
+  props = view(reference, "SELECT `Property`, `Value` FROM `Property`")
+  properties = {}
+  while True:
+   row = w.UINT()
+   status = m.MsiViewFetch(props, c.byref(row))
+   if status == 259: break
+   check(status)
+   try:
+    fields = []
+    for index in (1, 2):
+     buffer = c.create_unicode_buffer(65536)
+     length = w.DWORD(len(buffer))
+     check(m.MsiRecordGetStringW(row, index, buffer, c.byref(length)))
+     fields.append(buffer.value)
+    properties[fields[0]] = fields[1]
+   finally:
+    m.MsiCloseHandle(row)
+  check(m.MsiViewClose(props))
+  verify_product_properties(properties, binding)
   v=view(changed,"SELECT `Condition`, `Description` FROM `LaunchCondition` WHERE `Condition`='0'")
   row=w.UINT();check(m.MsiViewFetch(v,c.byref(row)));handles.append(row.value)
   deleted={}
   for index,key in ((1,'Condition'),(2,'Description')):
    buffer=c.create_unicode_buffer(4096);length=w.DWORD(4096)
    check(m.MsiRecordGetStringW(row,index,buffer,c.byref(length)));deleted[key]=buffer.value
+  prep.need(deleted['Description'].startswith('NONSHIPPING:'), 'MSI shipping refusal differs')
   extra=w.UINT()
   if m.MsiViewFetch(v,c.byref(extra))!=259:raise RuntimeError('exactly one refusal row required')
   check(m.MsiViewClose(v))

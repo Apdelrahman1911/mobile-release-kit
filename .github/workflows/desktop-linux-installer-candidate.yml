@@ -28,6 +28,8 @@ jobs:
           CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')
           python3 -B desktop/tools/check_ubuntu_execution.py "$RUNNER_TEMP/admission" "$CANDIDATE_COMMIT" "$CANDIDATE_TREE"
           echo "CANDIDATE_TREE=$CANDIDATE_TREE" >> "$GITHUB_ENV"
+      - name: Check Linux package metadata and maintenance rules
+        run: python3 -B -m unittest discover -s tests/desktop -p test_linux_packaging_phase2.py
       - name: Acquire pinned inputs and construct current runtime and plan
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

@@ -111,6 +111,11 @@ def main():
  msi.need(count==embedded.ZIP_BYTES and h.hexdigest()==embedded.ZIP_SHA256,'public archive pin')
  runtime=out/'runtime';prepared=embedded.prepare(source,archive,runtime)
  (out/'runtime-prepared.json').write_text(json.dumps(prepared,indent=2)+'\n')
+ # Refuse roster drift before compiling either native binary.
+ prepared_paths = {p.relative_to(runtime).as_posix() for p in runtime.rglob('*') if p.is_file()}
+ expected_paths = set(msi.roster(source))
+ msi.need(prepared_paths == expected_paths,
+          f"Windows runtime roster differs: missing={sorted(expected_paths-prepared_paths)}, extra={sorted(prepared_paths-expected_paths)}")
  env.update(MRK_BUNDLED_RUNTIME_MANIFEST_SHA256=prepared['manifestSha256'],MRK_BUNDLED_PROTOCOL_SHA256=prepared['protocolSha256'])
  run('npm-ci',['npm.cmd','ci','--ignore-scripts'],source/'desktop',600)
  run('frontend-build',['npm.cmd','run','build'],source/'desktop',600)
