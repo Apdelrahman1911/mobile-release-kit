@@ -242,6 +242,14 @@ class AndroidZipPolicyTests(unittest.TestCase):
         metadata = admit(zip_bytes(member("safe", extra=struct.pack("<HH", 0xCAFE, 0), comment=b"opaque")))
         self.assertEqual(metadata.entries[0].name, "safe")
 
+    def test_gradle_zero_version_requires_unix_creator_and_explicit_sizes(self):
+        fields = dict(made=0x0300, needed=0, flags=0, payload=b"abc", method=8)
+        entry = admit(zip_bytes(member("BundleConfig.pb", **fields))).entries[0]
+        self.assertEqual(entry.extract_version, 0)
+        for changes in (dict(made=0), dict(made=0x0314), dict(flags=8), dict(flags=0x0800)):
+            with self.subTest(changes=changes):
+                self.refused("entry", admit, zip_bytes(member("BundleConfig.pb", **(fields | changes))))
+
     def test_method_flags_and_local_offset_geometry_fail_closed(self):
         for method in (9, 12, 14, 99):
             self.refused("compression", admit, zip_bytes(member("one", method=method)))

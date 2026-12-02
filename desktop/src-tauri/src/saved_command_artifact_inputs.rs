@@ -176,6 +176,12 @@ impl SavedCommandOwner {
 pub(crate) struct ArtifactAdmitted{pub(crate) status:wire::Status,release:Option<oneshot::Sender<()>>}
 impl ArtifactAdmitted{pub(crate) fn release(self)->wire::Status{if let Some(release)=self.release{let _=release.send(());}self.status}}
 
+// Admission registers all three workers before GO. They wait on Pending
+// until startup publishes the original child's pipe disposition.
+fn awaiting_artifact_pipes(book: &Resources, pipes: Pipes) -> bool {
+    pipes == Pipes::Pending && book.writer.is_some() && book.stdout.is_some() && book.stderr.is_some()
+}
+
 /// At this exact cut the original inspection returned; no spawn, child or IO
 /// constructor has run. Charge its retained FD ledger plus six stdio ends and
 /// two conservative exec-error ends. The same runtime originals are transferred
@@ -184,7 +190,7 @@ impl ArtifactAdmitted{pub(crate) fn release(self)->wire::Status{if let Some(rele
 pub(super) fn request(owner:&Session,book:&Resources,context:&wire::Context,profile:wire::Profile,runtime:&VerifiedRuntime)->Result<Vec<u8>,BridgeError>{
     if owner.domain!=SavedCommandDomain::ArtifactInspection||!book.artifact_selected||!book.inspection_started||!book.inspection_joined||book.inspection_failed
         ||book.inspection.is_some()||book.inspection_error.is_some()||book.acquisition_started||book.acquisition.is_some()
-        ||book.child.is_some()||book.writer.is_some()||book.stdout.is_some()||book.stderr.is_some(){return Err(BridgeError::cleanup_unknown());}
+        ||book.child.is_some()||!awaiting_artifact_pipes(book,*owner.pipes.borrow()){return Err(BridgeError::cleanup_unknown());}
     {let startup=owner.startup.try_lock().map_err(|_|BridgeError::cleanup_unknown())?;
         if startup.attempted||startup.returned||startup.failed||startup.child.is_some(){return Err(BridgeError::cleanup_unknown());}}
     let loan=owner.artifact_selection.as_ref().ok_or_else(BridgeError::protocol)?;
@@ -235,6 +241,27 @@ impl SavedCommandOwner{
 mod tests{
     use super::*;
     #[test]
+    fn request_uses_admitted_pipe_workers_before_child_publication() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let mut book = Resources::default();
+            assert!(!awaiting_artifact_pipes(&book, Pipes::Pending));
+            book.writer = Some(tokio::spawn(std::future::pending()));
+            book.stdout = Some(tokio::spawn(std::future::pending()));
+            assert!(!awaiting_artifact_pipes(&book, Pipes::Pending));
+            book.stderr = Some(tokio::spawn(std::future::pending()));
+            assert!(awaiting_artifact_pipes(&book, Pipes::Pending));
+            assert!(!awaiting_artifact_pipes(&book, Pipes::Available));
+            assert!(!awaiting_artifact_pipes(&book, Pipes::Absent));
+            for worker in [book.stdout.take().unwrap(), book.stderr.take().unwrap()] {
+                worker.abort();
+                assert!(worker.await.is_err());
+            }
+            let writer = book.writer.take().unwrap();
+            writer.abort();
+            assert!(writer.await.is_err());
+        });
+    }
+    #[test]
     fn missing_original_table_cannot_be_loaned_or_consumed_and_metadata_census_is_checked(){
         let mut inputs=Inputs::default();let c=wire::tests::context();
         let root=RegisteredRoot{path:"/inert-artifact-project".into(),identity:crate::asset_source::ProjectIdentity::Posix(crate::asset_source::DirectoryIdentity::synthetic_evidence_identity())};
@@ -278,3 +305,7 @@ mod tests{
         assert!(application.can_exit());assert!(!application.inner.lock().artifact_inputs.custody_empty());
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "saved_command_artifact_frames_tests.rs"]
+mod frames_tests;

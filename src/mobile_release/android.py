@@ -472,10 +472,11 @@ def validate_aab_structure(path: Path, *, artifact: OriginalAndroidArtifact | No
     else:
         from .android_zip_integrity import inspect_zip_integrity
         operation = _owned_artifact(path, artifact)
-        try:
-            with artifact.reader() as reader:
-                from .android_build_tools import _inspection_operation
-                inspection = _inspection_operation(operation)
+        from .android_build_tools import _inspection_operation
+        inspection = _inspection_operation(operation)
+        rejected = None
+        with artifact.reader() as reader:
+            try:
                 if inspection:
                     _artifact_aab_directory_prelude(reader, artifact)
                 integrity = inspect_zip_integrity(reader, archive_bytes=artifact.size, checkpoint=artifact.check)
@@ -483,15 +484,17 @@ def validate_aab_structure(path: Path, *, artifact: OriginalAndroidArtifact | No
                     from .artifact_inspection import aab_directory_data
                     plan = integrity.metadata.plan
                     aab_directory_data(plan.entry_count, plan.central_directory.length, artifact.size, integrity.expanded_bytes)
-            operation.zip_metadata = integrity.metadata
-            names = []
-            for entry in integrity.metadata.entries:
-                operation.charge("zip-name-references", 1, MAX_ENTRY_COUNT)
-                names.append(entry.name)
-        except AndroidZipError as error:
-            # Only an actual ZIP DATA rejection is an inspection finding.
-            # Ownership, cancellation, read and close errors propagate.
-            raise _OwnedAabStructureError(str(error)) from None
+            except AndroidZipError as error:
+                # Finish the original reader before reporting a data finding.
+                # A failed close still propagates and vetoes the finding.
+                rejected = str(error)
+        if rejected is not None:
+            raise _OwnedAabStructureError(rejected)
+        operation.zip_metadata = integrity.metadata
+        names = []
+        for entry in integrity.metadata.entries:
+            operation.charge("zip-name-references", 1, MAX_ENTRY_COUNT)
+            names.append(entry.name)
     try:
         require_aab_content_names(names)
     except AndroidZipError as error:
