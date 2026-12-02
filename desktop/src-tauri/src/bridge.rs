@@ -317,6 +317,9 @@ impl DesktopBridge {
     pub(crate) fn play_dashboard_runtime(&self) -> Result<crate::runtime::VerifiedRuntime, BridgeError> {
         self.play_dashboard_runtime.play_dashboard_selection()
     }
+    pub(crate) fn asc_dashboard_runtime(&self) -> Result<crate::asc_dashboard::SealedRuntime, BridgeError> {
+        self.play_dashboard_runtime.asc_dashboard_selection()
+    }
     /// One original Play operation at a time. A second dashboard call must not
     /// race a temporary read edit or its cleanup on the same account.
     pub(crate) fn play_dashboard_guard(

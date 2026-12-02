@@ -685,7 +685,7 @@ class RuntimePreparationTests(unittest.TestCase):
             "github_auth_bootstrap.py", "github_device_bootstrap.py", "tool_acquisition_bootstrap.py",
             "git_read_bootstrap.py", "git_local_bootstrap.py", "git_remote_bootstrap.py", "git_remote_helper_bootstrap.py",
             "git_push_bootstrap.py", "git_push_helper_bootstrap.py", "android_upload_key_bootstrap.py",
-            "play_dashboard_bootstrap.py",
+            "play_dashboard_bootstrap.py", "asc_dashboard_bootstrap.py",
         )
         self.assertEqual(preparation.CURRENT_BOOTSTRAPS, (*preparation.BOOTSTRAPS, *current_only))
         # Every first-party bootstrap is either always current or in exactly one

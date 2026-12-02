@@ -317,6 +317,52 @@ impl DocumentBinding {
         loan.extend_from_slice(bytes);
         Ok(loan)
     }
+
+    /// One bounded plaintext loan for the fixed App Store Connect dashboard
+    /// worker. Rechecks the original document lifetime, iOS Store context,
+    /// current `AscP8` assignment, and encrypted-vault persistence before
+    /// copying the key bytes into `asc_dashboard::Material` (zeroized on drop).
+    pub(crate) fn asc_dashboard_material(&self)
+        -> Result<crate::asc_dashboard::Material, BridgeError> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        self.expire(&mut state, now);
+        if state.stopping || state.unknown || state.exhausted || state.lock_pending
+            || state.retiring || state.quit_pending || !state.lifetime.original_bound()
+            || !self.native_qualified() || encrypted_mode(&state) && !self.persistence_qualified()
+        {
+            return Err(crate::asc_dashboard::unavailable());
+        }
+        let native = state.context.as_ref()
+            .filter(|context| matches!(context.platform, Platform::Ios | Platform::Both)
+                && matches!(context.purpose, Purpose::Full | Purpose::Store))
+            .cloned().ok_or_else(crate::asc_dashboard::unavailable)?;
+        let assignment = state.assignments.iter().find(|assignment|
+            assignment.kind == Kind::AscP8
+                && assignment.context_revision == native.revision
+                && assignment_available(&state, assignment))
+            .cloned().ok_or_else(crate::asc_dashboard::unavailable)?;
+        let key = RecordKey { id: Token(assignment.record_id.0.clone()),
+            revision: assignment.record_revision };
+        if key.id.0.len() != 32 || !key.id.0.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || key.revision == 0
+        {
+            return Err(crate::asc_dashboard::unavailable());
+        }
+        let payload = github_secret::assigned(&state, &key, Kind::AscP8, &native)
+            .ok_or_else(crate::asc_dashboard::unavailable)?;
+        let (key_bytes, key_id_bytes, issuer_bytes) = apple_parts(&payload)
+            .ok_or_else(crate::asc_dashboard::unavailable)?;
+        let key_id = std::str::from_utf8(key_id_bytes)
+            .map_err(|_| crate::asc_dashboard::unavailable())?.to_owned();
+        let issuer_id = std::str::from_utf8(issuer_bytes)
+            .map_err(|_| crate::asc_dashboard::unavailable())?.to_owned();
+        let mut key_copy = Vec::new();
+        key_copy.try_reserve_exact(key_bytes.len())
+            .map_err(|_| crate::asc_dashboard::unavailable())?;
+        key_copy.extend_from_slice(key_bytes);
+        crate::asc_dashboard::Material::new(key_id, issuer_id, key_copy)
+    }
 }
 
 #[cfg(all(test,any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),

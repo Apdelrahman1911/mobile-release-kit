@@ -11,6 +11,7 @@ import { defineConfig } from 'vite';
 // static component/runtime closure.
 const FEATURE_CHUNKS = [
   ['feature-guided-configuration', /\/src\/components\/(?:GuidedConfigurationFields\.tsx|guidedConfiguration\.css)$/],
+  ['feature-store-console', /\/src\/(?:pages\/StoreConsole\.tsx|storeConsole\/|components\/store-console\/)/],
   ['feature-pages', /\/src\/pages\//],
   ['feature-components', /\/src\/components\//],
   ['feature-runtime', /\/src\/perf\/perfMetrics\.ts$/],

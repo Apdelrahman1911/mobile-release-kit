@@ -1707,6 +1707,37 @@ impl RuntimeConfig {
             }
         }
     }
+    /// Fixed App Store Connect dashboard sealed runtime selection. Only the
+    /// qualified installed macOS runtime satisfies `SealedRuntime::new`; there
+    /// is no ambient or development fallback.
+    pub(crate) fn asc_dashboard_selection(&self) -> Result<crate::asc_dashboard::SealedRuntime, BridgeError> {
+        let _ = self;
+        #[cfg(all(
+            not(all(feature = "development-runtime", debug_assertions)),
+            target_os = "macos",
+            target_pointer_width = "64",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ))]
+        {
+            if !macos_bindings() { return Err(crate::asc_dashboard::unavailable()); }
+            let cwd = crate::installed_runtime::runtime_root();
+            crate::asc_dashboard::SealedRuntime::new(
+                cwd.join("python/bin/python3"),
+                cwd.join("asc_dashboard_bootstrap.py"),
+                cwd.join("core.zip"),
+                cwd,
+            )
+        }
+        #[cfg(not(all(
+            not(all(feature = "development-runtime", debug_assertions)),
+            target_os = "macos",
+            target_pointer_width = "64",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        )))]
+        {
+            Err(crate::asc_dashboard::unavailable())
+        }
+    }
     /// The sole passive installed inspection seam. The caller already owns the
     /// registered original slots and blocking worker; this never returns custody.
     /// All other packaged profiles refuse before descriptor inspection.

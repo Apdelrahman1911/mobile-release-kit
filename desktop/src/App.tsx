@@ -58,7 +58,7 @@ import { artifactInspectionError } from './artifactInspectionProtocol.ts';
 import { ArtifactInspection } from './components/ArtifactInspection.tsx';
 import { ProjectInitializationController } from './projectInitializationController.ts';
 import { ProjectInitialization } from './components/ProjectInitialization.tsx';
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { desktopApi } from './api.ts';
 import { metadataImagesApi } from './metadataImagesApi.ts';
 import { apiError } from './bridge.ts';
@@ -199,7 +199,7 @@ import { Metadata } from './pages/Metadata.tsx';
 import { Recovery, Releases, revealReleaseSection } from './pages/Future.tsx';
 import { Artifacts } from './pages/Artifacts.tsx';
 import { GitHub } from './pages/GitHub.tsx';
-import { StoreConsole } from './pages/StoreConsole.tsx';
+const LazyStoreConsole = lazy(() => import('./pages/StoreConsole.tsx'));
 import { AutomationConsole } from './components/AutomationConsole.tsx';
 
 interface IdentityInput { platform: 'android' | 'ios'; target: string }
@@ -2846,7 +2846,11 @@ export function App() {
             onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} refreshReason={loading ? 'Capabilities are loading.' : refreshReason}
             onReadVersion={() => { externalObserver.beforeWorkspaceAction(); toolAcquisition.versionIntent(); appleProvisioning.versionIntent(); githubPublication.versionIntent(); void releaseVersion.read(); }} versionReason={releaseVersion.startReason()} onHelp={setHelp}
             onCredentials={() => navigate('credentials')} onSettings={() => navigate('settings')} onRecovery={() => navigate('recovery')} /><AgentIOSArchiveAccess controller={agentIOSArchive} archive={iosArchiveState} /></section>} />}
-        {page === 'store-console' && <StoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} preview={preview} onNavigate={navigate} />}
+        {page === 'store-console' && (
+          <Suspense fallback={<section className="card" aria-busy="true"><p>Loading Store Console…</p></section>}>
+            <LazyStoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} preview={preview} onNavigate={navigate} />
+          </Suspense>
+        )}
         {page === 'artifacts' && <><Artifacts state={evidenceState} controller={releaseEvidence} inspectionState={artifactInspectionState} inspectionController={artifactInspection} projectName={session?.project.name ?? null} onHelp={setHelp} />
           <AndroidBuildResultView state={androidBuildState} operationProjectName={androidBuildState.status?.operation ? workspace.projects[androidBuildState.status.operation.context.projectId]?.project.name ?? null : null} />
           <IOSArchiveResultView state={iosArchiveState} operationProjectName={iosArchiveState.status?.operation ? workspace.projects[iosArchiveState.status.operation.context.projectId]?.project.name ?? null : null} /></>}
