@@ -172,3 +172,33 @@ test('known cancellation of retained Android recovery refreshes idle iOS readbac
   assert.equal(h.counts().starts,0);assert.equal(h.counts().cancels,1);assert.equal(h.controller.getSnapshot().settlement,false);assert.equal(h.controller.getSnapshot().platform,'ios');assert.equal(h.controller.getSnapshot().request.platform,'ios');assert.equal(h.controller.prepareReason(),null);assert.equal(h.controller.getSnapshot().consentUntil,null);
  }finally{h.controller.dispose();}
 });
+
+test('initial listener and idle status failures recover on explicit refresh', async () => {
+  const {controller, api, emit} = await fixture();
+  try {
+    controller.beginConnection();
+    const read = api.localStoreReconcileStatus;
+    const listen = api.subscribeLocalStoreReconcile;
+    let registrations = 0;
+    api.subscribeLocalStoreReconcile = async (...args) => {
+      if (++registrations === 1) throw Error('temporary listener failure');
+      return listen(...args);
+    };
+    await controller.connect(api);
+    assert.ok(controller.prepareReason());
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    emit(status(3));
+    api.localStoreReconcileStatus = async () => { throw Error('temporary read failure'); };
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStoreReconcileStatus = async () => status(2);
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStoreReconcileStatus = read;
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    assert.equal(controller.getSnapshot().error, null);
+    assert.equal(registrations, 2);
+  } finally { controller.dispose(); }
+});

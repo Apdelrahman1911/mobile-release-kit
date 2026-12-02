@@ -1,3 +1,4 @@
+import { encodeMetadataServiceRequest } from './serviceMetadataRequest.ts';
 // Fixed public-text comparison DATA. No filename/root/Store or write authority.
 import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
 import { deepFreeze, configurationSaved } from './serviceConfigurationProtocol.ts';
@@ -80,7 +81,7 @@ type Listen = (event: 'mrk:agent-metadata-text', callback: (payload: unknown) =>
 export function createMetadataServiceApi(mode: string, invoke: Invoke, listen?: Listen): MetadataServiceApi | null {
   if (mode !== 'native' || !listen) return null;
   const failure = () => ({code: 'agent_metadata_text_unconfirmed', message: 'Check or stop this original text request; never repeat a missing Apply.', retryable: false});
-  const raw = (v: unknown) => {const b = new TextEncoder().encode(JSON.stringify(v)); if (b.length + 96 > 4096) throw failure(); return b;};
+  const raw = (value: unknown) => encodeMetadataServiceRequest(value, failure);
   const status = async (command: string, v: unknown) => {try {const s = parseMetadataServiceStatus(await invoke(command, raw(v))); if (!s) throw failure(); return s;} catch {throw failure();}};
   return Object.freeze({status: (q?: MetadataOrigin) => status('agent_metadata_text_status', q ?? {}), allow: (a: MetadataServiceAllow) => status('allow_agent_metadata_text_apply', a),
     revoke: (q: MetadataOrigin) => status('revoke_agent_metadata_text', q),

@@ -140,3 +140,33 @@ test('iOS-only workspace reaches Execute through actual saved-version observatio
 test('iOS Execute missing credential keeps iOS guidance without granting a request or upload',async()=>{
  const h=await fixture(true);try{h.change((p,a)=>{a.status.assignments=[];});assert.equal(h.controller.getSnapshot().platform,'ios');assert.equal(h.controller.getSnapshot().request,null);assert.ok(h.controller.prepareReason());await h.controller.prepare();assert.equal(h.counts().prepares,0);h.change((p,a)=>{a.scope.platform='android';a.status.context.platform='android';});assert.equal(h.controller.getSnapshot().platform,'android');assert.equal(h.controller.getSnapshot().request,null);}finally{h.controller.dispose();}
 });
+
+test('initial listener and idle status failures recover on explicit refresh', async () => {
+  const {controller, api, emit} = await fixture();
+  try {
+    controller.beginConnection();
+    const read = api.localStoreExecuteStatus;
+    const listen = api.subscribeLocalStoreExecute;
+    let registrations = 0;
+    api.subscribeLocalStoreExecute = async (...args) => {
+      if (++registrations === 1) throw Error('temporary listener failure');
+      return listen(...args);
+    };
+    await controller.connect(api);
+    assert.ok(controller.prepareReason());
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    emit(status(3));
+    api.localStoreExecuteStatus = async () => { throw Error('temporary read failure'); };
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStoreExecuteStatus = async () => status(2);
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStoreExecuteStatus = read;
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    assert.equal(controller.getSnapshot().error, null);
+    assert.equal(registrations, 2);
+  } finally { controller.dispose(); }
+});

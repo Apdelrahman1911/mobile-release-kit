@@ -541,3 +541,14 @@ test('lifecycle peer matching never hides a real GUI caller or changed full cred
   current.set({input:changed});current.controller.syncContext();assert.equal(await current.controller.allow(),false);assert.equal(current.calls.filter(c=>c.kind==='start').length,0);current.controller.dispose();
  }
 });
+
+test('a failed permission check can be refreshed before Allow', async () => {
+  const h = harness();
+  await check(h, empty());
+  const read = h.controller.status();
+  h.last('status').reject(Error('temporary read failure'));
+  await read;
+  assert.equal(h.controller.acknowledge(true), false);
+  await check(h, empty());
+  assert.equal(h.controller.acknowledge(true), true);
+});

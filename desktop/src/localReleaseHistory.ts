@@ -1,3 +1,4 @@
+import { LocalStoreStatusFeed, localStatusUnavailable } from './localStoreStatusFeed.ts';
 import { parseLocalHistoryReview, sameLocalHistoryReview } from './agentLocalHistoryProtocol.ts';
 import type { LocalHistoryReview } from './agentLocalHistoryProtocol.ts';
 // UI coordination only. The native saved-command Session owns work and cleanup.
@@ -19,7 +20,9 @@ export function localHistoryRequest(projectId:string|null, action:LocalHistoryAc
 export class LocalReleaseHistoryController {
  private state:LocalHistoryState={mode:'unavailable',inputPlatform:'android',request:null,status:null,pending:false,callersPending:false,unconfirmed:false,blocked:false,historical:false,acknowledged:false,consentUntil:null,error:null};
  private action:LocalHistoryAction='verify'; private candidateOperationId:string|undefined; private candidateProjectId:string|null=null; private selectionPending=false; private observedProjectId:string|null=null;
- private api:Port|null=null;private unlisten:(()=>void)|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private reading=false;private pendingGuiSubmissions=0;
+ // Keep the revision floor when an idle read failure clears the displayed snapshot.
+ private lastObservedStatus:LocalHistoryStatus|null=null;
+ private api:Port|null=null;private feed:LocalStoreStatusFeed|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private get reading(){return this.feed?.reading??false;}private pendingGuiSubmissions=0;
  private attempt:{request:PrepareLocalHistory;epoch:number;after:number;previous:LocalHistoryIdentity|null;id:LocalHistoryIdentity|null;retired:boolean;started:boolean;delegated:boolean}|null=null;
  private cancelClaim:string|null=null;private failedCancel:string|null=null;private timer:ReturnType<typeof setTimeout>|null=null;
  private readonly source:Source;
@@ -33,7 +36,7 @@ export class LocalReleaseHistoryController {
  hasPendingGuiSubmission():boolean{return this.pendingGuiSubmissions!==0;}
  private enterGuiSubmission():boolean{const first=!this.hasPendingGuiSubmission();this.pendingGuiSubmissions=Number.isSafeInteger(this.pendingGuiSubmissions)&&this.pendingGuiSubmissions>=0&&this.pendingGuiSubmissions<Number.MAX_SAFE_INTEGER?this.pendingGuiSubmissions+1:Infinity;return first;}
  private returnedGuiSubmission():void{const held=this.hasPendingGuiSubmission();if(Number.isSafeInteger(this.pendingGuiSubmissions)&&this.pendingGuiSubmissions>0)this.pendingGuiSubmissions--;if(held!==this.hasPendingGuiSubmission())this.update({});this.detachIfDisposed();}
- private detachIfDisposed():void{if(!this.disposed||this.hasPendingGuiSubmission()||localHistoryOwnerReason(this.state)||!this.unlisten)return;const original=this.unlisten;this.unlisten=null;try{original();}catch{this.update({blocked:true,unconfirmed:true,error});}}
+ private detachIfDisposed():void{if(!this.disposed||this.hasPendingGuiSubmission()||localHistoryOwnerReason(this.state)||!this.feed)return;const original=this.feed;this.feed=null;try{original.close();}catch{this.update({blocked:true,unconfirmed:true,error});}}
  private clearTimer(){if(this.timer!==null)clearTimeout(this.timer);this.timer=null;}
  syncProject=()=>{const projectId=this.source.projectId();if(this.observedProjectId!==projectId){this.observedProjectId=projectId;this.update({inputPlatform:'android'});}if(this.candidateProjectId!==null&&this.candidateProjectId!==projectId){this.action='verify';this.candidateOperationId=undefined;this.candidateProjectId=null;this.update({inputPlatform:'android'});}const next=this.selectionPending?null:localHistoryRequest(projectId,this.action,this.candidateOperationId,(this.action==='review-inputs'||this.action==='abandon-inputs'||this.action==='review-prepared'||this.action==='review-execution'||this.action==='review-reconcile'||stageHistoryAction(this.action))&&this.state.inputPlatform==='ios'?'ios':undefined);if(!sameOfflineData(next,this.state.request)){this.invalidate();this.update({request:next});}};
  invalidate=()=>{this.epoch++;if(this.attempt)this.attempt.retired=true;this.clearTimer();this.update({acknowledged:false,consentUntil:null,historical:!!this.state.status?.operation});void this.cancelOriginal(false);};
@@ -66,24 +69,45 @@ export class LocalReleaseHistoryController {
   return !!request&&'stageOperationId' in request&&request.stageOperationId===operationId&&request.action===action;
  };
  setVisible=(visible:boolean)=>{if(!visible&&this.attempt&&!this.attempt.started&&!this.attempt.delegated)this.invalidate();};
- beginConnection=()=>{this.invalidate();if(localHistoryOwnerReason(this.state)){this.update({blocked:true});return;}this.unlisten?.();this.unlisten=null;this.api=null;this.update({mode:'unavailable',status:null});};
- async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;this.update({mode:api.mode});if(api.mode!=='native')return;
-  try{const unlisten=await api.subscribeLocalReleaseHistory(v=>{if(this.api===api)this.receive(v);});if(this.api!==api){unlisten();return;}this.unlisten=unlisten;await this.checkStatus();}catch{this.fail();}}
+ beginConnection=()=>{this.invalidate();if(localHistoryOwnerReason(this.state)){this.update({blocked:true});return;}this.feed?.close();this.feed=null;this.api=null;this.lastObservedStatus=null;this.update({mode:'unavailable',status:null,error:null});};
+ async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;
+  if(api.mode==='native')this.feed=new LocalStoreStatusFeed(fn=>api.subscribeLocalReleaseHistory(fn),()=>api.localReleaseHistoryStatus(),value=>this.receive(value));
+  this.update({mode:api.mode});await this.checkStatus();
+ }
  private fail(){this.update({blocked:true,unconfirmed:true,error});this.clearTimer();if(this.attempt)this.attempt.retired=true;void this.cancelOriginal(false);}
- private receive(input:unknown){const next=parseLocalHistoryStatus(input),old=this.state.status;if(!next){this.fail();return;}
+ private receive(input:unknown){const next=parseLocalHistoryStatus(input),old=this.lastObservedStatus;if(!next){this.fail();return;}
   if(old&&next.statusRevision<old.statusRevision)return;
-  if(old&&next.statusRevision===old.statusRevision){if(!sameOfflineData(old,next))this.fail();return;}
+  if(old&&next.statusRevision===old.statusRevision){
+   if(!sameOfflineData(old,next)){this.fail();return;}
+   if(this.state.status)return;
+  }
   const a=this.attempt,op=next.operation;
   if(a?.id&&active(old)&&!sameId(a.id,op)){this.fail();return;}
   if(a&&!a.id&&next.statusRevision>a.after&&op&&!sameId(a.previous,op)&&sameOfflineData(op.context,a.request))a.id=identity(op);
   const ours=!!a?.id&&sameId(a.id,op);
   if(ours&&!sameOfflineData(op!.context,a!.request)){this.fail();return;}
-  this.update({status:next,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!op&&(!!a?.retired||!sameOfflineData(op.context,this.state.request))});
+  this.lastObservedStatus=next;
+  this.update({status:next,error:!this.state.status&&!this.state.blocked?null:this.state.error,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!op&&(!!a?.retired||!sameOfflineData(op.context,this.state.request))});
   if(ours&&a!.retired&&active(next))void this.cancelOriginal(false);
   if(ours&&op?.phase==='terminal'){this.clearTimer();this.update({unconfirmed:false,pending:false,acknowledged:false,consentUntil:null});this.detachIfDisposed();}
  }
- async checkStatus(){if(!this.api||this.api.mode!=='native'||this.reading||this.disposed&&!localHistoryOwnerReason(this.state))return;const api=this.api;this.reading=true;const first=this.enterGuiSubmission();try{if(first)this.update({});this.receive(await api.localReleaseHistoryStatus());}catch{this.fail();}finally{this.reading=false;this.returnedGuiSubmission();}}
- prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot access project history or Keychain.';if(localHistoryOwnerReason(this.state))return localHistoryOwnerReason(this.state);if(!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local release history.';if(!this.state.request)return'Select a project and finish any pending project selection. No Store credentials or saved version are required.';return this.source.delegationReason?.()??this.source.otherOperationReason();}
+ async checkStatus(){
+  const feed=this.feed;
+  if(!feed||feed.reading)return;
+  const first=this.enterGuiSubmission();
+  try{
+   const read=feed.refresh();
+   if(first)this.update({});
+   await read;
+  }
+  catch{
+   if(this.feed!==feed)return;
+   if(this.attempt||this.state.blocked||active(this.state.status))this.fail();
+   else this.update({status:null,error:localStatusUnavailable});
+  }finally{this.returnedGuiSubmission();}
+ }
+
+ prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot access project history or Keychain.';if(localHistoryOwnerReason(this.state))return localHistoryOwnerReason(this.state);if(!this.feed?.listening||!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local release history.';if(!this.state.request)return'Select a project and finish any pending project selection. No Store credentials or saved version are required.';return this.source.delegationReason?.()??this.source.otherOperationReason();}
  private invocationCurrent(api:Port,a:NonNullable<LocalReleaseHistoryController['attempt']>):boolean{
   const owned=()=>!this.disposed&&this.api===api&&api.mode==='native'&&this.attempt===a&&!a.retired&&a.epoch===this.epoch&&!this.state.blocked&&!this.selectionPending;
   if(!owned())return false;const project=this.source.projectId(),peer=this.source.otherOperationReason();

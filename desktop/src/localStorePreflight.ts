@@ -1,3 +1,4 @@
+import { LocalStoreStatusFeed, localStatusUnavailable } from './localStoreStatusFeed.ts';
 // UI coordination only. The native saved-command Session owns work and cleanup.
 import type { AndroidBuildProject } from './androidBuild.ts';
 import { isDirty, type ProjectSession } from './drafts.ts';
@@ -38,7 +39,9 @@ export function localStoreRequest(project:LocalStoreProject|null,assets:AssetDis
 }
 export class LocalStorePreflightController {
  private state:LocalStoreState={mode:'unavailable',platform:'android',request:null,status:null,pending:false,callersPending:false,unconfirmed:false,blocked:false,historical:false,acknowledged:false,consentUntil:null,error:null};
- private api:Port|null=null;private unlisten:(()=>void)|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private reading=false;private pendingGuiSubmissions=0;
+ // Keep the revision floor when an idle read failure clears the displayed snapshot.
+ private lastObservedStatus:LocalStoreStatus|null=null;
+ private api:Port|null=null;private feed:LocalStoreStatusFeed|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private get reading(){return this.feed?.reading??false;}private pendingGuiSubmissions=0;
  private attempt:Attempt|null=null;
  private cancelClaim:string|null=null;private failedCancel:string|null=null;private timer:ReturnType<typeof setTimeout>|null=null;
  private readonly source:Source;
@@ -52,7 +55,7 @@ export class LocalStorePreflightController {
  hasPendingGuiSubmission():boolean{return this.pendingGuiSubmissions!==0;}
  private enterGuiSubmission():boolean{const first=!this.hasPendingGuiSubmission();this.pendingGuiSubmissions=Number.isSafeInteger(this.pendingGuiSubmissions)&&this.pendingGuiSubmissions>=0&&this.pendingGuiSubmissions<Number.MAX_SAFE_INTEGER?this.pendingGuiSubmissions+1:Infinity;return first;}
  private returnedGuiSubmission():void{const held=this.hasPendingGuiSubmission();if(Number.isSafeInteger(this.pendingGuiSubmissions)&&this.pendingGuiSubmissions>0)this.pendingGuiSubmissions--;if(held!==this.hasPendingGuiSubmission())this.update({});this.detachIfDisposed();}
- private detachIfDisposed():void{if(!this.disposed||this.hasPendingGuiSubmission()||localStoreOwnerReason(this.state)||!this.unlisten)return;const original=this.unlisten;this.unlisten=null;try{original();}catch{this.update({blocked:true,unconfirmed:true,error});}}
+ private detachIfDisposed():void{if(!this.disposed||this.hasPendingGuiSubmission()||localStoreOwnerReason(this.state)||!this.feed)return;const original=this.feed;this.feed=null;try{original.close();}catch{this.update({blocked:true,unconfirmed:true,error});}}
  private clearTimer(){if(this.timer!==null)clearTimeout(this.timer);this.timer=null;}
  syncProject=()=>{const assets=this.source.assets(),next=localStoreRequest(this.source.project(),assets),platform=assets?.scope.platform==='both'?'both':assets?.scope.platform==='ios'?'ios':'android';if(!sameOfflineData(next,this.state.request)||platform!==this.state.platform){this.invalidate();this.update({request:next,platform});}};
  invalidate=()=>{this.epoch++;if(this.attempt)this.attempt.retired=true;this.clearTimer();this.update({acknowledged:false,consentUntil:null,historical:!!this.state.status?.operation});void this.cancelOriginal(false);};
@@ -71,24 +74,45 @@ export class LocalStorePreflightController {
   // Survives removal of ordinary consent, not context/native-identity changes.
   return ()=>exact()&&a.delegated===true;
  }
- beginConnection=()=>{this.invalidate();if(localStoreOwnerReason(this.state)){this.update({blocked:true});return;}this.unlisten?.();this.unlisten=null;this.api=null;this.update({mode:'unavailable',status:null});};
- async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;this.update({mode:api.mode});if(api.mode!=='native')return;
-  try{const unlisten=await api.subscribeLocalStorePreflight(v=>{if(this.api===api)this.receive(v);});if(this.api!==api){unlisten();return;}this.unlisten=unlisten;await this.checkStatus();}catch{this.fail();}}
+ beginConnection=()=>{this.invalidate();if(localStoreOwnerReason(this.state)){this.update({blocked:true});return;}this.feed?.close();this.feed=null;this.api=null;this.lastObservedStatus=null;this.update({mode:'unavailable',status:null,error:null});};
+ async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;
+  if(api.mode==='native')this.feed=new LocalStoreStatusFeed(fn=>api.subscribeLocalStorePreflight(fn),()=>api.localStorePreflightStatus(),value=>this.receive(value));
+  this.update({mode:api.mode});await this.checkStatus();
+ }
  private fail(){this.update({blocked:true,unconfirmed:true,error});this.clearTimer();if(this.attempt)this.attempt.retired=true;void this.cancelOriginal(false);}
- private receive(input:unknown){const next=parseLocalStoreStatus(input),old=this.state.status;if(!next){this.fail();return;}
+ private receive(input:unknown){const next=parseLocalStoreStatus(input),old=this.lastObservedStatus;if(!next){this.fail();return;}
   if(old&&next.statusRevision<old.statusRevision)return;
-  if(old&&next.statusRevision===old.statusRevision){if(!sameOfflineData(old,next))this.fail();return;}
+  if(old&&next.statusRevision===old.statusRevision){
+   if(!sameOfflineData(old,next)){this.fail();return;}
+   if(this.state.status)return;
+  }
   const a=this.attempt,op=next.operation;
   if(a?.id&&active(old)&&!sameId(a.id,op)){this.fail();return;}
   if(a&&!a.id&&next.statusRevision>a.after&&op&&!sameId(a.previous,op)&&sameOfflineData(op.context,{...a.request,platform:a.request.platform??'android',operation:'local-store-preflight'}))a.id=identity(op);
   const ours=!!a?.id&&sameId(a.id,op);
   if(ours&&!sameOfflineData(op!.context,{...a!.request,platform:a!.request.platform??'android',operation:'local-store-preflight'})){this.fail();return;}
-  this.update({status:next,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!a?.retired});
+  this.lastObservedStatus=next;
+  this.update({status:next,error:!this.state.status&&!this.state.blocked?null:this.state.error,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!a?.retired});
   if(ours&&a!.retired&&active(next))void this.cancelOriginal(false);
   if(ours&&op?.phase==='terminal'){this.clearTimer();this.update({unconfirmed:false,pending:false,acknowledged:false,consentUntil:null});this.detachIfDisposed();}
  }
- async checkStatus(){if(!this.api||this.api.mode!=='native'||this.reading||this.disposed&&!localStoreOwnerReason(this.state))return;const api=this.api;this.reading=true;const first=this.enterGuiSubmission();try{if(first)this.update({});this.receive(await api.localStorePreflightStatus());}catch{this.fail();}finally{this.reading=false;this.returnedGuiSubmission();}}
- prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot contact Stores.';if(localStoreOwnerReason(this.state))return localStoreOwnerReason(this.state);if(!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for the local Store check.';if(!this.state.request)return this.state.platform==='both'?'Read the current saved shared version. In Credentials choose Use shared-version credentials, then assess and assign both the Google service-account JSON and App Store Connect P8 in that same context.':this.state.platform==='ios'?'Read the saved version, then in Credentials choose This computer → iOS → Store (or Full), select an App Store Connect P8 with its Key ID and Issuer ID, keep and assign it.':'Read the saved version, then in Credentials choose This computer → Android → Store (or Full), select a Google service-account JSON, keep and assign it.';return this.source.otherOperationReason();}
+ async checkStatus(){
+  const feed=this.feed;
+  if(!feed||feed.reading)return;
+  const first=this.enterGuiSubmission();
+  try{
+   const read=feed.refresh();
+   if(first)this.update({});
+   await read;
+  }
+  catch{
+   if(this.feed!==feed)return;
+   if(this.attempt||this.state.blocked||active(this.state.status))this.fail();
+   else this.update({status:null,error:localStatusUnavailable});
+  }finally{this.returnedGuiSubmission();}
+ }
+
+ prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot contact Stores.';if(localStoreOwnerReason(this.state))return localStoreOwnerReason(this.state);if(!this.feed?.listening||!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for the local Store check.';if(!this.state.request)return this.state.platform==='both'?'Read the current saved shared version. In Credentials choose Use shared-version credentials, then assess and assign both the Google service-account JSON and App Store Connect P8 in that same context.':this.state.platform==='ios'?'Read the saved version, then in Credentials choose This computer → iOS → Store (or Full), select an App Store Connect P8 with its Key ID and Issuer ID, keep and assign it.':'Read the saved version, then in Credentials choose This computer → Android → Store (or Full), select a Google service-account JSON, keep and assign it.';return this.source.otherOperationReason();}
  // The new query cannot dispatch from an intent revoked by a synchronous
  // subscriber. Own pending bookkeeping is not a peer/native-currentness grant.
  private invocationCurrent(api:Port,a:Attempt):boolean{

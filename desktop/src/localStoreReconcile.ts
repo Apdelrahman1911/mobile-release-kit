@@ -1,3 +1,4 @@
+import { LocalStoreStatusFeed, localStatusUnavailable } from './localStoreStatusFeed.ts';
 // UI coordination only. The native saved-command Session owns work and cleanup.
 import type { AndroidBuildProject } from './androidBuild.ts';
 import type { AssetDisplayState } from './assetSessionTypes.ts';
@@ -56,7 +57,9 @@ export function localStoreReconcileRequest(project:ReconcileProject|null,assets:
 }
 export class LocalStoreReconcileController {
  private state:LocalStoreReconcileState={platform:'android',settlement:false,externalReadiness:false,mode:'unavailable',applicationId:null,prepared:null,request:null,status:null,pending:false,unconfirmed:false,blocked:false,historical:false,acknowledged:false,consentUntil:null,error:null};
- private api:Port|null=null;private unlisten:(()=>void)|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private reading=false;
+ // Keep the revision floor when an idle read failure clears the displayed snapshot.
+ private lastObservedStatus:LocalStoreReconcileStatus|null=null;
+ private api:Port|null=null;private feed:LocalStoreStatusFeed|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private get reading(){return this.feed?.reading??false;}
  private attempt:{delegated:boolean;prepareReturned:boolean;request:PrepareLocalStoreReconcile;prepared:PreparedReview;head:number;epoch:number;after:number;previous:LocalStoreReconcileIdentity|null;id:LocalStoreReconcileIdentity|null;retired:boolean;started:boolean}|null=null;
  private cancelClaim:string|null=null;private failedCancel:string|null=null;private timer:ReturnType<typeof setTimeout>|null=null;
  private readonly source:Source;
@@ -95,28 +98,44 @@ export class LocalStoreReconcileController {
   // Monotone even if Allow is lost/refused. No fake started flag or native grant.
   return ()=>this.attempt===a&&this.api===api&&a.delegated&&this.agentPreparedMatches(id,revision);
  }
- beginConnection=()=>{this.invalidate();if(localStoreReconcileOwnerReason(this.state)){this.update({blocked:true});return;}this.unlisten?.();this.unlisten=null;this.api=null;this.update({mode:'unavailable',status:null});};
- async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;this.update({mode:api.mode});if(api.mode!=='native')return;
-  try{const unlisten=await api.subscribeLocalStoreReconcile(v=>{if(this.api===api)this.receive(v);});if(this.api!==api){unlisten();return;}this.unlisten=unlisten;await this.checkStatus();}catch{this.fail();}}
+ beginConnection=()=>{this.invalidate();if(localStoreReconcileOwnerReason(this.state)){this.update({blocked:true});return;}this.feed?.close();this.feed=null;this.api=null;this.lastObservedStatus=null;this.update({mode:'unavailable',status:null,error:null});};
+ async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;
+  if(api.mode==='native')this.feed=new LocalStoreStatusFeed(fn=>api.subscribeLocalStoreReconcile(fn),()=>api.localStoreReconcileStatus(),value=>this.receive(value));
+  this.update({mode:api.mode});await this.checkStatus();
+ }
  private fail(){this.update({blocked:true,unconfirmed:true,error});this.clearTimer();if(this.attempt)this.attempt.retired=true;void this.cancelOriginal(false);}
- private receive(input:unknown){const next=parseLocalStoreReconcileStatus(input),old=this.state.status;if(!next){this.fail();return;}
+ private receive(input:unknown){const next=parseLocalStoreReconcileStatus(input),old=this.lastObservedStatus;if(!next){this.fail();return;}
   if(old&&next.statusRevision<old.statusRevision)return;
-  if(old&&next.statusRevision===old.statusRevision){if(!sameOfflineData(old,next))this.fail();return;}
+  if(old&&next.statusRevision===old.statusRevision){
+   if(!sameOfflineData(old,next)){this.fail();return;}
+   if(this.state.status)return;
+  }
   const a=this.attempt,op=next.operation;
   if(a?.id&&active(old)&&!sameId(a.id,op)){this.fail();return;}
   if(a&&!a.id&&next.statusRevision>a.after&&op&&!sameId(a.previous,op)&&sameOfflineData(op.context,reconcileRequestContext(a.request)))a.id=identity(op);
   const ours=!!a?.id&&sameId(a.id,op);
   if(ours&&!sameOfflineData(op!.context,reconcileRequestContext(a!.request))){this.fail();return;}
   if(ours&&op?.result){const r=op.result.readinessReceipt??op.result.reconciliationReceipt,p=a!.prepared;if(op.result.headSequence!==a!.head+(a!.request.settlement||a!.request.action==='external-readiness'?1:0)||('bundleId' in r?r.bundleId:r.applicationId)!==appId(p)||('appStoreAppId' in r)&&(!('appStoreAppId' in p)||r.appStoreAppId!==p.appStoreAppId)||r.sourceCommit!==p.sourceCommit||r.sourceTree!==p.sourceTree){this.fail();return;}}
-  this.update({status:next,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!op&&(!!a?.retired||!sameOfflineData(op.context,this.state.request?reconcileRequestContext(this.state.request):null))});
+  this.lastObservedStatus=next;
+  this.update({status:next,error:!this.state.status&&!this.state.blocked?null:this.state.error,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!op&&(!!a?.retired||!sameOfflineData(op.context,this.state.request?reconcileRequestContext(this.state.request):null))});
   if(ours&&a!.retired&&active(next))void this.cancelOriginal(false);
-  if(ours&&op?.phase==='terminal'){this.clearTimer();this.update({unconfirmed:false,pending:false,acknowledged:false,consentUntil:null});if(this.disposed){this.unlisten?.();this.unlisten=null;}}
+  if(ours&&op?.phase==='terminal'){this.clearTimer();this.update({unconfirmed:false,pending:false,acknowledged:false,consentUntil:null});if(this.disposed){this.feed?.close();this.feed=null;}}
   // Recompute only idle display eligibility after the actual original closes.
   // A retained Android recovery choice cannot strand a newly selected iOS view.
   if(op?.phase==='terminal'&&!localStoreReconcileOwnerReason(this.state)&&(this.state.platform==='ios'&&this.state.settlement||this.state.platform!=='ios'&&this.state.externalReadiness))this.syncProject();
  }
- async checkStatus(){if(!this.api||this.api.mode!=='native'||this.reading)return;this.reading=true;try{this.receive(await this.api.localStoreReconcileStatus());}catch{this.fail();}finally{this.reading=false;}}
- prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot contact Stores.';if(localStoreReconcileOwnerReason(this.state))return localStoreReconcileOwnerReason(this.state);if(!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local Store readback.';if(!this.state.request&&this.state.externalReadiness)return'In Release history, choose iOS and review the latest successful external stage receipt. Keep its saved version and assign the original App Store Connect key, review contact and operation commitment under Credentials → This computer → iOS → External testing → Store (or Full). The original operation must be complete, not interrupted.';if(!this.state.request&&this.state.settlement)return'Review the latest interrupted or failed execution for a Store check. Already successful executions and a full recovery journal cannot record another checkpoint. Keep the matching saved version and assigned Google account.';if(!this.state.request&&this.state.platform==='ios')return'In Release history, choose iOS and review the latest execution for a Store check. Read the matching saved version and assign the same App Store Connect P8, Key ID and Issuer ID in Credentials → This computer → iOS → Candidate → Store (or Full).';if(!this.state.request)return'In Release history, review the latest execution for a Store check, read the matching saved version, and assign the same Google service account in Credentials → This computer → Android → Candidate → Store (or Full).';return this.source.otherOperationReason();}
+ async checkStatus(){
+  const feed=this.feed;
+  if(!feed||feed.reading)return;
+  try{await feed.refresh();}
+  catch{
+   if(this.feed!==feed)return;
+   if(this.attempt||this.state.blocked||active(this.state.status))this.fail();
+   else this.update({status:null,error:localStatusUnavailable});
+  }
+ }
+
+ prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot contact Stores.';if(localStoreReconcileOwnerReason(this.state))return localStoreReconcileOwnerReason(this.state);if(!this.feed?.listening||!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local Store readback.';if(!this.state.request&&this.state.externalReadiness)return'In Release history, choose iOS and review the latest successful external stage receipt. Keep its saved version and assign the original App Store Connect key, review contact and operation commitment under Credentials → This computer → iOS → External testing → Store (or Full). The original operation must be complete, not interrupted.';if(!this.state.request&&this.state.settlement)return'Review the latest interrupted or failed execution for a Store check. Already successful executions and a full recovery journal cannot record another checkpoint. Keep the matching saved version and assigned Google account.';if(!this.state.request&&this.state.platform==='ios')return'In Release history, choose iOS and review the latest execution for a Store check. Read the matching saved version and assign the same App Store Connect P8, Key ID and Issuer ID in Credentials → This computer → iOS → Candidate → Store (or Full).';if(!this.state.request)return'In Release history, review the latest execution for a Store check, read the matching saved version, and assign the same Google service account in Credentials → This computer → Android → Candidate → Store (or Full).';return this.source.otherOperationReason();}
  async prepare(){this.syncProject();if(this.prepareReason()||!this.api||!this.state.request||!this.state.prepared||!this.state.status||this.historyHead===null)return;const api=this.api,request=this.state.request;
   this.attempt={delegated:false,prepareReturned:false,request,prepared:this.state.prepared,head:this.historyHead,epoch:this.epoch,after:this.state.status.statusRevision,previous:this.state.status.operation?identity(this.state.status.operation):null,id:null,retired:false,started:false};const a=this.attempt;
   this.update({pending:true,unconfirmed:true,error:null,historical:false});
@@ -139,5 +158,5 @@ export class LocalStoreReconcileController {
    // Retain blocked ownership; status/events must not start an automatic loop.
    if(this.cancelClaim===key){this.failedCancel=key;this.cancelClaim=null;}
    this.update({blocked:true,unconfirmed:true,error});}}
- dispose(){this.invalidate();this.disposed=true;this.listeners.clear();if(!localStoreReconcileOwnerReason(this.state)){this.unlisten?.();this.unlisten=null;}}
+ dispose(){this.invalidate();this.disposed=true;this.listeners.clear();if(!localStoreReconcileOwnerReason(this.state)){this.feed?.close();this.feed=null;}}
 }
