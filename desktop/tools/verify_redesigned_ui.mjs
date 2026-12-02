@@ -933,7 +933,7 @@ async function main() {
       }
       : null;
     // Preview supplies the project; the two Store providers use direct read IPC.
-    const bridgeSource = createSyntheticBridgeSource(fixture ?? {});
+    const bridgeSource = createSyntheticBridgeSource(fixture ?? {}, { allowChooseProject: options.seedProject });
     page = await createPageSession(browser.cdp, bridgeSource);
 
     browser.cdp.on('Runtime.consoleAPICalled', (params, sessionId) => {

@@ -44,13 +44,11 @@ export const WRITE_COMMAND_PATTERN = new RegExp([
 ].join('|'), 'i');
 
 // Commands that are explicitly read-only even though their name does not end
-// in a normal query suffix. `choose_project` is a synthetic local selection
-// used only when --seed-project asks for a made-up project; it is not a file,
-// Store, credential, or network mutation.
+// in a normal query suffix. `choose_project` is added only when the caller
+// explicitly asks for the synthetic seeded project.
 export const SAFE_READ_COMMANDS = Object.freeze([
   'app_info',
   'catalog',
-  'choose_project',
   'play_dashboard',
 ]);
 
@@ -199,13 +197,14 @@ export function createSyntheticReadFixtures({ desktopRoot, seedProject = false, 
   return responses;
 }
 
-export function createSyntheticBridgeSource(responses) {
+export function createSyntheticBridgeSource(responses, { allowChooseProject = false } = {}) {
   const payload = JSON.stringify(responses).replace(/</g, '\\u003c');
+  const safeReads = [...SAFE_READ_COMMANDS, ...(allowChooseProject ? ['choose_project'] : [])];
   return `(() => {
     'use strict';
     const fixtures = JSON.parse(${JSON.stringify(payload)});
     const writePattern = ${WRITE_COMMAND_PATTERN.toString()};
-    const safeReadCommands = new Set(${JSON.stringify(SAFE_READ_COMMANDS)});
+    const safeReadCommands = new Set(${JSON.stringify(safeReads)});
     const passiveRead = (name) => safeReadCommands.has(name)
       || /(?:^|_)(status|state|catalog|help|read|list|snapshot|observe|preview|validate|suggest|report|dashboard)$/i.test(name);
     const bridge = {
