@@ -91,7 +91,7 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
             if (active && !event.repeat) selectPaletteCommand(active, close);
           }
         }} />
-      <button type="button" className="command-dismiss" aria-label="Close quick jump" onClick={close}><kbd>Esc</kbd></button>
+      <button type="button" className="command-dismiss" aria-label="Esc, close quick jump" onClick={close}><kbd>Esc</kbd></button>
     </div>
     <div className="command-list" id={list} role="listbox" aria-label="Matching commands">
       {(['Pages', 'Appearance & View'] as const).map(group => {
@@ -126,6 +126,7 @@ export function handlePaletteShortcut(event: KeyboardEvent, toggle: () => void) 
 
 export function CommandPalette({ collapsed, ...actions }: PaletteActions & { collapsed: boolean }) {
   const [open, setOpen] = useState(false);
+  const triggerId = useId();
   const modifier = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl+';
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => handlePaletteShortcut(event, () => setOpen(current => !current));
@@ -134,10 +135,11 @@ export function CommandPalette({ collapsed, ...actions }: PaletteActions & { col
   }, []);
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <button type="button" className="command-trigger" aria-label="Quick jump" aria-haspopup="dialog"
+    <button type="button" className="command-trigger" id={triggerId} aria-label="Quick jump"
+      aria-labelledby={`${triggerId} ${triggerId}-shortcut`} aria-haspopup="dialog"
       aria-expanded={open} aria-keyshortcuts="Meta+K Control+K" title={'Quick jump (' + modifier + 'K)'}
       onClick={() => { if (!anotherModalOpen()) setOpen(true); }}>
-      <Icon name="search" size={15} /><span>Quick jump…</span><kbd>{modifier}K</kbd>
+      <Icon name="search" size={15} /><span>Quick jump…</span>{' '}<bdi id={`${triggerId}-shortcut`} style={{ display: 'contents' }}><kbd>{modifier}K</kbd></bdi>
     </button>
     {open && <CommandResults modifier={modifier} commands={paletteCommands(actions, collapsed, modifier)} close={() => setOpen(false)} />}
   </Dialog>;

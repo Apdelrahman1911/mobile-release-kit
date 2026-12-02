@@ -145,7 +145,7 @@ export function AndroidBuild({ state, controller, projectName, operationProjectN
       <AndroidToolRegistration state={state} controller={controller} onHelp={onHelp} />
       <AndroidToolchainCatalog state={state} controller={controller} onHelp={onHelp} />
     </ProgressiveDisclosure>
-    <h3 id={label}>What will be built</h3>
+    <h3 id={label}>Android build details</h3>
     <p><strong>Project:</strong> {projectName ?? 'No project selected'}{project?.savedVersion ? <> · version <strong>{project.savedVersion.name}</strong> (build {project.savedVersion.build})</> : null}. {onHelp && <HelpButton content={androidBuildInputHelp} onHelp={onHelp} />}</p>
     <div className="notice notice-warning"><Icon name="shield" /><div><p><strong>Only build a project you trust.</strong> Building runs your project’s own code, which can change files, use the network or sign the output. Cancel stops the build but cannot undo what already happened.</p>
       <TechnicalDetails label="More about build safety"><p>Gradle and project code can run other programs, modify files, read account files, access the network and sign outputs. The toolkit signs only when you explicitly select local signing below and never requests Store operations here; that does not constrain arbitrary project code. This is not network isolation or a sandbox. Cancel stops further owned work and waits for original cleanup; it does not undo prior effects.</p></TechnicalDetails></div></div>

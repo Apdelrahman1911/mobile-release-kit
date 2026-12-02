@@ -18,8 +18,13 @@ export function HelpDialog({ content, onClose }: { content: HelpContent | null; 
   const titleId = useId();
   useEffect(() => {
     const element = dialog.current;
-    if (content && element && !element.open) element.showModal();
-    return () => { if (element?.open) element.close(); };
+    if (!content || !element || element.open) return;
+    const opener = document.activeElement;
+    element.showModal();
+    return () => {
+      if (element.open) element.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, [content]);
   if (!content) return null;
   return <dialog ref={dialog} className="help-dialog" aria-labelledby={titleId} onCancel={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>

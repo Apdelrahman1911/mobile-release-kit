@@ -784,8 +784,8 @@ function ReviewDistribution({ items, onSelectRating }: {
         {distribution.ratings.map((bucket) => (
           <li key={bucket.rating}>
             <button type="button" onClick={() => onSelectRating(bucket.rating)}
-              aria-label={`Filter ${bucket.rating} star reviews, ${bucket.count} reviews, ${bucket.percent} percent`}>
-              <span className="asc-distribution__label">{bucket.rating} star</span>
+              aria-label={`${bucket.rating} star, ${formatNumber(bucket.count)} ${bucket.count === 1 ? 'review' : 'reviews'} (${bucket.percent} percent). Filter reviews`}>
+              <span className="asc-distribution__label">{bucket.rating} star</span>{' '}
               <span className="asc-distribution__track" aria-hidden="true">
                 <span style={{ width: `${bucket.percent}%` }} />
               </span>
@@ -1465,7 +1465,7 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {
