@@ -41,7 +41,7 @@ def fixture(root, *, underpth=None):
     (package / "_desktop_engine.py").write_bytes(b"# INERT core, never imported\n")
     desktop = source / "desktop"
     (desktop / "licenses").mkdir(parents=True)
-    for name in payload.runtime_preparation.BOOTSTRAPS:
+    for name in payload.runtime_preparation.CURRENT_BOOTSTRAPS:
         (desktop / name).write_bytes(b"# INERT bootstrap, never executed\n")
     (desktop / "cpython-source-inputs").mkdir()
     (source / payload.GITHUB_CA_SOURCE).write_bytes(payload.github_ca_bytes(SOURCE))
@@ -159,7 +159,7 @@ class WindowsEmbeddedPayloadDataTests(unittest.TestCase):
             runtime, projection = root / "runtime", root / payload.SOURCE_PROJECTION_NAME
             original_source = tree_facts(source)
             with synthetic_pins(raw, notice, pins), patch.object(
-                    payload.runtime_preparation, "prepare", wraps=payload.runtime_preparation.prepare) as common:
+                    payload.runtime_preparation, "prepare_current", wraps=payload.runtime_preparation.prepare_current) as common:
                 result = payload.prepare(source, archive, runtime)
                 common.assert_called_once_with(projection, runtime, payload.TARGET)
                 payload.check_supplier_copy(runtime / "python", notice)
@@ -168,15 +168,15 @@ class WindowsEmbeddedPayloadDataTests(unittest.TestCase):
                 manifest = json.loads(manifest_bytes)
                 self.assertEqual(result["manifestSha256"], hashlib.sha256(manifest_bytes).hexdigest())
                 self.assertEqual(manifest["target"], payload.TARGET)
-                self.assertEqual(len(manifest["files"]), 46)  # 37 supplier + notice + 8 generated.
-                self.assertEqual(len(payload.runtime_preparation.files(runtime)), 47)
+                self.assertEqual(len(manifest["files"]), 66)  # 37 supplier + notice + 28 generated.
+                self.assertEqual(len(payload.runtime_preparation.files(runtime)), 67)
                 for entry in manifest["files"]:
                     body = (runtime / entry["path"]).read_bytes()
                     self.assertEqual((len(body), hashlib.sha256(body).hexdigest()), (entry["size"], entry["sha256"]))
                 expected = {
                     path.relative_to(source).as_posix(): path.read_bytes()
                     for path in payload.runtime_preparation.files(source / "src/mobile_release")}
-                for bootstrap in payload.runtime_preparation.BOOTSTRAPS:
+                for bootstrap in payload.runtime_preparation.CURRENT_BOOTSTRAPS:
                     body = (source / "desktop" / bootstrap).read_bytes()
                     self.assertEqual((runtime / bootstrap).read_bytes(), body)
                     expected["desktop/" + bootstrap] = body
@@ -204,12 +204,12 @@ class WindowsEmbeddedPayloadDataTests(unittest.TestCase):
             runtime, projection = root / "runtime", root / payload.SOURCE_PROJECTION_NAME
             package = SOURCE / "src/mobile_release"
             core_paths = payload.runtime_preparation.files(package)
-            paths = core_paths + [SOURCE / "desktop" / name for name in payload.runtime_preparation.BOOTSTRAPS]
+            paths = core_paths + [SOURCE / "desktop" / name for name in payload.runtime_preparation.CURRENT_BOOTSTRAPS]
             paths += [SOURCE / payload.GITHUB_CA_SOURCE, SOURCE / payload.NOTICE_SOURCE]
             originals = {path.relative_to(SOURCE).as_posix(): payload.runtime_preparation.read_checked(
                 path, limit=payload.runtime_preparation.MAX_CORE_BYTES) for path in paths}
-            shadow = SOURCE / "desktop/github-ca.pem"
-            self.assertFalse(shadow.exists() or shadow.is_symlink())
+            desktop_ca = SOURCE / "desktop/github-ca.pem"
+            original_desktop_ca = desktop_ca.read_bytes()
             with synthetic_pins(raw, None, pins):
                 result = payload.prepare(SOURCE, archive, runtime)
             self.assertEqual(result["qualification"], "prepared-not-native-verified")
@@ -217,7 +217,7 @@ class WindowsEmbeddedPayloadDataTests(unittest.TestCase):
             for relative, body in originals.items():
                 self.assertEqual(payload.runtime_preparation.read_checked(
                     SOURCE / relative, limit=len(body)), body)
-            self.assertFalse(shadow.exists() or shadow.is_symlink())
+            self.assertEqual(desktop_ca.read_bytes(), original_desktop_ca)
             expected = {relative: body for relative, body in originals.items()
                         if relative not in {payload.GITHUB_CA_SOURCE, payload.NOTICE_SOURCE}}
             expected["desktop/github-ca.pem"] = originals[payload.GITHUB_CA_SOURCE]
@@ -233,7 +233,9 @@ class WindowsEmbeddedPayloadDataTests(unittest.TestCase):
                 self.assertEqual(core.namelist(), names)
                 for member in names:
                     self.assertEqual(core.read(member), originals["src/" + member])
-            self.assertEqual(len(payload.runtime_preparation.files(runtime)), 47)
+            msi = load("desktop/tools/prepare_windows_msi.py", "windows_msi_data")
+            self.assertEqual([p.relative_to(runtime).as_posix() for p in payload.runtime_preparation.files(runtime)],
+                             msi.roster(SOURCE))
             self.assertEqual(archive.read_bytes(), raw)
 
     def test_fixed_ca_controls_admission_refuses_before_output(self):
@@ -265,7 +267,7 @@ class WindowsEmbeddedPayloadDataTests(unittest.TestCase):
                     ca.rename(source / "desktop/github-ca.pem")
                 original_source = tree_facts(source)
                 with synthetic_pins(raw, notice, pins), patch.object(payload, "archive_bytes") as read, patch.object(
-                        payload.runtime_preparation, "prepare") as common:
+                        payload.runtime_preparation, "prepare_current") as common:
                     with self.assertRaises((OSError, payload.PreparationError)):
                         payload.prepare(source, archive, root / "runtime")
                     read.assert_not_called()
@@ -311,7 +313,7 @@ class WindowsEmbeddedPayloadDataTests(unittest.TestCase):
 
                 with synthetic_pins(raw, notice, pins), patch.object(
                         Path, "open", autospec=True, side_effect=refused_open), patch.object(
-                        payload.runtime_preparation, "prepare") as common:
+                        payload.runtime_preparation, "prepare_current") as common:
                     with self.assertRaises((OSError, payload.PreparationError)):
                         payload.prepare(source, archive, runtime)
                     common.assert_not_called()

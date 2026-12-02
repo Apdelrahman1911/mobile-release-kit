@@ -7,11 +7,12 @@ pub(crate) mod windows_version {
     pub(crate) const SELECTED: [&str; 3] = ["python/python.exe", "engine_bootstrap.py", "core.zip"];
     pub(crate) const BLOCK_SIZE: usize = 64 * 1024;
     pub(crate) const MANIFEST_BYTES: u64 = MANIFEST_LIMIT;
-    // Complete current Windows base input. Resource presence does not enable a method.
-    const CURRENT_WINDOWS_REQUIRED_RUNTIME_RESOURCES: [&str; 27] = [
+    // Required files at the Windows runtime root. Resource presence does not enable a method.
+    const WINDOWS_ROOT_FILES: [&str; 28] = [
         "android_build_bootstrap.py",
         "android_upload_key_bootstrap.py",
         "artifact_inspection_bootstrap.py",
+        "asc_dashboard_bootstrap.py",
         "config_edit_bootstrap.py",
         "core.zip",
         "engine_bootstrap.py",
@@ -33,9 +34,9 @@ pub(crate) mod windows_version {
         "ios_archive_bootstrap.py",
         "local_release_history_bootstrap.py",
         "offline_preflight_bootstrap.py",
+        "play_dashboard_bootstrap.py",
         "project_recovery_bootstrap.py",
         "tool_acquisition_bootstrap.py",
-        PYTHON_RESOURCE,
     ];
 
     /// Pure selection DATA. A five-method qualification candidate is never
@@ -239,8 +240,7 @@ pub(crate) mod windows_version {
             // Derived directories, not undeclared empty folders; actual native
             // entry accounting also includes prefix and . / .. observations.
             if nodes.len() > ENTRY_COUNT { return Err(unavailable()); }
-            for required in CURRENT_WINDOWS_REQUIRED_RUNTIME_RESOURCES {
-                let required = if required == PYTHON_RESOURCE { SELECTED[0] } else { required };
+            for required in WINDOWS_ROOT_FILES {
                 if find_file(&manifest.files, required).is_none() { return Err(unavailable()); }
             }
             for (name, size, hash) in SUPPLIER {
@@ -278,40 +278,12 @@ pub(crate) mod windows_version {
         /// Both pyvenv.cfg sites, .local/manifests, extra _pth/site inputs and
         /// prefix/DLLs must be absent under the protected complete inventory.
         pub(crate) fn passive_loader_inventory(&self) -> Result<(), BridgeError> {
-            let root = [
-                "android_build_bootstrap.py",
-                "android_upload_key_bootstrap.py",
-                "artifact_inspection_bootstrap.py",
-                "config_edit_bootstrap.py",
-                "core.zip",
-                "engine_bootstrap.py",
-                "environment_bootstrap.py",
-                "git_local_bootstrap.py",
-                "git_push_bootstrap.py",
-                "git_push_helper_bootstrap.py",
-                "git_read_bootstrap.py",
-                "git_remote_bootstrap.py",
-                "git_remote_helper_bootstrap.py",
-                "github-ca.pem",
-                "github_auth_bootstrap.py",
-                "github_connection_bootstrap.py",
-                "github_device_bootstrap.py",
-                "github_history_bootstrap.py",
-                "github_preflight_bootstrap.py",
-                "github_release_bootstrap.py",
-                "github_setup_bootstrap.py",
-                "ios_archive_bootstrap.py",
-                "local_release_history_bootstrap.py",
-                "offline_preflight_bootstrap.py",
-                "project_recovery_bootstrap.py",
-                "tool_acquisition_bootstrap.py",
-            ];
             if self.directories != BTreeSet::from(["python".to_owned()])
-                || self.manifest.files.len() != root.len() + SUPPLIER.len() + 1
+                || self.manifest.files.len() != WINDOWS_ROOT_FILES.len() + SUPPLIER.len() + 1
                 || self.manifest.files.iter().any(|file| {
                     if let Some(name) = file.path.strip_prefix("python/") {
                         name != "MRK-EMBEDDED-NOTICES.txt" && !SUPPLIER.iter().any(|(allowed, _, _)| name == *allowed)
-                    } else { !root.contains(&file.path.as_str()) }
+                    } else { !WINDOWS_ROOT_FILES.contains(&file.path.as_str()) }
                 }) { return Err(unavailable()); }
             Ok(())
         }
@@ -341,10 +313,8 @@ pub(crate) mod windows_version {
             let mut files: Vec<PayloadFile> = SUPPLIER.iter().map(|(name, size, hash)| PayloadFile {
                 path: format!("python/{name}"), size: *size, sha256: (*hash).to_owned(),
             }).collect();
-            for required in CURRENT_WINDOWS_REQUIRED_RUNTIME_RESOURCES {
-                if required != PYTHON_RESOURCE {
-                    files.push(PayloadFile { path: required.to_owned(), size: 1, sha256: "a".repeat(64) });
-                }
+            for required in WINDOWS_ROOT_FILES {
+                files.push(PayloadFile { path: required.to_owned(), size: 1, sha256: "a".repeat(64) });
             }
             files.sort_by(|a, b| a.path.cmp(&b.path));
             json!({"schemaVersion":1,"protocol":PROTOCOL,"coreVersion":CORE_VERSION,"target":TARGET,
@@ -369,7 +339,7 @@ pub(crate) mod windows_version {
         #[test]
         fn windows_manifest_and_observed_inventory_are_exact() {
             let inventory = parse(&mut fixture()).unwrap();
-            assert_eq!(inventory.manifest.files.len(), 63);
+            assert_eq!(inventory.manifest.files.len(), 65); // The fixture omits the separately checked notice.
             assert_eq!(inventory.directories, BTreeSet::from(["python".to_owned()]));
             let mut progress = inventory.progress();
             assert!(!progress.complete());
@@ -388,6 +358,11 @@ pub(crate) mod windows_version {
             let mut value = fixture();
             value["files"].as_array_mut().unwrap().push(row("python/MRK-EMBEDDED-NOTICES.txt", 1));
             assert!(parse(&mut value).unwrap().passive_loader_inventory().is_ok());
+            for required in ["asc_dashboard_bootstrap.py", "play_dashboard_bootstrap.py"] {
+                let mut missing = value.clone();
+                missing["files"].as_array_mut().unwrap().retain(|file| file["path"] != required);
+                assert!(parse(&mut missing).is_err(), "omitted {required}");
+            }
             for extra in ["pyvenv.cfg", "python/pyvenv.cfg", "python/python._pth", "python/python.exe.local",
                 "python/python.exe.manifest", "python/DLLs/python3.dll", "python/sitecustomize.py", "python/extra.pth"] {
                 let mut changed = value.clone();
