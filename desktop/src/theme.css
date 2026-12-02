@@ -30,21 +30,21 @@
   --secondary: hsl(240 4.8% 95.9%);
   --secondary-foreground: hsl(240 5.9% 10%);
   --muted: hsl(240 4.8% 95.9%);
-  --muted-foreground: hsl(240 3.8% 46.1%);
+  --muted-foreground: hsl(240 4% 40%);
   --accent: hsl(240 4.8% 95.9%);
   --accent-foreground: hsl(240 5.9% 10%);
-  --destructive: hsl(0 72.2% 50.6%);
+  --destructive: hsl(0 72% 45%);
   --destructive-foreground: hsl(0 0% 98%);
   --border: hsl(240 5.9% 90%);
-  --input: hsl(240 5.9% 90%);
+  --input: hsl(240 4% 51%);
   --ring: hsl(240 10% 3.9%);
 
-  --success: hsl(142.1 76.2% 36.3%);
+  --success: hsl(142.1 76% 28%);
   --success-foreground: hsl(0 0% 100%);
   --success-subtle: hsl(142.1 76.2% 36.3% / 0.12);
   --success-subtle-foreground: hsl(142.1 72% 25%);
   --success-border: hsl(142.1 76.2% 36.3% / 0.3);
-  --warning: hsl(32.1 94.6% 43.7%);
+  --warning: hsl(32 94% 33%);
   --warning-foreground: hsl(0 0% 100%);
   --warning-subtle: hsl(32.1 94.6% 43.7% / 0.14);
   --warning-subtle-foreground: hsl(24.6 95% 30%);
@@ -73,6 +73,7 @@
   --sidebar-border: hsl(240 5.9% 90%);
   --sidebar-ring: hsl(240 10% 3.9%);
 
+  --dialog-backdrop: rgb(9 9 11 / 0.38);
   --card-translucent: hsl(0 0% 100% / 0.81);
   --selection: hsl(240 5.9% 10% / 0.14);
 }
@@ -98,7 +99,7 @@
     --destructive: hsl(0 62.8% 30.6%);
     --destructive-foreground: hsl(0 0% 98%);
     --border: hsl(240 3.7% 15.9%);
-    --input: hsl(240 3.7% 15.9%);
+    --input: hsl(240 4% 48%);
     --ring: hsl(240 4.9% 83.9%);
 
     --success: hsl(142.1 70.6% 45.3%);
@@ -135,6 +136,7 @@
     --sidebar-border: hsl(240 3.7% 15.9%);
     --sidebar-ring: hsl(240 4.9% 83.9%);
 
+    --dialog-backdrop: rgb(0 0 0 / 0.62);
     --card-translucent: hsl(240 10% 3.9% / 0.81);
     --selection: hsl(0 0% 98% / 0.18);
   }
@@ -161,7 +163,7 @@
   --destructive: hsl(0 62.8% 30.6%);
   --destructive-foreground: hsl(0 0% 98%);
   --border: hsl(240 3.7% 15.9%);
-  --input: hsl(240 3.7% 15.9%);
+  --input: hsl(240 4% 48%);
   --ring: hsl(240 4.9% 83.9%);
 
   --success: hsl(142.1 70.6% 45.3%);
@@ -198,6 +200,7 @@
   --sidebar-border: hsl(240 3.7% 15.9%);
   --sidebar-ring: hsl(240 4.9% 83.9%);
 
+  --dialog-backdrop: rgb(0 0 0 / 0.62);
   --card-translucent: hsl(240 10% 3.9% / 0.81);
   --selection: hsl(0 0% 98% / 0.18);
 }

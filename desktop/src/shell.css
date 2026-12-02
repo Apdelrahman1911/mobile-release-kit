@@ -74,7 +74,7 @@
 }
 
 .shell-brand:hover { background: var(--shell-hover); }
-.shell-brand:focus-visible { outline: 2px solid var(--shell-accent); outline-offset: 1px; }
+.shell-brand:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .shell-brand .brand-mark {
   display: grid;
@@ -115,7 +115,7 @@
 }
 
 .shell-switcher-control:hover { border-color: var(--ring); box-shadow: var(--shadow-sm); }
-.shell-switcher-control:focus-within { border-color: var(--shell-accent); box-shadow: 0 0 0 3px var(--ring); }
+.shell-switcher-control:has(select:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .shell-switcher-icon {
   display: grid;
@@ -192,7 +192,7 @@
 
 .shell-nav-item > svg { flex-shrink: 0; opacity: .82; }
 .shell-nav-item:hover { background: var(--shell-hover); color: var(--shell-text); }
-.shell-nav-item:focus-visible { outline: 2px solid var(--shell-accent); outline-offset: -1px; }
+.shell-nav-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .shell-nav-item.is-active { border-color: var(--shell-accent-line); background: var(--shell-accent-soft); color: var(--shell-accent-strong); font-weight: 650; }
 .shell-nav-item.is-active > svg { opacity: 1; }
 .shell-nav-label { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
@@ -219,7 +219,7 @@
 .shell-theme button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 26px; padding: 0 3px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--shell-subtle); font-size: 9.5px; font-weight: 620; }
 .shell-theme button:hover { background: var(--shell-hover); color: var(--shell-text); }
 .shell-theme button[aria-pressed="true"] { border-color: var(--shell-accent-line); background: var(--shell-accent-soft); color: var(--shell-accent-strong); }
-.shell-theme button:focus-visible { outline: 2px solid var(--shell-accent); outline-offset: 1px; }
+.shell-theme button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .shell-footer-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; color: var(--shell-subtle); font-size: 9.5px; line-height: 1.4; }
 .shell-footer-mode { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -279,7 +279,7 @@
 
 .shell-icon-button { display: grid; flex-shrink: 0; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--shell-muted); }
 .shell-icon-button:hover { border-color: var(--shell-border); background: var(--shell-hover); color: var(--shell-text); }
-.shell-icon-button:focus-visible { outline: 2px solid var(--shell-accent); outline-offset: 1px; }
+.shell-icon-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .shell-breadcrumbs { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--shell-subtle); font-size: 12px; line-height: 1.4; }
 .shell-crumb-project { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--shell-muted); }
@@ -298,8 +298,8 @@
 
 .shell-refresh-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--shell-border); border-radius: 7px; background: var(--shell-surface); color: var(--shell-muted); font-size: 11px; font-weight: 620; box-shadow: var(--shell-shadow); }
 .shell-refresh-button:hover:not(:disabled) { border-color: var(--ring); background: var(--shell-hover); color: var(--shell-text); }
-.shell-refresh-button:disabled { opacity: .5; }
-.shell-refresh-button:focus-visible { outline: 2px solid var(--shell-accent); outline-offset: 1px; }
+.shell-refresh-button:disabled { background: var(--muted); color: var(--muted-foreground); cursor: not-allowed; }
+.shell-refresh-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .app-topbar .tech-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--shell-muted); font-size: 10.5px; white-space: nowrap; }
 .app-topbar .tech-toggle input { width: 14px; height: 14px; margin: 0; accent-color: var(--shell-accent); }
@@ -485,11 +485,11 @@
 .rehearsal-next-step p { flex: 1 1 280px; margin: 0; }
 .guided-disclosure > summary::after {
   content: "";
-  flex: 0 0 auto;
+  position: absolute;
+  inset-inline-end: 3px;
+  top: calc(50% - 4px);
   width: 7px;
   height: 7px;
-  margin-inline-start: auto;
-  margin-inline-end: 2px;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   color: var(--mrk-muted-foreground);

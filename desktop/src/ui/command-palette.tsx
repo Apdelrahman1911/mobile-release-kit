@@ -54,7 +54,7 @@ function anotherModalOpen() {
   return document.querySelector('dialog[open]:not(.command-palette), :not(dialog)[role="dialog"], [role="alertdialog"]') !== null;
 }
 
-function CommandResults({ commands, close }: { commands: Command[]; close: () => void }) {
+function CommandResults({ commands, modifier, close }: { commands: Command[]; modifier: string; close: () => void }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -108,6 +108,12 @@ function CommandResults({ commands, close }: { commands: Command[]; close: () =>
       })}
     </div>
     {!matches.length && <p role="status" className="command-empty">No matching pages or preferences.</p>}
+    <footer className="command-hints">
+      <span><kbd><span aria-hidden="true">↑↓</span><span className="ui-sr-only">Up and down arrows</span></kbd> Navigate</span>
+      <span><kbd><span aria-hidden="true">↵</span><span className="ui-sr-only">Enter</span></kbd> Select</span>
+      <span><kbd>Esc</kbd> Close</span>
+      <span><kbd>{modifier}B</kbd> Toggle sidebar after close</span>
+    </footer>
   </DialogContent>;
 }
 
@@ -131,6 +137,6 @@ export function CommandPalette({ collapsed, ...actions }: PaletteActions & { col
       onClick={() => { if (!anotherModalOpen()) setOpen(true); }}>
       <Icon name="search" size={15} /><span>Quick jump…</span><kbd>{modifier}K</kbd>
     </button>
-    {open && <CommandResults commands={paletteCommands(actions, collapsed, modifier)} close={() => setOpen(false)} />}
+    {open && <CommandResults modifier={modifier} commands={paletteCommands(actions, collapsed, modifier)} close={() => setOpen(false)} />}
   </Dialog>;
 }
