@@ -1,6 +1,6 @@
 # Desktop UI test results
 
-On December 2, 2026, the expanded Vite browser preview run passed **69 of 72 checks** on application revision `e2868ef9b1423f2812090acbf85b1a806d18b8b2`. All 52 original checks passed, including both Cancel-button journeys. Two Escape interactions and the browser error check failed. The runner exited 1. Both write-call checks passed.
+On December 2, 2026, the Vite browser preview passed **71 of 72 checks** on application revision `4f20aad75d90f2f24a9062a6e07bdadf766c75ef`. All 52 original checks passed. Both Escape journeys and the browser error check passed. The GitHub technical-details check failed, and the runner exited 1. Typecheck and the production build succeeded. All 2,549 desktop unit tests passed.
 
 The run used the built-in Northstar Notes example, a fresh headless Chrome for Testing profile with an initial 1440 × 1000 window and a second 1024 × 700 CSS viewport, Chrome and ChromeDriver 153.0.8010.12, and ui-test-actions v4.4.2 at `8d1fdc28f271bcc12778255d803723ab76a0c033`. Browser input used the project's loopback WebDriver connection. Navigation checks used its semantic matcher and structural diff against Chromium's accessibility headings. The signed macOS app, native sheets, live stores and owner accounts were outside this browser run.
 
@@ -42,20 +42,27 @@ Each count corresponds to a separately recorded runner outcome. Combined checks 
 | Area | Interaction and observation | Outcome |
 | --- | --- | --- |
 | Keyboard tablists | Enter each tablist with Tab. Check Home, End, a complete ArrowRight cycle, and a complete ArrowLeft cycle with wraparound. After each key, verify focus, selected state, and the visible content panel’s label. Covered all 3 console views, 7 Apple sections and 6 Play sections. | 3 passed |
-| Show technical details | Toggle the header checkbox on and off. Verify the Overview project-folder value, GitHub workflow SHA256 column heading, both portfolio app identifiers, and Play’s retained artifact hash values become visible and hide again. The GitHub example has no populated digest. | 4 passed |
+| Show technical details | Toggle the header checkbox on and off. Verify the Overview project-folder value, GitHub workflow SHA256 column heading, both portfolio app identifiers, and Play’s retained artifact hash values become visible and hide again. The workflow preview was collapsed during the GitHub check. | 3 passed, 1 failed |
 | Portfolio filters | More filters expands and collapses both labelled date inputs. Combining Google Play with a matching search shows 1 of 2 apps. Extending the query to a miss shows 0 of 2. Reset clears both controls and restores 2 of 2 rows. | 2 passed |
 | Project settings draft | Append `.qa` to a Group 1 app identifier. Switch to Version & build, return to App & platforms, then search from Version & build. The edited field retains its value throughout. | 1 passed |
-| Review approval | Prepare a response for each provider, toggle acknowledgment back off, then press Escape with focus inside the dialog. Check dismissal, original review cards and focus on the originating review action. | 2 failed |
+| Review approval | Prepare a response for each provider, toggle acknowledgment back off, then press Escape with focus inside the dialog. Check dismissal, original review cards and focus on the originating review action. | 2 passed |
 | 1024 × 700 viewport | Visit Overview, Store Console, GitHub, Project settings and Build & release. Check root and main content widths, click through the console, GitHub and build tabs, collapse and expand the sidebar, and exercise Command+B and Control+B on each screen. | 5 passed |
-| Full-run observers | Inspect Chrome’s browser log for severe messages including page errors and unhandled rejections. Compare desktop and provider preview API calls with the expected read and preparation operations. Check HTTP request methods across reloads. | 2 passed, 1 failed |
+| Full-run observers | Inspect Chrome’s browser log for severe messages including page errors and unhandled rejections. Compare desktop and provider preview API calls with the expected read and preparation operations. Check HTTP request methods across reloads. | 3 passed |
 
 The example contains one app per provider. Both Details links reached the provider tab with the matching identifier selected. Switching between two apps within the same provider remains unverified. The existing Play sub-tab check also verified the visible **1 unanswered** badge.
 
-## Reproducible failures
+## Review dialog and favicon verification
 
-1. **App Store Connect loses keyboard focus after Escape.** In Ratings & Reviews, choose Respond for FieldWriter, enter a draft, choose Review response and press Escape from the acknowledgment checkbox. The dialog closes and both original review cards are intact. Focus lands on the document body. It should return to the review’s Respond button so keyboard users can continue from that review.
-2. **Google Play keeps the approval dialog open on Escape.** In Reviews, choose Prepare a reply for Alex M., enter text, choose Prepare reply and press Escape from the acknowledgment checkbox. The dialog remains open. Its Cancel button dismisses it and preserves both reviews in the separate Cancel test.
-3. **The preview emits a console error on startup.** A fresh Chrome profile requests `/favicon.ico` and the preview server returns HTTP 404. This was the sole severe browser log entry. The full run recorded no uncaught JavaScript errors or unhandled rejections.
+Escape dismissed each approval dialog, preserved both review cards and returned focus to FieldWriter’s **Respond** button or Alex M.’s **Prepare a reply** button. A separate browser run confirmed the same focus targets after clicking Cancel. The preview uses an inline SVG favicon. Chrome reported zero console or page errors.
+
+## Remaining browser failure
+
+The GitHub **Workflows & CI** tab now places the SHA256 column inside the collapsed **Workflow file preview status** section. The runner turns on **Show technical details** and checks the column without expanding that section. A separate browser check confirmed the heading became visible after expanding it. The full runner reported:
+
+```text
+Technical details / GitHub Failed: Technical details checked=True, observed [['SHA256', False]]
+ui-test-actions: 71/72 checks passed
+```
 
 The temporary build records operation names at the desktop API and both provider fixture boundaries before dispatch. The observer verified receipt of the example-project call and both reply preparations. No unexpected API call or HTTP write method was observed. Display preferences and unsaved in-memory draft edits are part of these journeys.
 
