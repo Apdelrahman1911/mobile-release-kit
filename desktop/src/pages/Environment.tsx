@@ -59,8 +59,8 @@ export function Environment({ info, api, preparationController, preview, session
     controller.setContext(platform, operation);
   };
   return <>
-    <PageHeading eyebrow="BUILD TOOLS" title="Check your build tools" description="Pick what you want to do, then check that this computer has the right tools. Nothing is installed or changed automatically.">
-      <div className="heading-badges"><Badge>Checks only</Badge><Badge>No automatic install</Badge></div>
+    <PageHeading eyebrow="BUILD TOOLS" title="Check your build tools" description="Choose a platform and activity to check the tools on this computer.">
+      <div className="heading-badges technical-only"><Badge>Checks only</Badge><Badge>No automatic install</Badge></div>
     </PageHeading>
     <section className="card environment-control-card">
       <SectionHeading title="What are you preparing?" description={session ? session.project.name : 'Choose a project in Home before checking its tools.'} />
@@ -72,7 +72,7 @@ export function Environment({ info, api, preparationController, preview, session
           <select id="environment-operation" value={state.operation} disabled={loading || !session?.draft} onChange={(event) => setContext(state.platform, event.target.value as EnvironmentOperation)}><option value="build">Build / archive</option><option value="artifact-validation">Validate an existing artifact</option></select>
           <p>Build guidance is not a complete signed-release checklist.</p></div>
       </div>
-      <div className="environment-context-strip" aria-label="Selected build-tool context">
+      <div className="environment-context-strip technical-only" aria-label="Selected build-tool context">
         <span><span>Platform</span><strong>{state.platform === 'ios' ? 'iOS' : 'Android'}</strong></span>
         <span><span>Activity</span><strong>{activity(state.operation)}</strong></span>
         <span><span>Project</span><strong>{session?.project.name ?? 'Not selected'}</strong></span>

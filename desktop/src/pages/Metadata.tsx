@@ -18,16 +18,9 @@ export function Metadata({ catalog, children, textEditor, imageEditor }: { catal
     {rules && <><dl className="limit-list"><div><dt>Android release notes</dt><dd>{rules.androidReleaseNoteLimit} characters</dd></div><div><dt>Maximum file size</dt><dd>{(rules.maxFileBytes / 1024 / 1024).toLocaleString()} MiB</dd></div><div><dt>Maximum files</dt><dd>{rules.maxFiles.toLocaleString()}</dd></div><div><dt>Maximum archive size</dt><dd>{(rules.maxArchiveBytes / 1024 / 1024).toLocaleString()} MiB</dd></div></dl><p className="metadata-suffixes">Supported suffixes: {rules.supportedSuffixes.join(', ')}. Format rules only; no files were inspected.</p></>}
   </section>;
   return <>
-    <PageHeading eyebrow="STORE LISTING" title="Write your Store listing" description="Edit your app’s Store text and images for each language. Changes are saved to your project only; nothing is sent to a Store from here.">
-      <div className="heading-badges"><Badge>Local files only</Badge><Badge>No Store upload</Badge></div>
+    <PageHeading eyebrow="STORE LISTING" title="Write your Store listing" description="Edit listing text and images by language. Changes stay in your project.">
+      <div className="heading-badges technical-only"><Badge>Local files only</Badge><Badge>No Store upload</Badge></div>
     </PageHeading>
-    <div className="listing-summary" aria-label="Store listing reference">
-      <div className="listing-stat"><span>Platforms</span><strong>{groups.length || '—'}</strong></div>
-      <div className="listing-stat"><span>Required text files</span><strong>{groups.length ? textFiles : '—'}</strong></div>
-      <div className="listing-stat"><span>Text limits</span><strong>{limits.length || '—'}</strong></div>
-      <div className="listing-stat"><span>Max image files</span><strong>{imageFiles ?? '—'}</strong></div>
-      <span className="listing-summary-note"><Icon name="shield" size={15} />Drafts and local files only</span>
-    </div>
     <Tabs defaultValue="text" className="listing-tabs">
       <TabsList aria-label="Store listing sections">
         <TabsTrigger value="text">Store text</TabsTrigger>
@@ -38,7 +31,16 @@ export function Metadata({ catalog, children, textEditor, imageEditor }: { catal
       <TabsContent value="text">{textEditor}</TabsContent>
       <TabsContent value="images">{imageEditor}</TabsContent>
       <TabsContent value="settings">{children}</TabsContent>
-      <TabsContent value="requirements">{requirementCard}</TabsContent>
+      <TabsContent value="requirements">
+        <div className="listing-summary" aria-label="Store listing reference">
+          <div className="listing-stat"><span>Platforms</span><strong>{groups.length || '—'}</strong></div>
+          <div className="listing-stat"><span>Required text files</span><strong>{groups.length ? textFiles : '—'}</strong></div>
+          <div className="listing-stat"><span>Text limits</span><strong>{limits.length || '—'}</strong></div>
+          <div className="listing-stat"><span>Max image files</span><strong>{imageFiles ?? '—'}</strong></div>
+          <span className="listing-summary-note"><Icon name="shield" size={15} />Drafts and local files only</span>
+        </div>
+        {requirementCard}
+      </TabsContent>
     </Tabs>
   </>;
 }

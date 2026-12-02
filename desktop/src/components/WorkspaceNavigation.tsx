@@ -5,7 +5,7 @@ import type { IconName } from './Icon.tsx';
 export const workspacePages: Record<Page, { label: string; icon: IconName; hint: string }> = {
   dashboard: { label: 'Overview', icon: 'dashboard', hint: 'Where your app stands and what to do next' },
   releases: { label: 'Build & release', icon: 'rocket', hint: 'Build, check and deliver a release' },
-  'store-console': { label: 'Store Console', icon: 'store', hint: 'Read-only Store integration slots' },
+  'store-console': { label: 'Store Console', icon: 'store', hint: 'See your apps, releases and Store reviews' },
   metadata: { label: 'Store listing', icon: 'metadata', hint: 'Store text and images' },
   credentials: { label: 'Signing & accounts', icon: 'key', hint: 'Signing keys and Store accounts' },
   github: { label: 'GitHub', icon: 'github', hint: 'Repository, workflows and history' },
@@ -18,8 +18,8 @@ export const workspacePages: Record<Page, { label: string; icon: IconName; hint:
 
 const sections: { label: string; pages: Page[] }[] = [
   { label: 'Workspace', pages: ['dashboard', 'releases', 'store-console', 'metadata'] },
-  { label: 'Platform & Accounts', pages: ['credentials', 'github', 'environment'] },
-  { label: 'Project & Maintenance', pages: ['settings', 'artifacts', 'recovery', 'automation'] },
+  { label: 'Tools & accounts', pages: ['credentials', 'github', 'environment'] },
+  { label: 'Project', pages: ['settings', 'artifacts', 'recovery', 'automation'] },
 ];
 
 /** Navigation only: choosing a page never starts an operation or changes a draft. */

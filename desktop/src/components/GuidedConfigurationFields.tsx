@@ -86,17 +86,17 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
 
   if (!session.draft) return null;
   return <div className="guided-configuration">
-    <div className="guided-config-intro"><h2>Set up your project in four groups</h2><p>Start with your app, then its build inputs. Every group edits the same draft. Moving to the next group does not save or approve anything.</p></div>
+    <div className="guided-config-intro"><h2>Set up your project in four groups</h2></div>
     <div className="guided-config-review" aria-live="polite">
       <div><strong>{layout.context === 'example' ? 'Example only — no project checked' : layout.context !== 'current' ? 'Check which settings are needed' :
         layout.attentionCount ? `${layout.attentionCount} ${layout.attentionCount === 1 ? 'setting needs' : 'settings need'} review` :
         layout.format === 'invalid' ? 'This draft still needs correction' : layout.comparison === 'partial' ? 'Some draft changes need a separate review' : 'Field presence reviewed'}</strong>
-      <p>{layout.context === 'example' ? 'You can explore the fields, but these values do not describe a real project.' : layout.context !== 'current' ?
+      <p className={layout.context === 'example' ? 'technical-only' : undefined}>{layout.context === 'example' ? 'You can explore the fields, but these values do not describe a real project.' : layout.context !== 'current' ?
         'Check this draft after editing to update required fields and conflicts. Your values are kept; nothing is removed automatically.' : layout.comparison === 'partial' ?
         'Some data is outside the known-field comparison. It remains in your draft. See the full review below; the listed fields are not a complete review.' : layout.format === 'invalid' ?
         'This draft did not pass configuration checks. Review missing fields and conflicts, then the full review below. Empty or incorrectly formatted values can also need correction.' :
         'These are field-presence checks, not a completed setup. Empty or invalid values can still need correction; see the full review below. Nothing was saved or checked for release.'}</p></div>
-      <button type="button" className="button secondary" disabled={reviewReason !== null || checking || pending} aria-describedby={`${id}-review-reason`} onClick={onReview}>
+      <button type="button" className="button primary" disabled={reviewReason !== null || checking || pending} aria-describedby={`${id}-review-reason`} onClick={onReview}>
         <Icon name={session.reviewRequest ? 'refresh' : 'search'} size={16} className={session.reviewRequest ? 'spin' : ''} />
         {session.reviewRequest ? 'Checking draft…' : 'Check what’s needed'}
       </button>
@@ -135,15 +135,11 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
     </div> : <section className="card form-card" key={section.id} hidden={searching ? !matches.groups.has(section.id) : section.id !== stage}>
       <div id={`${id}-${section.id}`} tabIndex={-1} ref={(node) => { if (node) sections.current.set(section.id, node); else sections.current.delete(section.id); }}>
         <SectionHeading title={section.title} description={section.description}>
+          {section.id === 'app' && onProjectIdentity && <button type="button" className="button small secondary"
+            title="Review the app ID in your project files" disabled={pending} onClick={onProjectIdentity}>Open app ID editor</button>}
           {section.attentionCount !== null && section.attentionCount > 0 && <Badge tone="warning">{section.attentionCount} need review</Badge>}
         </SectionHeading>
       </div>
-      {section.id === 'app' && onProjectIdentity && <div className="notice notice-info">
-        <div><strong>Want to change the app ID in your project?</strong>
-          <p>The fields below change toolkit settings only. The guided app ID editor can review supported project files and their matching settings together. Opening it keeps your draft and changes no files.</p>
-          <button type="button" className="button secondary" disabled={pending} onClick={onProjectIdentity}>Open app ID editor</button>
-        </div>
-      </div>}
       {fields(section)}
     </section>)}
     {searching && matches.visible.size === 0 && <div className="card"><EmptyState compact icon="search" title="No matching settings" description="Try another term. Search includes every group and Advanced settings." /></div>}

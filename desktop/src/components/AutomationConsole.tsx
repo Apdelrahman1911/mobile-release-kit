@@ -93,12 +93,13 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
   ];
   return <div className="automation-page">
     <PageHeading eyebrow="AUTOMATION" title="Let a command-line tool help"
-      description="Optional. A command-line tool on this computer can ask to run one release step you have reviewed. Project read access is time-limited. Each delegated release permission covers one reviewed step. Nothing here runs on its own.">
-      <Badge tone={grants > 0 || pending > 0 ? 'warning' : 'neutral'} dot>{grants > 0 ? `${grants} unused ${grants === 1 ? 'grant' : 'grants'}` : pending > 0 ? 'Original caller running' : 'No unused grant observed'}</Badge>
+      description="Review time-limited access to project information and one-use permissions for release steps.">
+      {(grants > 0 || pending > 0) && <Badge tone="warning" dot>{grants > 0 ? `${grants} unused ${grants === 1 ? 'grant' : 'grants'}` : 'Original caller running'}</Badge>}
+      <button type="button" className="button primary" onClick={onReviewReadAccess}>Review read access</button>
     </PageHeading>
 
     <section className="card automation-security-card" aria-label="Security state">
-      <SectionHeading title="Security state" description="These are local, one-use permissions for exact reviewed operations. They are not account sign-ins and they do not authorize a retry.">
+      <SectionHeading title="Security state" description="Each release permission applies once to the step you approved.">
         <span className={`automation-security-mark${uncertain > 0 ? ' is-warning' : ''}`}><Icon name={uncertain > 0 ? 'circleAlert' : 'shieldCheck'} size={17} />{uncertain > 0 ? 'Review needed' : 'No issue reported'}</span>
       </SectionHeading>
       <dl className="automation-security-grid">
@@ -110,21 +111,21 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
     </section>
 
     <section className="card automation-permissions-card" aria-label="CLI permissions">
-      <SectionHeading title="CLI permissions" description="Review saved-project read access separately from one-use release grants."><button type="button" className="button small secondary" onClick={onReviewReadAccess}>Review read access</button></SectionHeading>
+      <SectionHeading title="CLI permissions" description="Review saved-project read access separately from one-use release grants." />
       <div className="automation-table-wrap">
         <table className="automation-table">
           <caption className="sr-only">Command-line permission areas, current grants, inbox state and expiry</caption>
-          <thead><tr><th scope="col">Permission</th><th scope="col">What it can grant</th><th scope="col">Grant</th><th scope="col">Inbox</th><th scope="col">Expiry</th></tr></thead>
+          <thead><tr><th scope="col">Permission</th><th scope="col" className="technical-only">What it can grant</th><th scope="col">Grant</th><th scope="col">Inbox</th><th scope="col">Expiry</th></tr></thead>
           <tbody>{rows.map((row) => <tr key={row.key}>
             <th scope="row"><span className="automation-scope"><span className="automation-scope-icon"><Icon name={row.icon} size={17} /></span><span><strong>{row.title}</strong><small>{row.audience}</small></span></span></th>
-            <td><span className="automation-capability">{row.capability}</span></td>
+            <td className="technical-only"><span className="automation-capability">{row.capability}</span></td>
             <td><Badge tone={row.state.tone}>{row.state.label}</Badge></td>
             <td><span className="automation-inbox"><Icon name="inbox" size={14} />{row.inbox}</span></td>
             <td><span className="automation-expiry"><Icon name="clock" size={14} />{row.expiry}</span></td>
           </tr>)}</tbody>
         </table>
       </div>
-      <p className="automation-footnote"><Icon name="info" size={15} />The table summarizes the same controller state as the grant controls below. It cannot approve, revoke or retry anything by itself.</p>
+      <p className="automation-footnote technical-only"><Icon name="info" size={15} />The table summarizes the same controller state as the grant controls below. It cannot approve, revoke or retry anything by itself.</p>
     </section>
 
     <section className="automation-grants" aria-labelledby="automation-grants-heading">

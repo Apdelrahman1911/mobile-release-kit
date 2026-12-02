@@ -345,10 +345,10 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
       <div>
         <span className="eyebrow">GOOGLE PLAY</span>
         <h1 id={titleId}>{snapshot?.details.title ?? selected?.label ?? 'Play portfolio'}</h1>
-        <p>Read a point-in-time Play snapshot, review release tracks and reply to reviews with an explicit temporary-edit approval. Nothing is uploaded or edited automatically.</p>
+        <p>See your release tracks, listings and customer reviews.</p>
       </div>
       <div className="store-console-heading-actions">
-        <button type="button" className="button secondary" disabled={!actions.refresh || state.refreshing || !state.readEditConsent}
+        <button type="button" className="button primary" disabled={!actions.refresh || state.refreshing || !state.readEditConsent}
           aria-describedby={!state.readEditConsent ? readConsentId : undefined}
           onClick={() => actions.refresh?.(undefined, { force: true })}>
           <Icon name="refresh" size={16} />{state.refreshing ? 'Refreshing…' : 'Refresh all packages'}
@@ -372,7 +372,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
     </div>
 
     <div className="play-account-bar">
-      <div><span className="play-account-label">Account</span><strong>{state.account.label}</strong><code>{state.account.id}</code></div>
+      <div><span className="play-account-label">Account</span><strong>{state.account.label}</strong><code className="technical-only">{state.account.id}</code></div>
       <div><span className="play-account-label">Configured packages</span><strong>{state.packages.length}</strong></div>
       <div><span className="play-account-label">Last successful read</span><strong>{formatDate(selected?.fetchedAt ?? null)}</strong></div>
       {packageConsole && <ConsoleLink packageName={selected?.packageName ?? ''} area="overview" label="Play Console" links={snapshot?.capabilities.consoleLinksData ?? null} onOpenConsole={onOpenConsole} />}
@@ -443,7 +443,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
               <Badge tone={releaseTone(latestRelease.status)} dot>{statusLabel(latestRelease.status)}</Badge>
               <span>{latestRelease.userFraction === null ? 'Rollout not reported' : `${Math.round(latestRelease.userFraction * 100)}% rollout`}</span>
             </div>}
-            <div className="play-capabilities">
+            <div className="play-capabilities technical-only">
               <Badge tone={snapshot.capabilities.snapshot ? 'info' : 'neutral'}>Snapshot {snapshot.capabilities.snapshot ? 'reported' : 'not reported'}</Badge>
               <Badge tone={snapshot.capabilities.prepareReply ? 'info' : 'neutral'}>Prepare reply {snapshot.capabilities.prepareReply ? 'available' : 'not reported'}</Badge>
               <Badge tone={snapshot.capabilities.submitReply ? 'info' : 'neutral'}>Submit reply {snapshot.capabilities.submitReply ? 'available' : 'not reported'}</Badge>
@@ -478,9 +478,9 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
               <h3>Retained build artifacts</h3>
               <p className="play-section-note">Bundles and APKs are read from the temporary edit. A retained hash does not prove the build is current, signed for release, or uploaded publicly.</p>
               <div className="store-console-table-wrap"><table className="store-console-table">
-                <thead><tr><th>Kind</th><th>Version code</th><th>SHA-1</th><th>SHA-256</th></tr></thead>
+                <thead><tr><th>Kind</th><th>Version code</th><th className="technical-only">SHA-1</th><th className="technical-only">SHA-256</th></tr></thead>
                 <tbody>{[...snapshot.bundles.map((item) => ['Bundle', item] as const), ...snapshot.apks.map((item) => ['APK', item] as const)].map(([kind, artifact]) =>
-                  <tr key={`${kind}-${artifact.versionCode}`}><td>{kind}</td><td>{artifact.versionCode}</td><td><code>{artifact.sha1 ?? 'Not reported'}</code></td><td><code>{artifact.sha256 ?? 'Not reported'}</code></td></tr>)}</tbody>
+                  <tr key={`${kind}-${artifact.versionCode}`}><td>{kind}</td><td>{artifact.versionCode}</td><td className="technical-only"><code>{artifact.sha1 ?? 'Not reported'}</code></td><td className="technical-only"><code>{artifact.sha256 ?? 'Not reported'}</code></td></tr>)}</tbody>
               </table></div>
             </div>}
           </section>

@@ -55,23 +55,24 @@ function VaultStatus({ state }: { state: AssetDisplayState }) {
   const backup = status?.backup;
   const reason = status?.capability.reason;
   return <section className="card rp-vault-card" aria-label="Vault status">
-    <SectionHeading title="Vault status" description="Native storage status only. A stored or assigned record is not a signing check, account login or release approval.">
+    <SectionHeading title="Vault status" description="Store signing files here, then assign them to a project when needed.">
       <Badge tone={state.blocked || state.observationFailed ? 'warning' : state.mode === 'native' ? 'info' : 'neutral'}>
         {state.mode === 'native' ? 'Native session' : state.mode === 'preview' ? 'Example only' : 'Unavailable'}
       </Badge>
     </SectionHeading>
     <div className="rp-kpi-grid rp-kpi-grid-compact">
-      <div className="rp-stat"><span>Storage mode</span><strong>{storageModeLabel(status?.mode)}</strong><p>{status?.capability.available ? 'Private-input capability is available for this session.' : reason && reason !== 'none' ? `Unavailable · ${reason}` : 'No native capability observed.'}</p></div>
-      <div className="rp-stat"><span>Vault persistence</span><strong>{persistenceLabel(status?.persistence?.state)}</strong><p>Key access: {keyAccessLabel(status?.persistence?.keyAccess)}</p></div>
-      <div className="rp-stat"><span>Stored records</span><strong>{records.length}</strong><p>{assigned} assigned to the current context; storage is not assignment.</p></div>
-      <div className="rp-stat"><span>Backup support</span><strong>{!status ? 'Not observed' : backup ? backup.available ? 'Available' : 'Unavailable' : 'Not reported'}</strong><p>{backup && !backup.available ? <code>{backup.reason}</code> : 'Backup action availability is separate from whether a backup exists.'}</p></div>
+      <div className="rp-stat"><span>Storage mode</span><strong>{storageModeLabel(status?.mode)}</strong><p className={reason && reason !== 'none' ? undefined : 'technical-only'}>{status?.capability.available ? 'Private-input capability is available for this session.' : reason && reason !== 'none' ? `Unavailable · ${reason}` : 'No native capability observed.'}</p></div>
+      <div className="rp-stat"><span>Vault persistence</span><strong>{persistenceLabel(status?.persistence?.state)}</strong><p className="technical-only">Key access: {keyAccessLabel(status?.persistence?.keyAccess)}</p></div>
+      <div className="rp-stat"><span>Stored records</span><strong>{records.length}</strong><p className="technical-only">{assigned} assigned to the current context; storage is not assignment.</p></div>
+      <div className="rp-stat"><span>Backup support</span><strong>{!status ? 'Not observed' : backup ? backup.available ? 'Available' : 'Unavailable' : 'Not reported'}</strong><p className={backup && !backup.available ? undefined : 'technical-only'}>{backup && !backup.available ? <code>{backup.reason}</code> : 'Backup action availability is separate from whether a backup exists.'}</p></div>
     </div>
-    <div className="rp-badge-row" aria-label="Security boundaries">
+    <div className="rp-badge-row technical-only" aria-label="Security boundaries">
       <Badge tone="info">Private inputs are not project settings</Badge>
       <Badge>Storage is not assignment</Badge>
       <Badge>Format checks are not signing verification</Badge>
       <Badge>No plaintext fallback</Badge>
     </div>
+    {state.blocked || state.observationFailed ? <p role="status">Vault status needs attention. Check the signing controls for the current status.</p> : null}
     {state.busy && <p className="review-caution" role="status">An original private-input operation is in progress. Wait for its own status before starting another session action.</p>}
   </section>;
 }
@@ -186,13 +187,17 @@ export function Credentials({ catalog, state, controller, project, inputState, i
   };
   const credentials = inputState.help.credentials.filter((entry) => `${entry.name} ${entry.platform} ${entry.what}`.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
   return <div className="release-pages rp-credentials">
-    <PageHeading eyebrow="SIGNING & ACCOUNTS" title="Signing and Store accounts" description="Add the signing files and Store account keys you already use. Importing a file, keeping a copy and using it for a release each ask for your review.">
-      <div className="heading-badges"><Badge tone="info">Private inputs stay local</Badge><Badge>No Store upload</Badge></div>
+    <PageHeading eyebrow="SIGNING & ACCOUNTS" title="Signing and Store accounts" description="Manage your signing files and Store account keys locally.">
+      <button type="button" className="button primary" onClick={() => {
+        setActiveTab('vault');
+        requestAnimationFrame(() => sessionRef.current?.focus());
+      }}>Manage signing files</button>
+      <div className="heading-badges technical-only"><Badge tone="info">Private inputs stay local</Badge><Badge>No Store upload</Badge></div>
     </PageHeading>
     <div className="notice notice-info"><Icon name="lock" /><div>
       <strong>Keep the key your app already uses</strong>
       <p>For an Android app update, use your existing upload key. Replacing it can prevent updates. Private files and passwords belong only in the supported controls below, never in project settings.</p>
-      <p>Keep an encrypted backup and its recovery code separately. You need both to restore, including on another Mac. The controls below show which storage and backup actions are available.</p>
+      <p className="technical-only">Keep an encrypted backup and its recovery code separately. You need both to restore, including on another Mac. The controls below show which storage and backup actions are available.</p>
     </div></div>
     {nativeBusyReason && <p className="review-caution" role="status">{nativeBusyReason} Private session controls cannot start conflicting work; original status, cancellation and discard remain separate.</p>}
     <VaultStatus state={state} />
@@ -205,7 +210,7 @@ export function Credentials({ catalog, state, controller, project, inputState, i
       </TabsList>
       <TabsContent value="vault">
         <div data-release-panel="vault" className="rp-tab-panel">
-          <div className="rp-tab-intro"><strong>Private session controls</strong><p>Selection, storage and assignment are separate steps. Use only the formats and storage modes this native build reports as available.</p></div>
+          <div className="rp-tab-intro technical-only"><strong>Private session controls</strong><p>Selection, storage and assignment are separate steps. Use only the formats and storage modes this native build reports as available.</p></div>
           <div ref={sessionRef} tabIndex={-1}><CredentialSession state={state} controller={controller} project={project} guide={catalog?.credentialGuide ?? null} onHelp={onHelp} nativeBusyReason={nativeBusyReason}
             preparation={preparation} isPreparationCurrent={isPreparationCurrent} takePreparation={takePreparation} dismissPreparation={dismissPreparation} /></div>
           {delegation}

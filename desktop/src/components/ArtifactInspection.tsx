@@ -89,24 +89,24 @@ export function ArtifactInspection({state,controller,projectName,onHelp,compact=
       <span><span>Selection</span><strong>{selection&&selection.items.length?`${selection.items.length} selected`:'Not selected'}</strong></span>
       <span><span>Status</span><strong>{state.status?artifactAvailabilityText[state.status.availability]:'Waiting for native status'}</strong></span>
     </div>
-    <p><strong>Registered project:</strong> {projectName??'Choose a project first'}. Expected identity, version and signer policy come from its saved originals, not artifact metadata or an unsaved draft.</p>
-    <p>A file selection has not yet been inspected. A completed report is not release readiness, Store approval or authenticated build provenance.</p>
+    <p className="technical-only"><strong>Registered project:</strong> {projectName??'Choose a project first'}. Expected identity, version and signer policy come from its saved originals, not artifact metadata or an unsaved draft.</p>
+    <p className="technical-only">A file selection has not yet been inspected. A completed report is not release readiness, Store approval or authenticated build provenance.</p>
     <div className="form-field artifact-format-field"><label htmlFor={field}>Artifact format</label><select id={field} value={state.format} disabled={controller.pickReason('artifact')!==null}
       onChange={event=>{if(event.target.value==='aab'||event.target.value==='ipa')controller.setFormat(event.target.value);}}>
       <option value="aab">Android App Bundle (.aab)</option><option value="ipa">iOS app package (.ipa)</option>
     </select></div>
     <div className="button-row artifact-picker-actions">{(['artifact','archive','dsyms'] as const).filter(role=>state.format==='ipa'||role==='artifact').map(role=>{
       const reason=controller.pickReason(role),label=role==='artifact'?`Choose ${state.format.toUpperCase()}`:role==='archive'?'Choose optional archive':'Choose optional debug symbols';
-      return <div key={role}><button type="button" className="button secondary" disabled={reason!==null} onClick={()=>void controller.pick(role)}>{label}</button>{reason&&<p className="save-note">{reason}</p>}</div>;
+      return <div key={role}><button type="button" className={role === 'artifact' ? 'button primary' : 'button secondary'} disabled={reason!==null} onClick={()=>void controller.pick(role)}>{label}</button>{reason&&<p className="save-note">{reason}</p>}</div>;
     })}</div>
-    <p className="save-note">IPA archives and debug symbols can be supported directories or packed ZIPs; symbols require the archive. No path is entered as text.</p>
+    {state.format === 'ipa' && <p className="save-note">IPA archives and debug symbols can be supported directories or packed ZIPs; symbols require the archive. No path is entered as text.</p>}
     {selection&&<ul>{selection.items.map(item=><li key={item.selectionId}>{item.role}: <strong>{item.label}</strong> · {item.kind} · selected, not yet verified</li>)}</ul>}
     {state.pickerPending&&<p role="status">The original native picker or input probe is still active. Use the native panel’s Cancel; other actions stay disabled until original settlement.</p>}
-    <div className="artifact-status-line" role="group" aria-label="Artifact inspection status">
+    <div className={state.status ? "artifact-status-line" : "artifact-status-line technical-only"} role="group" aria-label="Artifact inspection status">
       <p>{state.status?artifactAvailabilityText[state.status.availability]:'Waiting for original native status.'}</p>
     </div>
-    {!consent&&<><button type="button" className="button" disabled={prepareReason!==null} onClick={()=>void controller.prepare()}>Review artifact inspection</button>
-      {prepareReason&&<p className="review-caution">{prepareReason}</p>}</>}
+    {!consent && <div className={!selection?.items.length && prepareReason ? 'technical-only' : undefined}><button type="button" className="button" disabled={prepareReason!==null} onClick={()=>void controller.prepare()}>Review artifact inspection</button>
+      {prepareReason&&<p className="review-caution">{prepareReason}</p>}</div>}
     {consent&&<div className="session-review artifact-review" role="group" aria-label="Confirm selected artifact inspection">
       <h3>Inspect these selected inputs?</h3>
       <p>Project {projectName??consent.binding.context.projectId}; format {consent.binding.context.format.toUpperCase()}; saved configuration {consent.binding.context.savedConfig.bytes} bytes · SHA256 <code>{consent.binding.context.savedConfig.sha256}</code>.</p>

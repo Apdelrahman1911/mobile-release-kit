@@ -264,15 +264,16 @@ export function MetadataTextEditor({ state, controller, session, onShowProject, 
   const currentValidation = entry ? controller.validationCurrent(entry) : false;
   const fields = entry?.fields ?? [];
   const baseline = entry?.baseline ?? null;
+  const saveActionsUnavailable = !entry && validateReason !== null && reviewReason !== null;
   const changedFields = baseline ? fields.filter((field) => field.text !== (baseline.originals.find((original) => original.id === field.id)?.text ?? '')).length : 0;
   const askDiscard = (key: string, action: 'reset' | 'latest' | 'forget', label: string) => {
     const binding = controller.discardBinding(key); if (binding) setDiscard({ binding, action, label });
   };
   return <>
     <section className="card metadata-text-editor" aria-labelledby={`${id}-title`}>
-      <SectionHeading title="Store text" description="Choose a language, load its text, edit it and save. Android has three text fields and iOS has five."><Badge>{state.mode === 'preview' ? 'Browser preview · unavailable' : 'Selected text only'}</Badge></SectionHeading>
+      <SectionHeading title="Store text" description="Choose a language to edit its listing."><Badge>{state.mode === 'preview' ? 'Browser preview · unavailable' : 'Selected text only'}</Badge></SectionHeading>
       <h3 id={`${id}-title`} className="sr-only">Configured public locale text</h3>
-      <div className="listing-counter-row" aria-label="Store text counters">
+      <div className={entry ? "listing-counter-row" : "listing-counter-row technical-only"} aria-label="Store text counters">
         <span className="listing-counter"><strong>{fields.length}</strong>{fields.length === 1 ? 'text field' : 'text fields'}</span>
         <span className="listing-counter"><strong>{entry?.baseline?.source === 'saved' ? 'Saved' : entry?.baseline ? 'Observed' : 'Not loaded'}</strong>baseline</span>
         <span className="listing-counter"><strong>{changedFields}</strong>{changedFields === 1 ? 'unsaved change' : 'unsaved changes'}</span>
@@ -282,7 +283,7 @@ export function MetadataTextEditor({ state, controller, session, onShowProject, 
       <div className="metadata-context-row"><label htmlFor={`${id}-context`}>Language</label><select id={`${id}-context`} value={state.selectedKey ?? ''} disabled={!session || !state.choices.length && !oldContexts.length} onChange={(event) => controller.selectContext(event.target.value)}>
         <option value="" disabled>No languages set up yet</option><optgroup label="Your languages">{state.choices.map((choice) => <option key={choice.key} value={choice.key}>{choice.platform} / {choice.locale}</option>)}</optgroup>
         {oldContexts.length > 0 && <optgroup label="Earlier settings (kept drafts)">{oldContexts.map((item) => <option key={item.context.key} value={item.context.key}>{item.context.platform} / {item.context.locale} · earlier configuration {item.context.configBaselineGeneration}</option>)}</optgroup>}
-      </select><button type="button" className="button secondary" disabled={loadReason !== null} aria-describedby={`${id}-load-reason`} onClick={() => void controller.load()}><Icon name="refresh" size={16} />{entry?.loadRequest ? 'Loading text…' : entry?.baseline ? 'Refresh text' : 'Load text'}</button><ActionHelp state={state} id="load" onHelp={onHelp} /></div>
+      </select><button type="button" className={entry?.baseline ? "button secondary" : "button primary"} disabled={loadReason !== null} aria-describedby={`${id}-load-reason`} onClick={() => void controller.load()}><Icon name="refresh" size={16} />{entry?.loadRequest ? 'Loading text…' : entry?.baseline ? 'Refresh text' : 'Load text'}</button><ActionHelp state={state} id="load" onHelp={onHelp} /></div>
       <p id={`${id}-load-reason`} className="save-note">{loadReason ?? 'Loading never overwrites text you are editing.'}</p>
       {!state.help && <p className="review-caution">The packaged text-field guide is unavailable. No fallback limits, validation, observation or save result has been invented.</p>}
       {retainedNotice && <p className="save-note" role="status">{retainedNotice}</p>}
@@ -306,12 +307,12 @@ export function MetadataTextEditor({ state, controller, session, onShowProject, 
           <TechnicalDetails label="File and format details"><p><code>{original?.path}</code></p><p className="save-note">{guide?.format} Untouched originals retain raw bytes. After editing, browser newline normalization is part of the new draft and must be reviewed. {new TextEncoder().encode(field.text).byteLength.toLocaleString()} UTF-8 bytes of the 32 KiB editor budget.</p></TechnicalDetails>
           {result?.issues.length ? <ul className="issues">{result.issues.map((issue) => <li key={issue.code}><Badge tone={currentValidation ? 'danger' : 'warning'}>{currentValidation ? issue.status : 'Earlier result'}</Badge><div><strong>{issue.message}</strong><code>{issue.code}</code></div></li>)}</ul> : null}
         </div>;
-      })}</div> : <EmptyState compact icon="metadata" title={entry?.loadRequest ? 'Reading only the selected public text…' : 'No public text has been loaded'} description="Nothing is read from another locale or inferred from an unsafe file. Missing known leaves are shown only after a successful bounded core observation." />}
-      <div className="button-row metadata-text-actions metadata-save-bar" role="group" aria-label="Store text save and review actions"><button type="button" className="button secondary" disabled={validateReason !== null} aria-describedby={`${id}-validate-reason`} onClick={() => void controller.validate()}>{entry?.validationRequest ? 'Checking text…' : 'Check text'}</button><ActionHelp state={state} id="validate" onHelp={onHelp} />
+      })}</div> : <EmptyState compact icon="metadata" title={entry?.loadRequest ? 'Reading only the selected public text…' : 'No public text has been loaded'} description="Choose a language and load its text to start editing." />}
+      <div className={`button-row metadata-text-actions metadata-save-bar${saveActionsUnavailable ? ' technical-only' : ''}`} role="group" aria-label="Store text save and review actions"><button type="button" className="button secondary" disabled={validateReason !== null} aria-describedby={`${id}-validate-reason`} onClick={() => void controller.validate()}>{entry?.validationRequest ? 'Checking text…' : 'Check text'}</button><ActionHelp state={state} id="validate" onHelp={onHelp} />
         <button type="button" className="button primary" disabled={reviewReason !== null} aria-describedby={`${id}-review-reason`} onClick={() => controller.start()}>Review changes<Icon name={reviewReason ? 'lock' : 'search'} size={16} /></button><ActionHelp state={state} id="review" onHelp={onHelp} />
         {entry && <><button type="button" className="text-button" disabled={!metadataTextDirty(entry) || controller.discardReason(entry.context.key) !== null} onClick={() => askDiscard(entry.context.key, 'reset', 'Discard text draft changes')}>Discard text changes</button><ActionHelp state={state} id="discard" onHelp={onHelp} /></>}
-      </div><p id={`${id}-validate-reason`} className="save-note">{validateReason ?? 'Checks length and format. Nothing is saved or sent.'}</p>
-      <p id={`${id}-review-reason`} className="save-note">{reviewReason ?? 'You’ll see every change before anything is saved.'}</p>
+      </div><p id={`${id}-validate-reason`} className={saveActionsUnavailable ? "save-note technical-only" : "save-note"}>{validateReason ?? 'Checks length and format. Nothing is saved or sent.'}</p>
+      <p id={`${id}-review-reason`} className={saveActionsUnavailable ? "save-note technical-only" : "save-note"}>{reviewReason ?? 'You’ll see every change before anything is saved.'}</p>
       {entry?.validationError && <ErrorNotice error={entry.validationError} title="Text validation was not accepted" />}
       {entry?.validation && <p role="status" className="metadata-validation-status"><Badge tone={!currentValidation ? 'warning' : entry.validation.result.valid ? 'info' : 'danger'}>{!currentValidation ? 'Check again' : entry.validation.result.valid ? 'Text looks good' : 'Needs changes'}</Badge> {!currentValidation ? 'The text changed since the last check.' : entry.validation.result.valid ? 'Not saved yet.' : 'See the notes under each field.'}</p>}
       {entry?.stale && entry.observation && !entry.observationPredatesSave && <details className="metadata-latest-observation"><summary>Separate newer observation · original draft is still above</summary><code>Configuration SHA256 {entry.observation.baseline.config.sha256}</code>

@@ -58,8 +58,14 @@ export function EnvironmentDiagnostics({ state, controller, compact = false, loa
   return <section className="card tool-status-panel environment-diagnostics" aria-label={compact ? 'Retained build-tool diagnostics owner' : 'Observed build-tool checks'} aria-busy={active?.finality === 'pending'}>
     <SectionHeading title={compact ? 'Build-tool check' : 'Check this computer'}
       description={compact ? 'The original native run remains owned outside the Environment page.' : 'Reuse existing tools first. Checking does not install, update or replace them.'} />
+    <div className="button-row">
+      {!compact && <button type="button" className="button primary" disabled={loading || reason !== null} onClick={() => controller.start()}><Icon name="environment" size={17} />Check this computer</button>}
+      {(canCancel || active || cancelClaimed) && <button type="button" className="button secondary" disabled={!canCancel} onClick={() => { if (active) controller.cancel({ runId: active.runId, ownerGeneration: active.ownerGeneration }); }}><Icon name="close" size={17} />{cancelClaimed ? 'Cancel requested' : 'Cancel observed run'}</button>}
+      <button type="button" className="button secondary" disabled={state.mode !== 'native' || state.readPending} onClick={() => void controller.checkStatus()}><Icon name="refresh" size={17} />{state.readPending ? 'Reading status…' : 'Read native status'}</button>
+      {compact && onShow && <button type="button" className="button secondary" onClick={onShow}>Show Environment</button>}
+    </div>
     {!compact && <>
-      <p><strong>{guidance.title}</strong></p><p>{guidance.body}</p>
+      <p className={state.mode === 'preview' ? 'technical-only' : undefined}><strong>{guidance.title}</strong></p><p className={state.mode === 'preview' ? 'technical-only' : undefined}>{guidance.body}</p>
       {stagedTools && <StagedToolSources {...stagedTools} />}
       <details id="environment-xcode-prerequisites" className="diagnostic-disclosure">
         <summary>iOS: exact Xcode setup steps</summary>
@@ -74,15 +80,9 @@ export function EnvironmentDiagnostics({ state, controller, compact = false, loa
       <p className="save-note">At most four commands, with 16 KiB aggregate stdout + stderr per command. No builds, Gradle or wrapper commands, project hooks, SDK inventory, repository queries, signing, credential access, installations, license acceptance, report files or network actions are requested. Administratively trusted host tools can still have OS or tool-cache effects; this is not a malware sandbox.</p>
       </details>
     </>}
-    <div className="button-row">
-      {!compact && <button type="button" className="button primary" disabled={loading || reason !== null} onClick={() => controller.start()}><Icon name="environment" size={17} />Check this computer</button>}
-      <button type="button" className="button secondary" disabled={!canCancel} onClick={() => { if (active) controller.cancel({ runId: active.runId, ownerGeneration: active.ownerGeneration }); }}><Icon name="close" size={17} />{cancelClaimed ? 'Cancel requested' : 'Cancel observed run'}</button>
-      <button type="button" className="button secondary" disabled={state.mode !== 'native' || state.readPending} onClick={() => void controller.checkStatus()}><Icon name="refresh" size={17} />{state.readPending ? 'Reading status…' : 'Read native status'}</button>
-      {compact && onShow && <button type="button" className="button secondary" onClick={onShow}>Show Environment</button>}
-    </div>
     {!compact && <p className="save-note">{reason ?? diagnosticsAvailabilityText.available}</p>}
     {!compact && state.status && <p className="save-note">Native capability: {state.status.capability.reason} · status revision {state.status.statusRevision}. {state.status.capability.available ? 'Availability is not a tool result.' : diagnosticsAvailabilityText[state.status.capability.reason]}</p>}
-    {state.mode === 'preview' && <p>Browser design preview — example requirements only. There is no diagnostics fixture, native owner or observed host here.</p>}
+    {state.mode === 'preview' && <p className="technical-only">Browser design preview — example requirements only. There is no diagnostics fixture, native owner or observed host here.</p>}
     {unconfirmed && <div className="notice notice-warning" role="status"><Icon name="clock" /><div><strong>{attempt.startPending ? 'Start reply pending' : 'Start reply unconfirmed'}</strong><p>A missing reply is neither a refused run nor a completed check. Read native status to recover the original run; no replacement Start or automatic retry is sent.</p></div></div>}
     {attempt?.projection && !attempt.acknowledged && <p className="review-caution">This run was observed in native status, not acknowledged by the Start reply. It is not proof that this call was accepted. Cancel acts only on the displayed native run; changing this view alone will not adopt or cancel an unacknowledged run.</p>}
     {active && <><StateBadges row={active} /><p className="save-note">{active.context.projectId === state.project?.projectId ? 'Selected project' : 'Another original project'} · {active.context.platform === 'ios' ? 'iOS' : 'Android'} / build · original draft {active.context.draftRevision} · baseline {active.context.baselineGeneration} · native reason: {active.reason}.</p>

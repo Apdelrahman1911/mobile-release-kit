@@ -116,3 +116,5 @@
   .rp-kpi, .rp-stat { padding: 14px; }
   .rp-kpi-value { font-size: 19px; }
 }
+.rp-triage-card .empty-state.compact { padding: 12px 0; text-align: start; align-items: flex-start; }
+.rp-triage-card .empty-state.compact .empty-icon { display: none; }

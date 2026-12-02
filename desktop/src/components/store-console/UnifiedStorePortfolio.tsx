@@ -84,17 +84,19 @@ function KpiGrid({ kpis }: { kpis: UnifiedStoreKpis }) {
 }
 
 function FilterBar({ filters, actions }: { filters: UnifiedStoreFilters; actions: Partial<UnifiedStorePortfolioActions> }) {
+  const [more, setMore] = useState(false);
+  const extraId = useId();
+  const extraCount = [filters.platform !== 'all', !!filters.updatedFrom, !!filters.updatedTo].filter(Boolean).length;
   const disabled = !actions.updateFilters;
   const update = (patch: Partial<UnifiedStoreFilters>) => actions.updateFilters?.(patch);
   return <div className="unified-filters" role="group" aria-label="Portfolio filters">
+    <label className="unified-search">Search
+      <input type="search" value={filters.search} maxLength={200} disabled={disabled} placeholder="App, bundle, package, version or account"
+        onChange={(event) => update({ search: event.target.value })} />
+    </label>
     <label>Provider
       <select value={filters.provider} disabled={disabled} onChange={(event) => update({ provider: event.target.value as UnifiedStoreFilters['provider'] })}>
         <option value="all">Both providers</option><option value="apple">App Store</option><option value="google">Google Play</option>
-      </select>
-    </label>
-    <label>Platform
-      <select value={filters.platform} disabled={disabled} onChange={(event) => update({ platform: event.target.value as UnifiedStoreFilters['platform'] })}>
-        <option value="all">All platforms</option><option value="ios">iOS</option><option value="android">Android</option>
       </select>
     </label>
     <label>Status
@@ -103,26 +105,33 @@ function FilterBar({ filters, actions }: { filters: UnifiedStoreFilters; actions
         {UNIFIED_STORE_STATUSES.map((status) => <option key={status} value={status}>{UNIFIED_STORE_STATUS_LABELS[status]}</option>)}
       </select>
     </label>
-    <label className="unified-search">Search
-      <input type="search" value={filters.search} maxLength={200} disabled={disabled} placeholder="App, bundle, package, version or account"
-        onChange={(event) => update({ search: event.target.value })} />
-    </label>
-    <label>Updated from
-      <input type="date" value={filters.updatedFrom} disabled={disabled} onChange={(event) => update({ updatedFrom: event.target.value })} />
-    </label>
-    <label>Updated to
-      <input type="date" value={filters.updatedTo} disabled={disabled} onChange={(event) => update({ updatedTo: event.target.value })} />
-    </label>
+    <button type="button" className="button small secondary" aria-controls={extraId} aria-expanded={more} onClick={() => setMore(!more)}>More filters{extraCount > 0 ? ` (${extraCount})` : ''}</button>
     <button type="button" className="text-button" disabled={disabled} onClick={() => actions.resetFilters?.()}>Reset filters</button>
+    <div className="portfolio-extra-filters" id={extraId} hidden={!more}>
+      <label>Platform
+        <select value={filters.platform} disabled={disabled} onChange={(event) => update({ platform: event.target.value as UnifiedStoreFilters['platform'] })}>
+          <option value="all">All platforms</option><option value="ios">iOS</option><option value="android">Android</option>
+        </select>
+      </label>
+      <label>Updated from
+        <input type="date" value={filters.updatedFrom} disabled={disabled} onChange={(event) => update({ updatedFrom: event.target.value })} />
+      </label>
+      <label>Updated to
+        <input type="date" value={filters.updatedTo} disabled={disabled} onChange={(event) => update({ updatedTo: event.target.value })} />
+      </label>
+    </div>
   </div>;
 }
 
 function AppActions({ app, nav }: { app: UnifiedStoreApp; nav: Partial<UnifiedStoreNavigation> }) {
   return <div className="unified-row-actions">
     <button type="button" className="text-button" disabled={!nav.details} onClick={() => nav.details?.(app)}>Details</button>
-    <button type="button" className="text-button" disabled={!nav.build} onClick={() => nav.build?.(app)}>Build</button>
-    <button type="button" className="text-button" disabled={!nav.listing} onClick={() => nav.listing?.(app)}>Listing</button>
-    <button type="button" className="text-button" disabled={!nav.accounts} onClick={() => nav.accounts?.(app.provider, app)}>Accounts</button>
+    <details><summary>More actions</summary>
+      <button type="button" className="text-button" disabled={!nav.build} onClick={() => nav.build?.(app)}>Build</button>
+      <button type="button" className="text-button" disabled={!nav.listing} onClick={() => nav.listing?.(app)}>Listing</button>
+      <button type="button" className="text-button" disabled={!nav.accounts} onClick={() => nav.accounts?.(app.provider, app)}>Accounts</button>
+      {app.consoleUrl && <a className="text-button" href={app.consoleUrl} target="_blank" rel="noopener noreferrer">Console ↗</a>}
+    </details>
   </div>;
 }
 
@@ -131,14 +140,13 @@ function AppTable({ apps, nav, emptyDescription }: { apps: UnifiedStoreApp[]; na
   return <div className="store-console-table-wrap"><table className="store-console-table unified-table">
     <thead><tr><th>App</th><th>Status</th><th>Live version</th><th>Reviews</th><th>Attention</th><th>Updated</th><th>Open</th></tr></thead>
     <tbody>{apps.map((app) => {
-      const consoleUrl = app.consoleUrl;
       return <tr key={app.key}>
         <td>
           <div className="unified-app-cell">
             <Badge tone={app.provider === 'apple' ? 'neutral' : 'info'} dot>{providerLabel(app.provider)}</Badge>
             <strong>{app.name}</strong>
-            <code>{app.provider === 'google' ? app.packageName : app.bundleId}</code>
-            <span>{platformLabel(app.platform)} · {app.accountLabel}</span>
+            <code className="technical-only">{app.provider === 'google' ? app.packageName : app.bundleId}</code>
+            <span className="technical-only">{platformLabel(app.platform)} · {app.accountLabel}</span>
           </div>
         </td>
         <td><Badge tone={statusTone(app.status)}>{UNIFIED_STORE_STATUS_LABELS[app.status]}</Badge>{app.testingStatus && <small>{app.testingStatus}</small>}</td>
@@ -148,7 +156,7 @@ function AppTable({ apps, nav, emptyDescription }: { apps: UnifiedStoreApp[]; na
           ? <span>{app.warningCount} warning{app.warningCount === 1 ? '' : 's'} · {app.taskCount} task{app.taskCount === 1 ? '' : 's'} · {app.issueCount} issue{app.issueCount === 1 ? '' : 's'}</span>
           : app.unansweredReviews > 0 ? <span>{app.unansweredReviews} review{app.unansweredReviews === 1 ? '' : 's'} need a reply</span> : <span>None reported</span>}</td>
         <td>{formatDate(app.updatedAt)}</td>
-        <td><AppActions app={app} nav={nav} />{consoleUrl && <a className="text-button" href={consoleUrl} target="_blank" rel="noopener noreferrer">Console ↗</a>}</td>
+        <td><AppActions app={app} nav={nav} /></td>
       </tr>;
     })}</tbody>
   </table></div>;
@@ -284,12 +292,12 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
   return <section className="store-console unified-portfolio" aria-labelledby={titleId}>
     <div className="store-console-heading">
       <div>
-        <span className="eyebrow">APP STORE + GOOGLE PLAY</span>
+        <span className="eyebrow technical-only">APP STORE + GOOGLE PLAY</span>
         <h1 id={titleId}>{title}</h1>
-        <p>One normalized view of provider records. Provider status, versions, reviews and warnings remain separate facts; filtering never rewrites them.</p>
+        <p className="technical-only">One normalized view of provider records. Provider status, versions, reviews and warnings remain separate facts; filtering never rewrites them.</p>
       </div>
       <div className="store-console-heading-actions">
-        <button type="button" className="button secondary" disabled={!actions.refresh || state.refreshing}
+        <button type="button" className="button primary" disabled={!actions.refresh || state.refreshing}
           onClick={() => actions.refresh?.({ force: true })}><Icon name="refresh" size={16} />{state.refreshing ? 'Refreshing…' : 'Refresh portfolio'}</button>
         {state.fetchedAt !== null && <span className="unified-read-time">Last successful read<br /><strong>{formatDate(state.fetchedAt)}</strong></span>}
       </div>
@@ -316,7 +324,7 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
         {hasFilters ? ' · filters active' : ''}</p>
 
       <section className="store-console-section">
-        <SectionHeading title="Apps" description="Open an app to see its build, listing and account details.">
+        <SectionHeading title="Apps">
           <Badge tone="neutral">{filteredApps.length} shown</Badge>
         </SectionHeading>
         {state.apps.length === 0

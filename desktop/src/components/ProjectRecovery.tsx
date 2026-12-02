@@ -77,16 +77,18 @@ export function ProjectRecovery({ state, controller, projectName, operationProje
   const possiblePartial = op?.context.action === 'recover' && op.phase !== 'awaiting-consent' && op.outcome !== 'complete' &&
     op.effect !== 'not-attempted'; // Missing effect DATA is uncertainty, never proof that no cleanup ran.
   return <section className="card offline-preflight" aria-labelledby={label}>
-    <SectionHeading title="Recover project build inputs" description="One local core-managed session, not Store, signing-account or file-edit recovery.">
-      <HelpButton content={scopeHelp} onHelp={onHelp} /><Badge tone="info">Local project only</Badge>
+    <SectionHeading title="Recover project build inputs" description="Inspect this project’s saved build inputs.">
+      <div className="button-row">
+        {!consent && <button type="button" className="button primary" disabled={inspectReason !== null} onClick={() => void controller.prepare('inspect')}>Inspect build-input state</button>}
+        <HelpButton content={scopeHelp} onHelp={onHelp} />
+      </div>
     </SectionHeading>
     <h3 id={label}>Inspect first, then review what can safely be recovered</h3>
     <p><strong>Selected source project:</strong> {projectName ?? 'No project selected'}</p>
-    <p>Inspect reads the existing build-input record. It does not run project commands, contact a Store or claim that stopped workers are idle. You do not need to move or edit hidden files.</p>
+    <p className="technical-only">Inspect reads the existing build-input record. It does not run project commands, contact a Store or claim that stopped workers are idle. You do not need to move or edit hidden files.</p>
     {state.project?.dirtyDraft && <p className="save-note">Your unsaved settings draft is preserved and is not used by this recovery action.</p>}
     <p className="save-note">{state.status ? recoveryAvailabilityText[state.status.availability] : 'The separate native recovery capability has not been observed.'}</p>
     {!consent && <><div className="button-row">
-      <button type="button" className="button secondary" disabled={inspectReason !== null} onClick={() => void controller.prepare('inspect')}>Inspect build-input state</button>
       <button type="button" className="button" disabled={recoverReason !== null} onClick={() => void controller.prepare('recover')}>Review recovery attempt</button>
     </div>{inspectReason && <p className="review-caution">{inspectReason}</p>}{!inspectReason && recoverReason && <p className="save-note">{recoverReason}</p>}</>}
     {inspected && <><Observation value={inspected} onHelp={onHelp} />{state.historical && <p className="review-caution">This retained observation is historical; it is not recovery permission for the current context.</p>}</>}

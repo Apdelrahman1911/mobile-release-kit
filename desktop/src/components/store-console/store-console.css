@@ -171,7 +171,7 @@
 .play-issues p { margin-top: 3px; font-size: 12.5px; overflow-wrap: anywhere; }
 .play-issues span { display: block; margin-top: 3px; font-size: 11px; color: var(--sc-muted); }
 .play-warning-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.7; color: var(--sc-warning); }
-.play-monetization-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.play-monetization-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 720px), 1fr)); gap: 22px; }
 .play-limitations { margin: 0; padding-left: 19px; display: grid; gap: 9px; font-size: 12.5px; line-height: 1.75; color: var(--sc-muted); }
 .play-limitations strong { color: var(--sc-ink); }
 .play-console-links { display: flex; flex-wrap: wrap; gap: 13px; margin-top: 14px; }
@@ -231,7 +231,7 @@
 .unified-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 11px; margin-top: 10px; }
 
 @media (max-width: 980px) {
-  .play-overview-grid, .play-assets-grid, .play-monetization-grid { grid-template-columns: 1fr; gap: 18px; }
+  .play-overview-grid, .play-assets-grid, .play-monetization-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .store-console-heading { flex-direction: column; }
   .store-console-heading-actions { justify-content: flex-start; }
 }
@@ -251,3 +251,18 @@
 }
 
 .store-console .play-rollout > span { background: var(--success, var(--sc-accent)); }
+
+.portfolio-extra-filters:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  flex-basis: 100%;
+  border-top: 1px solid var(--sc-line);
+  padding-top: 10px;
+}
+.unified-portfolio .store-console-heading { margin-bottom: 12px; align-items: center; }
+.unified-portfolio .store-console-heading h1 { font-size: 21px; }
+.unified-portfolio .unified-kpis { grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr)); }
+.unified-row-actions details { align-self: center; }
+.unified-row-actions summary { cursor: pointer; color: var(--sc-muted); font-size: 12px; }
+.unified-row-actions details[open] .text-button { display: block; margin-block: 4px; }

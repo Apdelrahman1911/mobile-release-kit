@@ -71,7 +71,7 @@ export function DisabledAction({ label, reason, icon }: { label: string; reason:
   return <div className="disabled-action"><button type="button" className="button secondary" disabled aria-describedby={id}>{icon && <Icon name={icon} size={17} />}{label}<Icon name="lock" size={14} /></button><p id={id}>{reason}</p></div>;
 }
 
-export function PageHeading({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: string; children?: ReactNode }) {
+export function PageHeading({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: ReactNode; children?: ReactNode }) {
   return <div className="page-heading"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{children && <div className="heading-actions">{children}</div>}</div>;
 }
 

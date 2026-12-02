@@ -39,7 +39,7 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
   }, []);
   return <div className="release-pages rp-releases">
     <PageHeading eyebrow="BUILD & RELEASE" title="Build and release your app" description="Choose what you want to do. Building happens on this computer; anything that reaches a Store or GitHub asks for your approval first.">
-      <div className="heading-badges"><Badge>Explicit Store approvals</Badge></div>
+      <div className="heading-badges technical-only"><Badge>Explicit Store approvals</Badge></div>
     </PageHeading>
     <Tabs defaultValue="readiness" value={active} onValueChange={(value) => setActive(value as ReleaseTabId)} className="release-tabs">
       <TabsList aria-label="Build and release sections">
@@ -50,7 +50,7 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
       </TabsList>
       <TabsContent value="readiness">
         <div data-release-panel="readiness" className="rp-tab-panel">
-          <div className="rp-tab-intro"><strong>Read saved status before choosing a change</strong><p>The walkthrough reads existing owners and points to their controls. It never starts a build, check, upload or Store release.</p></div>
+          <div className="rp-tab-intro technical-only"><strong>Read saved status before choosing a change</strong><p>The walkthrough reads existing owners and points to their controls. It never starts a build, check, upload or Store release.</p></div>
           {rehearsal ?? <EmptyState compact icon="rocket" title="Readiness guidance is unavailable" description="The release walkthrough could not be prepared in this view. Use the original controls below for their current status." />}
         </div>
       </TabsContent>
@@ -100,15 +100,14 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
   onHelp: (help: HelpContent) => void;
 }) {
   return <div className="release-pages rp-recovery">
-    <PageHeading eyebrow="RECOVER WORK" title="Check interrupted work safely" description="If a task stopped part-way, find out what actually happened before you try again. Nothing here repeats or undoes a step on its own.">
-      <div className="heading-badges"><Badge>Read original status</Badge><Badge>No automatic retry</Badge></div>
+    <PageHeading eyebrow="RECOVER WORK" title="Check interrupted work safely" description="Check the original task before retrying an interrupted operation.">
+      <div className="heading-badges technical-only"><Badge>Read original status</Badge><Badge>No automatic retry</Badge></div>
     </PageHeading>
-    {evidenceGuidance}
     <section className="card rp-triage-card" aria-label="Recovery triage">
-      <SectionHeading title="Triage interrupted work" description="Start with the original owner. Every row below is an earlier observation in this session, not a fresh file or remote check.">
+      <SectionHeading title="Triage interrupted work" description="Open the original task to check its latest status.">
         <div className="rp-badge-row"><Badge tone={attention.length ? 'warning' : 'neutral'}>{attention.length} retained save{alternation(attention.length)}</Badge><HelpButton content={editAttentionHelp} onHelp={onHelp} /></div>
       </SectionHeading>
-      <ol className="rp-steps">
+      <ol className="rp-steps technical-only">
         <li><span>1</span><div><strong>Keep files and records</strong><p>Do not rename, delete or replace project files, build artifacts, signing inputs or release records while an outcome is unconfirmed.</p></div></li>
         <li><span>2</span><div><strong>Check the original task</strong><p>Use the status, cancel and recovery controls for the operation that stopped. A cancellation request is not proof that it stopped.</p></div></li>
         <li><span>3</span><div><strong>Open only the matching editor</strong><p>Choose the project and area that produced the alert. Navigation keeps drafts and does not itself inspect or repair files.</p></div></li>
@@ -133,6 +132,7 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
         </table></div>}
     </section>
     {projectRecovery}
+    {evidenceGuidance}
     {onOpenReleases && <section className="card"><SectionHeading title="A GitHub release was interrupted" description="Check the release request on the Build & release page before running it again." /><button type="button" className="button secondary" onClick={onOpenReleases}>Open GitHub release</button></section>}
     <div className="notice notice-warning"><Icon name="shield" /><div><strong>Before you retry anything</strong><p>Keep your project files, build files and release records as they are. A missing record doesn’t mean it’s safe to run a step again.</p>
       <TechnicalDetails label="What this page can and can’t check"><p>The build-input action above does not recover file edits, signing accounts or Store operations. The retained alerts below are earlier file-edit observations, not a fresh journal inspection or an assessment of current local or remote operations. Use the public-text or saved-version editor’s explicit Inspect recovery only after original native settlement; complete matching journals may then offer one separately confirmed action. This screen does not establish that a project is clean or an operation can safely be retried.</p></TechnicalDetails></div></div>

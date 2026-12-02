@@ -66,7 +66,7 @@ function QuickAction({ icon, title, description, onClick, disabled, reasonId }: 
 }) {
   return <button type="button" className="rp-action" disabled={disabled} aria-describedby={disabled ? reasonId : undefined} onClick={onClick}>
     <span className="rp-action-icon"><Icon name={icon} size={18} /></span>
-    <span><strong>{title}</strong><span>{description}</span></span>
+    <span><strong>{title}</strong><span className="technical-only">{description}</span></span>
     <Icon name="chevron" size={15} />
   </button>;
 }
@@ -112,8 +112,8 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
   const observedLabel = observedAt && Number.isFinite(observedAt.valueOf()) ? observedAt.toLocaleString() : null;
   const androidEnabled = getValue(config, 'android.enabled') === true;
   const iosEnabled = getValue(config, 'ios.enabled') === true;
-  const platformsLabel = preview ? 'Example project' : !session ? 'No project' : !config ? 'Not read' : androidEnabled && iosEnabled ? 'Android + iOS'
-    : androidEnabled ? 'Android' : iosEnabled ? 'iOS' : 'Not enabled';
+  const configuredPlatforms = [androidEnabled && 'Android', iosEnabled && 'iOS'].filter(Boolean).join(' + ');
+  const platformsLabel = !session ? 'No project' : !config ? 'Not read' : configuredPlatforms || 'Not enabled';
   const platformDetail = preview ? 'Example settings are not a project read.'
     : !config ? 'Saved project settings have not been read.'
       : `Android ${androidEnabled ? 'enabled' : 'not enabled'} · iOS ${iosEnabled ? 'enabled' : 'not enabled'}`;
@@ -125,9 +125,9 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
   const attention = overview.attentionActivity;
   return <div className="release-pages rp-overview">
     <PageHeading eyebrow={preview ? 'EXAMPLE PROJECT' : 'OVERVIEW'} title={session?.project.name ?? 'Get your app ready.'}
-      description="See where your app stands, what is known from saved files, and the next careful step.">
-      <div className="heading-badges"><Badge tone={status.tone}>{status.label}</Badge><Badge>No automatic publishing</Badge></div>
-      {session && <button type="button" className="button secondary" disabled={chooseDisabled}
+      description="Your next step and progress toward a release.">
+      <div className="heading-badges technical-only"><Badge tone={status.tone}>{status.label}</Badge><Badge>No automatic publishing</Badge></div>
+      {session && overview.next.action.kind !== 'choose-project' && <button type="button" className="button secondary" disabled={chooseDisabled}
         aria-describedby={chooseReason ? 'guided-project-choose-reason' : undefined} onClick={onChoose}>
         <Icon name="folder" size={17} />{preview ? 'Load example project' : 'Choose another project'}
       </button>}
@@ -152,6 +152,7 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
     </div>}
     {session && isDirty(session) && <p className="guided-blocker">Unsaved release settings are kept in this window. They are not applied to the saved version or a build.</p>}
 
+    <TaskOverview overview={overview} preview={preview} onAction={act} />
     <section className="rp-kpi-grid" aria-label="Project overview indicators">
       <article className="rp-kpi">
         <div className="rp-kpi-label"><span>Project</span><Icon name="folder" size={17} /></div>
@@ -166,9 +167,11 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
         <Badge tone={config ? 'info' : 'neutral'}>{preview ? 'Example only' : config ? 'From saved settings' : 'Not observed'}</Badge>
       </article>
       <article className="rp-kpi">
-        <div className="rp-kpi-label"><span>Release</span><Icon name="rocket" size={17} /></div>
-        <strong className="rp-kpi-value">{overview.version?.name ?? overview.versionLabel}</strong>
-        <p>{overview.version ? `Build ${overview.version.build} · saved values, not a Store release` : 'Read the saved version before choosing a change.'}</p>
+        <div className="rp-kpi-label"><h2>Current release</h2><Icon name="rocket" size={17} /></div>
+        <strong className="rp-kpi-value">{overview.version?.name ?? (preview ? 'Not read' : overview.versionLabel)}</strong>
+        {overview.version && <small>Build {overview.version.build} · saved in project</small>}
+        {!overview.version && <p>Read the saved version before choosing a change.</p>}
+        <button type="button" className="text-button" onClick={() => act({ kind: 'open-version' })}>Review version &amp; build number</button>
         <Badge tone={overview.version ? 'info' : 'neutral'}>{overview.version ? 'Saved version read' : 'Not read'}</Badge>
       </article>
       <article className="rp-kpi">
@@ -179,11 +182,10 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
       </article>
     </section>
 
-    <TaskOverview overview={overview} preview={preview} onAction={act} />
     <div className="rp-split">
       <SetupWizard overview={overview} onAction={act} onHelp={onHelp} />
       <aside className="card rp-quick-card" aria-label="Quick actions">
-        <SectionHeading title="Quick actions" description="Opening a page never builds, uploads, approves a change or contacts a Store." />
+        <SectionHeading title="Quick actions" />
         <div className="rp-action-list">
           <QuickAction icon="settings" title="Review project settings" description="Open saved fields and the current draft." onClick={() => onNavigate('settings')} />
           <QuickAction icon="environment" title="Check this computer" description="Review build tools for the selected platform." onClick={() => onNavigate('environment')} />
@@ -192,11 +194,11 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
           <QuickAction icon="github" title="GitHub automation" description="Connect a repository and review workflows." onClick={() => onNavigate('github')} />
           <QuickAction icon="recovery" title="Recover interrupted work" description="Check the original task before retrying." onClick={() => onNavigate('recovery')} />
         </div>
-        <button type="button" className="button secondary rp-wide-button" disabled={releaseVersionReason !== null}
+        <div className={preview ? 'technical-only' : undefined}><button type="button" className="button secondary rp-wide-button" disabled={releaseVersionReason !== null}
           aria-describedby={releaseVersionReason ? 'rp-version-read-reason' : undefined} onClick={onReadVersion}>
           <Icon name="refresh" size={15} />Read saved version
         </button>
-        {releaseVersionReason && <p id="rp-version-read-reason" className="guided-blocker">{releaseVersionReason}</p>}
+        {releaseVersionReason && <p id="rp-version-read-reason" className="guided-blocker">{releaseVersionReason}</p>}</div>
       </aside>
     </div>
 

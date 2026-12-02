@@ -132,22 +132,28 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
   const shaHelp = state.help?.inputs.find((entry) => entry.id === 'toolingSha');
   const snapshotHelp = state.help?.inputs.find((entry) => entry.id === 'suppliedSnapshot');
   const attention = remoteTasks.filter((task) => task.needsAttention);
+  const [activeTab, setActiveTab] = useState(attention.length ? 'workflows' : 'connection');
   const proposed = state.result?.state === 'proposed' ? state.result : null;
   const workflowRows = GITHUB_WORKFLOWS.map((workflow) => {
     const row = proposed?.workflows.find((entry) => entry.id === workflow.id) ?? null;
     return { id: workflow.id, path: workflow.path, comparison: row?.comparison ?? null, byteLength: row?.byteLength ?? null, sha256: row?.sha256 ?? null };
   });
   return <div className="release-pages rp-github">
-    <PageHeading eyebrow="GITHUB" title="Connect GitHub" description="Connect your account, set up release workflows and see past runs. Each file change and online action asks for your approval. Nothing is published automatically.">
-      <div className="heading-badges"><Badge>{state.mode === 'native' ? 'Native service' : state.mode === 'preview' ? 'Browser preview' : 'Service unavailable'}</Badge><Badge tone={attention.length ? 'warning' : 'neutral'}>{attention.length ? `${attention.length} task${attention.length === 1 ? '' : 's'} need attention` : 'No flagged task'}</Badge></div>
+    <PageHeading eyebrow="GITHUB" title="Connect GitHub" description="Manage your repository, release workflows and past runs.">
+      <button type="button" className="button primary" onClick={() => {
+        const task = attention[0];
+        setActiveTab(task ? 'workflows' : 'connection');
+        requestAnimationFrame(() => document.getElementById(task ? `github-task-${task.id}` : 'github-connection-controls')?.focus());
+      }}>{attention.length ? 'Review flagged task' : 'Manage connection'}</button>
+      <div className="heading-badges"><span className="technical-only"><Badge>{state.mode === 'native' ? 'Native service' : state.mode === 'preview' ? 'Browser preview' : 'Service unavailable'}</Badge></span><Badge tone={attention.length ? 'warning' : 'neutral'}>{attention.length ? `${attention.length} task${attention.length === 1 ? '' : 's'} need attention` : 'No flagged task'}</Badge></div>
     </PageHeading>
-    <section className="rp-kpi-grid rp-kpi-grid-compact rp-github-summary" aria-label="GitHub repository status">
+    <section className="rp-kpi-grid rp-kpi-grid-compact rp-github-summary technical-only" aria-label="GitHub repository status">
       <div className="rp-stat"><span>Application repository</span><strong>{applicationRepository || 'Not entered'}</strong><p>Manual OWNER/REPO input; not discovered from Git or the project.</p></div>
       <div className="rp-stat"><span>Toolkit pin</span><strong>{state.inputs.toolingRepository || 'Not entered'}</strong><p>{state.inputs.toolingSha ? <code>{state.inputs.toolingSha.slice(0, 12)}…</code> : 'No full toolkit commit entered.'}</p></div>
       <div className="rp-stat"><span>Workflow preview</span><strong>{proposed ? `${proposed.workflows.length} files previewed` : state.pending ? 'Preparing preview' : 'Not previewed'}</strong><p>Local proposal only; it does not observe or change remote files.</p></div>
       <div className="rp-stat"><span>Remote tasks</span><strong>{remoteTasks.length}</strong><p>{attention.length ? attention.map((task) => task.title).join(' · ') : 'No optional task is currently flagged.'}</p></div>
     </section>
-    <Tabs defaultValue={attention.length ? "workflows" : "connection"} className="github-tabs">
+    <Tabs defaultValue={attention.length ? "workflows" : "connection"} value={activeTab} onValueChange={setActiveTab} className="github-tabs">
       <TabsList aria-label="GitHub sections">
         <TabsTrigger value="connection">Connection &amp; Repo</TabsTrigger>
         <TabsTrigger value="local-git">Local Git &amp; Branches</TabsTrigger>
@@ -166,7 +172,7 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
               <tr><th scope="row">Core setup guidance</th><td>{state.helpState === 'current' ? 'Current guidance loaded' : state.helpState === 'previous' ? 'Earlier guidance retained — service state unknown' : 'Unavailable'}</td></tr>
             </tbody></table></div>
           </section>
-          {connectionView}
+          <div id="github-connection-controls" tabIndex={-1}>{connectionView}</div>
         </div>
       </TabsContent>
       <TabsContent value="local-git">
@@ -182,12 +188,12 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
               <Badge tone={proposed ? 'info' : 'neutral'}>{proposed ? 'Preview available' : 'No current preview'}</Badge>
             </SectionHeading>
             <div className="rp-table-wrap"><table className="rp-table">
-              <thead><tr><th scope="col">File</th><th scope="col">Preview</th><th scope="col">Bytes</th><th scope="col">SHA256</th></tr></thead>
+              <thead><tr><th scope="col">File</th><th scope="col">Preview</th><th scope="col" className="technical-only">Bytes</th><th scope="col" className="technical-only">SHA256</th></tr></thead>
               <tbody>{workflowRows.map((row) => <tr key={row.id}>
                 <td><code>{row.path}</code></td>
                 <td>{row.comparison ? <Badge>{comparisonLabels[row.comparison]}</Badge> : <Badge>Not previewed</Badge>}</td>
-                <td>{row.byteLength ?? '—'}</td>
-                <td>{row.sha256 ? <code>{row.sha256}</code> : '—'}</td>
+                <td className="technical-only">{row.byteLength ?? '—'}</td>
+                <td className="technical-only">{row.sha256 ? <code>{row.sha256}</code> : '—'}</td>
               </tr>)}</tbody>
             </table></div>
           </section>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { Page } from '../types.ts';
-import { Badge, PageHeading } from '../components/Common.tsx';
+import { PageHeading } from '../components/Common.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/index.ts';
 import { AscController, DEFAULT_ASC_INVOKER } from '../storeConsole/ascController.ts';
@@ -151,37 +151,15 @@ export function StoreConsole(props: StoreConsoleProps) {
       <PageHeading
         eyebrow="WORKSPACE"
         title="Store Console"
-        description="Unified read-only portfolio and management views for App Store Connect and Google Play Console. Mutating actions always require explicit review and approval."
+        description={<span className="store-identifiers" role="group" aria-label="Configured app identity">
+          <span><Icon name="apple" size={14} />App Store bundle ID <code>{iosBundleId || 'Not configured'}</code></span>
+          <span><Icon name="android" size={14} />Play application ID <code>{androidApplicationId || 'Not configured'}</code></span>
+        </span>}
       >
-        <div className="store-console-header-badges" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <Badge tone={preview ? 'warning' : 'neutral'}>
-            {preview ? 'Example data' : projectName ? projectName : 'No project selected'}
-          </Badge>
-          <button type="button" className="button small secondary" onClick={() => onNavigate('credentials')}>
+        <button type="button" className="button small secondary" onClick={() => onNavigate('credentials')}>
             <Icon name="key" size={14} />Signing &amp; accounts
-          </button>
-        </div>
+        </button>
       </PageHeading>
-
-      <section className="card store-identity-card" aria-label="Configured app identity" style={{ marginBottom: '1rem' }}>
-        <div className="store-card-heading">
-          <div>
-            <span className="eyebrow">CONFIGURED IDENTIFIERS</span>
-            <h2>{projectName ?? 'No project selected'}</h2>
-          </div>
-          <Badge tone="neutral">Read-only binding</Badge>
-        </div>
-        <dl className="store-identity-list">
-          <div>
-            <dt><Icon name="apple" size={16} />App Store bundle ID</dt>
-            <dd>{iosBundleId || 'Not configured'}</dd>
-          </div>
-          <div>
-            <dt><Icon name="android" size={16} />Play application ID</dt>
-            <dd>{androidApplicationId || 'Not configured'}</dd>
-          </div>
-        </dl>
-      </section>
 
       <Tabs
         defaultValue="portfolio"

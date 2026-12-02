@@ -56,3 +56,6 @@
   .guided-steps li > div { flex-basis: calc(100% - 39px); }
   .guided-disclosure { padding: 14px; }
 }
+
+.guided-step-action { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.guided-steps .guided-step-action .guided-blocker { font-size: 12px; }

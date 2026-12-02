@@ -116,7 +116,7 @@ import { IosAppTargetField } from './components/IosAppTargetField.tsx';
 import { copyIosAppTarget, iosAppTargetHints } from './iosAppTargetHints.ts';
 import type { IosTargetChoiceContext } from './iosAppTargetHints.ts';
 import { ProgressiveDisclosure } from './components/ProgressiveDisclosure.tsx';
-import { TechnicalDetailsToggle } from './components/TechnicalDetails.tsx';
+import { TechnicalDetailsToggle, useShowTechnicalDetails } from './components/TechnicalDetails.tsx';
 import { ReleaseVersionEditController, versionOwnerReason, versionProjectDirty, versionRetainsDraft } from './releaseVersionEditController.ts';
 import { versionEditError } from './releaseVersionEdit.ts';
 import { ReleaseInputGuidanceController } from './releaseInputGuidance.ts';
@@ -256,6 +256,7 @@ function savedIdentityInput(session: ProjectSession | null, input?: IdentityInpu
 }
 
 export function App() {
+  const showTechnicalDetails = useShowTechnicalDetails();
   const [api, setApi] = useState<DesktopApi | null>(null);
   const [installationPreparation] = useState(() => new InstallationPreparationConnection());
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -2409,18 +2410,12 @@ export function App() {
   const sessionBadgeTone = preview || appleProvisioningState.issue !== null || toolAcquisitionState.issue !== null || artifactInspectionState.nativeBlocked || initializationState.nativeBlocked || metadataImagesState.nativeBlocked || metadataImagesState.integrityFailed || metadataImagesState.generationLost || metadataImagesState.selectionIssue || metadataImagesState.editIssue || saveState.nativeBlocked || workflowState.nativeBlocked || metadataState.edit.nativeBlocked || versionEditState.edit.nativeBlocked || diagnosticsState.nativeBlocked || localHistoryState.blocked || localStoreState.blocked || localStorePrepareState.blocked || localStoreExecuteState.blocked || localStoreReconcileState.blocked || offlinePreflightState.nativeBlocked || androidBuildState.nativeBlocked || projectRecoveryState.nativeBlocked || iosArchiveState.nativeBlocked ? 'warning' : 'neutral';
   const sessionBadgeLabel = preview ? 'Browser preview' : initializationState.status?.active ? 'Project setup in progress' : recoveryBusy() ? 'Recovery in progress' : androidBusy() ? 'Android build in progress' : iosBusy() ? 'iOS build in progress' : artifactBusy() ? 'Build files in progress' : localHistoryBusy() ? 'Release history in progress' : storeBusy() ? 'Store operation in progress' : preflightBusy() ? 'Local checks in progress' : toolPreparationBusy() ? 'Tool preparation in progress' : diagnosticsState.status?.active ? 'Build tools in progress' : saveState.status?.active ? 'Project settings task in progress' : workflowState.status?.active ? 'GitHub files task in progress' : metadataImagesOwnerReason(metadataImagesState) ? 'Store images in progress' : metadataState.edit.status?.active ? 'Store listing task in progress' : versionEditState.edit.status?.active ? 'Version task in progress' : localEditingLabel;
   const engineState = loading ? 'loading' : bootError ? 'error' : preview ? 'preview' : info?.runtime.state ?? 'unknown';
-  const engineLabel = loading ? 'Connecting' : bootError ? 'Service offline' : preview ? 'Preview data'
+  const engineLabel = loading ? 'Connecting' : bootError ? 'Service offline' : preview ? 'Example data only'
     : info?.runtime.state === 'available' ? info.runtime.mode === 'bundled' ? 'Bundled engine ready' : 'Development engine ready'
       : info?.runtime.state === 'disabled' ? 'Engine disabled' : info ? 'Engine unavailable' : 'Engine not checked';
-  const engineDetail = preview ? 'Illustration only · no engine connected'
+  const engineDetail = preview ? 'Browser preview uses example data. Project files, credentials and release operations are unavailable.'
     : bootError ? bootError.message
       : info?.runtime.reason ?? (info?.runtime.state === 'available' ? 'Local engine connected. No browser fallback or mock engine is enabled.' : 'A trusted packaged runtime has not been supplied.');
-  const healthLabel = loading ? 'Connecting to the local service' : bootError ? 'Local service unavailable'
-    : preview ? 'Example data only' : info?.runtime.state === 'available' ? 'Local engine ready'
-      : info?.runtime.state === 'disabled' ? 'Engine disabled' : info ? 'Engine unavailable' : 'Engine not checked';
-  const healthDetail = preview ? 'No native bridge · never release evidence'
-    : bootError ? 'No browser fallback or mock engine has been enabled.'
-      : 'Configuration is not verification. No automatic publishing.';
   const savedConfigData = session?.snapshot?.config.data ?? null;
   const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'));
   const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'));
@@ -2443,7 +2438,7 @@ export function App() {
     openRegistration: () => { const section = androidToolSetupSection.current; section?.focus({ preventScroll: true }); section?.scrollIntoView({ block: 'start' }); },
   };
 
-  return <div className={`app-shell shell-frame${sidebarCollapsed ? ' is-collapsed' : ''}`}>
+  return <div data-technical={showTechnicalDetails} className={`app-shell shell-frame${sidebarCollapsed ? ' is-collapsed' : ''}`}>
     <a className="skip-link" href="#main-content">Skip to workspace</a>
     <aside className="app-sidebar" aria-label="Application sidebar">
       <div className="shell-sidebar-head">
@@ -2463,20 +2458,16 @@ export function App() {
           </div>
           <button type="button" className="shell-switcher-add" disabled={chooseDisabled} aria-label={preview ? 'Load example project' : 'Open another project folder'} title={preview ? 'Load example project' : 'Open another project folder'} onClick={() => void chooseProject()}><Icon name="folderPlus" size={15} /></button>
         </div>
-        <p className="shell-switcher-path" title={session?.project.path ?? undefined}>{session?.project.path ?? (preview ? 'Example folder · no files read' : 'No folder selected')}</p>
+        <p className="shell-switcher-path technical-only" title={session?.project.path ?? undefined}>{session?.project.path ?? (preview ? 'Example folder · no files read' : 'No folder selected')}</p>
       </div>
       <WorkspaceNavigation page={page} onNavigate={navigate} attention={{ automation: !!automationAttention }} collapsed={sidebarCollapsed} />
       <div className="shell-sidebar-footer">
-        <div className="shell-footer-health" data-state={engineState} title={engineDetail}>
-          <span className="shell-health-dot" aria-hidden="true" />
-          <div><strong>{healthLabel}</strong><span>{healthDetail}</span></div>
-        </div>
         <div className="shell-theme" role="group" aria-label="Appearance">
           <button type="button" aria-pressed={theme === 'light'} aria-label="Use light appearance" title="Use light appearance" onClick={() => setTheme('light')}><Icon name="sun" size={14} /><span>Light</span></button>
           <button type="button" aria-pressed={theme === 'dark'} aria-label="Use dark appearance" title="Use dark appearance" onClick={() => setTheme('dark')}><Icon name="moon" size={14} /><span>Dark</span></button>
           <button type="button" aria-pressed={theme === 'system'} aria-label="Follow system appearance" title="Follow system appearance" onClick={() => setTheme('system')}><Icon name="monitor" size={14} /><span>System</span></button>
         </div>
-        <div className="shell-footer-meta">
+        <div className="shell-footer-meta technical-only">
           <span className="shell-footer-mode" title={localEditingLabel}>{localEditingLabel}</span>
           <span className="shell-footer-version">Desktop {info?.appVersion ?? 'Not loaded'}</span>
         </div>
@@ -2495,17 +2486,16 @@ export function App() {
           </nav>
         </div>
         <div className="shell-topbar-actions">
-          <span className="shell-runtime" data-state={engineState} title={engineDetail}><span className="shell-runtime-dot" aria-hidden="true" />{engineLabel}</span>
+          <span role="status" className="shell-runtime" data-state={engineState} title={engineDetail}><span className="shell-runtime-dot" aria-hidden="true" />{engineLabel}</span>
           <button type="button" className="shell-refresh-button" disabled={!session || loading || session.snapshotRequest !== null || refreshReason !== null}
             aria-label="Refresh saved project files" title={!session ? 'Choose a project first.' : refreshReason ?? 'Read saved project files again. Your draft is kept.'}
             onClick={() => { if (session) void loadSnapshot(session.project.id); }}>
             <Icon name="refresh" size={15} className={session?.snapshotRequest ? 'spin' : ''} /><span>Refresh</span>
           </button>
           <TechnicalDetailsToggle />
-          <span className="shell-activity-status" title={sessionBadgeLabel}><Badge tone={sessionBadgeTone} dot>{sessionBadgeLabel}</Badge></span>
+          {!preview && <span className="shell-activity-status" title={sessionBadgeLabel}><Badge tone={sessionBadgeTone} dot>{sessionBadgeLabel}</Badge></span>}
         </div>
       </header>
-      {preview && <div className="preview-banner" role="status"><Icon name="environment" size={19} /><div><strong>BROWSER PREVIEW — EXAMPLE DATA ONLY</strong><span>No native bridge, project files, core validation, credentials, or release operations. Never use this view as evidence.</span></div></div>}
       <main id="main-content" tabIndex={-1} ref={main} className="shell-main">
         <section className="activity-region" aria-label="Activity and alerts">
         {page !== 'automation' && automationAttention && <div className="notice notice-warning" role="status">
@@ -2718,9 +2708,9 @@ export function App() {
           </ProgressiveDisclosure>
             </div>
             <aside className="shell-settings-review" aria-label="Project settings review and save">
-              <div className="shell-review-heading"><span className="eyebrow">REVIEW &amp; SAVE</span><h2>Check before saving</h2><p>Review the exact proposed file changes here. Your draft stays open and nothing is written until you confirm.</p></div>
+              <div className="shell-review-heading"><span className="eyebrow">REVIEW &amp; SAVE</span><h2>Check before saving</h2><p>Review the file changes and confirm when you’re ready to save.</p></div>
               {configurationSave}
-              <p className="shell-review-note"><Icon name="shield" size={14} />Configuration is not verification. A saved file does not make a build, signing identity or Store release ready.</p>
+              <p className="shell-review-note technical-only"><Icon name="shield" size={14} />Configuration is not verification. A saved file does not make a build, signing identity or Store release ready.</p>
             </aside>
           </div>
         </div>}
@@ -2865,7 +2855,7 @@ export function App() {
           <IOSRecovery state={iosArchiveState} controller={iosArchive} projectName={session?.project.name ?? null}
             operationProjectName={iosArchiveState.status?.operation ? workspace.projects[iosArchiveState.status.operation.context.projectId]?.project.name ?? null : null} onHelp={setHelp} />
           <AgentIOSRecoveryAccess state={iosArchiveState} controller={iosArchive} permission={agentIOSArchive} /></>}
-        <footer className="workspace-footer"><span><Icon name="shield" size={14} />Configuration is not verification.</span><span>{preview ? 'Illustration only · no engine connected' : `Mobile Release Kit ${info?.appVersion ?? ''}`.trim()}</span></footer>
+        <footer className="workspace-footer technical-only"><span><Icon name="shield" size={14} />Configuration is not verification.</span><span>{preview ? 'Illustration only · no engine connected' : `Mobile Release Kit ${info?.appVersion ?? ''}`.trim()}</span></footer>
       </main>
     </div>
     <HelpDialog content={help} onClose={() => setHelp(null)} />

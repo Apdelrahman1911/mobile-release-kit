@@ -206,13 +206,17 @@ function FieldValue({ field, value }: { readonly field: string; readonly value: 
   if (typeof value === 'number') return <>{formatNumber(value)}</>;
   if (typeof value !== 'string') {
     const summary = summarizeValue(value);
-    return <span className="asc-nested-value" title={summary}>{truncateText(summary, 360)}</span>;
+    return <details className="asc-nested-value">
+      <summary>{Array.isArray(value) ? `${value.length} ${value.length === 1 ? 'item' : 'items'}` : 'View fields'}</summary>
+      <span title={summary}>{truncateText(summary, 360)}</span>
+    </details>;
   }
   const safe = safeAscUrl(value);
   if (safe) {
     return <a href={safe} target="_blank" rel="noreferrer noopener">{truncateText(value, 100)}</a>;
   }
   if (/(date|at)$/iu.test(field) && Number.isFinite(Date.parse(value))) return <>{formatDateTime(value)}</>;
+  if (['appStoreState', 'primaryCategory', 'secondaryCategory', 'appStoreAgeRating'].includes(field)) return <span title={value}>{humanizeState(value)}</span>;
   const shown = truncateText(value);
   return <span title={value.length > 420 ? value : undefined}>{shown}</span>;
 }
@@ -393,9 +397,9 @@ function DashboardHeader({ store, state, app, versions }: {
   return (
     <header className="asc-hero">
       <div className="asc-hero__copy">
-        <p className="asc-eyebrow">Mobile Release Kit · App Store Connect</p>
+        <p className="asc-eyebrow">App Store Connect</p>
         <h1>Store console</h1>
-        <p>Read the selected portfolio app, review its metadata and respond to customers with an explicit two-step approval.</p>
+        <p>Choose an app to see its versions and customer reviews.</p>
       </div>
       <div className="asc-portfolio">
         <div className="asc-portfolio__identity">
@@ -417,11 +421,11 @@ function DashboardHeader({ store, state, app, versions }: {
           <span className="asc-meta-chip"><span>Version</span><strong>{version}</strong></span>
           <span className="asc-meta-chip"><span>Status</span><Badge value={status} /></span>
         </div>
-        {appBundleId(app) && <p className="asc-portfolio__bundle">{appBundleId(app)}{appSku(app) ? ` · SKU ${appSku(app)}` : ''}</p>}
+        {appBundleId(app) && <p className="asc-portfolio__bundle technical-only">{appBundleId(app)}{appSku(app) ? ` · SKU ${appSku(app)}` : ''}</p>}
         {apps.status === 'error' && <p className="asc-inline-error" role="alert">{apps.error?.message}</p>}
       </div>
       <div className="asc-hero__actions">
-        <button type="button" className="asc-button asc-button--secondary"
+        <button type="button" className="asc-button asc-button--primary"
           disabled={apps.status === 'loading' || apps.status === 'refreshing'}
           onClick={() => { void store.refresh('apps'); }}>Refresh apps</button>
         {state.selectedAppId && (
@@ -447,7 +451,7 @@ function OverviewTab({ store, appId, app }: {
   const info = infos.items[0] ?? app;
   return (
     <div className="asc-stack">
-      <div className="asc-stat-grid">
+      <div className="asc-stat-grid technical-only">
         <Stat label="App" value={appName(app)} detail={appBundleId(app) || undefined} />
         <Stat label="Version" value={portfolioVersion(app, [])} detail={appSku(app) ? `SKU ${appSku(app)}` : undefined} />
         <Stat label="Platform" value={appPlatform(app) || 'iOS'} detail="Apple platform metadata" />
@@ -476,7 +480,7 @@ function OverviewTab({ store, appId, app }: {
           </ResourceBlock>
         </section>
       </div>
-      <section className="asc-panel">
+      <section className="asc-panel technical-only">
         <SectionTitle title="Returned app fields" detail="Flat Apple camelCase values without nested resource graphs." />
         {info ? <DetailList item={info} /> : <EmptyState title="No app selected" detail="Choose an app from the portfolio selector." />}
       </section>
