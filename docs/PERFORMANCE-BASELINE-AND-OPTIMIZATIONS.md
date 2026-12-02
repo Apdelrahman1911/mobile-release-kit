@@ -96,6 +96,8 @@ npm run build
 npm test
 ```
 
+An extended Python run covered CLI/build, recovery, initialization transactions, build inputs, local project preflight and Android release notes. The recovery fixture encountered the same file-permission error on the handover and revised trees under the default umask. Repeating the revised run with `umask 077` and the canonical temporary directory produced 156 passes, one skip and zero failures in 51.048 s (51.17 s wall).
+
 The focused desktop suite passed all 17 tests. The complete suite passed all 2,487, including the WebKit workspace backlog regression. The final production build contained ten CSS and JS assets. A check for the verifier bridge identifier and synthetic Store fixture markers found zero matches in the emitted files.
 
 The [UI verifier](../desktop/tools/verify_redesigned_ui.mjs) accepts an alternate desktop checkout with `--root`. From this repository root, the following command targets a checkout containing the redesign and writes one full-viewport, scaled PNG per combination.
