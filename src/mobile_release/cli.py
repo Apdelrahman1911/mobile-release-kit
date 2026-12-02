@@ -148,6 +148,7 @@ def __dir__() -> list[str]:
 
 
 DEFAULT_CONFIG = "release/mobile-release.json"
+_STORE_CONSOLE_HINT = "For the App Store Connect and Google Play dashboards, open Store Console in Desktop."
 
 
 def _add_config_argument(parser: argparse.ArgumentParser, *, optional: bool = False) -> None:
@@ -170,6 +171,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mobile-release",
         description="Fail-early Android/iOS Store release validation and exact-build orchestration.",
+        epilog=(
+            f"{_STORE_CONSOLE_HINT} Browsing is read-only by default. "
+            "A live Play snapshot requires consent for a "
+            "temporary edit. Publishing a review reply requires explicit approval."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1394,6 +1400,10 @@ def _build_inputs(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] in ("asc", "play", "play-dashboard"):
+        parser.error(_STORE_CONSOLE_HINT)
     args = parser.parse_args(argv)
     try:
         handlers = {
