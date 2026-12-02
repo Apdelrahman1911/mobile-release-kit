@@ -1552,6 +1552,12 @@ impl Session {
         if let Some((failure, at)) = first { self.observe_native_failure(failure, at); }
     }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    fn publish_ios_tool_failure(&self, first: Option<(AdmissionFailure, Instant)>) {
+        if let Some((failure, at)) = first {
+            self.observe_failure_at(ios_tool_failure_reason(failure), at, failure == AdmissionFailure::Unknown);
+        }
+    }
+    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     fn native_cleanup_expired(&self, first: Option<(AdmissionFailure, Instant)>) -> bool {
         self.publish_native_failure(first);
         let expired = self.native_failure.is_poisoned() || Instant::now() >= *self.native_cleanup_cutoff.borrow();
@@ -1778,6 +1784,21 @@ impl AndroidNativeBooks {
     fn settled(&self) -> bool { self.phase == NativePhase::Settled && self.runtime.settled() && self.tools.settled() }
 }
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+fn ios_tool_failure_reason(failure: AdmissionFailure) -> Reason {
+    match failure {
+        AdmissionFailure::Deadline => Reason::TimedOut,
+        AdmissionFailure::Unknown => Reason::CleanupUnknown,
+        _ => Reason::ToolchainUnavailable,
+    }
+}
+#[cfg(all(test, target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[test]
+fn ios_tool_refusal_preserves_toolchain_deadline_and_cleanup_reasons() {
+    assert_eq!(ios_tool_failure_reason(AdmissionFailure::Ownership), Reason::ToolchainUnavailable);
+    assert_eq!(ios_tool_failure_reason(AdmissionFailure::Deadline), Reason::TimedOut);
+    assert_eq!(ios_tool_failure_reason(AdmissionFailure::Unknown), Reason::CleanupUnknown);
+}
+#[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 struct IOSNativeBooks {
     runtime: IOSArchiveRuntimeSlots, tools: IOSXcodeSlots, selection: Option<VerifiedRuntime>,
     phase: NativePhase, failure: Option<AdmissionFailure>, settlement_started: bool, audit: watch::Receiver<Instant>, signed: bool, recovery: bool, signing_check: bool,
@@ -1807,14 +1828,16 @@ impl IOSNativeBooks {
         }
     }
     fn arm_acl_once(&mut self, end: Instant, stop: &watch::Receiver<bool>,
-        publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>)) -> Result<(), BridgeError> {
+        publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>),
+        publish_tools: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>)) -> Result<(), BridgeError> {
         if self.phase != NativePhase::New { return Err(BridgeError::cleanup_unknown()); }
         let runtime = self.runtime.arm_acl_once(end, stop); publish(self.runtime.first_failure());
         if let Err(failure) = runtime {
             self.failure.get_or_insert(failure); self.phase = NativePhase::Refused;
             return Err(SavedCommandDomain::IOSArchive.unavailable());
         }
-        let tools = self.tools.arm_acl_once(end, stop); publish(self.tools.first_failure());
+        let tools = self.tools.arm_acl_once(end, stop);
+        publish_macos_returned_failure(tools.as_ref().err().copied(), || self.tools.first_failure(), publish_tools);
         if let Err(failure) = tools {
             self.failure.get_or_insert(failure); self.phase = NativePhase::Refused;
             return Err(SavedCommandDomain::IOSArchive.unavailable());
@@ -1822,7 +1845,8 @@ impl IOSNativeBooks {
         Ok(())
     }
     fn inspect_once(&mut self, runtime: &RuntimeConfig, end: Instant, stop: &watch::Receiver<bool>,
-        publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>)) -> Result<VerifiedRuntime, BridgeError> {
+        publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>),
+        publish_tools: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>)) -> Result<VerifiedRuntime, BridgeError> {
         if self.phase != NativePhase::New { return Err(BridgeError::cleanup_unknown()); }
         self.phase = NativePhase::Inspecting;
         let inspected = runtime.resolve_ios_archive_installed(&mut self.runtime, end, stop);
@@ -1839,7 +1863,7 @@ impl IOSNativeBooks {
             else if self.recovery { self.tools.inspect_recovery_once(end, stop) }
             else if self.signed { self.tools.inspect_signed_once(end, stop) } else { self.tools.inspect_once(end, stop) };
         publish_macos_returned_failure(tools.as_ref().err().copied(),
-            || self.tools.first_failure(), publish);
+            || self.tools.first_failure(), publish_tools);
         if let Err(failure) = tools {
             self.phase = NativePhase::Refused; self.failure.get_or_insert(failure);
             return Err(SavedCommandDomain::IOSArchive.unavailable());
@@ -1875,7 +1899,8 @@ impl IOSNativeBooks {
         self.tools.recovery_binding_data()
     }
     fn check_before_spawn(&mut self, selected: &VerifiedRuntime, end: Instant, stop: &watch::Receiver<bool>,
-        publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>)) -> Result<(), AdmissionFailure> {
+        publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>),
+        publish_tools: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>)) -> Result<(), AdmissionFailure> {
         self.selected_binding(selected)?;
         let result = (|| {
             self.runtime.transfer_once()?;
@@ -1884,7 +1909,7 @@ impl IOSNativeBooks {
                 != (&selected.python, &selected.bootstrap, &selected.core, &selected.cwd) { return Err(AdmissionFailure::Identity); }
             let result = self.tools.check_before_spawn(end, stop);
             publish_macos_returned_failure(result.as_ref().err().copied(),
-                || self.tools.first_failure(), publish);
+                || self.tools.first_failure(), publish_tools);
             result
         })();
         if let Err(failure) = result { self.failure.get_or_insert(failure); self.phase = NativePhase::Refused; }
@@ -4689,7 +4714,8 @@ fn spawn_ios_original(inner: &Inner, owner: &Session, runtime: VerifiedRuntime, 
     if owner.candidate_ios()&&local_history::candidate_child(owner,&mut command).is_err(){inner.stop(owner,Reason::ContextChanged);return;}
     let mut native=match native.lock(){Ok(native)=>native,Err(_)=>{inner.unknown(owner);return;}};
     if let Err(failure) = native.check_before_spawn(&runtime, owner.clocks.work, &owner.stop.subscribe(),
-        &mut |first| owner.publish_native_failure(first)) {
+        &mut |first| owner.publish_native_failure(first),
+        &mut |first| owner.publish_ios_tool_failure(first)) {
         let at = Instant::now();
         owner.observe_failure_at(Reason::ToolchainMismatch, at, failure == AdmissionFailure::Unknown);
         inner.stop(owner, Reason::ToolchainMismatch); return;
@@ -5033,8 +5059,10 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                 {
                     let native = ios_native.ok_or_else(|| domain.unavailable())?;
                     let selected={let mut slots=native.lock().map_err(|_|BridgeError::cleanup_unknown())?;
-                        slots.arm_acl_once(end,&stop,&mut|first|inspection_owner.publish_native_failure(first))?;
-                        slots.inspect_once(&runtime,end,&stop,&mut|first|inspection_owner.publish_native_failure(first))?};
+                        slots.arm_acl_once(end,&stop,&mut|first|inspection_owner.publish_native_failure(first),
+                            &mut|first|inspection_owner.publish_ios_tool_failure(first))?;
+                        slots.inspect_once(&runtime,end,&stop,&mut|first|inspection_owner.publish_native_failure(first),
+                            &mut|first|inspection_owner.publish_ios_tool_failure(first))?};
                     if inspection_owner.candidate_ios(){local_history::acquire_ios_candidate_sources(&inspection_owner,&native)?;}
                     Ok(selected)
                 }
