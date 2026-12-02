@@ -49,10 +49,11 @@ function ImportPreview({ state, controller, view, onHelp }: HelpProps & {
     {changedChoice && <p className="review-caution" role="status">Replacement choices changed. The results shown below are still the core checkout.
       Review the choices to obtain the exact resulting preview; selected bytes are not yet the resulting public copy.</p>}
     <ImageIssues issues={view.issues} />
+    <div className="image-gallery" role="list" aria-label="Screenshot and image previews">
     {view.files.map((file) => {
       const choice = attempt?.choices?.find((row) => row.itemId === file.itemId);
       const identical = file.before !== null && file.before.sha256 === file.selected.sha256 && file.before.byteLength === file.selected.byteLength;
-      return <section className="image-file-card" key={file.itemId}>
+      return <section className="image-file-card" role="listitem" key={file.itemId}>
         <h3>{file.displayName}</h3><p><code>{file.path}</code></p>
         <p>Core action: <strong>{file.action === 'preserve' ? 'Keep the existing public copy' : file.action === 'replace' ? 'Replace this exact public copy' : 'Create this absent public copy'}</strong>.</p>
         <div className="image-source-grid"><Summary label="Existing public image" value={file.before} /><Summary label="Newly selected source" value={file.selected} />
@@ -68,6 +69,7 @@ function ImportPreview({ state, controller, view, onHelp }: HelpProps & {
         <ImageIssues issues={file.issues} />
       </section>;
     })}
+    </div>
     <section className="image-order"><h3>Final lexical Store input order</h3>
       <p>The core supplies this order for the resulting paths. It is not drag-and-drop order or a promise that a Store accepts the images.</p>
       {view.finalOrder.length ? <ol>{view.finalOrder.map((path) => <li key={path}><code>{path}</code></li>)}</ol> : <p>No resulting order was admitted for this invalid checkout.</p>}
@@ -221,10 +223,17 @@ export function MetadataImagesEditor({ state, controller, session, onShowProject
   const types = state.catalog && selected ? imageCatalogTypes(state.catalog, selected.platform) : [];
   const type = types.find((row) => row.id === state.selectedType);
   const limits = state.catalog ? imageCatalogLimits(state.catalog) : null;
+  const localeCount = new Set(state.choices.map((row) => `${row.platform}/${row.locale}`)).size;
   const chooseReason = controller.startReason(); const recoveryReason = controller.startReason('recover');
   return <>
     <section className="card metadata-images-panel" aria-label="Localized screenshot and image import">
       <SectionHeading title="Screenshots & listing images" description="Choose files with the native picker, inspect immediate core checks, then explicitly review and confirm a local public copy. No Store upload is included." />
+      <div className="listing-counter-row" aria-label="Screenshot and image counters">
+        <span className="listing-counter"><strong>{localeCount}</strong>{localeCount === 1 ? 'saved locale' : 'saved locales'}</span>
+        <span className="listing-counter"><strong>{state.choices.length}</strong>{state.choices.length === 1 ? 'image slot' : 'image slots'}</span>
+        <span className="listing-counter"><strong>{limits ? limits.maxFiles : '—'}</strong>files per batch</span>
+        <span className="listing-counter"><strong>{limits ? `${limits.maxFileBytes / 1024 / 1024} MiB` : '—'}</strong>per file</span>
+      </div>
       {state.mode !== 'native' && <p className="review-caution">Native image selection and writing are unavailable here. Browser preview has no file input, image-byte transport, CLI or raw-path escape.</p>}
       {state.catalogError && <ErrorNotice error={state.catalogError} title="Shared image guide unavailable" />}
       {!state.catalog && <div className="button-row"><button type="button" className="button small secondary" disabled={state.mode !== 'native' || state.catalogPending}

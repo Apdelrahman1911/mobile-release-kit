@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Catalog, CredentialGuide, HelpContent } from '../types.ts';
+import type { Catalog, CredentialGuide, CredentialHelp, HelpContent } from '../types.ts';
 import { Badge, EmptyState, HelpButton, PageHeading, SectionHeading } from '../components/Common.tsx';
 import { TechnicalDetails } from '../components/TechnicalDetails.tsx';
 import { Icon } from '../components/Icon.tsx';
@@ -12,6 +12,119 @@ import { ReleaseInputGuidance } from '../components/ReleaseInputGuidance.tsx';
 import { sessionPreparationKind } from '../releaseInputGuidance.ts';
 import { isAssetFileKind } from '../assetSessionProtocol.ts';
 import type { ReleaseInputGuidanceController, ReleaseInputGuidanceState, ReleaseInputPreparationTarget } from '../releaseInputGuidance.ts';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/index.ts';
+import '../release-pages.css';
+
+type CredentialTab = 'vault' | 'android' | 'apple' | 'providers';
+
+function storageModeLabel(mode: string | undefined): string {
+  switch (mode) {
+    case 'session': return 'Memory-only session';
+    case 'encrypted': return 'Encrypted vault';
+    case 'closed': return 'Closed';
+    default: return 'Not observed';
+  }
+}
+
+function persistenceLabel(state: string | undefined): string {
+  switch (state) {
+    case 'uninitialized': return 'Not initialized';
+    case 'locked': return 'Locked';
+    case 'unlocked': return 'Unlocked';
+    case 'initializing': return 'Initializing';
+    case 'mutating': return 'Updating';
+    case 'interrupted': return 'Interrupted';
+    case 'unknown': return 'Unknown';
+    default: return 'Not observed';
+  }
+}
+
+function keyAccessLabel(access: string | undefined): string {
+  switch (access) {
+    case 'read-only': return 'Read-only';
+    case 'read-write': return 'Read/write';
+    case 'locked': return 'Locked';
+    default: return 'Not observed';
+  }
+}
+
+function VaultStatus({ state }: { state: AssetDisplayState }) {
+  const status = state.status;
+  const records = status?.records ?? [];
+  const assigned = status?.assignments.length ?? 0;
+  const backup = status?.backup;
+  const reason = status?.capability.reason;
+  return <section className="card rp-vault-card" aria-label="Vault status">
+    <SectionHeading title="Vault status" description="Native storage status only. A stored or assigned record is not a signing check, account login or release approval.">
+      <Badge tone={state.blocked || state.observationFailed ? 'warning' : state.mode === 'native' ? 'info' : 'neutral'}>
+        {state.mode === 'native' ? 'Native session' : state.mode === 'preview' ? 'Example only' : 'Unavailable'}
+      </Badge>
+    </SectionHeading>
+    <div className="rp-kpi-grid rp-kpi-grid-compact">
+      <div className="rp-stat"><span>Storage mode</span><strong>{storageModeLabel(status?.mode)}</strong><p>{status?.capability.available ? 'Private-input capability is available for this session.' : reason && reason !== 'none' ? `Unavailable · ${reason}` : 'No native capability observed.'}</p></div>
+      <div className="rp-stat"><span>Vault persistence</span><strong>{persistenceLabel(status?.persistence?.state)}</strong><p>Key access: {keyAccessLabel(status?.persistence?.keyAccess)}</p></div>
+      <div className="rp-stat"><span>Stored records</span><strong>{records.length}</strong><p>{assigned} assigned to the current context; storage is not assignment.</p></div>
+      <div className="rp-stat"><span>Backup support</span><strong>{!status ? 'Not observed' : backup ? backup.available ? 'Available' : 'Unavailable' : 'Not reported'}</strong><p>{backup && !backup.available ? <code>{backup.reason}</code> : 'Backup action availability is separate from whether a backup exists.'}</p></div>
+    </div>
+    <div className="rp-badge-row" aria-label="Security boundaries">
+      <Badge tone="info">Private inputs are not project settings</Badge>
+      <Badge>Storage is not assignment</Badge>
+      <Badge>Format checks are not signing verification</Badge>
+      <Badge>No plaintext fallback</Badge>
+    </div>
+    {state.busy && <p className="review-caution" role="status">An original private-input operation is in progress. Wait for its own status before starting another session action.</p>}
+  </section>;
+}
+
+function requirementPlatformMatches(platform: string, tab: CredentialTab): boolean {
+  const value = platform.toLocaleLowerCase();
+  if (tab === 'android') return value.includes('android') || value.includes('both');
+  if (tab === 'apple') return value.includes('ios') || value.includes('apple') || value.includes('both');
+  return value.includes('project') || value.includes('github') || value.includes('provider') || value.includes('both');
+}
+
+function PlatformReference({ tab, guide, requirements, onHelp }: {
+  tab: Exclude<CredentialTab, 'vault'>; guide: CredentialGuide | null; requirements: CredentialHelp[]; onHelp: (help: HelpContent) => void;
+}) {
+  const platform = tab === 'apple' ? 'ios' : tab === 'android' ? 'android' : 'project';
+  const kinds = guide?.kinds.filter((kind) => kind.platform === platform) ?? [];
+  const catalogRows = requirements.filter((entry) => requirementPlatformMatches(entry.platform, tab));
+  return <div className="rp-tab-panel" aria-label={`${tab} credential reference`}>
+    <div className="rp-tab-intro"><strong>{tab === 'android' ? 'Android signing and account inputs' : tab === 'apple' ? 'Apple signing and account inputs' : 'Provider and project-level inputs'}</strong><p>Reference guidance from the connected core. It does not read a file, check a credential, sign in to an account or assign anything to the current draft.</p></div>
+    {kinds.length === 0
+      ? <section className="card"><EmptyState compact icon="key" title="No guide entries for this area" description="The connected core did not return reference guidance for these items. Session controls and their own status remain authoritative." /></section>
+      : <section className="card rp-reference-card">
+        <SectionHeading title="Reference fields" description="Format, location and requiredness only. Presence and validity are unknown until the native session checks a supplied input." />
+        {kinds.map((kind) => <article className="rp-reference-group" key={kind.id}>
+          <div className="rp-reference-heading"><h3>{kind.label}</h3><Badge>{kind.platform === 'project' ? 'Project / provider' : kind.platform === 'ios' ? 'Apple' : 'Android'}</Badge></div>
+          <div className="rp-table-wrap"><table className="rp-table">
+            <thead><tr><th scope="col">Field</th><th scope="col">Format</th><th scope="col">Where to find it</th><th scope="col">Needed when</th></tr></thead>
+            <tbody>{kind.fields.map((field) => <tr key={field.id}>
+              <td><div className="inline-heading"><strong>{field.label}</strong><HelpButton content={field} onHelp={onHelp} /></div></td>
+              <td>{field.format}</td>
+              <td>{field.where}</td>
+              <td>{field.requiredWhen}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </article>)}
+        <p className="save-note">Format checks can inspect a supplied envelope, identifiers or document shape. They do not prove signing, certificate validity, account ownership, Store permission or release readiness.</p>
+      </section>}
+    <section className="card rp-reference-card">
+      <SectionHeading title="Core requirement catalogue" description="Names and conditional requirements supplied by the core. Status below is a reference label, not a check of your files." />
+      {catalogRows.length === 0
+        ? <EmptyState compact icon="key" title="No catalogue rows for this area" description="The connected core did not return credential names for this platform. This is not proof that no credential is ever needed." />
+        : <div className="rp-table-wrap"><table className="rp-table">
+          <thead><tr><th scope="col">Requirement</th><th scope="col">Kind</th><th scope="col">Stages</th><th scope="col">Status</th></tr></thead>
+          <tbody>{catalogRows.map((entry, index) => <tr key={`${entry.name}-${index}`}>
+            <td><div className="inline-heading"><strong>{entry.name}</strong><HelpButton content={{ ...entry, label: entry.name }} onHelp={onHelp} /></div><p className="save-note">{entry.what}</p></td>
+            <td>{entry.kind}</td>
+            <td>{entry.stages.join(' · ')}</td>
+            <td><Badge>Not verified</Badge></td>
+          </tr>)}</tbody>
+        </table></div>}
+    </section>
+  </div>;
+}
 
 function AssetGuide({ guide, selected, onSelect, sessionAvailable, onHelp }: { guide: CredentialGuide | null; selected: string; onSelect: (kind: string) => void; sessionAvailable: boolean; onHelp: (help: HelpContent) => void }) {
   const kind = guide?.kinds.find((entry) => entry.id === selected) ?? guide?.kinds[0];
@@ -38,6 +151,7 @@ function AssetGuide({ guide, selected, onSelect, sessionAvailable, onHelp }: { g
 export function Credentials({ catalog, state, controller, project, inputState, inputController, onSettings, onHelp, onOfflineChecks, onAndroidSigning, onStoreAccess, delegation, nativeBusyReason = null }: { catalog: Catalog | null; state: AssetDisplayState; controller: AssetSessionController; project: ProjectSession | null; inputState: ReleaseInputGuidanceState; inputController: ReleaseInputGuidanceController; onSettings: () => void; onHelp: (help: HelpContent) => void; onOfflineChecks: () => void; onAndroidSigning: () => void; onStoreAccess: () => void; delegation?: ReactNode; nativeBusyReason?: string | null }) {
   const [filter, setFilter] = useState('');
   const [selectedGuide, setSelectedGuide] = useState('');
+  const [activeTab, setActiveTab] = useState<CredentialTab>('vault');
   const [preparation, setPreparation] = useState<ReleaseInputPreparationTarget | null>(null);
   const activePreparation = useRef<ReleaseInputPreparationTarget | null>(null);
   const mounted = useRef(true);
@@ -60,7 +174,8 @@ export function Credentials({ catalog, state, controller, project, inputState, i
     if (!mounted.current || !inputController.preparationCurrent(target, target)) return;
     setSelectedGuide(target.guideId);
     if (sessionPreparationKind(target.guideId)) {
-      activePreparation.current = target; setPreparation(target); sessionRef.current?.focus();
+      activePreparation.current = target; setPreparation(target); setActiveTab('vault');
+      requestAnimationFrame(() => sessionRef.current?.focus());
     } else {
       activePreparation.current = null; setPreparation(null);
       // Reveal only on this explicit, still-current help request. Native
@@ -70,17 +185,36 @@ export function Credentials({ catalog, state, controller, project, inputState, i
     }
   };
   const credentials = inputState.help.credentials.filter((entry) => `${entry.name} ${entry.platform} ${entry.what}`.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
-  return <>
-    <PageHeading eyebrow="SIGNING & ACCOUNTS" title="Signing and Store accounts" description="Add the signing files and Store account keys you already use. Importing a file, keeping a copy and using it for a release each ask for your review." />
+  return <div className="release-pages rp-credentials">
+    <PageHeading eyebrow="SIGNING & ACCOUNTS" title="Signing and Store accounts" description="Add the signing files and Store account keys you already use. Importing a file, keeping a copy and using it for a release each ask for your review.">
+      <div className="heading-badges"><Badge tone="info">Private inputs stay local</Badge><Badge>No Store upload</Badge></div>
+    </PageHeading>
     <div className="notice notice-info"><Icon name="lock" /><div>
       <strong>Keep the key your app already uses</strong>
       <p>For an Android app update, use your existing upload key. Replacing it can prevent updates. Private files and passwords belong only in the supported controls below, never in project settings.</p>
       <p>Keep an encrypted backup and its recovery code separately. You need both to restore, including on another Mac. The controls below show which storage and backup actions are available.</p>
     </div></div>
     {nativeBusyReason && <p className="review-caution" role="status">{nativeBusyReason} Private session controls cannot start conflicting work; original status, cancellation and discard remain separate.</p>}
-    <div ref={sessionRef} tabIndex={-1}><CredentialSession state={state} controller={controller} project={project} guide={catalog?.credentialGuide ?? null} onHelp={onHelp} nativeBusyReason={nativeBusyReason}
-      preparation={preparation} isPreparationCurrent={isPreparationCurrent} takePreparation={takePreparation} dismissPreparation={dismissPreparation} /></div>
-    {delegation}
+    <VaultStatus state={state} />
+    <Tabs defaultValue="vault" value={activeTab} onValueChange={(value) => setActiveTab(value as CredentialTab)} className="credentials-tabs">
+      <TabsList aria-label="Signing and account areas">
+        <TabsTrigger value="vault">Vault &amp; Storage</TabsTrigger>
+        <TabsTrigger value="android">Android</TabsTrigger>
+        <TabsTrigger value="apple">Apple</TabsTrigger>
+        <TabsTrigger value="providers">Providers</TabsTrigger>
+      </TabsList>
+      <TabsContent value="vault">
+        <div data-release-panel="vault" className="rp-tab-panel">
+          <div className="rp-tab-intro"><strong>Private session controls</strong><p>Selection, storage and assignment are separate steps. Use only the formats and storage modes this native build reports as available.</p></div>
+          <div ref={sessionRef} tabIndex={-1}><CredentialSession state={state} controller={controller} project={project} guide={catalog?.credentialGuide ?? null} onHelp={onHelp} nativeBusyReason={nativeBusyReason}
+            preparation={preparation} isPreparationCurrent={isPreparationCurrent} takePreparation={takePreparation} dismissPreparation={dismissPreparation} /></div>
+          {delegation}
+        </div>
+      </TabsContent>
+      <TabsContent value="android"><PlatformReference tab="android" guide={catalog?.credentialGuide ?? null} requirements={inputState.help.credentials} onHelp={currentHelp} /></TabsContent>
+      <TabsContent value="apple"><PlatformReference tab="apple" guide={catalog?.credentialGuide ?? null} requirements={inputState.help.credentials} onHelp={currentHelp} /></TabsContent>
+      <TabsContent value="providers"><PlatformReference tab="providers" guide={catalog?.credentialGuide ?? null} requirements={inputState.help.credentials} onHelp={currentHelp} /></TabsContent>
+    </Tabs>
     <ReleaseInputGuidance state={inputState} controller={inputController} onSettings={onSettings} onHelp={onHelp} onGuide={openGuide} />
     <details className="card progressive-disclosure" ref={referenceRef}>
       <summary>Help: where to find your signing files</summary>
@@ -111,5 +245,5 @@ export function Credentials({ catalog, state, controller, project, inputState, i
         <p>Store access: opening the review makes no Store request; you give separate consent there to start a check. The Android check can create a temporary, uncommitted Google Play edit and attempts to delete it. It does not publish a release. Offline checks and signing do not verify Store account access.</p>
       </TechnicalDetails>
     </section>
-  </>;
+  </div>;
 }

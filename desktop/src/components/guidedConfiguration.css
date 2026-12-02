@@ -16,7 +16,7 @@
 .guided-config-stages button:disabled { opacity: .6; }
 .guided-config-stage-number { display: grid; place-items: center; flex-shrink: 0; width: 23px; height: 23px; border-radius: 50%; background: var(--subtle); font-size: 14px; }
 .guided-config-search { justify-content: flex-start; margin-bottom: 17px; }
-.guided-config-search > span { color: var(--muted); font-size: 14px; }
+.guided-config-search > span { color: var(--muted-foreground); font-size: 14px; }
 .guided-config-search input { width: 195px; }
 .guided-config-field { min-width: 0; }
 .guided-config-advanced { margin-block: 16px; padding: 19px; border: 1px solid var(--line); border-radius: 9px; background: var(--c-ffffff); }
@@ -25,7 +25,7 @@
 .guided-config-advanced > p { margin-bottom: 20px; }
 .guided-config-attention-label { margin-left: 13px; font-size: 14px; font-weight: 500; color: var(--c-825d22); }
 .guided-config-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 15px; margin: 18px 0 25px; }
-.guided-config-navigation span { font-size: 14px; color: var(--muted); }
+.guided-config-navigation span { font-size: 14px; color: var(--muted-foreground); }
 .guided-configuration [tabindex="-1"]:focus-visible, .guided-config-advanced summary:focus-visible { outline: 3px solid var(--c-71b8a9); outline-offset: 5px; border-radius: 3px; }
 @media (max-width: 820px) {
   .guided-config-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }

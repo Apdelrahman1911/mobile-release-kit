@@ -490,4 +490,4 @@ export interface DesktopApi extends LocalStoreReconcileApi, LocalStoreExecuteApi
   subscribeConfigEdit(onStatus: (status: unknown) => void): Promise<() => void>;
 }
 
-export type Page = 'dashboard' | 'settings' | 'environment' | 'credentials' | 'metadata' | 'github' | 'releases' | 'artifacts' | 'recovery' | 'automation';
+export type Page = 'dashboard' | 'settings' | 'environment' | 'credentials' | 'metadata' | 'github' | 'releases' | 'store-console' | 'artifacts' | 'recovery' | 'automation';

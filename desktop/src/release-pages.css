@@ -1,0 +1,118 @@
+/* Scoped presentation for the Overview, Build & Release, Recover Work,
+   Signing & Accounts and GitHub pages. Values are semantic Zinc-style tokens
+   mapped onto the app's existing light/dark palette; nothing here grants
+   native authority or hides an original status. */
+.release-pages {
+  --rp-card: var(--mrk-card, var(--c-ffffff));
+  --rp-card-muted: var(--mrk-muted, var(--c-f8fafb));
+  --rp-foreground: var(--mrk-foreground, var(--c-243337));
+  --rp-muted-foreground: var(--mrk-muted-foreground, var(--c-6f7b82));
+  --rp-border: var(--mrk-border, var(--c-e6ebee));
+  --rp-primary: var(--mrk-primary, var(--c-207567));
+  --rp-primary-foreground: var(--mrk-primary-foreground, var(--on-accent));
+  --rp-accent: var(--mrk-accent, var(--c-eaf4f0));
+  --rp-radius: var(--mrk-radius, 10px);
+  --rp-shadow: 0 1px 2px rgb(0 0 0 / .05);
+  color: var(--rp-foreground);
+  min-width: 0;
+}
+.release-pages .page-heading { align-items: flex-start; flex-wrap: wrap; }
+.release-pages .heading-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.rp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 14px;
+  margin: 0 0 22px;
+}
+.rp-kpi-grid-compact { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.rp-kpi, .rp-stat {
+  min-width: 0;
+  border: 1px solid var(--rp-border);
+  border-radius: var(--rp-radius);
+  background: var(--rp-card);
+  box-shadow: var(--rp-shadow);
+}
+.rp-kpi { display: flex; flex-direction: column; gap: 8px; padding: 18px; }
+.rp-kpi-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--rp-muted-foreground); font-size: 11.5px; font-weight: 650; letter-spacing: 1px; text-transform: uppercase; }
+.rp-kpi-label > svg { color: var(--rp-muted-foreground); }
+.rp-kpi-value { color: var(--rp-foreground); font-size: 21px; line-height: 1.35; letter-spacing: -.35px; font-weight: 650; overflow-wrap: anywhere; }
+.rp-kpi > p { margin: 0; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.rp-kpi > .badge { align-self: flex-start; margin-top: auto; }
+.rp-stat { display: flex; flex-direction: column; gap: 5px; padding: 15px 16px; background: var(--rp-card-muted); }
+.rp-stat > span { color: var(--rp-muted-foreground); font-size: 11.5px; font-weight: 650; letter-spacing: .8px; text-transform: uppercase; }
+.rp-stat > strong { color: var(--rp-foreground); font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+.rp-stat > p { margin: 0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+
+.rp-split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, .9fr); align-items: start; gap: 20px; margin-bottom: 22px; }
+.rp-split > .card { margin: 0; }
+.rp-quick-card { min-width: 0; }
+.rp-action-list { display: flex; flex-direction: column; gap: 4px; }
+.rp-action { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; }
+.rp-action:hover:not(:disabled) { border-color: var(--rp-border); background: var(--rp-card-muted); }
+.rp-action:disabled { opacity: .55; }
+.rp-action-icon { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: 8px; background: var(--rp-accent); color: var(--rp-primary); }
+.rp-action > span:nth-child(2) { flex: 1; min-width: 0; }
+.rp-action strong { display: block; font-size: 13px; line-height: 1.45; }
+.rp-action span span { display: block; margin-top: 2px; color: var(--rp-muted-foreground); font-size: 12px; line-height: 1.45; }
+.rp-action > svg { flex-shrink: 0; color: var(--rp-muted-foreground); }
+.rp-wide-button { width: 100%; margin-top: 12px; }
+.rp-activity-card { margin-bottom: 22px; }
+
+.rp-table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--rp-border); border-radius: 8px; background: var(--rp-card); }
+.rp-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 12.5px; }
+.rp-table th, .rp-table td { padding: 10px 12px; border-bottom: 1px solid var(--rp-border); text-align: left; vertical-align: top; }
+.rp-table thead th { background: var(--rp-card-muted); color: var(--rp-muted-foreground); font-size: 11px; font-weight: 650; letter-spacing: .75px; text-transform: uppercase; white-space: nowrap; }
+.rp-table tbody tr:last-child > * { border-bottom: 0; }
+.rp-table tbody tr:hover { background: var(--rp-card-muted); }
+.rp-table td > strong { color: var(--rp-foreground); }
+.rp-table code { font-size: 11.5px; overflow-wrap: anywhere; }
+.rp-table .badge + p { margin-top: 5px; }
+.rp-table-action { white-space: nowrap; }
+.rp-table-action .save-note { max-width: 280px; white-space: normal; }
+.rp-facts-card .rp-table { min-width: 0; }
+.rp-facts-card .rp-table th[scope="row"] { width: 32%; color: var(--rp-muted-foreground); font-weight: 550; }
+.rp-workflow-card .rp-table { min-width: 660px; }
+
+.rp-tab-panel { display: flex; flex-direction: column; gap: 16px; padding-top: 2px; min-width: 0; }
+.rp-tab-panel > .card { margin-bottom: 0; }
+.rp-tab-intro { display: flex; flex-direction: column; gap: 5px; padding: 12px 15px; border-left: 3px solid var(--rp-primary); border-radius: 0 8px 8px 0; background: var(--rp-card-muted); }
+.rp-tab-intro strong { font-size: 13.5px; line-height: 1.45; }
+.rp-tab-intro p { margin: 0; font-size: 12.5px; line-height: 1.6; }
+.rp-tab-intro .badge { align-self: flex-start; margin-top: 3px; }
+
+.rp-vault-card { margin-bottom: 20px; }
+.rp-badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.rp-vault-card .rp-badge-row { margin-top: 14px; }
+.rp-vault-card .rp-kpi-grid { margin-bottom: 0; }
+
+.rp-reference-card > .section-heading { margin-bottom: 14px; }
+.rp-reference-group { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--rp-border); }
+.rp-reference-group:first-of-type { padding-top: 0; margin-top: 0; border-top: 0; }
+.rp-reference-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.rp-reference-heading h3 { margin: 0; }
+.rp-reference-card .rp-table { min-width: 620px; }
+
+.rp-triage-card { margin-bottom: 22px; }
+.rp-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px; padding: 0; list-style: none; }
+.rp-steps li { display: flex; gap: 10px; padding: 12px; border: 1px solid var(--rp-border); border-radius: 8px; background: var(--rp-card-muted); }
+.rp-steps li > span { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; border-radius: 50%; background: var(--rp-primary); color: var(--rp-primary-foreground); font-size: 12px; font-weight: 650; }
+.rp-steps strong { display: block; margin-bottom: 3px; font-size: 12.5px; }
+.rp-steps p { margin: 0; font-size: 12px; line-height: 1.55; }
+.rp-triage-table { min-width: 680px; }
+
+.rp-github-summary { margin-bottom: 20px; }
+.rp-github .rp-tab-panel > .notice { margin-bottom: 0; }
+.rp-github .rp-tab-panel > .github-form { margin-bottom: 0; }
+.rp-github .rp-tab-panel > section[aria-label="Optional GitHub tasks"] { display: flex; flex-direction: column; gap: 8px; }
+.rp-github .rp-tab-panel > section[aria-label="Optional GitHub tasks"] > .section-heading { margin-bottom: 6px; }
+
+@media (max-width: 1120px) {
+  .rp-split { grid-template-columns: 1fr; }
+  .rp-steps { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .release-pages .ui-tabs__trigger { flex: 1 1 auto; justify-content: center; }
+  .rp-kpi, .rp-stat { padding: 14px; }
+  .rp-kpi-value { font-size: 19px; }
+}

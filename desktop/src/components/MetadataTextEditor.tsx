@@ -262,6 +262,9 @@ export function MetadataTextEditor({ state, controller, session, onShowProject, 
   const oldContexts = retained.filter((item) => item.context.projectId === state.projectId && !state.choices.some((choice) => choice.key === item.context.key));
   const loadReason = controller.loadReason(); const validateReason = controller.validateReason(); const reviewReason = controller.startReason();
   const currentValidation = entry ? controller.validationCurrent(entry) : false;
+  const fields = entry?.fields ?? [];
+  const baseline = entry?.baseline ?? null;
+  const changedFields = baseline ? fields.filter((field) => field.text !== (baseline.originals.find((original) => original.id === field.id)?.text ?? '')).length : 0;
   const askDiscard = (key: string, action: 'reset' | 'latest' | 'forget', label: string) => {
     const binding = controller.discardBinding(key); if (binding) setDiscard({ binding, action, label });
   };
@@ -269,6 +272,12 @@ export function MetadataTextEditor({ state, controller, session, onShowProject, 
     <section className="card metadata-text-editor" aria-labelledby={`${id}-title`}>
       <SectionHeading title="Store text" description="Choose a language, load its text, edit it and save. Android has three text fields and iOS has five."><Badge>{state.mode === 'preview' ? 'Browser preview · unavailable' : 'Selected text only'}</Badge></SectionHeading>
       <h3 id={`${id}-title`} className="sr-only">Configured public locale text</h3>
+      <div className="listing-counter-row" aria-label="Store text counters">
+        <span className="listing-counter"><strong>{fields.length}</strong>{fields.length === 1 ? 'text field' : 'text fields'}</span>
+        <span className="listing-counter"><strong>{entry?.baseline?.source === 'saved' ? 'Saved' : entry?.baseline ? 'Observed' : 'Not loaded'}</strong>baseline</span>
+        <span className="listing-counter"><strong>{changedFields}</strong>{changedFields === 1 ? 'unsaved change' : 'unsaved changes'}</span>
+        {entry?.validation && <Badge tone={!currentValidation ? 'warning' : entry.validation.result.valid ? 'info' : 'danger'}>{!currentValidation ? 'Check again' : entry.validation.result.valid ? 'Validated' : 'Needs changes'}</Badge>}
+      </div>
       <p className="metadata-public-note">This text is public. Don’t paste passwords, private contacts or test accounts.</p>
       <div className="metadata-context-row"><label htmlFor={`${id}-context`}>Language</label><select id={`${id}-context`} value={state.selectedKey ?? ''} disabled={!session || !state.choices.length && !oldContexts.length} onChange={(event) => controller.selectContext(event.target.value)}>
         <option value="" disabled>No languages set up yet</option><optgroup label="Your languages">{state.choices.map((choice) => <option key={choice.key} value={choice.key}>{choice.platform} / {choice.locale}</option>)}</optgroup>
@@ -298,7 +307,7 @@ export function MetadataTextEditor({ state, controller, session, onShowProject, 
           {result?.issues.length ? <ul className="issues">{result.issues.map((issue) => <li key={issue.code}><Badge tone={currentValidation ? 'danger' : 'warning'}>{currentValidation ? issue.status : 'Earlier result'}</Badge><div><strong>{issue.message}</strong><code>{issue.code}</code></div></li>)}</ul> : null}
         </div>;
       })}</div> : <EmptyState compact icon="metadata" title={entry?.loadRequest ? 'Reading only the selected public text…' : 'No public text has been loaded'} description="Nothing is read from another locale or inferred from an unsafe file. Missing known leaves are shown only after a successful bounded core observation." />}
-      <div className="button-row metadata-text-actions"><button type="button" className="button secondary" disabled={validateReason !== null} aria-describedby={`${id}-validate-reason`} onClick={() => void controller.validate()}>{entry?.validationRequest ? 'Checking text…' : 'Check text'}</button><ActionHelp state={state} id="validate" onHelp={onHelp} />
+      <div className="button-row metadata-text-actions metadata-save-bar" role="group" aria-label="Store text save and review actions"><button type="button" className="button secondary" disabled={validateReason !== null} aria-describedby={`${id}-validate-reason`} onClick={() => void controller.validate()}>{entry?.validationRequest ? 'Checking text…' : 'Check text'}</button><ActionHelp state={state} id="validate" onHelp={onHelp} />
         <button type="button" className="button primary" disabled={reviewReason !== null} aria-describedby={`${id}-review-reason`} onClick={() => controller.start()}>Review changes<Icon name={reviewReason ? 'lock' : 'search'} size={16} /></button><ActionHelp state={state} id="review" onHelp={onHelp} />
         {entry && <><button type="button" className="text-button" disabled={!metadataTextDirty(entry) || controller.discardReason(entry.context.key) !== null} onClick={() => askDiscard(entry.context.key, 'reset', 'Discard text draft changes')}>Discard text changes</button><ActionHelp state={state} id="discard" onHelp={onHelp} /></>}
       </div><p id={`${id}-validate-reason`} className="save-note">{validateReason ?? 'Checks length and format. Nothing is saved or sent.'}</p>

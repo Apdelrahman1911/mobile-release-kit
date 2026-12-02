@@ -250,7 +250,7 @@ export function projectInitializationReducer(state: ProjectInitializationState, 
 
 const availabilityCopy: Record<EditAvailability, string> = {
   available: 'Native local initialization review is available. No file change happens without a new full plan and explicit confirmation.',
-  unsupported_platform: 'Local initialization writes are unavailable on this platform. This slice requires the separately qualified native initialization backend.',
+  unsupported_platform: 'This platform does not support writing the initial project settings.',
   runtime_unqualified: 'This build has no qualified local-initialization writer. Its distinct production gate remains disabled; configuration saving or a passive preview cannot enable it.',
   cleanup_unknown: 'Native ownership or cleanup is unverified. No new edit or repeated Apply is allowed; retain the original operation and recovery evidence.',
   shutdown: 'The native application is stopping. No local initialization edit can be opened.',

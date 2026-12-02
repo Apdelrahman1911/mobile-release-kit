@@ -14,7 +14,7 @@ export interface AndroidToolSetupProps {
 
 /** Another view of the same app-owned controller, not another tool owner. */
 export function AndroidToolSetup({ state, controller, onHelp, sectionRef }: AndroidToolSetupProps) {
-  return <section className="card" aria-label="Set up build tools" tabIndex={-1} ref={sectionRef}>
+  return <section className="card tool-setup-panel" aria-label="Set up build tools" tabIndex={-1} ref={sectionRef}>
     <SectionHeading title="Set up build tools"
       description="Use an existing protected copy first. Choose source folders only when you need to prepare another copy." />
     <p>These controls do not build or publish your app. Choosing folders, checking tools and approving a protected copy remain separate steps.</p>

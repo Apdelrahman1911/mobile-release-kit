@@ -22,7 +22,7 @@ export function ProgressiveDisclosure({ title, description, children, needsAtten
     summary.current?.focus({ preventScroll: true });
     details.current?.scrollIntoView({ block: 'nearest' });
   }, [reveal]);
-  return <details ref={details} className="guided-disclosure" open={setupDisclosureOpen(expanded, needsAttention)}
+  return <details ref={details} className="guided-disclosure ui-disclosure" open={setupDisclosureOpen(expanded, needsAttention)}
     onToggle={(event) => {
       const requested = event.currentTarget.open;
       if (!requested && needsAttention) event.currentTarget.open = true;

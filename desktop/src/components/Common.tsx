@@ -6,7 +6,7 @@ import { Icon } from './Icon.tsx';
 import type { IconName } from './Icon.tsx';
 
 export function Badge({ children, tone = 'neutral', dot = false }: { children: ReactNode; tone?: Tone; dot?: boolean }) {
-  return <span className={`badge badge-${tone}`}>{dot && <span className="badge-dot" />}{children}</span>;
+  return <span className={`badge badge-${tone}`}>{dot && <span className="badge-dot" aria-hidden="true" />}{children}</span>;
 }
 
 export function HelpButton({ content, onHelp }: { content: HelpContent; onHelp: (help: HelpContent) => void }) {

@@ -67,7 +67,7 @@ export function PrepareBuildEnvironment({ state, controller, compact = false, to
   const report = op?.result?.kind === 'staged-tool-sources' ? op.result : null;
   const staged = report && stagedToolSourceGuidance(report, state.presentation);
   const busy = toolsBusy || retained;
-  return <section className="card" aria-label="Prepare Android build environment" aria-busy={state.pending !== null || state.requestPending}>
+  return <section className="card tool-preparation-panel" aria-label="Prepare Android build environment" aria-busy={state.pending !== null || state.requestPending}>
     <div className="section-heading"><div><h2>{title}</h2><p>Reuse compatible tools first. Downloads are optional and always need your approval.</p></div></div>
     {problem && <p className="notice notice-warning" role="status">{problem}</p>}
     {state.prerequisite && <div className="notice notice-info"><div>
@@ -126,7 +126,7 @@ export function PrepareBuildEnvironment({ state, controller, compact = false, to
       choosePrepared={choosePreparedSource} chooseExisting={chooseSource} openRegistration={openRegistration} /> :
       staged && <div className="notice notice-info" role="status"><div><strong>{staged.title}</strong><p>{staged.body}</p></div></div>}
     {originalControls}
-    <details><summary>Existing tools &amp; manual setup</summary>
+    <details className="diagnostic-disclosure"><summary>Existing tools &amp; manual setup</summary>
       <p>Keep your working JDK, Android SDK and Gradle installation. Finish choosing the folders you need, then check existing protected tools and read saved inputs before checking required tools again. These checks keep your folder choices and do not approve a download or protected copy. Inspect and approve the protected copy in Set up build tools below.</p>
       <div className="button-row"><button type="button" className="button secondary" disabled={busy} onClick={() => void refreshCatalog()}>Check existing protected tools</button>
         <button type="button" className="button secondary" disabled={busy || readSavedInputsReason !== null} onClick={() => void readSavedInputs()}>Read saved inputs</button>

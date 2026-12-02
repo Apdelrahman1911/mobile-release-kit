@@ -1,6 +1,4 @@
-import { AgentLocalHistory } from './components/AgentLocalHistory.tsx';
 import { AgentLocalHistoryController } from './agentLocalHistoryController.ts';
-import { AgentStorePreparation } from './components/AgentStorePreparation.tsx';
 import { StorePreparationController } from './agentStorePreparationController.ts';
 import { storePreparationInput, storePreparationPeerReason, storePreparationNativeOperation, storePreparationRelease } from './agentStorePreparation.ts';
 import { captureCounterSaved, COUNTER_PURPOSE } from './versionCounterSetup.ts';
@@ -23,7 +21,6 @@ import { LocalStoreExecuteController, localStoreExecuteOwnerReason } from './loc
 import { LocalStoreExecute } from './components/LocalStoreExecute.tsx';
 import { LocalStorePrepareController, localStorePrepareOwnerReason } from './localStorePrepare.ts';
 import { LocalStorePrepare } from './components/LocalStorePrepare.tsx';
-import { AgentStoreAccess } from './components/AgentStoreAccess.tsx';
 import { AgentStoreAccessController } from './agentStoreAccessController.ts';
 import { storeReviewFromState } from './agentStoreAccess.ts';
 import { storeSelectedPeerReason } from './agentStoreRelease.ts';
@@ -202,6 +199,8 @@ import { Metadata } from './pages/Metadata.tsx';
 import { Recovery, Releases, revealReleaseSection } from './pages/Future.tsx';
 import { Artifacts } from './pages/Artifacts.tsx';
 import { GitHub } from './pages/GitHub.tsx';
+import { StoreConsole } from './pages/StoreConsole.tsx';
+import { AutomationConsole } from './components/AutomationConsole.tsx';
 
 interface IdentityInput { platform: 'android' | 'ios'; target: string }
 interface IdentityBinding { service: object; native: ProjectIdentityNativeController; ui: ProjectIdentityController; rebindFailed: boolean; proposal: AgentIdentityProposal | null; proposalSeeded: boolean; actions: AgentIdentityActionController | null }
@@ -209,6 +208,20 @@ interface IdentityPermissionOrigin { service: object; api: AgentIdentityApi }
 interface IdentityPermissionWork { promise: Promise<unknown> | null; superseded: boolean; origin: IdentityPermissionOrigin }
 const emptyIdentitySubscribe = () => () => {};
 const emptyIdentitySnapshot = () => null;
+
+type ThemePreference = 'light' | 'dark' | 'system';
+const THEME_KEY = 'mrk.theme';
+const SIDEBAR_KEY = 'mrk.sidebar.collapsed';
+const collapsedOnLoad = (() => {
+  try { const stored = globalThis.localStorage?.getItem(SIDEBAR_KEY); if (stored !== null) return stored === '1'; } catch { /* use width preference */ }
+  return typeof globalThis.innerWidth === 'number' && globalThis.innerWidth < 1120;
+})();
+const themeOnLoad = (): ThemePreference => {
+  try {
+    const stored = globalThis.localStorage?.getItem(THEME_KEY);
+    return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+  } catch { return 'system'; }
+};
 
 // Only the actual saved configuration supplies source coordinates. This is
 // input selection, not a native checkout, Store fact or eligibility decision.
@@ -253,6 +266,8 @@ export function App() {
   const [choosing, setChoosing] = useState(false);
   const [chooseError, setChooseError] = useState<ApiError | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsedOnLoad);
+  const [theme, setTheme] = useState<ThemePreference>(themeOnLoad);
   const [cliAccessReveal, setCliAccessReveal] = useState(0);
   const [identityReveal, setIdentityReveal] = useState(0);
   const [releaseCheckFocus, setReleaseCheckFocus] = useState<'offline' | 'android-signing' | 'store-access' | null>(null);
@@ -2004,6 +2019,30 @@ export function App() {
   }, [currentNavigation, preview]);
 
   useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'system') root.removeAttribute('data-theme');
+    else root.dataset.theme = theme;
+    try { globalThis.localStorage?.setItem(THEME_KEY, theme); } catch { /* appearance stays for this session */ }
+  }, [theme]);
+
+  useEffect(() => {
+    try { globalThis.localStorage?.setItem(SIDEBAR_KEY, sidebarCollapsed ? '1' : '0'); } catch { /* preference stays for this session */ }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const toggleSidebar = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'b') return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
+      if (document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      setSidebarCollapsed((collapsed) => !collapsed);
+    };
+    window.addEventListener('keydown', toggleSidebar);
+    return () => window.removeEventListener('keydown', toggleSidebar);
+  }, []);
+
+  useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       retireIdentity();
       externalObserverRef.current?.beforeWorkspaceAction();
@@ -2367,6 +2406,32 @@ export function App() {
   // uncertain grant is surfaced on every other page until it is resolved.
   const automationAttention = agentLocalHistory.ownerReason() ?? agentStoreReason;
 
+  const sessionBadgeTone = preview || appleProvisioningState.issue !== null || toolAcquisitionState.issue !== null || artifactInspectionState.nativeBlocked || initializationState.nativeBlocked || metadataImagesState.nativeBlocked || metadataImagesState.integrityFailed || metadataImagesState.generationLost || metadataImagesState.selectionIssue || metadataImagesState.editIssue || saveState.nativeBlocked || workflowState.nativeBlocked || metadataState.edit.nativeBlocked || versionEditState.edit.nativeBlocked || diagnosticsState.nativeBlocked || localHistoryState.blocked || localStoreState.blocked || localStorePrepareState.blocked || localStoreExecuteState.blocked || localStoreReconcileState.blocked || offlinePreflightState.nativeBlocked || androidBuildState.nativeBlocked || projectRecoveryState.nativeBlocked || iosArchiveState.nativeBlocked ? 'warning' : 'neutral';
+  const sessionBadgeLabel = preview ? 'Browser preview' : initializationState.status?.active ? 'Project setup in progress' : recoveryBusy() ? 'Recovery in progress' : androidBusy() ? 'Android build in progress' : iosBusy() ? 'iOS build in progress' : artifactBusy() ? 'Build files in progress' : localHistoryBusy() ? 'Release history in progress' : storeBusy() ? 'Store operation in progress' : preflightBusy() ? 'Local checks in progress' : toolPreparationBusy() ? 'Tool preparation in progress' : diagnosticsState.status?.active ? 'Build tools in progress' : saveState.status?.active ? 'Project settings task in progress' : workflowState.status?.active ? 'GitHub files task in progress' : metadataImagesOwnerReason(metadataImagesState) ? 'Store images in progress' : metadataState.edit.status?.active ? 'Store listing task in progress' : versionEditState.edit.status?.active ? 'Version task in progress' : localEditingLabel;
+  const engineState = loading ? 'loading' : bootError ? 'error' : preview ? 'preview' : info?.runtime.state ?? 'unknown';
+  const engineLabel = loading ? 'Connecting' : bootError ? 'Service offline' : preview ? 'Preview data'
+    : info?.runtime.state === 'available' ? info.runtime.mode === 'bundled' ? 'Bundled engine ready' : 'Development engine ready'
+      : info?.runtime.state === 'disabled' ? 'Engine disabled' : info ? 'Engine unavailable' : 'Engine not checked';
+  const engineDetail = preview ? 'Illustration only · no engine connected'
+    : bootError ? bootError.message
+      : info?.runtime.reason ?? (info?.runtime.state === 'available' ? 'Local engine connected. No browser fallback or mock engine is enabled.' : 'A trusted packaged runtime has not been supplied.');
+  const healthLabel = loading ? 'Connecting to the local service' : bootError ? 'Local service unavailable'
+    : preview ? 'Example data only' : info?.runtime.state === 'available' ? 'Local engine ready'
+      : info?.runtime.state === 'disabled' ? 'Engine disabled' : info ? 'Engine unavailable' : 'Engine not checked';
+  const healthDetail = preview ? 'No native bridge · never release evidence'
+    : bootError ? 'No browser fallback or mock engine has been enabled.'
+      : 'Configuration is not verification. No automatic publishing.';
+  const savedConfigData = session?.snapshot?.config.data ?? null;
+  const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'));
+  const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'));
+  const configurationSave = <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings' || page === 'metadata'} onReviewVersion={showVersionProject}
+    onInspectRecovery={(projectId) => configEdit.inspectRecovery(projectId)} onRecoveryApply={(binding) => configEdit.applyRecovery(binding)}
+    recoveryReason={workspace.selectedId ? configEdit.inspectRecoveryReason(workspace.selectedId) : 'Select an original registered project first.'}
+    recoveryApplyBinding={configEdit.currentRecoveryApplyBinding()} onRecoveryClose={() => configEdit.requestRecoveryClose()}
+    onRecoveryReload={(projectId) => { if (!configEdit.getSnapshot().status?.active && !configEdit.getSnapshot().nativeBlocked) void loadSnapshot(projectId, true); }}
+    onCheck={() => void configEdit.checkStatus()} onClose={() => configEdit.requestClose()} onApply={(binding) => { const projectId = configEdit.getSnapshot().attempt?.binding.projectId; if (projectId) dispatch({ type: 'config-save-intent', projectId }); releaseInputs.saveIntent(); releaseVersion.saveIntent(); return configEdit.apply(binding); }}
+    onShowProject={(projectId) => { dispatch({ type: 'switch', projectId }); navigate('settings'); }} onHelp={setHelp} />;
+
   const toolPreparationView: PrepareBuildEnvironmentProps = {
     state: toolAcquisitionState, controller: toolAcquisition,
     toolsBusy: loading || choosing || savedCommandBusy() !== null || diagnosticsOwnerReason(diagnosticsState) !== null,
@@ -2378,18 +2443,70 @@ export function App() {
     openRegistration: () => { const section = androidToolSetupSection.current; section?.focus({ preventScroll: true }); section?.scrollIntoView({ block: 'start' }); },
   };
 
-  return <div className="app-shell">
+  return <div className={`app-shell shell-frame${sidebarCollapsed ? ' is-collapsed' : ''}`}>
     <a className="skip-link" href="#main-content">Skip to workspace</a>
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-mark"><Icon name="box" size={25} /></span><div>Mobile Release Kit<span>THE KIT FOR A CAREFUL LAUNCH</span></div></div>
-      <div className="project-switcher"><label htmlFor="project-switch">CURRENT PROJECT</label><div className="project-switcher-control"><span className="project-switch-icon"><Icon name="folder" size={18} /></span><select id="project-switch" aria-label="Switch project; unsaved configuration, text and version drafts are retained" value={workspace.selectedId ?? ''} onChange={(event) => dispatch({ type: 'switch', projectId: event.target.value })}><option value="" disabled>{choosing ? 'Opening project…' : 'Choose a project'}</option>{Object.values(workspace.projects).map((entry) => <option key={entry.project.id} value={entry.project.id}>{entry.project.name}{isDirty(entry) ? ' • unsaved config' : ''}{metadataProjectDirty(metadataState.entries, entry.project.id) ? ' • unsaved text' : ''}{versionProjectDirty(versionEditState, entry.project.id) ? ' • unsaved version' : ''}</option>)}</select><button type="button" className="icon-button" disabled={chooseDisabled} aria-label={preview ? 'Load example project' : 'Open another project folder'} onClick={() => void chooseProject()}><Icon name="plus" size={16} /></button></div></div>
-      <WorkspaceNavigation page={page} onNavigate={navigate} attention={{ automation: !!automationAttention }} />
-      <div className="sidebar-footer"><div className="foundation-label"><span className="local-dot" />{localEditingLabel}</div><p>Thoughtful preparation.<br />No accidental releases.</p><div className="sidebar-version"><span>{`DESKTOP ${info?.appVersion ?? 'Not loaded'}`}</span><Icon name="shield" size={14} /></div></div>
+    <aside className="app-sidebar" aria-label="Application sidebar">
+      <div className="shell-sidebar-head">
+        <button type="button" className="shell-brand" onClick={() => navigate('dashboard')} title="Open Overview">
+          <span className="brand-mark"><Icon name="rocket" size={20} /></span>
+          <span className="shell-brand-copy"><strong>Mobile Release Kit</strong></span>
+        </button>
+      </div>
+      <div className="shell-switcher">
+        <div className="shell-switcher-head"><span className="shell-switcher-label">Workspace</span><span className="shell-switcher-count">{Object.keys(workspace.projects).length || 'No'} {Object.keys(workspace.projects).length === 1 ? 'project' : 'projects'}</span></div>
+        <div className="shell-switcher-control">
+          <span className="shell-switcher-icon"><Icon name="folder" size={16} /></span>
+          <label className="sr-only" htmlFor="project-switch">Current project</label>
+          <div className="shell-switcher-select-wrap">
+            <select id="project-switch" aria-label="Switch project; unsaved configuration, text and version drafts are retained" value={workspace.selectedId ?? ''} onChange={(event) => dispatch({ type: 'switch', projectId: event.target.value })}><option value="" disabled>{choosing ? 'Opening project…' : 'Choose a project'}</option>{Object.values(workspace.projects).map((entry) => <option key={entry.project.id} value={entry.project.id}>{entry.project.name}{isDirty(entry) ? ' • unsaved config' : ''}{metadataProjectDirty(metadataState.entries, entry.project.id) ? ' • unsaved text' : ''}{versionProjectDirty(versionEditState, entry.project.id) ? ' • unsaved version' : ''}</option>)}</select>
+            <span className="shell-switcher-chevron" aria-hidden="true"><Icon name="chevronsUpDown" size={13} /></span>
+          </div>
+          <button type="button" className="shell-switcher-add" disabled={chooseDisabled} aria-label={preview ? 'Load example project' : 'Open another project folder'} title={preview ? 'Load example project' : 'Open another project folder'} onClick={() => void chooseProject()}><Icon name="folderPlus" size={15} /></button>
+        </div>
+        <p className="shell-switcher-path" title={session?.project.path ?? undefined}>{session?.project.path ?? (preview ? 'Example folder · no files read' : 'No folder selected')}</p>
+      </div>
+      <WorkspaceNavigation page={page} onNavigate={navigate} attention={{ automation: !!automationAttention }} collapsed={sidebarCollapsed} />
+      <div className="shell-sidebar-footer">
+        <div className="shell-footer-health" data-state={engineState} title={engineDetail}>
+          <span className="shell-health-dot" aria-hidden="true" />
+          <div><strong>{healthLabel}</strong><span>{healthDetail}</span></div>
+        </div>
+        <div className="shell-theme" role="group" aria-label="Appearance">
+          <button type="button" aria-pressed={theme === 'light'} aria-label="Use light appearance" title="Use light appearance" onClick={() => setTheme('light')}><Icon name="sun" size={14} /><span>Light</span></button>
+          <button type="button" aria-pressed={theme === 'dark'} aria-label="Use dark appearance" title="Use dark appearance" onClick={() => setTheme('dark')}><Icon name="moon" size={14} /><span>Dark</span></button>
+          <button type="button" aria-pressed={theme === 'system'} aria-label="Follow system appearance" title="Follow system appearance" onClick={() => setTheme('system')}><Icon name="monitor" size={14} /><span>System</span></button>
+        </div>
+        <div className="shell-footer-meta">
+          <span className="shell-footer-mode" title={localEditingLabel}>{localEditingLabel}</span>
+          <span className="shell-footer-version">Desktop {info?.appVersion ?? 'Not loaded'}</span>
+        </div>
+      </div>
     </aside>
-    <div className="workspace">
-      <header className="topbar"><div className="breadcrumbs"><Icon name="folder" size={16} /><span>{session?.project.name ?? 'Workspace'}</span><Icon name="chevron" size={13} /><strong>{currentNavigation?.label}</strong></div><div className="topbar-status"><TechnicalDetailsToggle /><span className="no-write-note"><Icon name="lock" size={13} />No automatic publishing</span><Badge tone={preview || appleProvisioningState.issue !== null || toolAcquisitionState.issue !== null || artifactInspectionState.nativeBlocked || initializationState.nativeBlocked || metadataImagesState.nativeBlocked || metadataImagesState.integrityFailed || metadataImagesState.generationLost || metadataImagesState.selectionIssue || metadataImagesState.editIssue || saveState.nativeBlocked || workflowState.nativeBlocked || metadataState.edit.nativeBlocked || versionEditState.edit.nativeBlocked || diagnosticsState.nativeBlocked || localHistoryState.blocked || localStoreState.blocked || localStorePrepareState.blocked || localStoreExecuteState.blocked || localStoreReconcileState.blocked || offlinePreflightState.nativeBlocked || androidBuildState.nativeBlocked || projectRecoveryState.nativeBlocked || iosArchiveState.nativeBlocked ? 'warning' : 'neutral'}>{preview ? 'Browser preview' : initializationState.status?.active ? 'Project setup in progress' : recoveryBusy() ? 'Recovery in progress' : androidBusy() ? 'Android build in progress' : iosBusy() ? 'iOS build in progress' : artifactBusy() ? 'Build files in progress' : localHistoryBusy() ? 'Release history in progress' : storeBusy() ? 'Store operation in progress' : preflightBusy() ? 'Local checks in progress' : toolPreparationBusy() ? 'Tool preparation in progress' : diagnosticsState.status?.active ? 'Build tools in progress' : saveState.status?.active ? 'Project settings task in progress' : workflowState.status?.active ? 'GitHub files task in progress' : metadataImagesOwnerReason(metadataImagesState) ? 'Store images in progress' : metadataState.edit.status?.active ? 'Store listing task in progress' : versionEditState.edit.status?.active ? 'Version task in progress' : localEditingLabel}</Badge></div></header>
+    <div className="app-workspace">
+      <header className="app-topbar">
+        <div className="shell-topbar-leading">
+          <button type="button" className="shell-icon-button shell-collapse-button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-keyshortcuts="Meta+B Control+B" title={`${sidebarCollapsed ? 'Expand' : 'Collapse'} sidebar (⌘B / Ctrl+B)`} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
+            <Icon name={sidebarCollapsed ? 'panelLeftOpen' : 'panelLeftClose'} size={18} />
+          </button>
+          <nav className="shell-breadcrumbs" aria-label="Breadcrumb">
+            <span className="shell-crumb-project" title={session?.project.path ?? 'No project selected'}><Icon name="folder" size={14} /><span>{session?.project.name ?? 'Workspace'}</span></span>
+            <Icon name="chevron" size={12} className="shell-crumb-separator" />
+            <strong aria-current="page">{currentNavigation.label}</strong>
+          </nav>
+        </div>
+        <div className="shell-topbar-actions">
+          <span className="shell-runtime" data-state={engineState} title={engineDetail}><span className="shell-runtime-dot" aria-hidden="true" />{engineLabel}</span>
+          <button type="button" className="shell-refresh-button" disabled={!session || loading || session.snapshotRequest !== null || refreshReason !== null}
+            aria-label="Refresh saved project files" title={!session ? 'Choose a project first.' : refreshReason ?? 'Read saved project files again. Your draft is kept.'}
+            onClick={() => { if (session) void loadSnapshot(session.project.id); }}>
+            <Icon name="refresh" size={15} className={session?.snapshotRequest ? 'spin' : ''} /><span>Refresh</span>
+          </button>
+          <TechnicalDetailsToggle />
+          <span className="shell-activity-status" title={sessionBadgeLabel}><Badge tone={sessionBadgeTone} dot>{sessionBadgeLabel}</Badge></span>
+        </div>
+      </header>
       {preview && <div className="preview-banner" role="status"><Icon name="environment" size={19} /><div><strong>BROWSER PREVIEW — EXAMPLE DATA ONLY</strong><span>No native bridge, project files, core validation, credentials, or release operations. Never use this view as evidence.</span></div></div>}
-      <main id="main-content" tabIndex={-1} ref={main}>
+      <main id="main-content" tabIndex={-1} ref={main} className="shell-main">
         <section className="activity-region" aria-label="Activity and alerts">
         {page !== 'automation' && automationAttention && <div className="notice notice-warning" role="status">
           <Icon name="terminal" /><div><strong>A command-line request needs your attention</strong>
@@ -2508,13 +2625,7 @@ export function App() {
         {page !== 'releases' && <GitHubRelease state={githubReleaseState} controller={githubRelease} compact onShow={() => navigate('releases')} onHelp={setHelp} />}
         </section>
         <ServiceConfigurationAccess controller={configEdit.agent} detailed={false} onShow={() => navigate('settings')} />
-        <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings' || page === 'metadata'} onReviewVersion={showVersionProject}
-          onInspectRecovery={(projectId) => configEdit.inspectRecovery(projectId)} onRecoveryApply={(binding) => configEdit.applyRecovery(binding)}
-          recoveryReason={workspace.selectedId ? configEdit.inspectRecoveryReason(workspace.selectedId) : 'Select an original registered project first.'}
-          recoveryApplyBinding={configEdit.currentRecoveryApplyBinding()} onRecoveryClose={() => configEdit.requestRecoveryClose()}
-          onRecoveryReload={(projectId) => { if (!configEdit.getSnapshot().status?.active && !configEdit.getSnapshot().nativeBlocked) void loadSnapshot(projectId, true); }}
-          onCheck={() => void configEdit.checkStatus()} onClose={() => configEdit.requestClose()} onApply={(binding) => { const projectId = configEdit.getSnapshot().attempt?.binding.projectId; if (projectId) dispatch({ type: 'config-save-intent', projectId }); releaseInputs.saveIntent(); releaseVersion.saveIntent(); return configEdit.apply(binding); }}
-          onShowProject={(projectId) => { dispatch({ type: 'switch', projectId }); navigate('settings'); }} onHelp={setHelp} />
+        {page !== 'settings' && configurationSave}
         {page !== 'dashboard' && (initializationState.attempt || initializationState.nativeBlocked || initialization.agent.busyReason()) && <ProjectInitialization controller={initialization} state={initializationState} setup={githubSetup} setupState={githubState} compact/>}
         {page !== 'github' && workflowPanel(false)}
         {page !== 'metadata' && <MetadataTextSave state={metadataState} controller={metadataText} detailed={false} onShowProject={showMetadataProject} onHelp={setHelp} />}
@@ -2549,7 +2660,11 @@ export function App() {
           versionEditor={<><VersionReservePanel controller={versionReserve} /><ReleaseVersionEditor state={versionEditState} controller={versionEdit} session={session} onSettings={() => navigate('settings')} onHelp={setHelp} onShowProject={showVersionProject} onGit={() => navigate('github')} /></>}
           releaseVersionState={releaseVersionState} releaseVersionReason={releaseVersion.startReason()} onReadVersion={() => { externalObserver.beforeWorkspaceAction(); artifactInspection.versionIntent(); androidBuild.versionIntent(); iosArchive.versionIntent(); toolAcquisition.versionIntent(); appleProvisioning.versionIntent(); githubPublication.versionIntent(); void releaseVersion.read(); }}
           onChoose={() => void chooseProject()} onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} onNavigate={navigate} onHelp={setHelp} />}
-        {page === 'settings' && <><PageHeading eyebrow="PROJECT SETTINGS" title="Set up your project" description="Change your app settings one group at a time. Review the proposed file changes before saving." />{editor()}
+        {page === 'settings' && <div className="shell-settings-page">
+          <PageHeading eyebrow="PROJECT SETTINGS" title="Set up your project" description="Change your app settings one group at a time. Review the proposed file changes before saving." />
+          <div className="shell-settings-layout">
+            <div className="shell-settings-form">
+              {editor()}
           <ProgressiveDisclosure title="App ID · keep this app or set up a separate new app" needsAttention={identityAttention} reveal={identityReveal}>
             <p>Keep the current ID when updating an existing app. This editor reads saved files; it never saves or replaces your unsaved settings draft.</p>
             {identityBinding && identityBinding.service === pathService.current && mode === 'native' ? <>
@@ -2600,7 +2715,15 @@ export function App() {
               {agentRequests?.requests.map((row) => <p key={row.intentId}><code>{row.intentId}</code> · {row.state}
                 {row.operationId && <> · original session <code>{row.operationId}</code>; query its separate operation history (which may be unavailable)</>}</p>)}
             </section>}
-          </ProgressiveDisclosure></>}
+          </ProgressiveDisclosure>
+            </div>
+            <aside className="shell-settings-review" aria-label="Project settings review and save">
+              <div className="shell-review-heading"><span className="eyebrow">REVIEW &amp; SAVE</span><h2>Check before saving</h2><p>Review the exact proposed file changes here. Your draft stays open and nothing is written until you confirm.</p></div>
+              {configurationSave}
+              <p className="shell-review-note"><Icon name="shield" size={14} />Configuration is not verification. A saved file does not make a build, signing identity or Store release ready.</p>
+            </aside>
+          </div>
+        </div>}
         {page === 'environment' && <Environment info={info} api={api} preparationController={installationPreparation.current(api)} preview={preview} session={session} state={environmentState} controller={environment}
           diagnosticsState={diagnosticsState} diagnosticsController={diagnostics} toolDelegation={<ProgressiveDisclosure title="Let a command-line tool do this" description="Optional. Give a command-line tool on this computer one-time permission for this step." needsAttention={!!agentToolSetup.ownerReason()}><AgentToolSetup controller={agentToolSetup}/></ProgressiveDisclosure>} toolPreparation={toolPreparationView} toolSetup={{ state: androidBuildState, controller: androidBuild, onHelp: setHelp, sectionRef: androidToolSetupSection }} onRetry={() => void bootstrap()} onSettings={() => navigate('settings')} onHelp={setHelp} loading={loading} />}
         {page === 'credentials' && <Credentials catalog={catalog} state={assetState} controller={assetSession} project={session} inputState={releaseInputState} inputController={releaseInputs} onSettings={() => navigate('settings')} onHelp={setHelp}
@@ -2611,6 +2734,7 @@ export function App() {
         {page === 'metadata' && <Metadata catalog={catalog} textEditor={<MetadataTextEditor state={metadataState} controller={metadataText} session={session} onShowProject={showMetadataProject} onHelp={setHelp} />}
           imageEditor={<MetadataImagesEditor state={metadataImagesState} controller={metadataImages} session={session} onShowProject={showMetadataProject} onHelp={setHelp} />}>{editor(true)}</Metadata>}
         {page === 'github' && <GitHub info={info} session={session} state={githubState} controller={githubSetup} loading={loading} onReload={() => void bootstrap()} onNavigate={navigate} credentialHelp={catalog?.credentials ?? null} onHelp={setHelp} nativeReview={workflowPanel(true)}
+          applicationRepository={applicationRepository}
           connectionView={<>
             <GitHubConnection state={connectionState} controller={githubConnection} onHelp={setHelp} nativeBusyReason={savedCommandBusy()}
             repositoryInput={applicationRepository} onRepository={changeApplicationRepository} projectSelected={session !== null && !choosing}
@@ -2620,6 +2744,8 @@ export function App() {
             {connectionState.helpState !== 'current' && <div className="button-row"><button type="button" className="button small secondary" disabled={loading} onClick={() => void bootstrap()}>Reload service and connection guidance</button></div>}
             <GitHubRepositoryCreate controller={repositoryCreate} state={repositoryCreateState} />
             <ProgressiveDisclosure title="Let a command-line tool do this" description="Optional. Give a command-line tool on this computer one-time permission for one GitHub action." needsAttention={!!agentGithubAction.ownerReason()}><AgentGithubActionAccess controller={agentGithubAction} /></ProgressiveDisclosure>
+          </>}
+          localGitView={<>
             <LocalGitRead controller={gitRead} repository={gitRepository} projectName={session?.project.name ?? 'No project selected'}
             localActions={gitRepository ? <>
               <GitInitialization controller={gitLocal} repository={gitRepository} projectName={session?.project.name ?? 'No project selected'}
@@ -2694,16 +2820,19 @@ export function App() {
         {page === 'releases' && <Releases onOpenGitHub={() => navigate('github')}
           running={{ check: !!preflightBusy(), android: !!androidBusy(), ios: !!iosBusy(), store: !!(localHistoryBusy() ?? storeBusy()) }}
           rehearsal={<ReleaseRehearsal context={rehearsalContext()} onAction={rehearsalAction} />}
-          storeNeedsAttention={!!(localHistoryBusy() ?? storeBusy()) || [localHistoryState, localStoreState, localStorePrepareState, localStoreExecuteState, localStoreReconcileState].some((state) => state.error !== null || state.status?.operation?.phase === 'terminal' && state.status.operation.outcome !== 'complete')}
+          historyNeedsAttention={!!localHistoryBusy() || localHistoryState.error !== null || localHistoryState.status?.operation?.phase === 'terminal' && localHistoryState.status.operation.outcome !== 'complete'}
+          storeNeedsAttention={!!storeBusy() || [localStoreState, localStorePrepareState, localStoreExecuteState, localStoreReconcileState].some((state) => state.error !== null || state.status?.operation?.phase === 'terminal' && state.status.operation.outcome !== 'complete')}
           workflowNeedsAttention={githubReleaseOwnerReason(githubReleaseState) !== null || githubReleaseState.error !== null || githubRelease.currentPrepared() !== null}
           storeOperations={<>
-            <section id="release-local-history" tabIndex={-1} aria-label="Local release history controls"><LocalReleaseHistory state={localHistoryState} controller={localHistory} onShow={()=>navigate('releases')}/></section>
             <section id="release-store-access" ref={storeAccessSection} tabIndex={-1} aria-label="Store access check controls"><LocalStorePreflight agentReason={agentStoreReason} state={localStoreState} controller={localStore} onCredentials={()=>navigate('credentials')} onShow={()=>navigate('releases')}/></section>
             <LocalStorePrepare agentReason={agentStoreReason} state={localStorePrepareState} controller={localStorePrepare} onCredentials={()=>navigate('credentials')} onShow={()=>navigate('releases')}/>
             <LocalStoreExecute agentReason={agentStoreReason} state={localStoreExecuteState} controller={localStoreExecute} onCredentials={()=>navigate('credentials')} onShow={()=>navigate('releases')}/>
             <LocalStoreReconcile agentReason={agentStoreReason} state={localStoreReconcileState} controller={localStoreReconcile} onCredentials={()=>navigate('credentials')} onShow={()=>navigate('releases')}/>
           </>}
-          protectedWorkflows={<GitHubRelease state={githubReleaseState} controller={githubRelease} onHelp={setHelp} onGitHub={() => navigate('github')} />} evidence={<ReleaseEvidence state={evidenceState} controller={releaseEvidence} projectName={session?.project.name ?? null} onHelp={setHelp} />} offlineChecks={<div id="release-local-checks" ref={offlineCheckSection} tabIndex={-1} aria-label="Saved offline checks review"><OfflinePreflight state={offlinePreflightState} controller={offlinePreflight}
+          protectedWorkflows={<GitHubRelease state={githubReleaseState} controller={githubRelease} onHelp={setHelp} onGitHub={() => navigate('github')} />} evidence={<>
+            <section id="release-local-history" tabIndex={-1} aria-label="Local release history controls"><LocalReleaseHistory state={localHistoryState} controller={localHistory} onShow={()=>navigate('releases')}/></section>
+            <ReleaseEvidence state={evidenceState} controller={releaseEvidence} projectName={session?.project.name ?? null} onHelp={setHelp} />
+          </>} offlineChecks={<div id="release-local-checks" ref={offlineCheckSection} tabIndex={-1} aria-label="Saved offline checks review"><OfflinePreflight state={offlinePreflightState} controller={offlinePreflight}
           projectName={session?.project.name ?? null} operationProjectName={offlinePreflightState.status?.operation ? workspace.projects[offlinePreflightState.status.operation.context.projectId]?.project.name ?? null : null}
           onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} refreshReason={loading ? 'Capabilities are loading.' : refreshReason} /></div>}
           androidBuild={<div id="release-android-build" ref={androidSigningSection} tabIndex={-1} aria-label="Android build and signing review"><AndroidBuild state={androidBuildState} controller={androidBuild}
@@ -2717,18 +2846,12 @@ export function App() {
             onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} refreshReason={loading ? 'Capabilities are loading.' : refreshReason}
             onReadVersion={() => { externalObserver.beforeWorkspaceAction(); toolAcquisition.versionIntent(); appleProvisioning.versionIntent(); githubPublication.versionIntent(); void releaseVersion.read(); }} versionReason={releaseVersion.startReason()} onHelp={setHelp}
             onCredentials={() => navigate('credentials')} onSettings={() => navigate('settings')} onRecovery={() => navigate('recovery')} /><AgentIOSArchiveAccess controller={agentIOSArchive} archive={iosArchiveState} /></section>} />}
+        {page === 'store-console' && <StoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} preview={preview} onNavigate={navigate} />}
         {page === 'artifacts' && <><Artifacts state={evidenceState} controller={releaseEvidence} inspectionState={artifactInspectionState} inspectionController={artifactInspection} projectName={session?.project.name ?? null} onHelp={setHelp} />
           <AndroidBuildResultView state={androidBuildState} operationProjectName={androidBuildState.status?.operation ? workspace.projects[androidBuildState.status.operation.context.projectId]?.project.name ?? null : null} />
           <IOSArchiveResultView state={iosArchiveState} operationProjectName={iosArchiveState.status?.operation ? workspace.projects[iosArchiveState.status.operation.context.projectId]?.project.name ?? null : null} /></>}
-        {page === 'automation' && <>
-          <PageHeading eyebrow="AUTOMATION" title="Let a command-line tool help"
-            description="Optional. A command-line tool on this computer can ask to run one release step you have reviewed. Each permission covers one step, is used once, and can be revoked. Nothing here runs on its own." />
-          <section className="automation-stack" aria-label="Command-line permissions">
-            <AgentStorePreparation controller={storePreparationAccess}/>
-            <AgentStoreAccess controller={agentStoreAccess}/>
-            <AgentLocalHistory controller={agentLocalHistory} onShow={()=>navigate('releases')}/>
-          </section>
-        </>}
+        {page === 'automation' && <AutomationConsole readAccess={cliReadAccess} onReviewReadAccess={() => { setCliAccessReveal((value) => value + 1); navigate('settings'); }} storePreparation={storePreparationAccess} storeAccess={agentStoreAccess}
+          localHistory={agentLocalHistory} onShowReleases={() => navigate('releases')} />}
         {page === 'recovery' && <><Recovery onOpenReleases={() => navigate('releases')} evidenceGuidance={<ReleaseEvidenceGuidance state={evidenceState} onOpenEvidence={() => navigate('releases')} />}
           projectRecovery={<ProjectRecovery state={projectRecoveryState} controller={projectRecovery}
           projectName={session?.project.name ?? null} operationProjectName={projectRecoveryState.status?.operation ? workspace.projects[projectRecoveryState.status.operation.context.projectId]?.project.name ?? null : null}
