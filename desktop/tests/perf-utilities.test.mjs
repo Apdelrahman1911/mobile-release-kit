@@ -252,3 +252,12 @@ test('opt-in UI milestones publish bounded User Timing entries', () => {
     performance.clearMeasures(label);
   }
 });
+
+test('request cache treats prototype names and control characters as distinct map keys', async () => {
+  const cache = new RequestCache();
+  for (const key of ['__proto__', 'constructor', 'a\0b', 'ab']) {
+    assert.equal(await cache.get(key, () => key), key);
+    assert.equal(cache.peek(key), key);
+  }
+  assert.equal(cache.size, 4);
+});

@@ -862,3 +862,60 @@ test('components render real empty/error/stale data and approval UI without perf
   controller.dispose();
   unifiedController.dispose();
 });
+
+test('Play validates unmodified links and identifiers before snapshot projection', () => {
+  const valid = 'https://example.com/image';
+  const invalid = ['https:example.com', '//example.com', 'file:///a', 'data:text/plain,x',
+    'javascript:void(0)', 'https://example.com/a\0b', 'https://example.com/a\nb',
+    'https://user@example.com/image'];
+  const parsed = parsePlayDashboardSnapshot({
+    packageName: APP, listings: [{ language: 'en', video: invalid[0] }],
+    images: [{ language: 'en', urls: [...invalid, valid] }],
+  });
+  assert.equal(parsed.listings[0].video, null);
+  assert.deepEqual(parsed.images[0].urls, [valid]);
+  assert.equal(playConsoleUrl(APP, 'overview', { app: 'https://play.google.com/console/a\rb' }),
+    'https://play.google.com/console/developers');
+  assert.equal(parsePlayDashboardSnapshot({ packageName: 'com.ex\0ample.app' }), null);
+  assert.equal(parsePlayReplyResult({ reviewId: 'r1', action: 'snapshot' }, 'submitReply'), null);
+  assert.equal(parsePlayReplyResult({ ok: false, reviewId: 'r1', replyText: 'sample' }, 'submitReply'), null);
+});
+
+test('Play bounds injected DTOs and rejects non-data fields before reading them', () => {
+  let reads = 0;
+  const listings = { get en() { reads++; return {}; } };
+  for (const field of [listings, JSON.parse('{"__proto__":{}}'), { constructor: 'field' },
+    { accessToken: 'sample' }, '-----BEGIN PRIVATE KEY-----', Infinity, NaN,
+    Array(200001), 'x'.repeat(8 * 1024 * 1024 + 1)]) {
+    assert.equal(parsePlayDashboardSnapshot({ packageName: APP, listings: field }), null);
+  }
+  assert.equal(reads, 0);
+});
+
+test('unrecognized status, failure and capability values cannot supply UI state or mutation capability', () => {
+  const data = parsePlayDashboardSnapshot(snapshot(APP, {
+    tracks: [{ track: 'internal', releases: [{ name: '1.0', status: 'constructor' }] }],
+    capabilities: { entries: [{ id: 'console.links', supported: true }] },
+    details: { error: { code: 'constructor', message: 'opaque-diagnostic-marker' } },
+  }));
+  assert.equal(data.tracks[0].releases[0].status, 'unknown');
+  assert.equal(data.details.error.code, 'play-unknown');
+  assert.doesNotMatch(data.details.error.message, /opaque-diagnostic-marker/);
+  assert.equal(data.capabilities.submitReply, false);
+  assert.equal(data.capabilities.prepareReply, false);
+  assert.equal(normalizeUnifiedStore({ appleApps: [{ id: '42', status: 'constructor' }] }).apps[0].status, 'unknown');
+});
+
+test('late portfolio refresh cannot return another account’s data to its caller', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const controller = new UnifiedStoreController({ configuration: { accountId: 'first' }, load: () => promise });
+  const pending = controller.refresh();
+  controller.configure({ accountId: 'second' });
+  resolve({ appleApps: [{ id: '42' }] });
+  assert.equal(await pending, null);
+  assert.deepEqual(controller.getSnapshot().apps, []);
+  controller.setSource({ appleApps: [{ id: '123' }] });
+  controller.dispose();
+  assert.deepEqual(controller.getSnapshot().apps, []);
+  assert.equal(controller.getSnapshot().configuration, null);
+});

@@ -1,6 +1,7 @@
 // Transport, closed parsing and TTL cache for Google Play snapshots. The
 // renderer only sends the exact `play_dashboard` request body; it never opens
 // an edit, holds a credential, retries by itself or invents missing Store data.
+import { containsStoreCredential, isStoreCredentialField, storeHttpsUrl } from './ascProtocol.ts';
 import {
   PLAY_ACTIONS, PLAY_AUTH_MODES, PLAY_RELEASE_STATUSES, PLAY_REVIEW_REPLY_STATES,
 } from './playTypes.ts';
@@ -157,7 +158,8 @@ export function playPackageConfig(value: unknown): PlayPackageConfig | null {
   const packageName = own(value, 'packageName');
   const authMode = own(value, 'authMode');
   if (!isPlayPackageName(packageName) || !isPlayAuthMode(authMode)) return null;
-  const label = nonEmpty(own(value, 'label'));
+  const rawLabel = own(value, 'label');
+  const label = typeof rawLabel === 'string' && !containsStoreCredential(rawLabel) ? nonEmpty(rawLabel) : null;
   return { packageName, authMode, ...(label === null ? {} : { label: label.slice(0, 120) }) };
 }
 
@@ -165,7 +167,8 @@ export function playReplyTextReason(value: unknown): string | null {
   if (typeof value !== 'string') return 'Enter reply text.';
   const text = value.trim();
   if (text.length === 0) return 'Enter reply text.';
-  if ([...text].length > PLAY_REPLY_MAX_LENGTH) return `Keep the reply within ${PLAY_REPLY_MAX_LENGTH.toLocaleString()} characters.`;
+  if (containsStoreCredential(text)) return 'Remove credentials from the public reply.';
+  if (text.length > 2 * PLAY_REPLY_MAX_LENGTH || [...text].length > PLAY_REPLY_MAX_LENGTH) return `Keep the reply within ${PLAY_REPLY_MAX_LENGTH.toLocaleString()} characters.`;
   if (new TextEncoder().encode(text).length > 4096) return 'Keep the UTF-8 reply within 4,096 bytes.';
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return 'Remove unsupported control characters from the reply.';
   return null;
@@ -253,11 +256,10 @@ function failureCode(value: unknown): string | null {
 }
 
 export function playFailure(value: unknown, fallbackCode = 'play-unknown'): PlayFailure {
-  const code = failureCode(value) ?? fallbackCode;
-  const supplied = stringValue(own(value, 'message'));
-  const mapped = FAILURE_MESSAGES[code];
-  const message = mapped ?? (supplied !== null && supplied.trim().length > 0 ? supplied.slice(0, 1024)
-    : 'No conclusive Play acknowledgement was received. Read the current snapshot before repeating any action.');
+  const candidate = failureCode(value) ?? fallbackCode;
+  const code = Object.hasOwn(FAILURE_MESSAGES, candidate) ? candidate : 'play-unknown';
+  const message = FAILURE_MESSAGES[code]
+    ?? 'No conclusive Play acknowledgement was received. Read the current snapshot before repeating any action.';
   const retryable = firstBoolean(value, ['retryable']) ?? ['rate-limited', 'network-unavailable', 'provider-unavailable', 'busy'].includes(code);
   return { code, message, retryable };
 }
@@ -281,7 +283,8 @@ function normalizeReleaseStatus(value: unknown): PlayRelease['status'] {
     'in-progress': 'in-progress', inprogress: 'in-progress', ongoing: 'in-progress',
     'in-review': 'in-review', inreview: 'in-review', paused: 'paused',
   };
-  return aliases[text] ?? ((PLAY_RELEASE_STATUSES as readonly string[]).includes(text) ? text as PlayRelease['status'] : 'unknown');
+  if (Object.hasOwn(aliases, text)) return aliases[text]!;
+  return ((PLAY_RELEASE_STATUSES as readonly string[]).includes(text) ? text as PlayRelease['status'] : 'unknown');
 }
 
 function parseReleaseNotes(value: unknown): PlayReleaseNote[] {
@@ -372,7 +375,7 @@ function parseListings(value: unknown): PlayListing[] {
       title: firstString(item, ['title', 'appName']) ?? '',
       shortDescription: firstString(item, ['shortDescription', 'short_description']) ?? '',
       fullDescription: firstString(item, ['fullDescription', 'full_description', 'description']) ?? '',
-      video: firstString(item, ['video', 'videoUrl']),
+      video: storeHttpsUrl(own(item, 'video') ?? own(item, 'videoUrl'))?.href ?? null,
     }];
   });
 }
@@ -385,8 +388,11 @@ function parseImages(value: unknown): PlayImageGroup[] {
     const language = firstString(item, ['language', 'locale']) ?? '';
     const imageType = firstString(item, ['imageType', 'type', 'kind']) ?? '';
     const rawUrls = own(item, 'urls') ?? own(item, 'images');
-    const single = firstString(item, ['url']);
-    const urls = Array.isArray(rawUrls) ? stringArray(rawUrls) : single !== null ? [single] : [];
+    const urls: string[] = [];
+    for (const candidate of Array.isArray(rawUrls) ? rawUrls : [own(item, 'url')]) {
+      const url = storeHttpsUrl(typeof candidate === 'string' ? candidate : own(candidate, 'url'));
+      if (url) urls.push(url.href);
+    }
     if (urls.length === 0 && language === '' && imageType === '') continue;
     const key = `${language}\u0000${imageType || 'unspecified'}`;
     const existing = groups.get(key);
@@ -454,8 +460,8 @@ function parseReview(value: unknown): PlayReview | null {
   if (!record(value)) return null;
   const comments = firstArray(value, ['comments']);
   const userComment = record(own(record(comments[0]), 'userComment')) ?? record(own(value, 'userComment'));
-  const reviewId = firstString(value, ['reviewId', 'id']) ?? '';
-  if (reviewId === '') return null;
+  const reviewId = own(value, 'reviewId') ?? own(value, 'id');
+  if (!isPlayReviewId(reviewId)) return null;
   const ratingValue = own(value, 'rating') ?? own(userComment, 'starRating') ?? own(value, 'starRating');
   const rating = integerValue(ratingValue, 1, 5);
   const text = firstString(value, ['text', 'reviewText', 'body']) ?? firstString(userComment, ['text']);
@@ -732,7 +738,7 @@ function parseCapabilityEntries(value: unknown): PlayCapabilityEntry[] {
       area: firstString(item, ['area', 'category']) ?? '',
       supported: firstBoolean(item, ['supported', 'available']) ?? false,
       reason: firstString(item, ['reason', 'description']) ?? '',
-      consoleUrl: firstString(item, ['consoleUrl', 'url']),
+      consoleUrl: safeConsoleUrl(own(item, 'consoleUrl') ?? own(item, 'url')),
     }];
   });
 }
@@ -741,11 +747,11 @@ function parseConsoleLinks(value: unknown): PlayConsoleLinks | null {
   const raw = record(value);
   if (!raw) return null;
   const links = {
-    base: firstString(raw, ['base', 'root', 'developers']),
-    app: firstString(raw, ['app']),
-    reviews: firstString(raw, ['reviews']),
-    releases: firstString(raw, ['releases', 'tracks']),
-    statistics: firstString(raw, ['statistics', 'vitals']),
+    base: safeConsoleUrl(own(raw, 'base') ?? own(raw, 'root') ?? own(raw, 'developers')),
+    app: safeConsoleUrl(own(raw, 'app')),
+    reviews: safeConsoleUrl(own(raw, 'reviews')),
+    releases: safeConsoleUrl(own(raw, 'releases') ?? own(raw, 'tracks')),
+    statistics: safeConsoleUrl(own(raw, 'statistics') ?? own(raw, 'vitals')),
     note: firstString(raw, ['note']),
   };
   return Object.values(links).some((entry) => entry !== null) ? links : null;
@@ -762,7 +768,7 @@ function parseCapabilities(value: unknown): PlayCapabilities {
     const names = new Set(value.filter((item): item is string => typeof item === 'string').map((item) => item.toLowerCase()));
     capabilities.snapshot = names.has('snapshot') || names.has('read');
     capabilities.prepareReply = names.has('preparereply') || names.has('reply');
-    capabilities.submitReply = capabilities.prepareReply;
+    capabilities.submitReply = names.has('submitreply') || names.has('reply');
     capabilities.consoleLinks = names.has('consolelinks') || names.has('links');
     return capabilities;
   }
@@ -786,8 +792,8 @@ function parseCapabilities(value: unknown): PlayCapabilities {
   // The current native matrix documents review and read support with entry ids;
   // explicit booleans win when a compatible core supplies them.
   capabilities.snapshot = explicitSnapshot ?? (editEntry ? editEntry.supported : matrixPresent);
-  capabilities.prepareReply = explicitPrepare ?? (reviewEntry ? reviewEntry.supported : matrixPresent);
-  capabilities.submitReply = explicitSubmit ?? capabilities.prepareReply;
+  capabilities.prepareReply = explicitPrepare ?? reviewEntry?.supported ?? false;
+  capabilities.submitReply = explicitSubmit ?? field(['reply', 'canReply'], null) ?? reviewEntry?.supported ?? false;
   capabilities.replyRequiresEditConsent = field(['replyRequiresEditConsent', 'editConsent', 'requiresEditConsent'], true) ?? true;
   const linkObject = own(raw, 'consoleLinks');
   const parsedLinks = parseConsoleLinks(linkObject);
@@ -844,6 +850,43 @@ function parseDetails(value: unknown, packageName: string): PlayAppDetails {
   };
 }
 
+// Mirror the native JSON depth and node ceilings for injected/preview IPC.
+function boundedPlayPayload(value: unknown): boolean {
+  let nodes = 0;
+  let characters = 0;
+  function visit(item: unknown, depth: number): boolean {
+    if (++nodes > 200_000 || depth > 32) return false;
+    if (item === null || typeof item === 'boolean') return true;
+    if (typeof item === 'number') return Number.isFinite(item);
+    if (typeof item === 'string') {
+      characters += item.length;
+      return characters <= PLAY_SNAPSHOT_MAX_BYTES && !containsStoreCredential(item);
+    }
+    if (typeof item !== 'object') return false;
+    if (Array.isArray(item)) {
+      if (item.length > 200_000 - nodes) return false;
+      for (let index = 0; index < item.length; index++) {
+        const field = Object.getOwnPropertyDescriptor(item, index);
+        if (!field || !Object.hasOwn(field, 'value') || !visit(field.value, depth + 1)) return false;
+      }
+      return Object.getPrototypeOf(item) === Array.prototype && Reflect.ownKeys(item).length === item.length + 1;
+    }
+    const prototype = Object.getPrototypeOf(item);
+    if (prototype !== null && prototype !== Object.prototype) return false;
+    for (const key of Reflect.ownKeys(item)) {
+      if (typeof key !== 'string' || key.length > 256 || /[\u0000-\u001f\u007f]/u.test(key)
+          || ['constructor', 'prototype', '__proto__'].includes(key) || isStoreCredentialField(key)
+          || containsStoreCredential(key)) return false;
+      characters += key.length;
+      const field = Object.getOwnPropertyDescriptor(item, key);
+      if (characters > PLAY_SNAPSHOT_MAX_BYTES || !field || !Object.hasOwn(field, 'value')
+          || !visit(field.value, depth + 1)) return false;
+    }
+    return true;
+  }
+  return visit(value, 0);
+}
+
 function snapshotRoot(value: unknown): unknown {
   const directPackage = own(value, 'packageName');
   if (typeof directPackage === 'string') return value;
@@ -852,11 +895,12 @@ function snapshotRoot(value: unknown): unknown {
 
 export function parsePlayDashboardSnapshot(value: unknown): PlayDashboardSnapshot | null {
   try {
+    if (!boundedPlayPayload(value) || own(value, 'ok') === false || own(value, 'error') != null) return null;
     const raw = snapshotRoot(value);
     const root = record(raw);
-    if (!root) return null;
+    if (!root || own(root, 'ok') === false || own(root, 'error') != null) return null;
     const detailsRaw = own(root, 'details');
-    const packageName = firstString(root, ['packageName']) ?? firstString(detailsRaw, ['packageName']);
+    const packageName = own(root, 'packageName') ?? own(detailsRaw, 'packageName');
     if (!isPlayPackageName(packageName)) return null;
     const reviews = parseReviews(own(root, 'reviews'));
     const warnings = stringArray(own(root, 'warnings'));
@@ -891,9 +935,10 @@ export function parsePlayDashboardSnapshot(value: unknown): PlayDashboardSnapsho
 
 export function parsePlayReplyResult(value: unknown, expected?: 'prepareReply' | 'submitReply'): PlayReplyResult | null {
   try {
+    if (!boundedPlayPayload(value) || own(value, 'ok') === false || own(value, 'error') != null) return null;
     const resultRoot = own(value, 'result');
     const root = typeof own(value, 'reviewId') === 'string' ? value : (record(resultRoot) ?? value);
-    if (!record(root)) return null;
+    if (!record(root) || own(root, 'ok') === false || own(root, 'error') != null) return null;
     const candidate = record(own(root, 'review'));
     const review = parseReview(candidate);
     const replyText = firstString(root, ['replyText', 'text', 'reply']);
@@ -902,10 +947,11 @@ export function parsePlayReplyResult(value: unknown, expected?: 'prepareReply' |
       && (expected === 'submitReply' || firstString(root, ['endpoint', 'lastEdited']) !== null)
       ? { text: replyText, updatedAt: firstDate(root, ['lastEdited', 'updatedAt']), state: 'replied' as const }
       : null);
-    const reviewId = firstString(root, ['reviewId']) ?? review?.reviewId;
-    if (reviewId == null) return null;
+    const reviewId = own(root, 'reviewId') ?? review?.reviewId;
+    if (!isPlayReviewId(reviewId)) return null;
     const rawAction = own(root, 'action');
-    const action = isPlayAction(rawAction) && rawAction !== 'snapshot' ? rawAction : expected;
+    const action = rawAction === undefined ? expected : rawAction;
+    if (action !== 'prepareReply' && action !== 'submitReply') return null;
     if (!action || (expected && expected !== action)) return null;
     const text = firstString(root, ['text', 'replyText']) ?? reply?.text ?? '';
     const explicitSubmitted = firstBoolean(root, ['submitted']);
@@ -961,8 +1007,9 @@ export function normalizePlayReviewFilters(value: unknown): PlayReviewFilters {
 
 const CONSOLE_ROOT = 'https://play.google.com/console/developers';
 
-function safeConsoleUrl(value: string | null): string | null {
-  return value !== null && /^https:\/\/play\.google\.com\/console(?:\/|$)/.test(value) ? value : null;
+function safeConsoleUrl(value: unknown): string | null {
+  const url = storeHttpsUrl(value);
+  return url?.origin === 'https://play.google.com' && /^\/console(?:\/|$)/.test(url.pathname) ? url.href : null;
 }
 
 export function playConsoleUrl(packageName: string, area: PlayConsoleArea = 'overview', links: PlayConsoleLinks | null = null): string | null {

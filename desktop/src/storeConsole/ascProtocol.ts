@@ -110,6 +110,13 @@ export const ASC_MAX_PAGES = 10;
 export const ASC_MAX_RESPONSE_ITEMS = 2000;
 export const ASC_MAX_BODY_LENGTH = 5970;
 
+const SALES_OPTION_KEYS = new Set([
+  'reportType', 'report_type', 'filter[reportType]', 'reportSubType', 'report_sub_type', 'filter[reportSubType]',
+  'frequency', 'filter[frequency]', 'reportDate', 'report_date', 'filter[reportDate]', 'version', 'reportVersion',
+  'report_version', 'filter[version]',
+]);
+const METRIC_OPTION_KEYS = new Set(['metricType', 'metric_type', 'deviceType', 'device_type', 'platform']);
+
 const CONTROL_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 const SAFE_CODE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u;
 const SAFE_ITEM_ID = /^[^\s\u0000-\u001f\u007f]{1,128}$/u;
@@ -120,6 +127,16 @@ const CAMEL_FIELD = /^[a-z][A-Za-z0-9]{0,127}$/u;
 const MAX_NESTED_DEPTH = 10;
 const MAX_NESTED_NODES = 5000;
 const MAX_COLLECTION_ITEMS = 200;
+
+// These signatures also occur in embedded credential documents. Opaque tokens
+// have no reliable signature; worker errors therefore use local messages.
+export function containsStoreCredential(text: string): boolean {
+  return /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\bBearer [A-Za-z0-9._~+/-]+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|\bya29\.[A-Za-z0-9_-]+|"(?:private_key|refresh_token|access_token|client_secret)"\s*:/iu.test(text);
+}
+
+export function isStoreCredentialField(key: string): boolean {
+  return /^(?:private_?key|access_?token|refresh_?token|client_?secret|authorization|jwt)$/iu.test(key);
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -141,7 +158,7 @@ function plainRecord(value: unknown, maximumFields = 128): Record<string, unknow
     if (keys.length > maximumFields) return null;
     const output: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const key of keys) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') return null;
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype' || isStoreCredentialField(key)) return null;
       const descriptor = descriptors[key];
       if (!descriptor || !('value' in descriptor)) return null;
       output[key] = descriptor.value;
@@ -154,7 +171,7 @@ function plainRecord(value: unknown, maximumFields = 128): Record<string, unknow
 
 function boundedText(value: unknown, maximum: number, allowNewlines = true): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > maximum) return false;
-  return !(allowNewlines ? CONTROL_TEXT.test(value) : CONTROL_TEXT.test(value) || /[\r\n\t]/u.test(value));
+  return !containsStoreCredential(value) && !(allowNewlines ? CONTROL_TEXT.test(value) : CONTROL_TEXT.test(value) || /[\r\n\t]/u.test(value));
 }
 
 function safeTimestamp(value: unknown): value is string {
@@ -181,18 +198,12 @@ function normalizeArg(operation: AscOperation, key: AscArgKey, value: unknown): 
     if (operation === 'sales' || operation === 'metrics') {
       const record = plainRecord(value, 32);
       if (!record) return false;
-      const output: Record<string, AscScalar> = {};
+      const names = operation === 'sales' ? SALES_OPTION_KEYS : METRIC_OPTION_KEYS;
+      const output: Record<string, string> = {};
       for (const [name, entry] of Object.entries(record)) {
-        if (!/^[A-Za-z][A-Za-z0-9_.[\]-]{0,64}$/u.test(name)) return false;
-        if (entry === null || typeof entry === 'boolean') {
-          output[name] = entry;
-        } else if (typeof entry === 'number' && Number.isFinite(entry)) {
-          output[name] = entry;
-        } else if (typeof entry === 'string' && entry.length <= 4096 && !CONTROL_TEXT.test(entry)) {
-          output[name] = entry;
-        } else {
-          return false;
-        }
+        if (!names.has(name) || typeof entry !== 'string' || !/^[A-Za-z0-9_,.-]{1,128}$/u.test(entry)
+            || containsStoreCredential(entry)) return false;
+        output[name] = entry;
       }
       return Object.freeze(output);
     }
@@ -286,26 +297,39 @@ export function ascEmptyResource(operation: AscOperation, args: AscArgs): AscRes
 }
 
 function itemId(value: unknown): value is string {
-  return typeof value === 'string' && SAFE_ITEM_ID.test(value);
+  return typeof value === 'string' && SAFE_ITEM_ID.test(value) && !containsStoreCredential(value);
 }
 
 function scalar(value: unknown): value is AscScalar {
   if (value === null || typeof value === 'boolean') return true;
   if (typeof value === 'number') return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
   if (typeof value !== 'string') return false;
-  return value.length <= 40_000 && !CONTROL_TEXT.test(value);
+  return value.length <= 40_000 && !CONTROL_TEXT.test(value) && !containsStoreCredential(value);
 }
 
 const INVALID_VALUE = Symbol('invalid-asc-value');
+
+function dataArray(value: unknown, maximum: number): unknown[] | null {
+  if (!Array.isArray(value) || value.length > maximum || Object.getPrototypeOf(value) !== Array.prototype ||
+      Reflect.ownKeys(value).length !== value.length + 1) return null;
+  const output: unknown[] = [];
+  for (let index = 0; index < value.length; index++) {
+    const field = Object.getOwnPropertyDescriptor(value, index);
+    if (!field || !Object.hasOwn(field, 'value')) return null;
+    output.push(field.value);
+  }
+  return output;
+}
 
 function parseValue(value: unknown, depth: number, budget: { nodes: number }): AscValue | typeof INVALID_VALUE {
   budget.nodes += 1;
   if (budget.nodes > MAX_NESTED_NODES || depth > MAX_NESTED_DEPTH) return INVALID_VALUE;
   if (scalar(value)) return value;
   if (Array.isArray(value)) {
-    if (value.length > MAX_COLLECTION_ITEMS) return INVALID_VALUE;
+    const entries = dataArray(value, MAX_COLLECTION_ITEMS);
+    if (!entries) return INVALID_VALUE;
     const output: AscValue[] = [];
-    for (const entry of value) {
+    for (const entry of entries) {
       const parsed = parseValue(entry, depth + 1, budget);
       if (parsed === INVALID_VALUE) return INVALID_VALUE;
       output.push(parsed);
@@ -344,10 +368,12 @@ function parseItem(value: unknown): AscItem | null {
 
 function parseData(value: unknown, maximumItems: number): AscData | null {
   const record = plainRecord(value, 32);
-  if (!record || !Array.isArray(record.items) || record.items.length > maximumItems) return null;
+  if (!record) return null;
+  const rawItems = dataArray(record.items, maximumItems);
+  if (!rawItems) return null;
   if (typeof record.hasMore !== 'boolean') return null;
   const items: AscItem[] = [];
-  for (const rawItem of record.items) {
+  for (const rawItem of rawItems) {
     const item = parseItem(rawItem);
     if (!item) return null;
     items.push(item);
@@ -372,15 +398,43 @@ function parseData(value: unknown, maximumItems: number): AscData | null {
   return Object.freeze(data);
 }
 
+// Worker errors may contain provider or credential text. Only local messages
+// and known codes cross into renderer state.
+const ASC_WIRE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
+  unauthorized: 'Sign in again to App Store Connect.',
+  forbidden: 'App Store Connect denied access to this resource.',
+  not_found: 'The requested App Store Connect resource was unavailable.',
+  rate_limited: 'App Store Connect limited this request.',
+  'rate-limited': 'App Store Connect limited this request.',
+  'review-response-conflict': 'The review response changed. Refresh before preparing another response.',
+  invalid_credentials: 'The selected App Store Connect credential was refused.',
+  invalid_request: 'The App Store Connect request was refused.',
+  invalid_response: 'App Store Connect returned an invalid response.',
+  response_too_large: 'The App Store Connect response exceeded its size limit.',
+  redirect_refused: 'App Store Connect redirected the request.',
+  network_error: 'The App Store Connect request did not complete.',
+  timeout: 'The App Store Connect request timed out.',
+  asc_transport_error: 'The App Store Connect transport failed.',
+  http_error: 'App Store Connect refused the request.',
+  closed: 'The App Store Connect connection is closed.',
+  clock_error: 'The App Store Connect signing clock is unavailable.',
+  internal_error: 'The App Store Connect dashboard could not complete the request.',
+  protocol_error: 'The dashboard returned an invalid response.',
+  asc_dashboard_invalid: 'The App Store Connect dashboard request is invalid.',
+  asc_dashboard_failed: 'The App Store Connect worker did not complete.',
+  asc_dashboard_timeout: 'The App Store Connect worker timed out.',
+  asc_dashboard_unavailable: 'The App Store Connect dashboard runtime or credential is unavailable.',
+});
+
 function parseError(value: unknown): AscError | null {
   const record = plainRecord(value, 16);
   if (!record || typeof record.code !== 'string' || !SAFE_CODE.test(record.code) ||
-      !boundedText(record.message, 1000)) return null;
+      typeof record.message !== 'string' || !record.message.length || record.message.length > 1000 || CONTROL_TEXT.test(record.message)) return null;
   const retryAfter = record.retryAfter;
   if (retryAfter !== undefined && !nonNegativeInteger(retryAfter, 86_400)) return null;
+  const code = Object.hasOwn(ASC_WIRE_MESSAGES, record.code) ? record.code : 'asc-error';
   const error: { code: string; message: string; retryAfter?: number } = {
-    code: record.code,
-    message: record.message,
+    code, message: ASC_WIRE_MESSAGES[code] ?? 'The App Store Connect request did not complete.',
   };
   if (retryAfter !== undefined) error.retryAfter = retryAfter;
   return Object.freeze(error);
@@ -452,15 +506,12 @@ export const SAFE_ASC_RUNTIME_ERROR: AscError = Object.freeze({
   message: 'The App Store Connect request did not complete. No change is inferred from a missing reply.',
 });
 
-/**
- * Only credential-free HTTPS links on Apple-owned hosts are rendered or opened.
- * Images and documentation use the same rule; arbitrary user/backend URLs do not.
- */
-export function safeAscUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 2048 || CONTROL_TEXT.test(value)) {
+/** Validate the raw spelling before the browser URL parser normalizes it. */
+export function storeHttpsUrl(value: unknown): URL | null {
+  if (typeof value !== 'string' || value.length > 2048 || !/^https:\/\/[^/]/iu.test(value) || /[\\\u0000-\u0020\u007f-\u009f]/u.test(value)) {
     return null;
   }
-  if (value.trim() !== value) return null;
+  if (value.trim() !== value || containsStoreCredential(value)) return null;
   let url: URL;
   try {
     url = new URL(value);
@@ -468,7 +519,12 @@ export function safeAscUrl(value: unknown): string | null {
     return null;
   }
   if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return null;
-  if (url.port !== '' && url.port !== '443') return null;
+  return url;
+}
+
+export function safeAscUrl(value: unknown): string | null {
+  const url = storeHttpsUrl(value);
+  if (!url || url.port !== '') return null;
   const host = url.hostname.toLowerCase();
   if (!APPLE_URL_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return null;
   return url.href;
@@ -531,20 +587,9 @@ export function ascError(code: string, message: string, retryAfter?: number): As
 export function ascErrorFrom(value: unknown): AscError {
   const wire = parseAscResponse(value);
   if (wire && !wire.ok) return wire.error;
-  const record = plainRecord(value, 16);
-  if (record && typeof record.code === 'string' && SAFE_CODE.test(record.code) &&
-      boundedText(record.message, 1000)) {
-    const retryAfter = record.retryAfter;
-    return ascError(record.code, record.message,
-      retryAfter !== undefined && nonNegativeInteger(retryAfter, 86_400) ? retryAfter : undefined);
-  }
-  return SAFE_ASC_RUNTIME_ERROR;
+  return parseError(value) ?? SAFE_ASC_RUNTIME_ERROR;
 }
 
 export function ascSafeError(value: unknown): AscError {
-  if (isPlainRecord(value) && typeof value.code === 'string' && typeof value.message === 'string') {
-    return ascError(value.code, value.message,
-      typeof value.retryAfter === 'number' ? value.retryAfter : undefined);
-  }
-  return SAFE_ASC_RUNTIME_ERROR;
+  return parseError(value) ?? SAFE_ASC_RUNTIME_ERROR;
 }

@@ -985,3 +985,26 @@ test('scoped dashboard CSS uses semantic variables and avoids global theme selec
   assert.doesNotMatch(css, /(^|\n)(html|body|:root|button|select|input|\.card|\.button)\s*\{/m);
   assert.doesNotMatch(css, /@import/u);
 });
+
+test('ASC links require an explicit HTTPS authority and control-free raw input', () => {
+  for (const url of ['https:apps.apple.com', 'https:///apps.apple.com', '//apps.apple.com',
+    'file:///apps.apple.com', 'https://apps.apple.com/a\nb', 'https://apps.apple.com/a\tb',
+    'https://apps.apple.com/a\0b', 'https://apps.apple.com/a\u0085b']) {
+    assert.equal(safeAscUrl(url), null);
+  }
+});
+
+test('worker diagnostics and credential fields stay outside Apple state and query keys', () => {
+  const marker = 'opaque-diagnostic-marker';
+  for (const code of ['unauthorized', marker, 'constructor']) {
+    const result = parseAscResponse({ ok: false, error: { code, message: marker } });
+    assert.equal(result.ok, false);
+    assert.ok(!JSON.stringify(result).includes(marker));
+    assert.ok(!JSON.stringify(ascErrorFrom({ code, message: marker })).includes(marker));
+  }
+  assert.equal(ascRequest('metrics', { appId: '1', body: { accessToken: marker } }), null);
+  for (const entry of [{ id: '1', privateKey: marker }, { id: '1', value: 'Bearer synthetic-test-value' },
+    { id: '1', value: Infinity }, { id: '1', value: NaN }]) {
+    assert.equal(parseAscResponse({ ok: true, data: { items: [entry], hasMore: false } }), null);
+  }
+});
