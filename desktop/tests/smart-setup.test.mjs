@@ -99,3 +99,22 @@ test('actual save-intent retires saved comparison and original mutation blocker 
   assert.ok(setupGuidanceView(missing, false, null).analysis);
   assert.equal(setupGuidanceView(missing, false, 'Original initialization pending').analysis, null);
 });
+
+test('saved observation metadata must be own data before guidance can use it', () => {
+  for (const path of [['root'], ['config'], ['config', 'state'], ['discovery'], ['discovery', 'partial'], ['setupAnalysis']]) {
+    for (const inherited of [false, true]) {
+      const current = session();
+      const parent = path.length === 1 ? current.snapshot : current.snapshot[path[0]];
+      const key = path.at(-1), original = parent[key];
+      let reads = 0;
+      if (inherited) {
+        delete parent[key];
+        Object.setPrototypeOf(parent, { [key]: original });
+      } else {
+        Object.defineProperty(parent, key, { get() { reads++; return original; } });
+      }
+      assert.equal(setupGuidanceView(current, false, null).analysis, null, path.join('.'));
+      assert.equal(reads, 0, path.join('.'));
+    }
+  }
+});

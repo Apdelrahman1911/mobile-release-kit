@@ -160,13 +160,7 @@ export class ProjectRecoveryController {
     if (api.mode !== 'native') return;
     const observer: Observer = { api, active: true, generation: this.state.connectionGeneration, unlisten: null, reading: null, status: null };
     this.observer = observer;
-    try {
-      const unlisten = await api.subscribeProjectRecovery((value) => { if (observer.active) this.receive(observer, value); });
-      if (!observer.active || this.observer !== observer || this.disposed && !this.needsOriginal(observer)) { unlisten(); return; }
-      observer.unlisten = unlisten;
-      this.update({ listening: true });
-      await this.checkStatus();
-    } catch (error) { if (observer.active) this.fail(error); }
+    await this.checkStatus();
   }
   private matches(attempt: Attempt): boolean {
     const p = this.state.project, b = attempt.binding;
@@ -246,6 +240,16 @@ export class ProjectRecoveryController {
     const work = Promise.resolve().then(async () => {
       if (!observer.active) return;
       try {
+        if (!observer.unlisten) {
+          const unlisten = await observer.api.subscribeProjectRecovery((value) => this.receive(observer, value));
+          if (!observer.active || this.observer !== observer || (this.disposed && !this.needsOriginal(observer))) {
+            unlisten();
+            return;
+          }
+          observer.unlisten = unlisten;
+          this.update({ listening: true });
+          if (!observer.active) return;
+        }
         const status = this.receive(observer, await observer.api.projectRecoveryStatus());
         if (status && status.statusRevision >= (observer.status?.statusRevision ?? 0) && !this.state.integrityFailed)
           this.update({ observationIssue: null, error: null });
