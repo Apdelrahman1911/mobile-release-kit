@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { ReactNode } from 'react';
 import { fieldsFor } from '../catalog.ts';
 import { draftStatus } from '../certainty.ts';
@@ -13,8 +13,16 @@ import { Icon } from './Icon.tsx';
 import { DraftReview } from './DraftReview.tsx';
 import { DraftSaveActions } from './DraftSaveActions.tsx';
 import { DraftSuggestions } from './DraftSuggestions.tsx';
-import { GuidedConfigurationFields } from './GuidedConfigurationFields.tsx';
 import { RemovedFields } from './RemovedFields.tsx';
+
+import { beginUiTiming } from '../perf/perfMetrics.ts';
+
+const GuidedConfigurationFields = lazy(async () => {
+  const finishLoad = beginUiTiming('configuration-load');
+  const { GuidedConfigurationFields } = await import('./GuidedConfigurationFields.tsx');
+  finishLoad();
+  return { default: GuidedConfigurationFields };
+});
 
 interface EditorProps {
   catalog: Catalog | null;
@@ -85,7 +93,9 @@ export function DraftEditor({ catalog, session, metadataOnly = false, projectScr
         </div>)}</div>
       </section>
       {count === 0 && <div className="card"><EmptyState compact icon="search" title="No matching metadata settings" description="Try a different term." /></div>}
-    </div> : <GuidedConfigurationFields catalog={catalog} session={session} preview={preview} pathPicker={pathPicker} reviewReason={reviewReason} onReview={onReview} onProjectIdentity={onProjectIdentity} onEdit={onEdit} onHelp={onHelp} />}
+    </div> : <Suspense fallback={<p role="status">Loading configuration fields…</p>}>
+      <GuidedConfigurationFields catalog={catalog} session={session} preview={preview} pathPicker={pathPicker} reviewReason={reviewReason} onReview={onReview} onProjectIdentity={onProjectIdentity} onEdit={onEdit} onHelp={onHelp} />
+    </Suspense>}
     {!metadataOnly && projectScripts}
     <DraftSaveActions session={session} status={{ tone: status.tone, label: statusText }} saveReason={saveReason} discardReason={discardReason}
       validateReason={validateReason} reviewReason={reviewReason} onPrepareSave={onPrepareSave} onDiscard={onDiscard}

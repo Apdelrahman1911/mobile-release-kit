@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { GUIDED_CONFIG_STAGES, guidedConfiguration, guidedConfigFieldMatches, guidedConfigGroup, guidedConfigSelectStage, guidedConfigVisibleStage } from '../guidedConfiguration.ts';
+import { useDebouncedValue } from '../perf/useDebouncedValue.ts';
 import type { GuidedConfigGroup, GuidedConfigSection, GuidedConfigStage } from '../guidedConfiguration.ts';
 import type { ProjectSession } from '../drafts.ts';
 import type { ProjectPathControls } from '../projectPaths.ts';
@@ -30,17 +31,33 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
   const [reveal, setReveal] = useState<{ group: GuidedConfigGroup } | null>(null);
   const sections = useRef(new Map<GuidedConfigGroup, HTMLElement>());
   const id = useId();
-  const layout = guidedConfiguration(catalog, session, session.project.id, preview);
+  const layout = useMemo(() => guidedConfiguration(catalog, session, session.project.id, preview), [catalog, session, preview]);
   const pendingField = pathPicker.pendingField;
   const pending = pendingField !== null;
   const stage = guidedConfigVisibleStage(requestedStage, pendingField);
-  const searching = search.trim() !== '';
+  const debouncedSearch = useDebouncedValue(search, 120);
+  // Group navigation clears search immediately so the newly focused group is visible.
+  const query = search.trim() ? debouncedSearch : '';
+  const searching = query.trim() !== '';
   const checking = session.reviewRequest !== null || session.validationRequest !== null;
   const advanced = layout.sections.find((section) => section.id === 'advanced')!;
-  const matches = (section: GuidedConfigSection) => section.fields.filter((field) => guidedConfigFieldMatches(field, search, pendingField)).length;
-  const matchingCount = layout.sections.reduce((total, section) => total + matches(section), 0);
+  const matches = useMemo(() => {
+    const visible = new Set<string>();
+    const groups = new Set<GuidedConfigGroup>();
+    if (searching) {
+      for (const section of layout.sections) {
+        for (const field of section.fields) {
+          if (guidedConfigFieldMatches(field, query, pendingField)) {
+            visible.add(field.path);
+            groups.add(section.id);
+          }
+        }
+      }
+    }
+    return { visible, groups };
+  }, [layout, pendingField, query, searching]);
   const advancedAttention = advanced.attentionCount !== null && advanced.attentionCount > 0;
-  const advancedForced = advancedAttention || pendingField !== null && guidedConfigGroup(pendingField) === 'advanced' || searching && matches(advanced) > 0;
+  const advancedForced = advancedAttention || pendingField !== null && guidedConfigGroup(pendingField) === 'advanced' || searching && matches.groups.has('advanced');
 
   useEffect(() => {
     if (!reveal) return;
@@ -62,7 +79,7 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
     // Do not filter this map: hidden controls retain their React/native-facing
     // state and stable path keys even while another group or search is visible.
     <div key={field.path} className={`guided-config-field${['string-list', 'argv', 'commands'].includes(field.input) ? ' full-width' : ''}`}
-      hidden={!guidedConfigFieldMatches(field, search, pendingField)}>
+      hidden={searching && !matches.visible.has(field.path)}>
       <DraftField field={field} draft={session.draft!} context={layout.contexts.get(field.path)} contextFresh={layout.context === 'current'}
         pathPicker={pathPicker} onChange={onEdit} onHelp={onHelp} />
     </div>)}</div>;
@@ -99,10 +116,10 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
       </button>)}</nav>
     <div className="editor-controls guided-config-search"><label className="search-field"><Icon name="search" size={17} /><span className="sr-only">Search all configuration fields</span>
       <input type="search" value={search} disabled={pending} placeholder="Find any setting…" onChange={(event) => { if (!pending) setSearch(event.target.value); }} /></label>
-      <span>{searching ? `${matchingCount} matching settings across all groups` : 'Choose a group, or search every setting'}</span>
+      <span>{searching ? `${matches.visible.size} matching settings across all groups` : 'Choose a group, or search every setting'}</span>
     </div>
     {pending && <p className="context-refresh-note" role="status">Finish the existing file selection first. Its field stays visible; group navigation and search are paused.</p>}
-    {layout.sections.map((section) => section.id === 'advanced' ? <div key={section.id} hidden={searching && matches(section) === 0}>
+    {layout.sections.map((section) => section.id === 'advanced' ? <div key={section.id} hidden={searching && !matches.groups.has(section.id)}>
       <details className="guided-config-advanced" open={advancedExpanded || advancedForced}
         onToggle={(event) => {
           if (!event.currentTarget.open && advancedForced) event.currentTarget.open = true;
@@ -115,7 +132,7 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
         </summary>
         <p>{section.description}</p>{fields(section)}
       </details>
-    </div> : <section className="card form-card" key={section.id} hidden={searching ? matches(section) === 0 : section.id !== stage}>
+    </div> : <section className="card form-card" key={section.id} hidden={searching ? !matches.groups.has(section.id) : section.id !== stage}>
       <div id={`${id}-${section.id}`} tabIndex={-1} ref={(node) => { if (node) sections.current.set(section.id, node); else sections.current.delete(section.id); }}>
         <SectionHeading title={section.title} description={section.description}>
           {section.attentionCount !== null && section.attentionCount > 0 && <Badge tone="warning">{section.attentionCount} need review</Badge>}
@@ -129,7 +146,7 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
       </div>}
       {fields(section)}
     </section>)}
-    {searching && matchingCount === 0 && <div className="card"><EmptyState compact icon="search" title="No matching settings" description="Try another term. Search includes every group and Advanced settings." /></div>}
+    {searching && matches.visible.size === 0 && <div className="card"><EmptyState compact icon="search" title="No matching settings" description="Try another term. Search includes every group and Advanced settings." /></div>}
     {!searching && <div className="guided-config-navigation">
       <span>Group {GUIDED_CONFIG_STAGES.indexOf(stage) + 1} of 4 · changes remain in this draft</span>
       {stage !== 'delivery' && <button type="button" className="button secondary" disabled={pending}
