@@ -1,8 +1,16 @@
 # Desktop UI test results
 
-On December 2, 2026, the production browser preview of application revision `b1b3b6c2` passed **94/94 ui-test-actions checks** (52 original, 20 expanded interactive, 22 Quick jump). The runner exited 0 with zero console or page errors. Desktop typecheck passed, as did all 2,552 desktop tests (2,549 main suite and 3 command palette).
+On December 2, 2026, the integrated Wave 3 production browser preview of application revision `97f372fa` passed **97/97 ui-test-actions checks** (52 original, 20 expanded interactive, 22 Quick jump and 3 final checks). The runner exited 0 with zero console or page errors. Desktop typecheck and all **2,554 desktop tests** passed (2,551 main suite and 3 command palette). The production build emitted **zero chunk-size warnings**. Its largest JavaScript chunk was 378.17 kB.
 
 The run used the built-in Northstar Notes example, a fresh headless Chrome for Testing profile with an initial 1440 × 1000 window and a second 1024 × 700 CSS viewport, Chrome and ChromeDriver 153.0.8010.12, and ui-test-actions v4.4.2 at `8d1fdc28f271bcc12778255d803723ab76a0c033`. Browser input used the project's loopback WebDriver connection. Navigation checks used its semantic matcher and structural diff against Chromium's accessibility headings. The signed macOS app, native sheets, live stores and owner accounts were outside this browser run.
+
+## Final Wave 3 checks
+
+| Check | Verified behavior |
+| --- | --- |
+| Quick jump footer | All four key hints appeared with the expected labels. The browser hit-tested both ends of each hint inside the open dialog. On macOS, the sidebar shortcut showed ⌘B. |
+| Google Play reply | The editor accepted leading and trailing spaces, doubled interior spaces, a blank line and indentation. Approval showed the exact prepared text after the Play protocol trimmed the outer spaces. Cancel restored focus to Alex M.’s **Prepare a reply** button and preserved both review cards. |
+| Reduced motion | At 1024 × 700, Chrome reported an active reduced-motion media query. Quick jump navigated from Overview to Signing & accounts, and the Apple tab opened. The full-run browser log recorded zero console or page errors. |
 
 ## Store Console fixes
 
@@ -53,7 +61,7 @@ The example contains one app per provider. Both Details links reached the provid
 
 ## Review dialog and favicon verification
 
-Escape dismissed each approval dialog, preserved both review cards and returned focus to FieldWriter’s **Respond** button or Alex M.’s **Prepare a reply** button. A separate browser run confirmed the same focus targets after clicking Cancel. The preview uses an inline SVG favicon. Chrome reported zero console or page errors.
+Escape dismissed each approval dialog, preserved both review cards and returned focus to FieldWriter’s **Respond** button or Alex M.’s **Prepare a reply** button. The same suite verified both focus targets after clicking Cancel. The preview uses an inline SVG favicon. Chrome reported zero console or page errors.
 
 ## Quick jump and visual verification
 

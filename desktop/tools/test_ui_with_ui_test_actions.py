@@ -218,6 +218,41 @@ def palette_keyboard(ui):
                 f"{modifier}+K then Escape lost the original focus")
 
 
+def palette_footer(ui):
+    ui.click("button", "Quick jump")
+    try:
+        footer = ui.element("dialog[open] footer.command-hints")
+        hints = ui.read("""
+            return [...arguments[0].children].map(hint => {
+                const key = hint.querySelector('kbd');
+                const rect = hint.getBoundingClientRect();
+                const visible = [rect.left + 1, rect.right - 1].every(x =>
+                    hint.contains(document.elementFromPoint(x, rect.top + rect.height / 2)));
+                return [key.querySelector('[aria-hidden=true]')?.textContent ?? key.textContent,
+                        hint.lastChild.textContent.trim(), visible];
+            });
+        """, footer)
+        sidebar_key = "⌘B" if ui.read("return /Mac|iPhone|iPad/.test(navigator.platform)") else "Ctrl+B"
+        require(hints == [["↑↓", "Navigate", True], ["↵", "Select", True], ["Esc", "Close", True],
+                          [sidebar_key, "Toggle sidebar after close", True]], f"Unexpected footer hints: {hints}")
+    finally:
+        ui.key("Escape")
+
+
+def reduced_motion(ui):
+    command = "Emulation.setEmulatedMedia"
+    ui.post("/goog/cdp/execute", {"cmd": command, "params": {"features": [
+        {"name": "prefers-reduced-motion", "value": "reduce"}]}})
+    try:
+        require(ui.read("return matchMedia('(prefers-reduced-motion: reduce)').matches"),
+                "Reduced motion was not active")
+        ui.page("Overview")
+        palette_alias(ui, "vault", "Signing & accounts")
+        ui.tab("Apple")
+    finally:
+        ui.post("/goog/cdp/execute", {"cmd": command, "params": {"features": []}})
+
+
 def palette_arrows(ui):
     ui.click("button", "Quick jump")
     ui.enter(PALETTE_INPUT, "theme")
@@ -477,13 +512,29 @@ def reviews(ui, apple, *, prepare, escape=False):
             "Clearing review filters did not restore the original reviews")
     if not prepare:
         return
+    review_approval(ui, apple, scope, cards, before, "QA preview only", escape)
+
+
+def play_reply_whitespace(ui):
+    ui.page("Store Console")
+    ui.tab("Google Play")
+    ui.tab("Reviews")
+    cards = ".play-review"
+    before = ui.read("return [...document.querySelectorAll(arguments[0])].map(e=>e.innerText)", cards)
+    require(len(before) == 2, "Expected two preview reviews")
+    review_approval(ui, False, ".play-dashboard ", cards, before,
+                    "  QA  first line\n\n    second  line  ", False)
+
+
+def review_approval(ui, apple, scope, cards, before, draft, escape):
     action = "Respond" if apple else "Prepare a reply"
     button = ui.element(scope + "button", action)
     require(ui.read("return !arguments[0].disabled", button),
             ui.read("return document.getElementById(arguments[0].getAttribute('aria-describedby'))?.innerText", button))
     ui.click(scope + "button", action)
-    draft = "QA preview only"
-    ui.enter(".asc-compose textarea" if apple else '[role="dialog"] textarea', draft)
+    editor = ".asc-compose textarea" if apple else '[role="dialog"] textarea'
+    ui.enter(editor, draft)
+    require(ui.read("return arguments[0].value", ui.element(editor)) == draft, "Editor altered the draft")
     ui.click(scope + "button", "Review response" if apple else "Prepare reply")
     error = ui.read("return [...document.querySelectorAll('[role=alert]')].filter(e=>e.checkVisibility()).map(e=>e.innerText)")
     require(not error, str(error))
@@ -496,7 +547,7 @@ def reviews(ui, apple, *, prepare, escape=False):
     if apple:
         ui.element(".asc-dialog__body", draft)
     else:
-        require(ui.read("return arguments[0].value", ui.element(".play-modal textarea:disabled")) == draft,
+        require(ui.read("return arguments[0].value", ui.element(".play-modal textarea:disabled")) == draft.strip(),
                 "Exact prepared draft missing")
     ui.click('[role="dialog"] input[type=checkbox]')
     ui.element('[role="dialog"] button:enabled', submit)
@@ -517,10 +568,8 @@ def reviews(ui, apple, *, prepare, escape=False):
     require(ui.read("return !document.querySelector('[role=dialog]')"), "Dialog remained open")
     require(ui.read("return [...document.querySelectorAll(arguments[0])].map(e=>e.innerText)", cards) == before,
             "Dismissing approval changed the displayed reviews")
-    if escape:
-        focused = ui.read("return [document.activeElement.tagName, document.activeElement.innerText.slice(0,60)]")
-        require(ui.read("return document.activeElement === arguments[0]", ui.element(scope + "button", action)),
-                f"Expected focus on {action}, found {focused}")
+    require(ui.read("return document.activeElement === arguments[0]", ui.element(scope + "button", action)),
+            f"Expected focus on {action} after dismissal")
 
 
 def load_example(ui):
@@ -566,6 +615,7 @@ def run(ui):
     for alias, page in [("testflight", "Store Console"), ("vault", "Signing & accounts"), ("aab", "Build files")]:
         check("Quick jump alias / " + alias, lambda: palette_alias(ui, alias, page))
     check("Quick jump shortcuts, Escape and focus", lambda: palette_keyboard(ui))
+    check("Quick jump keyboard hints footer", lambda: palette_footer(ui))
     check("Quick jump arrows and Enter", lambda: palette_arrows(ui))
     check("Settings groups and search", lambda: settings(ui))
     check("Portfolio filters, reset and both Details links", lambda: portfolio(ui))
@@ -601,6 +651,7 @@ def run(ui):
     check("Play sub-tab navigation", play_navigation)
     check("Play review filters", lambda: reviews(ui, False, prepare=False))
     check("Play reply preparation and cancel", lambda: reviews(ui, False, prepare=True))
+    check("Play prepared whitespace, Cancel and return focus", lambda: play_reply_whitespace(ui))
     console = ["Portfolio", "App Store Connect", "Google Play"]
     for group, names, provider in [("Store console views", console, None),
                                    ("Store console sections", ASC_TABS, console[1]),
@@ -632,6 +683,7 @@ def run(ui):
         "width": 1024, "height": 700, "deviceScaleFactor": 1, "mobile": False}})
     for page in ["Overview", "Store Console", "GitHub", "Project settings", "Build & release"]:
         check("1024 × 700 / " + page, lambda: narrow_screen(ui, page))
+    check("Reduced motion navigation and tab interaction", lambda: reduced_motion(ui))
     audit(ui, check)
     return outcomes
 
