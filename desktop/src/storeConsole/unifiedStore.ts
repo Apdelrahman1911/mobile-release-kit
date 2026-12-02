@@ -4,6 +4,7 @@
 import {
   TtlSnapshotCache, normalizePlayReviewFilters, parsePlayDashboardSnapshot, playPackageConfig,
 } from './playProtocol.ts';
+import { containsStoreCredential } from './ascProtocol.ts';
 import type {
   PlayDashboardSnapshot, PlayFailure, PlayIssue, PlayPackageConfig, PlayReview, PlayReviewReply, PlaySeverity,
 } from './playTypes.ts';
@@ -230,8 +231,8 @@ function own(value: unknown, key: string): unknown {
 }
 
 function stringValue(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, 20_000);
+  if (typeof value !== 'string' || containsStoreCredential(value) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) return null;
+  return value.slice(0, 20_000);
 }
 
 function text(value: unknown): string | null {
@@ -298,7 +299,8 @@ function normalizeStatus(value: unknown): UnifiedStoreStatus {
     draft: 'draft', 'prepare-for-submission': 'draft', 'not-published': 'draft', 'developer-rejected': 'draft',
     paused: 'paused', halted: 'paused', removed: 'removed', 'removed-from-sale': 'removed', 'developer-removed': 'removed',
   };
-  return aliases[raw] ?? ((UNIFIED_STORE_STATUSES as readonly string[]).includes(raw) ? raw as UnifiedStoreStatus : 'unknown');
+  if (Object.hasOwn(aliases, raw)) return aliases[raw]!;
+  return ((UNIFIED_STORE_STATUSES as readonly string[]).includes(raw) ? raw as UnifiedStoreStatus : 'unknown');
 }
 
 function normalizeTask(value: unknown, index: number, provider: StoreProvider | 'portfolio', app?: UnifiedStoreApp): UnifiedStoreTask | null {
@@ -814,8 +816,8 @@ const EMPTY_STORE: NormalizedUnifiedStore = Object.freeze({
 function normalizeConfiguration(value: unknown): { configuration: UnifiedStoreConfiguration | null; issues: UnifiedStoreConfigurationIssue[] } {
   const issues: UnifiedStoreConfigurationIssue[] = [];
   if (!record(value)) return { configuration: null, issues: [{ key: '', message: 'Select a Store account before loading the portfolio.' }] };
-  const accountId = text(own(value, 'accountId'));
-  if (accountId === null || accountId.length > 200 || /[\u0000-\u001f\u007f]/.test(accountId)) {
+  const accountId = own(value, 'accountId');
+  if (typeof accountId !== 'string' || !accountId.trim() || accountId.length > 200 || containsStoreCredential(accountId) || /[\u0000-\u001f\u007f]/.test(accountId)) {
     return { configuration: null, issues: [{ key: '', message: 'Enter a non-empty Store account identifier without control characters.' }] };
   }
   const accountLabel = text(own(value, 'accountLabel')) ?? accountId;
@@ -926,9 +928,11 @@ export class UnifiedStoreController {
       const promise = this.cache.load(this.key(), async () => normalizeUnifiedStore(await this.load!(context)), options.force === true);
       this.publish();
       const value = await promise;
+      if (this.disposed || this.configuration !== configuration) return null;
       this.publish();
       return value;
     } catch {
+      if (this.disposed || this.configuration !== configuration) return null;
       this.publish();
       return this.cache.get(this.key()).value;
     }
@@ -968,7 +972,10 @@ export class UnifiedStoreController {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.cache.invalidateAll();
+    this.cache.clear();
+    this.configuration = null;
+    this.issues = [];
+    this.state = this.buildView();
     this.listeners.clear();
   }
 }

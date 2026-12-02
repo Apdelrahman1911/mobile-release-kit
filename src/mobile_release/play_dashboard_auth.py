@@ -181,7 +181,7 @@ def _decode_json(raw: bytes, *, limit: int, depth_limit: int = 6, nodes_limit: i
     return value
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class HttpResponse:
     status: int
     body: bytes
@@ -204,7 +204,15 @@ def https_request(method: str, url: str, headers: Mapping[str, str], body: bytes
              "The Google request timeout was refused")
     _require(method in ("GET", "POST", "DELETE") and type(body) is bytes
              and len(body) <= RESPONSE_LIMIT, "The Google request was refused")
-    parsed = urlsplit(url)
+    _require(type(url) is str and url.startswith("https://") and len(url) <= 8192
+             and all(0x21 <= ord(c) <= 0x7e for c in url),
+             "The Google request was refused")
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise ProtocolError("The Google request was refused") from None
+    _require(port in (None, 443), "The Google request was refused")
     _require(parsed.scheme == "https" and parsed.hostname is not None and parsed.username is None
              and parsed.password is None and not parsed.fragment,
              "The Google request was refused")
@@ -225,7 +233,7 @@ def https_request(method: str, url: str, headers: Mapping[str, str], body: bytes
                  and "\r" not in key + value and "\n" not in key + value
                  for key, value in headers.items()), "The Google request was refused")
     connection = http.client.HTTPSConnection(
-        parsed.hostname, parsed.port or 443, timeout=timeout,
+        parsed.hostname, 443, timeout=timeout,
         context=_tls_context())
     try:
         target = parsed.path + (("?" + parsed.query) if parsed.query else "")
@@ -253,7 +261,8 @@ def _response(result) -> HttpResponse:
 
 def _json_response(result, *, limit: int = RESPONSE_LIMIT, statuses=(200,)):
     response = _response(result)
-    _require(response.status in statuses and 0 < len(response.body) <= limit,
+    _require(type(response.status) is int and response.status in statuses
+             and type(response.body) is bytes and 0 < len(response.body) <= limit,
              "The Google response was refused")
     return _decode_json(response.body, limit=limit, depth_limit=8, nodes_limit=4096)
 

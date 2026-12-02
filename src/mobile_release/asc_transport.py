@@ -104,9 +104,10 @@ class AscTransportError(Exception):
         super().__init__(message)
         self.message = message
         self.status = status
-        self.headers = dict(headers or {})
+        # Only parsed throttling metadata belongs on a public exception.
+        self.headers = {"retry-after": str(retry_after)} if retry_after is not None else {}
         self.retry_after = retry_after
-        self.rate_limit = _sanitize_rate_limit(rate_limit) if rate_limit is not None else _rate_limit(self.headers)
+        self.rate_limit = _sanitize_rate_limit(rate_limit) if rate_limit is not None else _rate_limit(headers)
         if code is not None:
             self.code = code
 
@@ -1215,6 +1216,8 @@ def _retry_after(headers: dict[str, str]) -> int | None:
         return None
     value = value.strip()
     if value.isdigit():
+        if not value.isascii() or len(value) > 6:
+            return None
         seconds = int(value)
         return seconds if 0 <= seconds <= 86_400 else None
     try:
