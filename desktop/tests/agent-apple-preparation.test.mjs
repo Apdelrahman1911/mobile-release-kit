@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { AppleProvisioningController } from '../src/appleProvisioningController.ts';
 import { AgentApplePreparationController } from '../src/agentApplePreparationController.ts';
 import { AgentAppleProvisioningController } from '../src/agentAppleProvisioningController.ts';
-import { appleCliModes } from '../src/agentAppleProvisioning.ts';
-import { APPLE_PREPARATION_EVENT, applePreparationCommands, applePreparationSelection, createApplePreparationPort, parseApplePreparationAccess, parseApplePreparationStatus } from '../src/agentApplePreparation.ts';
+import { appleCliModes, createAppleCliPort } from '../src/agentAppleProvisioning.ts';
+import { APPLE_PREPARATION_EVENT, applePreparationQuery, applePreparationCommands, applePreparationSelection, createApplePreparationPort, parseApplePreparationAccess, parseApplePreparationStatus } from '../src/agentApplePreparation.ts';
 import { APPLE_PROVISIONING_LIMITATIONS, appleProvisioningContext } from '../src/appleProvisioningProtocol.ts';
 
 const id=c=>c.repeat(32),clone=v=>structuredClone(v);
@@ -214,4 +214,45 @@ test('Prepare consent is clipped to its original scope anchor, not a late native
   const h=fixture(t);await h.ready();await h.allow();h.time(299900);h.queue();const w=h.permission.check();await flush();h.replyPrepare();await w;h.joined();await h.permission.check();
   assert.ok(h.state.consent);h.controller.acknowledge(id('1'),id('f'),true);h.time(300101);await h.controller.start(id('1'),id('f'));
   assert.equal(h.calls.filter(c=>c[0]==='native-start').length,0);assert.notEqual(h.state.startReason,null);
+});
+
+test('preparation listener registration can retry on the same port before Allow', async () => {
+  for (const synchronous of [false, true]) {
+    let attempts = 0, removals = 0;
+    const port = {subscribe() {
+      if (++attempts === 1) {
+        if (synchronous) throw Error('private');
+        return Promise.reject(Error('private'));
+      }
+      return Promise.resolve(() => { removals++; });
+    }};
+    const context = {port, session: {}, epoch: {}, projectId: 'p', preview: false, blockedReason: null};
+    const c = new AgentApplePreparationController({current: () => context, selection: () => null});
+    await c.whenSettled();
+    assert.equal(c.getSnapshot().listening, false);
+    c.syncContext();
+    assert.equal(attempts, 1);
+    assert.equal(c.checkReason(), null);
+    await c.check();
+    await c.whenSettled();
+    assert.equal(attempts, 2);
+    assert.equal(c.getSnapshot().listening, true);
+    assert.equal(c.ownerReason(), null);
+    c.dispose();
+    assert.equal(removals, 1);
+  }
+});
+
+test('both Apple request ports reject accessor and inherited addresses without native calls', async () => {
+  let reads = 0, calls = 0;
+  const invoke = async () => { calls++; };
+  for (const port of [createAppleCliPort(invoke), createApplePreparationPort(invoke, async () => () => {})]) {
+    for (const address of [{...query, get requestId() { reads++; return query.requestId; }},
+      Object.assign(Object.create({extra: true}), query)]) {
+      assert.equal(applePreparationQuery(address), false);
+      await assert.rejects(port.request(address), {code: 'agent_apple_invalid'});
+    }
+  }
+  assert.equal(calls, 0);
+  assert.equal(reads, 0);
 });

@@ -256,3 +256,12 @@ test('reentrant queued Apply intent preserves the original draft and stops befor
  h.svc(compact('queued-apply',6));await tick();unsub();assert.equal(h.count('agent-apply'),0);assert.equal(h.count('revoke'),1);assert.ok(isDirty(h.project()));assert.equal(h.project().baseline,null);
  }finally{h.dispose();}
 });
+
+test('workflow Open rejects a getter before touching the native transport', async () => {
+  let reads = 0, calls = 0;
+  const api = createWorkflowEditAgentApi('native', async () => { calls++; return status(); }, async () => () => {});
+  await assert.rejects(api.open(ORIGIN, {get projectId() { reads++; return 'p'; }, draftRevision: 1,
+    baselineGeneration: 0, toolingRepository: repository, toolingSha: sha}), {code: 'agent_workflow_edit_unconfirmed'});
+  assert.equal(reads, 0);
+  assert.equal(calls, 0);
+});

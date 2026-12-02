@@ -180,3 +180,17 @@ test('peer veto after delegated-origin publication closes the real unused Prepar
   await h.allow();off();await flush();assert.equal(h.calls.filter(c=>c[0]==='allow').length,0);assert.equal(h.calls.filter(c=>c[0]==='start').length,0);
   assert.equal(h.calls.filter(c=>c[0]==='cancel').length,1);assert.equal(h.controller.ownerReason(),null);assert.equal(h.permission.ownerReason(),null);assert.equal(h.state.reviewReference,null);
 });
+
+test('an empty access retry restores Apple consent after an initial read failure', async t => {
+  const h = fixture(t);
+  await h.prepared();
+  const access = h.port.access;
+  h.port.access = async () => { throw Error('private'); };
+  await h.permission.check();
+  h.permission.acknowledge(true);
+  assert.ok(h.permission.allowReason());
+  h.port.access = access;
+  await h.permission.check();
+  await h.allow();
+  assert.equal(h.calls.filter(c => c[0] === 'allow').length, 1);
+});

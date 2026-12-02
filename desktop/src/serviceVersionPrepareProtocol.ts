@@ -1,3 +1,4 @@
+import { encodeServiceRequest } from './serviceRequestBody.ts';
 // Bounded preparation DATA; only the existing native Open/Prepare owns source
 // access, selected reservation values and the original immutable review.
 import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
@@ -72,9 +73,22 @@ export function parseVersionPreparation(raw:unknown):VersionPreparation|null {
 type Invoke=<T>(command:string,args?:Record<string,unknown>|Uint8Array)=>Promise<T>;
 export function createVersionPrepareApi(invoke:Invoke):VersionPrepareApi {
   const error=()=>({code:'agent_version_prepare_unconfirmed',message:'Keep the same version preparation. Check or cancel it; do not resend.',retryable:false});
-  const raw=(v:unknown)=>{const b=new TextEncoder().encode(JSON.stringify(v));if(b.length>1024)throw error();return b;};
-  const status=async(command:string,v:unknown)=>{const r=await invoke(command,raw(v));if(r===null)return null;const p=parseVersionPreparation(r);if(!p)throw error();return p;};
-  const call=async(command:string,v:unknown)=>{const p=parseVersionEditStatus(await invoke(command,raw(v)));if(!p)throw error();return p;};
+  const send = async (command: string, value: unknown) => {
+    try { return await invoke(command, encodeServiceRequest(value, 1024)); }
+    catch { throw error(); }
+  };
+  const status = async (command: string, value: unknown) => {
+    const result = await send(command, value);
+    if (result === null) return null;
+    const parsed = parseVersionPreparation(result);
+    if (!parsed) throw error();
+    return parsed;
+  };
+  const call = async (command: string, value: unknown) => {
+    const parsed = parseVersionEditStatus(await send(command, value));
+    if (!parsed) throw error();
+    return parsed;
+  };
   return Object.freeze({status:(origin?:VersionEditOrigin)=>status('agent_version_edit_status',{intent:'preparation',origin:origin??null}),
     cancel:(origin:VersionEditOrigin)=>status('revoke_agent_version_edit',{intent:'agent-version-prepare',origin}),
     open:(origin:VersionEditOrigin)=>call('release_version_edit_open',{intent:'agent-version-prepare',origin}),

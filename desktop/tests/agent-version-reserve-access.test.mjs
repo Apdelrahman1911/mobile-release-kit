@@ -240,3 +240,15 @@ test('edit callback reentrancy cannot race original Revoke, and disposal never s
   other.c.dispose(); let done = false; other.c.whenSettled().then(() => { done = true; }); await flush(); assert.equal(done, false);
   other.last('allow').resolve(consumed(true)); await p; await flush(); assert.equal(done, true); assert.equal(other.c.edit(), false);
 });
+
+test('an empty access retry clears an initial read failure before a reservation allowance', async () => {
+  const h = harness();
+  await reviewed(h);
+  const first = h.c.cliAccess.check();
+  h.last('access').reject(Error('private'));
+  await first;
+  assert.equal(h.c.cliAccess.setAcknowledged(true), false);
+  await permissionChecked(h);
+  assert.equal(h.c.cliAccess.setAcknowledged(true), true);
+  assert.equal(h.c.cliAccess.allowReason(), null);
+});

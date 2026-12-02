@@ -79,12 +79,23 @@ export function parseAppleCliAccess(raw:unknown):AppleCliAccess|null{try{
     !sameAppleCliReview(v.status.review,v.review as AppleCliReview)||v.pending!==(v.status.settlement!=='settled')||v.unknown!==(v.status.state==='unknown')))return null;
   return freeze(v) as unknown as AppleCliAccess;
 }catch{return null;}}
+export function copyAppleCliQuery(raw: unknown): AppleCliQuery | null {
+  try {
+    const q = copyBoundedComparisonData(raw, 512, 8);
+    if (!keys(q, ['projectId','serviceInstance','requestId']) ||
+        !appleCliId(q.projectId) || !appleCliId(q.serviceInstance) || !appleCliId(q.requestId)) return null;
+    return {projectId:q.projectId, serviceInstance:q.serviceInstance, requestId:q.requestId};
+  } catch { return null; }
+}
 export function createAppleCliPort(invoke:(command:string,body:Uint8Array)=>Promise<unknown>):AppleCliPort {
   const send=(name:string,body:object)=>{const bytes=new TextEncoder().encode(JSON.stringify(body));return bytes.length<=1024?invoke(name,bytes):Promise.reject({code:'agent_apple_invalid'});};
   return Object.freeze({access:()=>send('agent_apple_provisioning_access',{}),allow:(raw:AppleCliReview,nonce:string)=>{
     const r=parseAppleCliReview(raw);return r&&appleCliId(nonce)?send('allow_agent_apple_provisioning',{consentId:nonce,mode:r.mode,operationId:r.operationId,ownerGeneration:r.ownerGeneration,expectedStatusRevision:r.statusRevision,consentVersion:appleCliConsent(r.mode)}):Promise.reject({code:'agent_apple_invalid'});},
     revoke:(nonce:string)=>appleCliId(nonce)?send('revoke_agent_apple_provisioning',{consentId:nonce}):Promise.reject({code:'agent_apple_invalid'}),
-    request:(q:AppleCliQuery)=>keys(q,['projectId','serviceInstance','requestId'])&&Object.values(q).every(appleCliId)?send('agent_apple_provisioning_request_status',q):Promise.reject({code:'agent_apple_invalid'})});
+    request:(raw:AppleCliQuery)=>{
+      const q = copyAppleCliQuery(raw);
+      return q ? send('agent_apple_provisioning_request_status',q) : Promise.reject({code:'agent_apple_invalid'});
+    }});
 }
 export function appleCliCommands(value:AppleCliAccess|null):readonly string[]{const a=parseAppleCliAccess(value);if(!a?.grantId)return [];
   const prefix=`${a.projectId} ${a.serviceInstance}`;return a.requestId?[`mrk apple-provisioning-status ${prefix} ${a.requestId}`,`mrk apple-provisioning-cancel ${prefix} ${a.requestId}`]:

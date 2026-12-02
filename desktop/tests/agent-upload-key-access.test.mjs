@@ -337,3 +337,27 @@ test('disposed controller keeps both original promises joined and publishes no f
   rev.reject({ code: 'unconfirmed' }); await r; await done; assert.equal(joined, true);
   assert.equal(p.controller.getSnapshot().access, null); assert.equal(await p.controller.check(), false); noPrivateWork(h);
 });
+
+test('an empty status retry restores review after a pre-Allow credential read failure', async t => {
+  const h = await reviewed(t), p = permission(t, h);
+  const first = p.controller.check();
+  p.last().reject(Error('private'));
+  await first;
+  assert.equal(p.controller.setAcknowledged(true), false);
+  const retry = p.controller.check();
+  p.last().resolve(empty());
+  await retry;
+  consent(p);
+});
+
+test('upload key Allow requires own data fields before reading the selection', async () => {
+  let reads = 0, calls = 0;
+  const port = createAgentUploadKeyAccessPort(async () => { calls++; return empty(); });
+  const input = {projectId: context.projectId, consentId:id('d'), contextRevision:1,
+    expectedStatusRevision:2, selection:{kind:'generate-new', declaration:AGENT_UPLOAD_KEY_DECLARATION}};
+  for (const raw of [Object.create(input), {...input, get selection() { reads++; return input.selection; }}]) {
+    await assert.rejects(port.allow(raw), {code:'cli_access_invalid_request'});
+  }
+  assert.equal(reads, 0);
+  assert.equal(calls, 0);
+});

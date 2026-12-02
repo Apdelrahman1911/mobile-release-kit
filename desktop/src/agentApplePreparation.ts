@@ -1,7 +1,7 @@
 // Bounded comparison DATA. Prepare invokes the SAME Apple owner; this port has
 // no native Start, provider, credential discovery or material constructor.
 import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
-import { appleCliId, appleCliModes, parseAppleCliReview } from './agentAppleProvisioning.ts';
+import { appleCliId, appleCliModes, copyAppleCliQuery, parseAppleCliReview } from './agentAppleProvisioning.ts';
 import type { AppleCliQuery, AppleCliReview } from './agentAppleProvisioning.ts';
 import { parseAppleProvisioningRequest } from './appleProvisioningProtocol.ts';
 import type { PrepareAppleProvisioning } from './appleProvisioningTypes.ts';
@@ -16,7 +16,7 @@ const keys=(v:unknown,n:readonly string[]):v is Record<string,unknown>=>!!v&&typ
 const integer=(v:unknown,min:number,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&!Object.is(v,-0)&&v>=min&&v<=max;
 const mode=(v:unknown):v is ApplePreparationMode=>typeof v==='string'&&(appleCliModes as readonly string[]).includes(v);
 export const sameApplePreparationQuery=(a:AppleCliQuery,b:AppleCliQuery)=>a.projectId===b.projectId&&a.serviceInstance===b.serviceInstance&&a.requestId===b.requestId;
-export const applePreparationQuery=(v:unknown):v is AppleCliQuery=>keys(v,['projectId','serviceInstance','requestId'])&&Object.values(v).every(appleCliId);
+export const applePreparationQuery = (v: unknown): v is AppleCliQuery => copyAppleCliQuery(v) !== null;
 const reasons=['none','user-cancelled','permission-revoked','expired','context-changed','shutdown','busy','unavailable','native-refused','command-failed','command-incomplete','timed-out','cleanup-unknown','history-unavailable'];
 function frozen<T>(v:T):T{if(v&&typeof v==='object'){Object.values(v).forEach(frozen);Object.freeze(v);}return v;}
 function status(v:unknown):v is ApplePreparationStatus {
@@ -45,7 +45,10 @@ export function createApplePreparationPort(invoke:(command:string,body:Uint8Arra
   return Object.freeze({access:()=>send('agent_apple_provisioning_access',{intent:'preparation'}),
     allow:(raw:PrepareAppleProvisioning,nonce:string)=>{const selection=applePreparationSelection(raw);return selection&&appleCliId(nonce)?send('allow_agent_apple_provisioning',{intent:'preparation',consentId:nonce,consentVersion:'agent-apple-prepare-once-v1',selection}):Promise.reject({code:'agent_apple_invalid'});},
     revoke:(nonce:string)=>appleCliId(nonce)?send('revoke_agent_apple_provisioning',{intent:'preparation',consentId:nonce}):Promise.reject({code:'agent_apple_invalid'}),
-    request:(q:AppleCliQuery)=>applePreparationQuery(q)?send('agent_apple_provisioning_request_status',{intent:'agent-apple-prepare',origin:q}):Promise.reject({code:'agent_apple_invalid'}),
+    request:(raw:AppleCliQuery)=>{
+      const q = copyAppleCliQuery(raw);
+      return q ? send('agent_apple_provisioning_request_status',{intent:'agent-apple-prepare',origin:q}) : Promise.reject({code:'agent_apple_invalid'});
+    },
     subscribe:(listener:(value:unknown)=>void)=>listen(APPLE_PREPARATION_EVENT,listener)});
 }
 export function applePreparationCommands(raw:ApplePreparationAccess|null):readonly string[]{const a=parseApplePreparationAccess(raw);if(!a)return[];

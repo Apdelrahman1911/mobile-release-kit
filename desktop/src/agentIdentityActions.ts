@@ -143,6 +143,7 @@ export class AgentIdentityActionController {
   #claimed = false;
   #retired = false;
   #uncertain = false;
+  #readFailureOnly = false;
   #epoch = 0;
   #normal: Work | null = null;
   #revoke: Work | null = null;
@@ -235,16 +236,26 @@ export class AgentIdentityActionController {
     const work: Work = { promise: null, epoch: this.#epoch, kind: 'revoke' }; this.#revoke = work; this.sync();
     return this.#send(work, () => this.#calls!.revoke(this.#proposal!.request.intentId));
   }
+  #failed(work: Work): void {
+    if (work.epoch !== this.#epoch) return;
+    this.#readFailureOnly = work.kind === 'status' && !this.#claimed && !this.#retired && !this.#status &&
+      (!this.#uncertain || this.#readFailureOnly);
+    this.#uncertain = true;
+    this.#ack = null;
+  }
   #send(work: Work, call: () => Promise<unknown>): boolean {
     try {
       const promise = call(); if (!promise || typeof promise.then !== 'function') throw new Error('Unconfirmed');
       work.promise = promise;
-      void Promise.resolve(promise).then(value => this.#receive(work, value), () => { if (work.epoch === this.#epoch) this.#uncertain = true; })
+      void Promise.resolve(promise).then(value => this.#receive(work, value), () => this.#failed(work))
         .finally(() => this.#finish(work)); return true;
-    } catch { this.#uncertain = true; this.#finish(work); return false; }
+    } catch { this.#failed(work); this.#finish(work); return false; }
   }
   #receive(work: Work, raw: unknown): void {
     if (work.epoch !== this.#epoch) return;
+    const recovered = this.#readFailureOnly && work.kind === 'status' && raw === null && !this.#retired;
+    this.#readFailureOnly = false;
+    if (recovered) this.#uncertain = false;
     if (raw === null && !this.#claimed) { this.#message = 'No one-use edit permission was observed. Proposal permission alone cannot edit files.'; return; }
     if (work.kind === 'allow' && this.#bound && !this.#currentBinding(this.#bound)) { this.beforeContextIntent(); return; }
     const s = parseIdentityActionStatus(raw), p = this.#proposal?.request;
