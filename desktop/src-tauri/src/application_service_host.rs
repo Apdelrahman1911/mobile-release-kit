@@ -728,7 +728,7 @@ impl ApplicationHost {
         let mut state = self.lock()?;
         state.pending = None; state.prepared = None; state.phase = Phase::Retiring;
         if let Some(service) = state.service.clone() {
-            if let Err(error) = service.revoke_agent_read() {
+            if let Err(error) = service.retire_agent_read() {
                 state.fail(HostFailure::simple(HostStage::Revoke, error)); return Err(error);
             }
         }
@@ -1194,6 +1194,59 @@ mod tests {
             let response = installed_cli_ipc::request(&f.app, &list()).await.unwrap();
             let bytes = p::encode_response(&response).unwrap();
             assert!(!String::from_utf8(bytes).unwrap().contains("private fixture sentinel"));
+            assert!(host.shutdown().await.settled());
+        });
+    }
+    #[test]
+    fn version_prepare_checkout_keeps_read_on_the_same_listener_until_host_retirement() {
+        use crate::{service_version_edit_prepare_protocol as prep, service_version_edit_prepare_requests::Kind};
+        runtime().block_on(async {
+            let f = Fixture::short();
+            let project = project(&f);
+            let host = Arc::new(ApplicationHost::new());
+            let control = Arc::new(crate::saved_command_owner::AndroidRegistrationControl::default());
+            control.bind_application_service(&host);
+            enable(&host, &f, &project).await;
+            let service = host.configuration_service().unwrap();
+            let id = host.status().unwrap().project_ids[0].clone();
+            let origin = prep::Query {project_id:id.clone(), service_instance:service.instance().clone(),
+                request_id:p::Id::random().unwrap()};
+            let values = prep::Values {name:"1.2".into(), build:"8".into()};
+            let request = |body| p::Request { request:body, ..list() };
+            let prepare = prep::Prepare {origin:origin.clone(), selection:prep::Selection::Manual {values:values.clone()}};
+            let response = installed_cli_ipc::request(&f.app, &request(p::RequestBody::VersionEditPrepare(prepare))).await.unwrap();
+            assert!(matches!(response.response, p::ResponseBody::VersionEditPreparation(_)));
+            let entry = service.version_edit_requests().preparation(&origin).unwrap();
+            let open = entry.begin(Kind::Open, None).unwrap().unwrap();
+            entry.claim_open().unwrap();
+            let wake = Arc::new(tokio::sync::Notify::new());
+            entry.bind(prep::Original {session_id:p::Id::random().unwrap(), owner_generation:p::Id::random().unwrap()},
+                       Arc::downgrade(&wake)).unwrap();
+            let mut publisher = control.reserve(crate::saved_command_owner::AndroidRegistrationPublisherKind::General, false).unwrap();
+            publisher.accept(crate::android_registration_app_protocol::Reason::ContextChanged).unwrap();
+            entry.opened(prep::Checkout {revision:p::Id::random().unwrap(), source:"public/version.properties".into(),
+                ios_enabled:false, values:prep::Values {name:"1.2".into(), build:"7".into()},
+                config_bytes:42, config_sha256:"1".repeat(64), version_bytes:32, version_sha256:"2".repeat(64)}, values).unwrap();
+            open.finish(true).unwrap();
+            let query = p::ProjectQuery {project_id:id.clone()};
+            for body in [p::RequestBody::VersionEditStatus(origin.clone()), p::RequestBody::Projects(p::Empty {}),
+                         p::RequestBody::Observe(query.clone()), p::RequestBody::Requests(query)] {
+                let response = installed_cli_ipc::request(&f.app, &request(body)).await.unwrap();
+                assert_eq!(&response.service_instance, service.instance());
+                match response.response {
+                    p::ResponseBody::VersionEditPreparation(s) => {
+                        assert_eq!(s.phase, prep::Phase::Opened);
+                        assert!(s.review.is_none() && s.apply_request.is_none());
+                    }
+                    p::ResponseBody::Observation(p) => assert!(p.observation.unwrap().stale),
+                    p::ResponseBody::Projects(rows) => assert_eq!(rows[0].project_id, id),
+                    p::ResponseBody::Requests(_) => (),
+                    other => panic!("unexpected READ response {other:?}"),
+                }
+            }
+            publisher.finish();
+            host.retire_for_exit().unwrap();
+            assert_eq!(installed_cli_ipc::request(&f.app, &list()).await.err(), Some(Error::Unavailable));
             assert!(host.shutdown().await.settled());
         });
     }

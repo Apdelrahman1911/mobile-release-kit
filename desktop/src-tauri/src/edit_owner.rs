@@ -1721,7 +1721,12 @@ impl Inner {
         }
         self.bump(&mut r, publication);
     }
-    fn deadline(&self, id: &str) -> Option<Instant> {
+    fn deadline(&self, owner: &Session) -> Option<Instant> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(end) = agent_version_prepare::live_clock_deadline(self, owner, Instant::now()) {
+            return Some(end);
+        }
+        let id = owner.id.as_str();
         let mut publication = self.mandatory_publication();
         let result = (|| {
         let mut r = self.lock();
@@ -1787,7 +1792,12 @@ impl Inner {
             if let Some((reason, at)) = first { self.trigger_locked(publication,r, id, reason, at); }
         }
     }
-    fn expire(&self, id: &str, now: Instant) {
+    fn expire(&self, owner: &Session, now: Instant) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if agent_version_prepare::live_clock_deadline(self, owner, now.max(Instant::now())).is_some() {
+            return;
+        }
+        let id = owner.id.as_str();
         let mut publication = self.mandatory_publication();
         let result = (|| {
         let mut r = self.lock();
@@ -3482,7 +3492,14 @@ fn terminal_admissible(a: &ActiveOwner, seq: u32, plan_token: Option<&str>, core
 }
 
 fn accept_frame(inner: &Inner, owner: &Session, frame: ChildFrame) {
-    let mut publication = inner.mandatory_publication();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let (mut publication, refused_publication) = match agent_version_prepare::frame_publication(inner, owner, &frame) {
+        Ok(Some(owned)) => (EditPublication { owned: Some(owned), borrowed: None }, false),
+        Ok(None) => (inner.mandatory_publication(), false),
+        Err(_) => (inner.mandatory_publication(), true),
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let (mut publication, refused_publication) = (inner.mandatory_publication(), false);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let reserved_current=owner.reserved_version.as_ref().is_none_or(|h|h.check_document(publication.ticket()).is_ok());
     let result = (|| {
@@ -3490,7 +3507,8 @@ fn accept_frame(inner: &Inner, owner: &Session, frame: ChildFrame) {
     let now = Instant::now();
     inner.expire_locked(&mut publication,&mut r, &owner.id, now); // Receipt and expiry serialize.
     let Some(a) = r.active.as_mut().filter(|a| a.session.id == owner.id) else { return; };
-    let mut invalid = a.terminal || frame.domain() != owner.domain || a.projection.domain != owner.domain;
+    let mut invalid = a.terminal || frame.domain() != owner.domain || a.projection.domain != owner.domain
+        || (refused_publication && a.cleanup_start.is_none());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { invalid |= !reserved_current; if !invalid&&version_reserve::frame(owner,&frame,&mut publication).is_err(){invalid=true;}
       if !invalid&&((a.cleanup_start.is_none()&&(agent_configuration::frame(a,&frame,&mut publication).is_err()||agent_metadata_text::frame(a,&frame,&mut publication).is_err()||agent_initialization::frame(a,&frame,&mut publication).is_err()||agent_workflow_edit::frame(a,&frame,&mut publication).is_err()))||agent_version_prepare::frame(a,&frame,&mut publication).is_err()||agent_metadata_images::frame(a,&frame,&mut publication).is_err()||agent_metadata_images_prepare::frame(a,&frame,&mut publication).is_err()){invalid=true;} }
@@ -3841,7 +3859,7 @@ fn clock_endpoint(inner: &Inner, owner: &Session) -> Option<Instant> {
     loop {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(handoff)=&owner.reserved_version {if !*owner.stop.borrow()&&handoff.ready().is_err(){inner.trigger(&owner.id,Reason::CallerLost,Instant::now());}}
-        inner.expire(&owner.id, Instant::now());
+        inner.expire(owner, Instant::now());
         let (phase, review, applying, cleanup, unknown) = {
             let r = inner.lock();
             let a = r.active.as_ref().filter(|a| a.session.id == owner.id)?;
@@ -3871,7 +3889,7 @@ fn clock_endpoint(inner: &Inner, owner: &Session) -> Option<Instant> {
         } else {
             let end = phase_deadline(review, phase, applying).unwrap_or(review);
             if now >= end {
-                inner.expire(&owner.id, now); // Recheck the live serialized phase.
+                inner.expire(owner, now); // Recheck the live serialized phase.
                 continue;
             }
             Some(reserved_poll_end(owner,end))
@@ -4054,9 +4072,9 @@ fn spawn_original(runtime: VerifiedRuntime, inner: &Inner, owner: &Session) {
     #[cfg(all(unix, feature = "development-runtime", debug_assertions))]
     {
         let now = Instant::now();
-        inner.expire(&owner.id, now);
+        inner.expire(owner, now);
         let stopped = *owner.stop.borrow();
-        if stopped || inner.deadline(&owner.id).is_none_or(|end| now >= end) { return; }
+        if stopped || inner.deadline(owner).is_none_or(|end| now >= end) { return; }
         let mut command = Command::new(&runtime.python);
         command.args(["-I", "-S", "-B"]);
         #[cfg(all(test, feature = "development-runtime", any(target_os = "linux", target_os = "macos")))]
@@ -4087,9 +4105,9 @@ fn spawn_original(runtime: VerifiedRuntime, inner: &Inner, owner: &Session) {
         // Register the original acquisition before spawn; its late result is
         // stored here, never returned as a disposable renderer future's value.
         let now = Instant::now();
-        inner.expire(&owner.id, now);
+        inner.expire(owner, now);
         let stopped = *owner.stop.borrow();
-        if stopped || inner.deadline(&owner.id).is_none_or(|end| now >= end) { return; }
+        if stopped || inner.deadline(owner).is_none_or(|end| now >= end) { return; }
         slot.attempted = true;
         match command.spawn() {
             Ok(child) => { slot.child = Some(child); slot.returned = true; }
@@ -4140,8 +4158,8 @@ enum Event { Wait(std::io::Result<ExitStatus>), Write(Result<WriteEnd, tokio::ta
 async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     let mut book = owner.resources.lock().await;
     let now = Instant::now();
-    inner.expire(&owner.id, now);
-    let endpoint = inner.deadline(&owner.id);
+    inner.expire(owner, now);
+    let endpoint = inner.deadline(owner);
     let stopped = *owner.stop.borrow();
     if stopped || endpoint.is_none_or(|end| now >= end) {
         inner.trigger(&owner.id, Reason::Cancelled, Instant::now());
@@ -4203,7 +4221,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
         Ok(result) => {
             book.inspection_joined = true;
             book.inspection.take();
-            inner.expire(&owner.id, Instant::now());
+            inner.expire(owner, Instant::now());
             match result { Ok(runtime) => runtime, Err(_) => { inner.trigger(&owner.id, Reason::RuntimeUnavailable, Instant::now()); return; } }
         }
         Err(_) => {
@@ -4214,9 +4232,9 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
         }
     };
     let now = Instant::now();
-    inner.expire(&owner.id, now);
+    inner.expire(owner, now);
     let stopped = *owner.stop.borrow();
-    if stopped || inner.deadline(&owner.id).is_none_or(|end| now >= end) {
+    if stopped || inner.deadline(owner).is_none_or(|end| now >= end) {
         #[cfg(all(test, feature = "development-runtime", any(target_os = "linux", target_os = "macos")))]
         owner.fixture_schedule.refused_acquisition();
         inner.trigger(&owner.id, Reason::Cancelled, Instant::now());

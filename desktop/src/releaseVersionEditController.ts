@@ -356,7 +356,7 @@ export class ReleaseVersionEditController {
     const b=h.binding;
     return !!b && !h.cancelled && !this.disposed && this.api===h.api && this.api.agentVersionEdit?.preparation===h.port &&
       this.preparation===h && this.state.edit.attempt?.binding===b && !this.state.edit.attempt.invalidated && !this.state.edit.attempt.closeRequested &&
-      this.context.selectedProject()===h.project && this.sameContext(b) && (!draft || this.selectedEntry()===h.draft) &&
+      !!h.project && this.context.selectedProject()?.project===h.project.project && this.sameContext(b) && (!draft || this.selectedEntry()===h.draft) &&
       !this.configReason() && !this.context.otherEditReason(b.projectId) && !this.operationReason(b.preparation?.reserved) &&
       !h.status.cancelRequested && h.status.settlement==='pending' && !h.status.guiOwned;
   }
@@ -424,7 +424,7 @@ export class ReleaseVersionEditController {
       reload:false,expectedOriginal:entry?.original??null,preparation:{origin:h.status.origin,reserved}});
     h.started=true;h.binding=binding;h.project=project;h.draft=entry;h.previous=this.state.edit.attempt;
     this.agent.newOriginal();
-    if(this.disposed || this.api!==h.api || this.context.selectedProject()!==project || this.selectedEntry()!==entry || !this.sameContext(binding) || this.agent.retains()) {
+    if(this.disposed || this.api!==h.api || this.context.selectedProject()?.project!==project.project || this.selectedEntry()!==entry || !this.sameContext(binding) || this.agent.retains()) {
       h.openReturned=true;this.stopPreparation(h,'The original view changed before Open. No values were adopted.');return;
     }
     // Retain the scheduled caller before the first synchronous publication.
