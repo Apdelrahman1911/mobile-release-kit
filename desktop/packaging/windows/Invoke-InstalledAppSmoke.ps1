@@ -207,10 +207,12 @@ function Session($label) {
   Step "$label-after-exit" @{ remainingProductProcesses = $left.Count }
 }
 try {
-  $msi = Join-Path $Stage 'MobileReleaseKit-NONSHIPPING.msi'; $mst = Join-Path $Stage 'DISPOSABLE-VALIDATION-ONLY.mst'
-  Step 'inputs' @{ msiSha256 = (Get-FileHash $msi -Algorithm SHA256).Hash; mstSha256 = (Get-FileHash $mst -Algorithm SHA256).Hash; runnerEnableLua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue).EnableLUA }
+  $binding = Get-Content (Join-Path $Stage 'binding.json') -Raw | ConvertFrom-Json
+  $msiName = "MobileReleaseKit-$($binding.version)-windows-x64.msi"
+  $msi = Join-Path $Stage $msiName
+  Step 'inputs' @{ msiFilename = $msiName; msiSha256 = (Get-FileHash $msi -Algorithm SHA256).Hash; transformRequired = $false; runnerEnableLua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue).EnableLUA }
   $log = Join-Path $Evidence 'install.log'
-  $i = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", "TRANSFORMS=`"$mst`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
+  $i = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
   Step 'install' @{ exitCode = $i.ExitCode }
   if ($i.ExitCode -ne 0) { throw "msiexec install returned $($i.ExitCode)" }
   $exe = Join-Path ${env:ProgramFiles} 'Mobile Release Kit\mobile-release-kit-desktop.exe'
