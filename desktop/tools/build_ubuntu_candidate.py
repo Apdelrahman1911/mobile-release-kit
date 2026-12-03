@@ -88,7 +88,8 @@ def execute(plan, work, lock):
              ('publisher-tests',[cargo,'test',*shared,'--features','ubuntu-runtime-publisher','--lib','runtime_publication::','--','--test-threads=1'],1800),
              ('publisher-kernel-profile-tests',[cargo,'test',*shared,'--features','ubuntu-runtime-publisher','--lib','installed_runtime::kernel_profile_tests::','--','--test-threads=1'],300)],source/'desktop/src-tauri',evidence,env)
         kernel_log=(evidence/'publisher-kernel-profile-tests/stdout.log').read_text()
-        assert 'installed_runtime::kernel_profile_tests::exact_reviewed_hosted_kernel_and_neighbor_refusal ... ok' in kernel_log
+        for case in ('accepts_supported_kernel_releases', 'refuses_older_or_malformed_kernel_releases_and_other_platforms'):
+            assert f'installed_runtime::kernel_profile_tests::{case} ... ok' in kernel_log
         env['MRK_RUNTIME_PUBLICATION_HELPER_TESTS']='1'
         run([('publisher-native-helpers',[cargo,'test',*shared,'--features','ubuntu-runtime-publisher','--lib','runtime_publication::tests::helper_','--','--ignored','--test-threads=1','--nocapture'],1800)],source/'desktop/src-tauri',evidence,env)
         native_log=(evidence/'publisher-native-helpers/stdout.log').read_text()
@@ -97,7 +98,8 @@ def execute(plan, work, lock):
         del env['MRK_RUNTIME_PUBLICATION_HELPER_TESTS']
         env['CARGO_TARGET_DIR']=str(work/'shell-target')
         run([('shell-build',[cargo,'build',*shared,'--release','--features','desktop-shell,custom-protocol','--bin','mobile-release-kit-desktop'],3600)],source/'desktop/src-tauri',evidence,env,hosted_shell=True)
-    for target,name in [('publisher','mrk-runtime-publish'),('shell','mobile-release-kit-desktop')]:
+        run([('cli-build',[cargo,'build',*shared,'--release','--features','installed-cli','--bin','mrk'],3600)],source/'desktop/src-tauri',evidence,env)
+    for target,name in [('publisher','mrk-runtime-publish'),('shell','mobile-release-kit-desktop'),('shell','mrk')]:
         shutil.copyfile(work/(target+'-target')/'x86_64-unknown-linux-gnu/release'/name,work/'compiled'/name)
     binaries=[dict(path=p.name,size=p.stat().st_size,sha256=sha(p)) for p in sorted((work/'compiled').iterdir())]
     inventory=work/'compiler-files.json'; inventory.write_text(json.dumps(binaries,indent=2)+'\n')

@@ -688,8 +688,8 @@ standalone distribution**:
 - The Linux installed-runtime inspection module retains original descriptor
   custody, refuses unknown namespace/mount/permission observations and records
   consuming close results. Separate fixed installed-A selectors connect the
-  twelve-method passive profile and configuration edit owner on the exact
-  reviewed Linux x86_64 GNU host profile (including its pinned kernel). This is
+  twelve-method passive profile and configuration edit owner on the
+  reviewed Linux x86_64 GNU host profile with a kernel floor of 6.8. This is
   not general Ubuntu/Linux qualification or permission to use an arbitrary
   manifest, host or engine; installed shell/Save verification remains pending.
 
@@ -711,7 +711,8 @@ labelled with inert example data. A bridge error must never activate preview.
 
 The prepared installed workflow route is limited to the normal
 `desktop-shell` profile on Linux x86_64 GNU, with the existing A runtime and
-exact Ubuntu/platform/custody checks, including kernel `6.17.0-1022-azure`.
+Ubuntu/platform/custody checks. The shared release parser accepts Linux 6.8
+or newer, including Ubuntu GA, HWE and Azure kernels.
 It does not enable a global edit flag or a development/publisher fallback.
 The existing installed-shell observer has a separate fifth `workflow-apply`
 case: mixed preserve/create, a changed-pin conflict without a token, explicit

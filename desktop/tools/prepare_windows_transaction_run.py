@@ -128,7 +128,8 @@ def main():
  run('publisher-data-tests',['cargo','test','--locked','--release','--jobs',CARGO_JOBS,'--target',msi.TARGET,'--manifest-path',manifest,'--no-default-features','--features','windows-runtime-publisher','--lib','--','--nocapture'])
  run('shell-metadata',['cargo','metadata','--locked','--format-version','1','--filter-platform',msi.TARGET,'--manifest-path',manifest,'--no-default-features','--features','desktop-shell,custom-protocol'])
  selected={}
- for role,binary,features in [('publisher',msi.PUBLISHER.removesuffix('.exe'),'windows-runtime-publisher'),('shell',msi.SHELL.removesuffix('.exe'),'desktop-shell,custom-protocol')]:
+ for role,binary,features in [('publisher',msi.PUBLISHER.removesuffix('.exe'),'windows-runtime-publisher'),('shell',msi.SHELL.removesuffix('.exe'),'desktop-shell,custom-protocol'),
+                              ('cli',msi.CLI.removesuffix('.exe'),'installed-cli')]:
   # Hosted release compile allowance: publisher measured 909.8 s (43037225823);
   # full shell check alone measured 1132.3 s (43030604535), so its optimized
   # release build receives a larger bounded deadline. Output/job limits unchanged.
@@ -137,7 +138,7 @@ def main():
   selected[role]=compiler_evidence.selected_artifact((logs/(role+'-compile.stdout')).read_bytes(),role=role,source=source,output=out)
  compiler_evidence.retain_normal(source,out,selected['shell'])
  inputs=out/'inputs';inputs.mkdir();shutil.copytree(runtime,inputs/'runtime')
- for role,name in (('shell',msi.SHELL),('publisher',msi.PUBLISHER)):
+ for role,name in (('shell',msi.SHELL),('publisher',msi.PUBLISHER),('cli',msi.CLI)):
   original=Path(selected[role]['path']);msi.need(hashlib.sha256(original.read_bytes()).hexdigest()==selected[role]['sha256'],'compiler-selected original changed');shutil.copyfile(original,inputs/name)
  paths=msi.SOURCE_REQUIRED|native.REQUIRED|{'desktop/tools/prepare_windows_transaction_run.py'}
  files={p.relative_to(inputs).as_posix():{'size':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in inputs.rglob('*') if p.is_file()}
