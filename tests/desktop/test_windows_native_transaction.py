@@ -26,7 +26,9 @@ class NativeAssembly(unittest.TestCase):
   self.assertEqual(seq['GuardRuntime']['Condition'],'1')
   self.assertEqual(seq['PublishRuntime']['After'],'InstallFiles')
   self.assertEqual(seq['PublishRuntime']['Condition'],'NOT REMOVE~="ALL"')
-  self.assertEqual(root.find('.//w:Launch',ns).get('Condition'),'0')
+  self.assertEqual(root.find('.//w:Launch',ns).get('Condition'),'VersionNT64')
+  self.assertFalse(root.find('.//w:Launch',ns).get('Message').startswith('NONSHIPPING:'))
+  self.assertEqual(p.msi_filename('0.2.13'),'MobileReleaseKit-0.2.13-windows-x64.msi')
  def test_start_menu_shortcut_targets_installed_shell(self):
   root=ET.fromstring(n.assembly(self.binding())); ns={'w':p.NS}
   shortcuts=root.findall('.//w:StandardDirectory[@Id="ProgramMenuFolder"]/w:Component/w:Shortcut',ns)

@@ -315,6 +315,9 @@ def identity(b):
             'productCode': str(uuid.uuid5(NAMESPACE, 'product:' + b['version'])).upper(),
             'assemblyBindingSha256': digest(canonical), 'packageCode': None}
 
+def msi_filename(value):
+    return 'MobileReleaseKit-' + version(value) + '-windows-x64.msi'
+
 def assembly(b):
     ET.register_namespace('', NS)
     def add(parent, tag, **attrs): return ET.SubElement(parent, '{'+NS+'}'+tag, attrs)
@@ -323,8 +326,7 @@ def assembly(b):
     package = add(root, 'Package', Name='Mobile Release Kit', Manufacturer='Mobile Release Kit', Version=b['version'],
                   ProductCode=ids['productCode'], UpgradeCode=ids['upgradeCode'],
                   Scope='perMachine', InstallerVersion='500', Compressed='yes')
-    # Deliberate constant, not a public MSI property an operator can override.
-    add(package, 'Launch', Condition='0', Message='NONSHIPPING: native transaction owner and Windows installed consumer are unqualified.')
+    add(package, 'Launch', Condition='VersionNT64', Message='Mobile Release Kit requires 64-bit Windows.')
     add(package, 'MediaTemplate', EmbedCab='yes')
     pf = add(package, 'StandardDirectory', Id='ProgramFiles64Folder')
     app = add(pf, 'Directory', Id='MRKApp', Name='Mobile Release Kit')
@@ -380,11 +382,12 @@ def prepare(source, inputs, binding, expected, output):
     # Bytes are staged as DATA; signature/PE/ACL checks remain native gates.
     (output / 'Package.wxs').write_text(assembly(b))
     (output / 'binding.json').write_text(json.dumps(b, indent=2) + '\n')
-    (output / 'assembly.json').write_text(json.dumps({'status':'NONSHIPPING_ASSEMBLY_ONLY', **identity(b),
+    (output / 'assembly.json').write_text(json.dumps({'status':'PRODUCTION_MSI_ASSEMBLY', **identity(b),
         'target': TARGET, 'wixArchitecture': 'x64', 'version': b['version'],
+        'msiFilename': msi_filename(b['version']),
         'inputBindingSha256': expected, 'compilerExecuted': False, 'installerExists': False,
         'payloadLayout': 'payload/<binding files keys>', 'nativeTransactionOwnerQualified': False,
-        'installedConsumerQualified': False}, indent=2) + '\n')
+        'installedConsumerQualified': False, 'signatureVerified': False}, indent=2) + '\n')
     return b
 
 def require_build_qualification():

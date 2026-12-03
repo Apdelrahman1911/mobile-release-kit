@@ -63,5 +63,6 @@ class WindowsPackaging(unittest.TestCase):
             "GuardRuntime": "1", "PublishRuntime": 'NOT REMOVE~="ALL"',
         })
         launch, = package.findall(W + "Launch")
-        self.assertEqual(launch.get("Condition"), "0")
-        self.assertTrue(launch.get("Message").startswith("NONSHIPPING:"))
+        self.assertEqual(launch.get("Condition"), "VersionNT64")
+        self.assertFalse(launch.get("Message").startswith("NONSHIPPING:"))
+        self.assertEqual(prep.msi_filename(self.version), f"MobileReleaseKit-{self.version}-windows-x64.msi")

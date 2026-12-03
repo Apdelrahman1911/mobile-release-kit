@@ -48,7 +48,12 @@ class Preparation(unittest.TestCase):
         xml=ET.parse(out/'Package.wxs'); ns={'w':m.NS}
         self.assertEqual(len(xml.findall('.//w:File',ns)),69)
         self.assertEqual(len(xml.findall('.//w:Component',ns)),69)
-        self.assertEqual(xml.find('.//w:Launch',ns).get('Condition'),'0')
+        self.assertEqual(xml.find('.//w:Launch',ns).get('Condition'),'VersionNT64')
+        self.assertFalse(xml.find('.//w:Launch',ns).get('Message').startswith('NONSHIPPING:'))
+        assembly_meta = json.loads((out/'assembly.json').read_text())
+        self.assertEqual(assembly_meta['status'], 'PRODUCTION_MSI_ASSEMBLY')
+        self.assertEqual(assembly_meta['msiFilename'], m.msi_filename(self.b['version']))
+        self.assertFalse(assembly_meta['signatureVerified'])
         self.assertEqual(xml.find('.//w:CustomAction',ns).get('Return'),'check')
         self.assertEqual(xml.find('.//w:CustomAction',ns).get('ExeCommand'),'')
         self.assertEqual(xml.find('.//w:Package',ns).get('Scope'),'perMachine')
