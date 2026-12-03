@@ -322,6 +322,7 @@ def installed_state():
 
 def payload_pids():
     p = subprocess.run(["/usr/bin/pgrep", "-x", PAYLOAD_PROCESS], capture_output=True, text=True, timeout=30)
+    need(p.returncode in (0, 1), "payload-process-query-failed")
     return sorted(int(v) for v in p.stdout.split()) if p.returncode == 0 else []
 
 
@@ -446,24 +447,37 @@ def first_launch_observe(pid, work, evidence, label):
     """#45/#46/#50 evidence from the live first launch: workspace texts, the
     Build tools runtime card, and the installed CLI's read-access refusal."""
     overview = ui_query(pid, work, "texts")
-    navigate = ui_query(pid, work, "click", "Build tools")
-    time.sleep(6)
-    tools = ui_query(pid, work, "texts")
-    texts = (overview.get("texts") or []) + (tools.get("texts") or [])
+    navigate = click_when_ready(pid, work, "Build tools")
     details = None
-    runtime_labels = {RUNTIME_AVAILABLE_TEXT, RUNTIME_UNAVAILABLE_TEXT}
-    if navigate.get("clicked") == "Build tools" and not tools.get("error") and not runtime_labels.intersection(texts):
-        # The healthy card starts collapsed. An unhealthy card stays open.
-        # Opening this disclosure leaves the original connection untouched.
-        details = ui_query(pid, work, "click", RUNTIME_DETAILS_LABEL)
-        if details.get("clicked") == RUNTIME_DETAILS_LABEL:
-            tools = ui_query(pid, work, "texts")
-            texts += tools.get("texts") or []
+    runtime = "not-observed"
+    texts = list(overview.get("texts") or [])
+    tools = {}
+    card = []
+    # Poll only the original connection. The card may be collapsed or show
+    # the renderer’s initial "Not loaded" badge while native inspection runs.
+    deadline = time.monotonic() + 30
+    while navigate.get("clicked") == "Build tools" and (remaining := deadline - time.monotonic()) > 0:
+        tools = ui_query(pid, work, "texts", timeout=min(5, remaining))
+        card = tools.get("texts") or []
+        if RUNTIME_UNAVAILABLE_TEXT in card:
+            index = card.index(RUNTIME_UNAVAILABLE_TEXT)
+            if card[index + 1:index + 2] != ["Not loaded"]:
+                runtime = "unavailable"
+                break
+        elif RUNTIME_AVAILABLE_TEXT in card:
+            runtime = "bundled"
+            break
+        elif details is None and not tools.get("error"):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            details = ui_query(pid, work, "click", RUNTIME_DETAILS_LABEL, timeout=min(5, remaining))
+            if details.get("error") == "not-found":
+                details = None
+        time.sleep(0.5)
+    texts.extend(tools.get("texts") or [])
     shot = evidence / f"screen-{label}-build-tools.png"
     subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True, timeout=60)
-    card = tools.get("texts") or []
-    runtime = ("unavailable" if RUNTIME_UNAVAILABLE_TEXT in card else
-               "bundled" if RUNTIME_AVAILABLE_TEXT in card else "not-observed")
     try:
         cli = subprocess.run([str(APP / "Contents/MacOS/mrk"), "status", "--json"], capture_output=True, text=True, timeout=60)
         status = {"returncode": cli.returncode, "guidance": CLI_STATUS_GUIDANCE in (cli.stdout + cli.stderr)}
@@ -1098,21 +1112,18 @@ def fresh_check(selection, work, evidence, steps, result):
     result["firstLaunch"] = launch_smoke("first-launch", work, evidence, steps, observe=first_launch_observe,
                                          steady_idle_seconds=300 if performance else 0)
     ui = result["firstLaunch"].get("ui") or {}
-    # A missing accessibility read is recorded as not-observed, never a pass;
-    # only a definite unavailable card, error marker or wrong CLI refusal fails.
     if not durable and ui.get("runtimeCard") == "unavailable" and os.environ.get("MRK_COLD_RUNTIME_DIAGNOSTIC") == "true":
         result["warmAfterFirstLaunchRefusal"] = launch_smoke(
             "warm-after-timeout", work, evidence, steps, observe=first_launch_observe)
     need(ui.get("runtimeCard") != "unavailable", "fresh-first-launch-runtime-unavailable")
+    need(ui.get("runtimeCard") == "bundled", "fresh-first-launch-runtime-unobserved")
     need(not ui.get("workspaceErrorMarkers"), "fresh-first-launch-workspace-error")
     need(ui.get("cliStatus", {}).get("returncode") == 3 and ui.get("cliStatus", {}).get("guidance"),
          "fresh-cli-status-guidance")
     if performance:
-        need(ui.get("runtimeCard") == "bundled", "resource-first-launch-runtime-unproven")
         need(result["firstLaunch"]["steadyIdleResources"]["samples"] == 300, "resource-sample-incomplete")
         return
     if durable or os.environ.get("MRK_COLD_RUNTIME_DIAGNOSTIC") == "true":
-        need(ui.get("runtimeCard") == "bundled", "cold-first-launch-runtime-unobserved")
         if durable:
             journal = (evidence / "first-launch-bootstrap-journal.jsonl").read_text().splitlines()
             records = [json.loads(line) for line in journal]
@@ -1165,7 +1176,6 @@ def fresh_check(selection, work, evidence, steps, result):
          "installed-app-gatekeeper")
     need("runtime" in (security["codeFlags"] or ""), "installed-app-not-hardened-runtime")
     if os.environ.get("MRK_CHECK_REFRESHED_RUNTIME") == "true":
-        need(ui.get("runtimeCard") == "bundled", "installed-refresh-first-launch-runtime-unobserved")
         check_installed_runtime_refresh(row, folder, work, result)
 
 
@@ -2133,6 +2143,16 @@ def prepare_quit_check(selection, work, evidence, steps, result):
     exercise_prepare_quit(work, evidence, steps, result)
 
 
+def confirm_prepare_cleanup(result):
+    result["helperStatusAfterPrepare"] = android_helper_status()
+    need(result["helperStatusAfterPrepare"] == 113, "prepare-quit-helper-still-registered")
+    census, _ = run(["/bin/ps", "-A", "-o", "command="], 30)
+    need(census.returncode == 0, "prepare-quit-process-census")
+    result["remainingInstalledProcesses"] = sum(line.lstrip().startswith(str(APP) + "/")
+                                                for line in census.stdout.splitlines())
+    need(result["remainingInstalledProcesses"] == 0, "prepare-quit-left-installed-processes")
+
+
 def exercise_prepare_quit(work, evidence, steps, result):
     before_crashes = set(recent_crashes())
     pid = start_app_window(work, steps, "prepare-quit")
@@ -2142,7 +2162,8 @@ def exercise_prepare_quit(work, evidence, steps, result):
             action = click_when_ready(pid, work, title)
             actions.append(action)
             need(action.get("clicked") == title, "prepare-quit-navigation")
-        ui_query(pid, work, "click", "Refresh preparation status", timeout=20)
+        refresh = click_when_ready(pid, work, "Refresh preparation status", "AXButton")
+        need(refresh.get("clicked") == "Refresh preparation status", "prepare-quit-refresh")
         consent = "I want to stop the installed Android helper and prepare this application to quit."
         for title, role in ((consent, "AXCheckBox"), ("Prepare and quit", "AXButton")):
             action = click_when_ready(pid, work, title, role)
@@ -2150,22 +2171,24 @@ def exercise_prepare_quit(work, evidence, steps, result):
             need(action.get("clicked") == title, "prepare-quit-control")
         script = work / "sheet.js"
         script.write_text(SHEET_JXA)
+        result["ordinaryQuitSheet"] = "unconfirmed"
         deadline = time.monotonic() + 180
         while time.monotonic() < deadline and pid in payload_pids():
+            if result["ordinaryQuitSheet"] == "clicked":
+                time.sleep(2)
+                continue
             cmd = ["/usr/bin/osascript", "-l", "JavaScript", str(script), str(pid)]
             probe = subprocess.run([*cmd, "probe", "quit"], capture_output=True, text=True, timeout=30)
-            if probe.stdout.strip() == "present":
+            if probe.returncode == 0 and probe.stdout.strip() == "present":
                 clicked = subprocess.run([*cmd, "click", "quit"], capture_output=True, text=True, timeout=30)
-                result["ordinaryQuitSheet"] = clicked.stdout.strip()
+                need(clicked.returncode == 0 and clicked.stdout.strip() == "clicked", "prepare-quit-sheet-click")
+                result["ordinaryQuitSheet"] = "clicked"
             time.sleep(2)
+        need(result.get("ordinaryQuitSheet") == "clicked", "prepare-quit-sheet-unconfirmed")
         need(not payload_pids(), "prepare-quit-app-still-running")
         result["newCrashReports"] = sorted(set(recent_crashes()) - before_crashes)
         need(not result["newCrashReports"], "prepare-quit-crash")
-        census, _ = run(["/bin/ps", "-A", "-o", "command="], 30)
-        need(census.returncode == 0, "prepare-quit-process-census")
-        result["remainingInstalledProcesses"] = sum(line.lstrip().startswith(str(APP) + "/")
-                                                    for line in census.stdout.splitlines())
-        need(result["remainingInstalledProcesses"] == 0, "prepare-quit-left-installed-processes")
+        confirm_prepare_cleanup(result)
     finally:
         subprocess.run(["/usr/sbin/screencapture", "-x", str(evidence / "screen-prepare-quit.png")],
                        capture_output=True, timeout=60)
@@ -2934,14 +2957,7 @@ def run_workspace_xctest(mode, row, folder, installed, work, evidence, steps, re
                  "workspace-cli-original-endpoint-left-after-quit")
         result["durableCliStateAndCleanEndpointShutdown"] = True
     if prepare:
-        census, _ = run(["/bin/ps", "-A", "-o", "command="], 30)
-        need(census.returncode == 0, "prepare-quit-process-census")
-        result["remainingInstalledProcesses"] = sum(line.lstrip().startswith(str(APP) + "/")
-                                                    for line in census.stdout.splitlines())
-        need(result["remainingInstalledProcesses"] == 0, "prepare-quit-left-installed-processes")
-        if result["mode"] == "retained-prepare":
-            result["helperStatusAfterPrepare"] = android_helper_status()
-            need(result["helperStatusAfterPrepare"] == 113, "retained-prepare-quit-helper-still-registered")
+        confirm_prepare_cleanup(result)
         result["reopen"] = launch_smoke("prepare-quit-reopen", work, evidence, steps)
 
 
