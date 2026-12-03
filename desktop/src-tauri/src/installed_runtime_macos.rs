@@ -795,6 +795,34 @@ fn selection_heap_bytes(selected: &VerifiedRuntime) -> Option<usize> {
     selected.python.capacity().checked_add(selected.bootstrap.capacity())?
         .checked_add(selected.core.capacity())?.checked_add(selected.cwd.capacity())
 }
+// An interrupted read transferred no bytes. Preserve the original descriptor,
+// offset and deadline; other errors still end the inspection immediately.
+fn read_runtime_block(mut point: impl FnMut() -> Result<()>, mut read: impl FnMut() -> nix::Result<usize>) -> Result<usize> {
+    loop {
+        point()?;
+        match read() {
+            Err(nix::errno::Errno::EINTR) => continue,
+            result => return result.map_err(native_error),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_runtime_read_obeys_the_original_inspection_cutoff() {
+    use nix::errno::Errno;
+    let mut replies = [Err(Errno::EINTR), Ok(7)].into_iter();
+    assert_eq!(read_runtime_block(|| Ok(()), || replies.next().unwrap()), Ok(7));
+    for failure in [AdmissionFailure::Stopped, AdmissionFailure::Deadline] {
+        let mut cuts = [Ok(()), Err(failure)].into_iter();
+        let mut reads = 0;
+        assert_eq!(read_runtime_block(|| cuts.next().unwrap(), || { reads += 1; Err(Errno::EINTR) }), Err(failure));
+        assert_eq!(reads, 1);
+    }
+    let mut replies = [Err(Errno::EIO)].into_iter();
+    assert_eq!(read_runtime_block(|| Ok(()), || replies.next().unwrap()), Err(AdmissionFailure::Native));
+}
+
 fn native_error<T>(_: T) -> AdmissionFailure { AdmissionFailure::Native }
 fn checkpoint(end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
     if *stop.borrow() || stop.has_changed().is_err() { return Err(AdmissionFailure::Stopped); }
@@ -1219,8 +1247,7 @@ impl Book {
         if self.records[index].identity.is_none_or(|id| id.size < 0 || id.size as u64 != size) { return Err(AdmissionFailure::Inventory); }
         let mut hash = sha2_11::Sha256::new(); let mut bytes = Vec::new(); let mut count = 0u64; let mut block = [0u8; 65536];
         loop {
-            self.point(end, stop)?;
-            let n = unistd::read(fd, &mut block).map_err(native_error)?;
+            let n = read_runtime_block(|| self.point(end, stop), || unistd::read(fd, &mut block))?;
             if n == 0 { break; }
             count = count.checked_add(n as u64).ok_or(AdmissionFailure::Bounds)?;
             if count > size { return Err(AdmissionFailure::Inventory); }

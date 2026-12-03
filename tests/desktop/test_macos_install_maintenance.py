@@ -455,7 +455,7 @@ class MacMaintenancePreparationTests(unittest.TestCase):
         # inline text/strings or turn this into a permissive C-code parser.
         swap_code = '\n'.join(line for line in swap.splitlines() if not line.lstrip().startswith('//'))
         self.assertEqual(len(re.findall(r'\brenameatx_np\s*\(', swap_code)), 1)
-        self.assertIn('RENAME_SWAP | RENAME_NOFOLLOW_ANY | RENAME_RESOLVE_BENEATH', swap_code)
+        self.assertIn('renameatx_np(root, archived, root, "installation-v2.json", mrk_install_swap_flags())', swap_code)
         self.assertIn('"installation-v2.json"', swap_code)
         for forbidden in ('unlink', 'rename', 'system', 'remove'):
             self.assertNotRegex(swap_code, r'\b' + forbidden + r'\s*\(')

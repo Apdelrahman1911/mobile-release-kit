@@ -1,0 +1,31 @@
+name: macOS native lifecycle compatibility
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/desktop-macos-native-compatibility.yml
+      - desktop/native/macos-installed-native/**
+      - desktop/tools/macos_update_check.py
+      - tests/desktop/test_macos_maintenance_pipe.py
+      - tests/desktop/test_macos_native_compatibility.py
+      - tests/desktop/test_macos_update_check.py
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    runs-on: ${{ matrix.host }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15, macos-26]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check native compatibility and lifecycle observations
+        run: |
+          python3 -B -m unittest tests.desktop.test_macos_native_compatibility \
+            tests.desktop.test_macos_maintenance_pipe tests.desktop.test_macos_update_check

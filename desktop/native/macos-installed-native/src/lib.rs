@@ -3006,11 +3006,11 @@ mod tests {
             // this is the same bounded parser used by the real sysctl caller.
             unsafe { mrk_platform_product_version_data(bytes.as_ptr().cast(), bytes.len()) }
         };
-        for accepted in [b"26.0\0".as_slice(), b"26.0.1\0", b"26.9.12\0", b"27.0\0",
+        for accepted in [b"15.0\0".as_slice(), b"15.7.1\0", b"26.0\0", b"26.0.1\0", b"26.9.12\0", b"27.0\0",
             b"28.1.2\0", b"99.0\0", b"100.0\0", b"999999999999999999999999.0\0"] {
             assert_eq!(version(accepted), 0, "{accepted:?}");
         }
-        for rejected in [b"".as_slice(), b"\0", b"25.9.9\0", b"15.0\0", b"0.0\0",
+        for rejected in [b"".as_slice(), b"\0", b"14.9.9\0", b"015.0\0", b"0.0\0",
             b"26\0", b"26.\0", b"26..0\0", b"26.0.\0", b"26.0.0.1\0", b"026.0\0",
             b"26.00\0", b"26.0.01\0", b"+27.0\0", b"-27.0\0", b"27.0beta\0",
             b"27.0\n\0", b" 27.0\0", b"26A428\0", b"27.0", b"27.0\0extra\0", b"\xff.0\0"] {
@@ -3030,7 +3030,7 @@ mod tests {
     fn actual_native_platform_observation_accepts_host() {
         // Real read-only uname/sysctl observations, no credentials, UI or files.
         // The hosted native target must satisfy the same shipping admission.
-        platform().expect("native macOS 26.0 or later, matching architecture, without Rosetta");
+        platform().expect("native macOS 15.0 or later, matching architecture, without Rosetta");
     }
     #[test]
     fn bulk_directory_records_preserve_full_ids_and_refuse_malformed_batches() {
