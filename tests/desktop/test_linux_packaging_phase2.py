@@ -2,6 +2,7 @@
 import configparser
 from email.parser import BytesParser
 import json
+import re
 from pathlib import Path
 import tempfile
 import tomllib
@@ -13,6 +14,22 @@ from desktop.tools import assemble_ubuntu_deb as assembly
 
 metadata = assembly.metadata
 debian = assembly.S.TEMPLATES
+
+
+class InstalledKernelProfiles(unittest.TestCase):
+    def test_each_linux_profile_delegates_its_complete_uname_tuple(self):
+        runtime = (Path(__file__).resolve().parents[2] / "desktop/src-tauri/src/runtime.rs").read_text()
+        for name in (
+            "Passive", "GitHubWorkflow", "GitHubReadOnly", "GitHubPreflight", "GitHubRelease",
+            "MetadataText", "ReleaseVersion", "MetadataImages", "ProjectRecovery",
+            "EnvironmentDiagnostics", "OfflinePreflight", "Configuration",
+        ):
+            with self.subTest(profile=name):
+                blocks = re.findall(r"impl " + name + r"InstalledProfile \{(.*?)^\}", runtime, re.M | re.S)
+                checks = [body for body in blocks if "fn accepts_platform" in body]
+                self.assertEqual(len(checks), 1)
+                self.assertRegex(checks[0], r"fn accepts_platform[^{}]+\{\s*"
+                                 r"crate::installed_runtime::supported_kernel\(sysname, machine, release\)\s*\}")
 
 
 class LinuxPackaging(unittest.TestCase):
@@ -106,7 +123,7 @@ class LinuxPackaging(unittest.TestCase):
         self.assertEqual([line for line in scriptlets.splitlines() if line.startswith("%")], ["%install"])
         self.assertEqual(scriptlets.strip().splitlines()[-1], "exit 1")
         self.assertEqual(set(files.splitlines()), {
-            "%{_bindir}/mobile-release-kit-desktop", "%{_prefix}/lib/mobile-release-kit/",
+            "%{_bindir}/mrk", "%{_bindir}/mobile-release-kit-desktop", "%{_prefix}/lib/mobile-release-kit/",
             "%{_datadir}/applications/mobile-release-kit.desktop",
             "%{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml",
             "%{_docdir}/mobile-release-kit/", "%license %{_licensedir}/%{name}/LICENSE",

@@ -176,31 +176,50 @@ fn validate_inventory(manifest: Manifest, protocol_anchor: &str) -> AdmissionRes
     Ok(Inventory { files: manifest.files, directories })
 }
 
-pub(crate) fn supported_kernel(sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-    if sysname != b"Linux" || machine != b"x86_64" { return false; }
-    // Compatibility floor, not boot provenance or runtime qualification: every
-    // native mount, namespace, identity and inventory check stays required.
-    // The kernel interfaces used (openat2, statx mount IDs, mount namespaces,
-    // proc maps) are stable ABI from 6.8 on, so any well-formed 6.8+ release is
-    // admitted (Ubuntu GA, HWE and cloud flavours alike). Earlier releases had
-    // an exact-name list that refused ordinary HWE kernels and newer patches.
-    // Shape: MAJOR.MINOR.PATCH[-ABI][-flavour...], digits without leading zeros.
-    if release.is_empty() || release.len() > 64 { return false; }
-    let text = match std::str::from_utf8(release) { Ok(text) => text, Err(_) => return false };
-    let (version, rest) = match text.find('-') { Some(index) => (&text[..index], Some(&text[index + 1..])), None => (text, None) };
-    let digits = |value: &str| !value.is_empty() && value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit())
-        && (value == "0" || !value.starts_with('0'));
-    let parts: Vec<&str> = version.split('.').collect();
-    if parts.len() != 3 || !parts.iter().all(|part| digits(part)) { return false; }
-    if let Some(rest) = rest {
-        let mut fields = rest.split('-');
-        if !fields.next().is_some_and(digits) { return false; }
-        for field in fields {
-            if field.is_empty() || field.len() > 16 || !field.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) { return false; }
-        }
+fn kernel_number(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit())
+        && (value == "0" || !value.starts_with('0'))
+}
+
+fn kernel_suffix(suffix: &str) -> bool {
+    if let Some(debian) = suffix.strip_prefix("+deb") {
+        return debian.strip_suffix("-amd64").is_some_and(kernel_number);
     }
-    let (Ok(major), Ok(minor)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>()) else { return false };
-    (major, minor) >= (6, 8)
+    let Some(build) = suffix.strip_prefix('-') else { return false };
+    if let Some(arch) = build.strip_prefix("arch") {
+        return arch.split_once('-').is_some_and(|(patch, abi)| kernel_number(patch) && kernel_number(abi));
+    }
+    if let Some(rpm) = build.strip_suffix(".x86_64") {
+        let Some((abi, distro)) = rpm.rsplit_once('.') else { return false };
+        return abi.split('.').all(kernel_number) && (
+            distro.strip_prefix("fc").is_some_and(kernel_number)
+            || distro.strip_prefix("el").is_some_and(|version| match version.split_once('_') {
+                Some((major, minor)) => kernel_number(major) && kernel_number(minor),
+                None => kernel_number(version),
+            })
+        );
+    }
+    if let Some(abi) = build.strip_suffix("-default") {
+        return abi.split('.').all(kernel_number);
+    }
+    // Ubuntu GA, HWE and cloud flavours.
+    let mut fields = build.split('-');
+    fields.next().is_some_and(kernel_number) && fields.all(|field| !field.is_empty()
+        && field.len() <= 16 && field.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+}
+
+pub(crate) fn supported_kernel(sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
+    // Compatibility with the kernel interfaces used by the native inspectors.
+    // Runtime bindings, namespace, mount and inventory checks run separately.
+    if sysname != b"Linux" || machine != b"x86_64" || release.len() > 64 { return false; }
+    let Ok(text) = std::str::from_utf8(release) else { return false };
+    let (version, suffix) = text.split_at(text.find(['-', '+']).unwrap_or(text.len()));
+    let mut fields = version.split('.');
+    let (Some(major), Some(minor), Some(patch), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next()) else { return false };
+    if ![major, minor, patch].into_iter().all(kernel_number) { return false; }
+    let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else { return false };
+    (major, minor) >= (6, 8) && (suffix.is_empty() || kernel_suffix(suffix))
 }
 
 fn numeric<const N: usize>(value: &str) -> AdmissionResult<[u64; N]> {
@@ -390,17 +409,26 @@ mod kernel_profile_tests {
     use super::supported_kernel;
 
     #[test]
-    fn exact_reviewed_hosted_kernel_and_neighbor_refusal() {
-        // Name kept for the build receipt; the rule is now a 6.8+ floor.
+    fn accepts_supported_kernel_releases() {
         for release in [b"7.0.0-1017-azure".as_slice(), b"7.0.0-1018-azure", b"6.17.0-1022-azure",
-            b"6.8.0-31-generic", b"6.11.0-29-generic", b"6.14.0-37-generic", b"6.8.0-91-lowlatency", b"6.8.0", b"7.1.3-2-aws"] {
+            b"6.8.0-31-generic", b"6.11.0-29-generic", b"6.14.0-37-generic", b"6.8.0-91-lowlatency", b"6.8.0", b"7.1.3-2-aws",
+            b"6.12.31+deb13-amd64", b"7.0.1-300.fc45.x86_64", b"6.12.0-55.2.1.el10_1.x86_64",
+            b"6.12.8-160000.3-default", b"6.14.4-arch1-1", b"6.8.0-91-generic"] {
             assert!(supported_kernel(b"Linux", b"x86_64", release), "{release:?}");
         }
+    }
+
+    #[test]
+    fn refuses_older_or_malformed_kernel_releases_and_other_platforms() {
         for release in [b"6.7.12-1-generic".as_slice(), b"5.15.0-91-generic", b"6.08.0-1-generic", b"6.8.0-01-generic",
             b"6.8-1-generic", b"6.8.0.1-1-generic", b"6.8.0--generic", b"6.8.0-1-Generic", b"6.8.0-1-gen eric",
-            b"6.8.0-+1-generic", b"", b"6.8.0-1-generic-", b"x.8.0-1-generic"] {
+            b"6.8.0-+1-generic", b"", b"6.8.0-1-generic-", b"x.8.0-1-generic",
+            b"6.12.0+deb-amd64", b"6.12.0-300.fc.x86_64", b"6.12.0-100.el10_.x86_64", b"6.12.0-100.el10_1_2.x86_64",
+            b"6.12.0-160000..3-default", b"6.12.0-arch1-", b"6.12.0-arch1-1/", b"6.1.0+deb12-amd64",
+            b"6.12.0-300.fc45.aarch64", b"6.12.0-1-\x00", b"6.12.0-\xff"] {
             assert!(!supported_kernel(b"Linux", b"x86_64", release), "{release:?}");
         }
+        assert!(!supported_kernel(b"Linux", b"x86_64", &[b'9'; 65]));
         assert!(!supported_kernel(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
         assert!(!supported_kernel(b"Darwin", b"x86_64", b"7.0.0-1017-azure"));
     }

@@ -140,6 +140,16 @@ def main():
         (ev / 'install.log').write_text(out + '\n' + err); step('install', exitCode=rc)
         if rc: raise RuntimeError(f'apt-get install of the DEB returned {rc}')
         step('installed', appSha256=hashlib.sha256(Path(APP).read_bytes()).hexdigest())
+        cli_env = ['env', '-i', 'PATH=/usr/bin:/bin', f'HOME={home}']
+        def cli(*args):
+            return subprocess.run(as_user(user, [*cli_env, 'mrk', *args]), check=True,
+                                  capture_output=True, text=True, timeout=30).stdout
+        if cli('--version').strip() != 'mrk application-observation protocol 1':
+            raise RuntimeError('Installed CLI protocol version differs')
+        capabilities = json.loads(cli('capabilities', '--json'))
+        if capabilities['protocolVersion'] != 1 or capabilities['serviceTransportImplemented'] is not True:
+            raise RuntimeError('Installed CLI transport capability differs')
+        step('installed-cli', path='/usr/bin/mrk', protocolVersion=capabilities['protocolVersion'])
         display = ':99'; xvfb = subprocess.Popen(['runuser', '-u', user, '--', 'Xvfb', display, '-screen', '0', '1440x900x24', '-nolisten', 'tcp'])
         time.sleep(3)
         try:
@@ -149,8 +159,8 @@ def main():
             xvfb.terminate()
         rc, out, err = sh(['apt-get', 'remove', '-y', 'mobile-release-kit-desktop'], env=env)
         (ev / 'remove.log').write_text(out + '\n' + err); step('remove', exitCode=rc, appRemains=Path(APP).exists())
-        if rc or Path(APP).exists():
-            raise RuntimeError(f'apt-get remove returned {rc}, launcher present={Path(APP).exists()}')
+        if rc or Path(APP).exists() or os.path.lexists('/usr/bin/mrk'):
+            raise RuntimeError(f"apt-get remove returned {rc}, launcher present={Path(APP).exists()}, CLI present={os.path.lexists('/usr/bin/mrk')}")
     except Exception as e:
         result['firstFailure'] = f'{type(e).__name__}: {e}'
     (ev / 'result.json').write_text(json.dumps(result, indent=2) + '\n'); sh(['chmod', '-R', 'a+rX', str(ev)])

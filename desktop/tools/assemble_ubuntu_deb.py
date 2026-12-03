@@ -1,7 +1,7 @@
 """Nonshipping Ubuntu assembly; no compile, install, signing, or cleanup.
 
 Config is the existing stage_ubuntu_deb arguments as JSON. Receipt is independently
-admitted build evidence binding exact current source, compiler pair, runtime and
+admitted build evidence binding exact current source, compiler outputs, runtime and
 notices. A digest of a caller-created receipt is not compiler provenance.
 """
 import argparse

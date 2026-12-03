@@ -15,6 +15,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 TARGET = 'x86_64-pc-windows-msvc'
+CLI = 'mrk.exe'
 SHELL = 'mobile-release-kit-desktop.exe'
 PUBLISHER = 'mrk-windows-runtime-publish.exe'
 NAMESPACE = uuid.UUID('40694ebf-3ae5-568c-b89a-d4d46075a688')
@@ -51,6 +52,7 @@ SOURCE_REQUIRED = NOTICE_LOCKS | {NOTICES_SOURCE, NOTICES_INDEX,
     'desktop/native/windows-installed-native/src/publication_exclusion.rs',
     'desktop/native/windows-installed-native/src/lib.rs',
     'desktop/src-tauri/build.rs', 'desktop/src-tauri/Cargo.toml',
+    'desktop/src-tauri/src/installed_cli_main.rs', 'desktop/src-tauri/src/installed_cli.rs',
     'desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/tauri.conf.json',
 }
 # Exact cumulative successor implementation inputs; source/tree remains authoritative.
@@ -272,7 +274,7 @@ def validate(source, inputs, binding, expected):
     need(index['lockfiles'] == {name: b['sourceFiles'][name] for name in NOTICE_LOCKS}
          and index['targets'] == [TARGET] and index['workspaces'] == ['src-tauri']
          and index['noticeSha256'] == b['sourceFiles'][NOTICES_SOURCE], 'stale Windows notices')
-    expected_paths = {SHELL, PUBLISHER} | {'runtime/' + p for p in roster(source)}
+    expected_paths = {SHELL, PUBLISHER, CLI} | {'runtime/' + p for p in roster(source)}
     need(isinstance(b['files'], dict) and set(b['files']) == expected_paths, f'exact {len(expected_paths)} input files required')
     actual = set()
     # Bounded traversal; no recursive symlink following, hidden extras or empty directories.
@@ -349,6 +351,9 @@ def assembly(b):
         dest = name if not name.startswith('runtime/') else b['manifestSha256'] + '/' + name
         component = add(parent, 'Component', Id='C'+key, Guid=str(uuid.uuid5(NAMESPACE, 'component:'+dest)).upper(), Bitness='always64')
         add(component, 'File', Id=key, Name=PurePosixPath(name).name, Source='payload/' + name, KeyPath='yes')
+        if name == CLI:
+            add(component, 'Environment', Id='MrkCliPath', Name='PATH', Value='[MRKApp]',
+                Action='set', Part='last', System='yes', Permanent='no')
         add(feature, 'ComponentRef', Id='C'+key)
     # Unscheduled until a native owner can hold originals through exit and block
     # maintenance after parent death. No registry receipt can supply that proof.

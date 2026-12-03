@@ -26,7 +26,7 @@ class Preparation(unittest.TestCase):
         self.root.mkdir(parents=True, exist_ok=False)
         self.inputs = self.root / 'inputs'; self.inputs.mkdir()
         files = {}
-        for name in [m.SHELL, m.PUBLISHER] + ['runtime/'+p for p in m.roster(SOURCE)]:
+        for name in [m.SHELL, m.PUBLISHER, m.CLI] + ['runtime/'+p for p in m.roster(SOURCE)]:
             path = self.inputs / name; path.parent.mkdir(parents=True, exist_ok=True)
             data = json.dumps({'target':m.TARGET,'protocolSha256':'b'*64}).encode() if name == 'runtime/manifest.json' else ('INERT:'+name).encode()
             path.write_bytes(data); files[name] = {'size':len(data), 'sha256':m.digest(data)}
@@ -53,6 +53,12 @@ class Preparation(unittest.TestCase):
         self.assertEqual(xml.find('.//w:CustomAction',ns).get('Return'),'check')
         self.assertEqual(xml.find('.//w:CustomAction',ns).get('ExeCommand'),'')
         self.assertEqual(xml.find('.//w:Package',ns).get('Scope'),'perMachine')
+        cli = xml.find(".//w:Directory[@Id='MRKApp']/w:Component/w:File[@Name='mrk.exe']/..", ns)
+        self.assertIsNotNone(cli)
+        self.assertEqual(cli.find('w:Environment', ns).attrib, {
+            'Id': 'MrkCliPath', 'Name': 'PATH', 'Value': '[MRKApp]', 'System': 'yes',
+            'Part': 'last', 'Action': 'set', 'Permanent': 'no',
+        })
         self.assertNotIn('PackageCode', xml.find('.//w:Package',ns).attrib)
         for forbidden in ['RemoveFile','RemoveFolder','CreateFolder','InstallExecuteSequence','Shortcut','MajorUpgrade']:
             self.assertEqual(xml.findall('.//w:'+forbidden,ns),[])
@@ -62,7 +68,7 @@ class Preparation(unittest.TestCase):
     def test_tampered_file(self):
         (self.inputs/m.SHELL).write_bytes(b'tampered'); self.refused()
     def test_same_length_tamper_still_fails_content_hash(self):
-        for name in (m.SHELL, 'runtime/asc_dashboard_bootstrap.py', 'runtime/play_dashboard_bootstrap.py'):
+        for name in (m.SHELL, m.CLI, 'runtime/asc_dashboard_bootstrap.py', 'runtime/play_dashboard_bootstrap.py'):
             with self.subTest(name=name):
                 path = self.inputs / name
                 data = path.read_bytes()
@@ -227,7 +233,7 @@ class CurrentWindowsRuntime(unittest.TestCase):
             relative=name.removeprefix('runtime/')
             if relative.endswith('_bootstrap.py') and relative not in old:
                 (self.inputs/name).unlink();del self.b['files'][name]
-        self.assertEqual(len(self.b['files']),49)
+        self.assertEqual(len(self.b['files']),50)
         self.refused()
     def test_actual_original_identity_packet_remains_bounded(self):
         # Pure wire bound, never a fabricated original identity or native proof.

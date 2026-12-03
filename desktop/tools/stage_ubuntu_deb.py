@@ -29,7 +29,8 @@ Q = _helper("probe_cpython_source_runtime")
 SOURCE = Path(__file__).absolute().parents[2]
 TEMPLATES = SOURCE / "desktop/packaging/debian"
 TARGET = "x86_64-unknown-linux-gnu"
-BINARIES = {"mobile-release-kit-desktop": "usr/bin/mobile-release-kit-desktop",
+BINARIES = {"mrk": "usr/bin/mrk",
+            "mobile-release-kit-desktop": "usr/bin/mobile-release-kit-desktop",
             "mrk-runtime-publish": "usr/lib/mobile-release-kit/mrk-runtime-publish"}
 PREPARATION_ONLY = {"prepared-runtime.tar", "preparation.json", "copy-result.json",
                     "copy-report.json", "source-bindings.json", "outer.json"}
@@ -138,7 +139,7 @@ def stage(args: argparse.Namespace) -> dict:
     """
     binaries = D.records(pinned_json(args.compiler_files, args.compiler_files_sha256))
     D.need(set(binaries) == set(BINARIES) and all(20 <= row["size"] <= MAX_BINARY for row in binaries.values()),
-           "Both exact app and publisher compiler outputs are required")
+           "Exact app, CLI and publisher compiler outputs are required")
     native_notices = D.records(pinned_json(args.desktop_notice_files, args.desktop_notice_files_sha256))
     D.need(sum(row["size"] for row in native_notices.values()) <= MAX_NOTICES,
            "Desktop notice inventory exceeds its bound")
