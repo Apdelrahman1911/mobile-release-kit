@@ -23,7 +23,12 @@ NS = 'http://wixtoolset.org/schemas/v4/wxs'
 LIMIT = 512 * 1024 * 1024
 TOTAL = 1024 * 1024 * 1024
 RUNTIME_FILE_COUNT = 67
-SOURCE_REQUIRED = {
+NOTICES_NAME = 'THIRD-PARTY-NOTICES.txt'
+NOTICES_DIR = 'desktop/packaging/windows/notices/'
+NOTICES_SOURCE = NOTICES_DIR + NOTICES_NAME
+NOTICES_INDEX = NOTICES_DIR + 'third-party-inputs.json'
+NOTICE_LOCKS = {'desktop/src-tauri/Cargo.lock', 'desktop/package-lock.json'}
+SOURCE_REQUIRED = NOTICE_LOCKS | {NOTICES_SOURCE, NOTICES_INDEX,
     'desktop/package.json', 'desktop/github-ca.pem',
     'desktop/src-tauri/src/lib.rs',
     'desktop/src-tauri/src/lib_windows_packaging.rs',
@@ -263,6 +268,10 @@ def validate(source, inputs, binding, expected):
     need(package['name'] == 'mobile-release-kit-desktop' and package['version'] == b['version']
          and config['productName'] == 'Mobile Release Kit', 'desktop package metadata differs')
     need(config['version'] == b['version'] and config['identifier'] == 'dev.mobile-release-kit.desktop' and config['bundle']['active'] is False, 'product mapping')
+    index = decode(read(source / NOTICES_INDEX, 1024 * 1024))
+    need(index['lockfiles'] == {name: b['sourceFiles'][name] for name in NOTICE_LOCKS}
+         and index['targets'] == [TARGET] and index['workspaces'] == ['src-tauri']
+         and index['noticeSha256'] == b['sourceFiles'][NOTICES_SOURCE], 'stale Windows notices')
     expected_paths = {SHELL, PUBLISHER} | {'runtime/' + p for p in roster(source)}
     need(isinstance(b['files'], dict) and set(b['files']) == expected_paths, f'exact {len(expected_paths)} input files required')
     actual = set()
@@ -333,7 +342,7 @@ def assembly(b):
     manifest_dir = add(target, 'Directory', Id='MRKManifest', Name=b['manifestSha256'])
     python = add(manifest_dir, 'Directory', Id='MRKPython', Name='python')
     feature = add(package, 'Feature', Id='Main', Title='Mobile Release Kit', Level='1')
-    for name in sorted(b['files']):
+    for name in sorted([*b['files'], NOTICES_NAME]):
         parent = python if name.startswith('runtime/python/') else manifest_dir if name.startswith('runtime/') else app
         key = 'F' + digest(name.encode())[:24]
         # Path-stable GUIDs; manifest directory is part of the runtime-input identity.
@@ -376,6 +385,10 @@ def prepare(source, inputs, binding, expected, output):
             need_unchanged(opened, os.fstat(reader.fileno()), 'copy source changed')
         need_unchanged(before, regular(src), 'copy pathname changed')
         need(count == row['size'] and h.hexdigest() == row['sha256'], 'copy digest mismatch')
+    notice = read(source / NOTICES_SOURCE, 4 * 1024 * 1024)
+    need(digest(notice) == b['sourceFiles'][NOTICES_SOURCE], 'notice copy digest mismatch')
+    with (output / 'payload' / NOTICES_NAME).open('xb') as writer:
+        writer.write(notice)
     # Any failed copy leaves its exclusive output occupied for diagnosis; no cleanup.
     # Bytes are staged as DATA; signature/PE/ACL checks remain native gates.
     (output / 'Package.wxs').write_text(assembly(b))

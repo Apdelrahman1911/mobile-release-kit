@@ -215,6 +215,13 @@ try {
   if ($i.ExitCode -ne 0) { throw "msiexec install returned $($i.ExitCode)" }
   $exe = Join-Path ${env:ProgramFiles} 'Mobile Release Kit\mobile-release-kit-desktop.exe'
   if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+  $binding = Get-Content (Join-Path $Stage 'binding.json') -Raw | ConvertFrom-Json
+  $installedNotice = Join-Path (Split-Path $exe) 'THIRD-PARTY-NOTICES.txt'
+  $noticeHash = (Get-FileHash $installedNotice -Algorithm SHA256).Hash
+  if ($noticeHash -ne $binding.sourceFiles.'desktop/packaging/windows/notices/THIRD-PARTY-NOTICES.txt') {
+    throw 'Installed third-party notices differ from the MSI source binding'
+  }
+  Step 'installed-notices' @{ sha256 = $noticeHash }
   $result.installedExecutable = $exe
   Step 'installed' @{ exeSha256 = (Get-FileHash $exe -Algorithm SHA256).Hash; files = @(Get-ChildItem (Split-Path $exe) -Recurse -File).Count }
   Session 'first-launch'

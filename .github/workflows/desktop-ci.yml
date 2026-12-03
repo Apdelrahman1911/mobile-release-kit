@@ -75,6 +75,11 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
+      - name: Verify Desktop package version and notice projections
+        run: |
+          python tools/desktop_version.py check
+          python tools/macos_third_party_notices.py check --platform Windows
+          python tools/macos_third_party_notices.py check
       - name: Install Python test dependencies
         working-directory: .
         run: python -m pip install --disable-pip-version-check -e '.[test]'
@@ -201,6 +206,15 @@ jobs:
         run: echo 'MACOSX_DEPLOYMENT_TARGET=26.0' >> "$GITHUB_ENV"
       - name: Install the Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - name: Reproduce both third-party notice inventories from locked sources
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          for platform in Windows macOS; do
+            python3 tools/macos_third_party_notices.py generate --platform "$platform" --cache "$RUNNER_TEMP/notice-cache"
+          done
+          git diff --exit-code -- macos-installed-inputs/notices packaging/windows/notices
       - name: Run native library tests
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
