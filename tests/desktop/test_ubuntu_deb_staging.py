@@ -88,6 +88,8 @@ class DebianStaging(unittest.TestCase):
         self.assertEqual({p.name for p in root.iterdir()}, {"DEBIAN", "usr"})
         self.assertEqual((root / "usr/share/doc/mobile-release-kit-desktop/copyright").read_bytes(),
                          (SOURCE / "LICENSE").read_bytes())
+        icon = root / "usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
+        self.assertEqual(icon.read_bytes(), (SOURCE / "desktop/src-tauri/icons/icon.svg").read_bytes())
         metainfo, = (root / "usr/share/metainfo").iterdir()
         self.assertEqual(metainfo.read_bytes(), (S.TEMPLATES / metainfo.name).read_bytes())
         prefix = root / "usr/lib/mobile-release-kit/runtime-input" / S.TARGET / self.args.manifest_sha256

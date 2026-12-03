@@ -45,9 +45,10 @@ class Preparation(unittest.TestCase):
         m.prepare(SOURCE,self.inputs,self.binding,sha,out)
         for name in self.b['files']:
             self.assertEqual((out/'payload'/name).read_bytes(), (self.inputs/name).read_bytes())
+        self.assertEqual((out/'payload'/m.NOTICES_NAME).read_bytes(), (SOURCE/m.NOTICES_SOURCE).read_bytes())
         xml=ET.parse(out/'Package.wxs'); ns={'w':m.NS}
-        self.assertEqual(len(xml.findall('.//w:File',ns)),69)
-        self.assertEqual(len(xml.findall('.//w:Component',ns)),69)
+        self.assertEqual(len(xml.findall('.//w:File',ns)),len(self.b['files']) + 1)
+        self.assertEqual(len(xml.findall('.//w:Component',ns)),len(self.b['files']) + 1)
         self.assertEqual(xml.find('.//w:Launch',ns).get('Condition'),'0')
         self.assertEqual(xml.find('.//w:CustomAction',ns).get('Return'),'check')
         self.assertEqual(xml.find('.//w:CustomAction',ns).get('ExeCommand'),'')

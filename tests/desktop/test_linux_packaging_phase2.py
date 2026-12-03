@@ -25,7 +25,10 @@ class LinuxPackaging(unittest.TestCase):
         self.assertEqual(metadata.deb_filename(), f'{control["Package"]}_{control["Version"]}_amd64.deb')
         self.assertEqual(control["Installed-Size"], "5")
         self.assertEqual(control["Depends"], "libc6 (>= 2.39)")
-        self.assertRegex(control["Maintainer"], r"^.+ <[^<> ]+@[^<> ]+>$")
+        self.assertEqual(control["Maintainer"], "abdelrahman Fahmy awad <abdelrahmanfahmy.dev@gmail.com>")
+        self.assertEqual(control["Section"], "devel")
+        self.assertIn("Android and iOS", control["Description"])
+        self.assertNotIn("development package", control["Description"])
 
     def test_candidate_host_requires_exact_distro_arch_and_release(self):
         for system, machine, distro, version, admitted in (
@@ -68,6 +71,7 @@ class LinuxPackaging(unittest.TestCase):
         entry = configparser.ConfigParser()
         entry.read(debian / component.findtext("launchable[@type='desktop-id']"))
         self.assertEqual(entry["Desktop Entry"]["Name"], component.findtext("name"))
+        self.assertEqual(entry["Desktop Entry"]["Icon"], metadata.PACKAGE)
         self.assertEqual(entry["Desktop Entry"]["Exec"], "/" + assembly.S.BINARIES[metadata.PACKAGE])
         control = BytesParser().parsebytes(assembly.S.controls(metadata.deb_version(), "libc6", 5))
         self.assertEqual(component.findtext("url[@type='homepage']"), control["Homepage"])

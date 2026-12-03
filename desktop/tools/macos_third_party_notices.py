@@ -1,4 +1,4 @@
-"""Third-party licence notices for the macOS package (#29).
+"""Third-party licence notices for macOS and Windows packages (#29).
 
 generate: walks the locked, resolved dependency graph of every Rust workspace
 the macOS package compiles (normal dependencies only, for both macOS targets,
@@ -40,16 +40,21 @@ NOTICE_LIMIT = 16 * 1024 * 1024
 WORKSPACES = ("src-tauri", "native/macos-installed-native", "helpers/macos-android-register",
               "helpers/macos-desktop-image", "helpers/macos-vault-helper", "helpers/macos-github-seal")
 TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
-NPM_PACKAGES = ("@tauri-apps/api", "react", "react-dom", "scheduler", "vite")
 LICENSE_FILE = re.compile(r"(?i)^(licen[cs]e|copying|notice|unlicense|copyright|copyrights|authors|patents|third[-_]party)([-_. ].*)?$")
+
+
+WINDOWS = dict(workspaces=("src-tauri",), targets=("x86_64-pc-windows-msvc",),
+               output=DESKTOP / "packaging/windows/notices")
+WINDOWS_FEATURES = dict(features=("--no-default-features", "--features",
+                                 "desktop-shell,custom-protocol,windows-runtime-publisher"))
 
 
 def digest(body):
     return hashlib.sha256(body).hexdigest()
 
 
-def lockfiles():
-    paths = [DESKTOP / workspace / "Cargo.lock" for workspace in WORKSPACES] + [DESKTOP / "package-lock.json"]
+def lockfiles(workspaces=WORKSPACES):
+    paths = [DESKTOP / workspace / "Cargo.lock" for workspace in workspaces] + [DESKTOP / "package-lock.json"]
     return {str(path.relative_to(ROOT)): path for path in paths}
 
 
@@ -66,14 +71,14 @@ def license_files(folder):
     return rows
 
 
-def crates():
+def crates(workspaces=WORKSPACES, targets=TARGETS, features=("--all-features",)):
     found = {}
-    for workspace in WORKSPACES:
+    for workspace in workspaces:
         manifest = DESKTOP / workspace / "Cargo.toml"
         lock = tomllib.loads((DESKTOP / workspace / "Cargo.lock").read_text())
         checksums = {(p["name"], p["version"]): p.get("checksum") for p in lock["package"]}
-        for target in TARGETS:
-            raw = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--all-features",
+        for target in targets:
+            raw = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", *features,
                                   "--filter-platform", target, "--manifest-path", str(manifest)],
                                  check=True, capture_output=True, timeout=600).stdout
             data = json.loads(raw)
@@ -111,8 +116,11 @@ def crates():
 def npm_packages(cache):
     lock = json.loads((DESKTOP / "package-lock.json").read_text())
     rows = []
-    for name in NPM_PACKAGES:
-        entry = lock["packages"]["node_modules/" + name]
+    # Vite's modulepreload polyfill is bundled even though Vite is a dev tool.
+    for location, entry in sorted(lock["packages"].items()):
+        if not location or (entry.get("dev") and location != "node_modules/vite"):
+            continue
+        name = location.rsplit("node_modules/", 1)[1]
         algorithm, expected = entry["integrity"].split("-", 1)
         if algorithm != "sha512":
             raise SystemExit(f"unexpected integrity for {name}")
@@ -138,9 +146,9 @@ def npm_packages(cache):
     return rows
 
 
-def render(components):
+def render(components, platform="macOS"):
     out = [
-        "Mobile Release Kit for macOS: third-party notices",
+        f"Mobile Release Kit for {platform}: third-party notices",
         "",
         "This application includes the open-source components listed below. Each",
         "component's own licence, notice and copyright files are reproduced verbatim",
@@ -151,6 +159,9 @@ def render(components):
         f"Components: {len(components)}",
         "",
     ]
+    if platform == "Windows":
+        out[4:7] = ["from its locked source. For the bundled Python runtime and its native",
+                    "libraries, see MRK-EMBEDDED-NOTICES.txt and LICENSE.txt in runtime-input."]
     first = {}
     for component in components:
         out.append("=" * 78)
@@ -211,46 +222,56 @@ def reference_text(components, token):
     return None
 
 
-def generate(cache):
+def generate(cache, *, platform="macOS", output=OUTPUT, workspaces=WORKSPACES, targets=TARGETS,
+             features=("--all-features",)):
     cache.mkdir(parents=True, exist_ok=True)
-    components = crates() + npm_packages(cache)
-    notice = render(components)
+    components = crates(workspaces, targets, features) + npm_packages(cache)
+    notice = render(components, platform)
     if len(notice) > NOTICE_LIMIT:
         raise SystemExit("notices too large")
-    inputs = {"schemaVersion": 1, "targets": list(TARGETS), "workspaces": list(WORKSPACES),
-              "lockfiles": {name: digest(path.read_bytes()) for name, path in lockfiles().items()},
+    inputs = {"schemaVersion": 1, "targets": list(targets), "workspaces": list(workspaces),
+              "lockfiles": {name: digest(path.read_bytes()) for name, path in lockfiles(workspaces).items()},
               "noticeSha256": digest(notice), "noticeBytes": len(notice),
               "components": [{"kind": c["kind"], "name": c["name"], "version": c["version"],
                               **({"checksum": c["checksum"]} if c["kind"] == "crate" else {"integrity": c["integrity"]}),
                               "license": c["license"], "files": [{"name": n, "sha256": digest(b), "bytes": len(b)} for n, b in c["files"]]}
                              for c in components]}
-    (OUTPUT / NOTICE_NAME).write_bytes(notice)
-    (OUTPUT / INPUTS_NAME).write_text(json.dumps(inputs, indent=1, sort_keys=True) + "\n")
+    output.mkdir(parents=True, exist_ok=True)
+    (output / NOTICE_NAME).write_bytes(notice)
+    (output / INPUTS_NAME).write_text(json.dumps(inputs, indent=1, sort_keys=True) + "\n")
     return inputs
 
 
-def check():
+def check(*, output=OUTPUT, workspaces=WORKSPACES, targets=TARGETS):
     """Return the recorded inputs when the notices still match the lockfiles."""
-    inputs = json.loads((OUTPUT / INPUTS_NAME).read_text())
-    current = {name: digest(path.read_bytes()) for name, path in lockfiles().items()}
+    inputs = json.loads((output / INPUTS_NAME).read_text())
+    if inputs["workspaces"] != list(workspaces) or inputs["targets"] != list(targets):
+        raise SystemExit("third-party notice platform or workspace mismatch")
+    current = {name: digest(path.read_bytes()) for name, path in lockfiles(workspaces).items()}
     if inputs["lockfiles"] != current:
         changed = sorted(name for name in current if inputs["lockfiles"].get(name) != current[name])
         raise SystemExit("third-party notices are stale for: " + ", ".join(changed)
                          + " (run desktop/tools/macos_third_party_notices.py generate)")
-    notice = (OUTPUT / NOTICE_NAME).read_bytes()
+    notice = (output / NOTICE_NAME).read_bytes()
     if digest(notice) != inputs["noticeSha256"] or len(notice) != inputs["noticeBytes"]:
         raise SystemExit("third-party notices file does not match its recorded digest")
     locked = {}
-    for workspace in WORKSPACES:
+    for workspace in workspaces:
         for package in tomllib.loads((DESKTOP / workspace / "Cargo.lock").read_text())["package"]:
             locked[(package["name"], package["version"])] = package.get("checksum")
     npm = json.loads((DESKTOP / "package-lock.json").read_text())["packages"]
+    npm_expected = {(p.rsplit("node_modules/", 1)[1], row["version"], row["integrity"])
+                    for p, row in npm.items() if p and (not row.get("dev") or p == "node_modules/vite")}
+    npm_recorded = {(row["name"], row["version"], row["integrity"])
+                    for row in inputs["components"] if row["kind"] == "npm"}
+    if npm_expected != npm_recorded:
+        raise SystemExit("third-party npm inventory differs from the bundled packages")
     for component in inputs["components"]:
         if component["kind"] == "crate":
             if locked.get((component["name"], component["version"]), "missing") != component["checksum"]:
                 raise SystemExit(f"crate {component['name']} {component['version']} is not in the lockfiles")
-        elif npm.get("node_modules/" + component["name"], {}).get("integrity") != component["integrity"]:
-            raise SystemExit(f"npm package {component['name']} is not in package-lock.json")
+        elif component["kind"] != "npm":
+            raise SystemExit("unknown component kind")
     return inputs
 
 
@@ -258,14 +279,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("action", choices=("generate", "check"))
     parser.add_argument("--cache", type=Path, help="download cache for npm tarballs (generate)")
+    parser.add_argument("--platform", choices=("macOS", "Windows"), default="macOS")
     args = parser.parse_args()
+    windows = args.platform == "Windows"
+    profile = WINDOWS if windows else {}
     if args.action == "generate":
         if args.cache is None:
             parser.error("generate needs --cache")
-        inputs = generate(args.cache)
+        inputs = generate(args.cache, platform=args.platform, **profile, **(WINDOWS_FEATURES if windows else {}))
         print(f"{len(inputs['components'])} components, {inputs['noticeBytes']} bytes")
     else:
-        inputs = check()
+        inputs = check(**profile)
         print(f"notices current: {len(inputs['components'])} components")
 
 

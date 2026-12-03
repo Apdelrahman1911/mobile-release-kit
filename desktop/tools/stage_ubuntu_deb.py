@@ -180,6 +180,8 @@ def stage(args: argparse.Namespace) -> dict:
     ):
         source = TEMPLATES / name
         add(source, destination, D.file_record(source, 64 << 10), mode)
+    icon = SOURCE / "desktop/src-tauri/icons/icon.svg"
+    add(icon, "usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg", D.file_record(icon, 64 << 10), 0o644)
     license_path = SOURCE / "LICENSE"
     add(license_path, "usr/share/doc/mobile-release-kit-desktop/copyright",
         D.file_record(license_path, 64 << 10), 0o644)
