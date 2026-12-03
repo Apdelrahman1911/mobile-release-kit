@@ -45,6 +45,7 @@ interface Attempt { readonly binding: GitLocalBinding; readonly api: GitLocalApi
   readonly action: GitLocalAction; readonly capture: Capture | null; readonly applied: HeldReview | null; readonly baseline: string | null;
   operation: GitLocalOperation | null; entered: boolean; returned: boolean; uncertain: boolean; hardUnknown: boolean; recovery: boolean; cancelSent: boolean;
   retired: boolean;
+  indexReadBinding?: GitLocalBinding;
   pushReadbackBinding: GitLocalBinding | null; pushReadback: GitPushReadbackSource | null;
   refusal: Extract<GitLocalStartResult, { admission: 'refused' }> | null }
 interface Work { readonly kind: GitLocalCommand; readonly binding: GitLocalBinding; readonly attempt: Attempt | null; readonly review: HeldReview | null;
@@ -599,6 +600,9 @@ export class GitLocalController {
             // It permits a later read, never another Apply or a currentness
             // exception. Later context/account ABA permanently removes it.
             const now = this.current(actionScope(a.action)), c = a.capture;
+            if ((a.action.kind === 'stage' || a.action.kind === 'unstage') &&
+                a.binding.api === now.api && a.binding.session === now.session && a.binding.projectId === now.projectId &&
+                a.binding.repository === now.repository && a.binding.reader === now.reader) a.indexReadBinding = now;
             if ((a.action.kind === 'push' || a.action.kind === 'push-new-branch') && c?.push && a.applied && a.binding.api === now.api &&
                 a.binding.session === now.session && a.binding.projectId === now.projectId &&
                 a.binding.repository === now.repository && a.binding.reader === now.reader &&
@@ -748,7 +752,16 @@ export class GitLocalController {
         }
         if (same(a.binding, this.current(actionScope(a.action)))) { this.observed = a.binding; this.context = a.binding; }
         this.publish({ issue: reason });
-      } else if (!a.uncertain && a.operation?.stage === 'settled') { this.attempt = null; this.publish(); }
+      } else if (!a.uncertain && a.operation?.stage === 'settled') {
+        this.attempt = null;
+        this.publish();
+        // Apply invalidated the reader epoch. Acquire fresh availability on the
+        // same post-submission binding, leaving the file read to explicit Refresh.
+        const binding = a.indexReadBinding;
+        if (binding?.reader && same(binding, this.current()) && !this.ownerReason()) {
+          void binding.reader.checkStatus();
+        }
+      }
     }
     if (!this.attempt && this.held?.discardConfirmed && !this.held.uncertain) { this.held = null; this.approved = null; this.publish({ uncertain: false }); }
   }

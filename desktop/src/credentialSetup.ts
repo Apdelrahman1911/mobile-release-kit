@@ -1,5 +1,7 @@
 // Presentation/admission DATA only. Native vault, assessment, Bind and durable
 // journal owners remain authoritative. No method here generates/exports keys.
+import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
+
 export type CredentialSetupPlan = 'unavailable' | 'unlock-storage' | 'recovery-required'
   | 'reuse-ready' | 'assessment-needed' | 'select-existing' | 'existing-key-required'
   | 'conflict' | 'confirm-application-history' | 'offer-generation';
@@ -36,7 +38,13 @@ export const credentialBackupHelp = 'Save the encrypted backup and its recovery 
   + 'The code is not an account password. You need both to restore on another computer; '
   + 'a restored key still needs to be checked and assigned to your app.';
 
-export function parseCredentialSetupStatus(value: unknown): CredentialSetupStatus | null {
+export function parseCredentialSetupStatus(input: unknown): CredentialSetupStatus | null {
+  let value: unknown;
+  try {
+    value = copyBoundedComparisonData(input, 512, 16);
+  } catch {
+    return null;
+  }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   const expected = ['schemaVersion', 'projectId', 'observationRevision', 'role', 'plan'];
@@ -98,5 +106,6 @@ export function credentialSetupReview(status: CredentialSetupStatus, projectId: 
 
 export function formatCredentialSetupCli(status: CredentialSetupStatus | null): string {
   const view = credentialSetupGuidance(status);
-  return `${view.title}. ${view.detail}${view.actionLabel === null ? '' : ` Next: ${view.actionLabel}.`}`;
+  const title = view.title.endsWith('?') ? view.title : `${view.title}.`;
+  return `${title} ${view.detail}${view.actionLabel === null ? '' : ` Next: ${view.actionLabel}.`}`;
 }

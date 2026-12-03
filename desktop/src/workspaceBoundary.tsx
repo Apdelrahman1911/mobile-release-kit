@@ -3,9 +3,14 @@ import type { ErrorInfo, ReactNode } from 'react';
 import { workspaceDiagnostics, workspaceFailureDescription } from './workspaceDiagnostics.ts';
 import type { RecordedFailure, WorkspaceDiagnostics } from './workspaceDiagnostics.ts';
 
+import { beginUiTiming } from './perf/perfMetrics.ts';
+
+const finishWorkspaceMount = beginUiTiming('workspace-mount');
+
 export class WorkspaceBoundary extends Component<{ children: ReactNode; diagnostics?: WorkspaceDiagnostics }, { failed: boolean; record: RecordedFailure | null }> {
   state: { failed: boolean; record: RecordedFailure | null } = { failed: false, record: null };
   static getDerivedStateFromError() { return { failed: true }; }
+  componentDidMount() { finishWorkspaceMount(); }
   componentDidCatch(error: unknown, info: ErrorInfo) {
     const diagnostics = this.props.diagnostics ?? workspaceDiagnostics();
     this.setState({ record: diagnostics.capture(error, 'boundary', info.componentStack) });

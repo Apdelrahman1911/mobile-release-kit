@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import re
@@ -12,65 +13,142 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import __version__
-from .android import validate_aab, validate_aab_structure
-from .config import ConfigurationError, default_config, load_config
-from .config_payloads import append_ignore_lines, serialize_config_data
-from .credentials import credential_findings
-from .build_inputs import finite_scratch, invocation_custody
-from .cancellation import CleanupScope
-from .discovery import discover_project, git_context
 from .errors import MobileReleaseError, ValidationError
-from ._profile_callers import first_primary_context
-from .ios import (
-    SigningValidityInterval, ipa_signing_evidence, validate_ipa_current_signing,
-    validate_ipa_structure, validate_preparation_signing_time,
-)
-from .ios_artifacts import inspect_ios_artifact_set, snapshot_ios_artifacts
-from .init_transaction import IGNORE_LINES, InitInterrupted, InitWorkspace, validate_paths
-from .initialization_payloads import metadata_skeleton as _metadata_skeleton
-from .metadata import build_metadata_archive, metadata_findings
-from .preflight import doctor, preflight
-from .provenance import (
-    artifact_records,
-    build_candidate_manifest,
-    build_operation_intent,
-    build_receipt,
-    copy_immutable_file,
-    load_candidate_manifest,
-    load_release_receipt,
-    load_evidence,
-    load_operation_intent,
-    load_store_receipt,
-    sha256_file,
-    validate_receipt_chain,
-    validate_evidence_context,
-    validate_evidence_output_path,
-    validate_immutable_copy,
-    validate_operation_intent_context,
-    validate_candidate_intent_binding,
-    validate_candidate_raw_binding,
-    validate_receipt_raw_binding,
-    validate_store_receipt,
-    workflow_authority,
-    verify_sealed,
-    write_evidence,
-)
-from .reporting import FAILING_STATUSES, Finding, Report, Status
-from .stores import (
-    StoreRequest, StoreLaneReadback,
-    close_store_operation_resources, complete_store_operation, new_store_lane_evidence,
-    execute_store_operation,
-    guard_ci_mutation,
-    prepare_store_operation,
-)
-from .tooling import resolve_tooling_root
-from .workflow import authenticate_operation_intent
-from .workflow_payloads import (
-    TOOLING_REPOSITORY_RE, MissingWorkflowPlaceholder, normalize_tooling_reference, pinned_schema_reference,
-    render_workflow_caller,
-)
+
+# CLI construction and --help/--version must not pay for Store, native, or
+# filesystem-heavy modules. Names remain real module attributes on first use,
+# so existing imports and patch points keep their original identities.
+_LAZY_EXPORTS: dict[str, tuple[tuple[str, str], ...]] = {
+    ".android": (
+        ("validate_aab", "validate_aab"),
+        ("validate_aab_structure", "validate_aab_structure"),
+    ),
+    ".build_inputs": (
+        ("finite_scratch", "finite_scratch"),
+        ("invocation_custody", "invocation_custody"),
+    ),
+    ".cancellation": (("CleanupScope", "CleanupScope"),),
+    ".config": (
+        ("ConfigurationError", "ConfigurationError"),
+        ("default_config", "default_config"),
+        ("load_config", "load_config"),
+    ),
+    ".config_payloads": (
+        ("append_ignore_lines", "append_ignore_lines"),
+        ("serialize_config_data", "serialize_config_data"),
+    ),
+    ".credentials": (("credential_findings", "credential_findings"),),
+    ".discovery": (
+        ("discover_project", "discover_project"),
+        ("git_context", "git_context"),
+    ),
+    ".init_transaction": (
+        ("IGNORE_LINES", "IGNORE_LINES"),
+        ("InitInterrupted", "InitInterrupted"),
+        ("InitWorkspace", "InitWorkspace"),
+        ("validate_paths", "validate_paths"),
+    ),
+    ".initialization_payloads": (("_metadata_skeleton", "metadata_skeleton"),),
+    ".ios": (
+        ("SigningValidityInterval", "SigningValidityInterval"),
+        ("ipa_signing_evidence", "ipa_signing_evidence"),
+        ("validate_ipa_current_signing", "validate_ipa_current_signing"),
+        ("validate_ipa_structure", "validate_ipa_structure"),
+        ("validate_preparation_signing_time", "validate_preparation_signing_time"),
+    ),
+    ".ios_artifacts": (
+        ("inspect_ios_artifact_set", "inspect_ios_artifact_set"),
+        ("snapshot_ios_artifacts", "snapshot_ios_artifacts"),
+    ),
+    ".metadata": (
+        ("build_metadata_archive", "build_metadata_archive"),
+        ("metadata_findings", "metadata_findings"),
+    ),
+    ".preflight": (
+        ("doctor", "doctor"),
+        ("preflight", "preflight"),
+    ),
+    ".provenance": (
+        ("artifact_records", "artifact_records"),
+        ("build_candidate_manifest", "build_candidate_manifest"),
+        ("build_operation_intent", "build_operation_intent"),
+        ("build_receipt", "build_receipt"),
+        ("copy_immutable_file", "copy_immutable_file"),
+        ("load_candidate_manifest", "load_candidate_manifest"),
+        ("load_evidence", "load_evidence"),
+        ("load_operation_intent", "load_operation_intent"),
+        ("load_release_receipt", "load_release_receipt"),
+        ("load_store_receipt", "load_store_receipt"),
+        ("sha256_file", "sha256_file"),
+        ("validate_candidate_intent_binding", "validate_candidate_intent_binding"),
+        ("validate_candidate_raw_binding", "validate_candidate_raw_binding"),
+        ("validate_evidence_context", "validate_evidence_context"),
+        ("validate_evidence_output_path", "validate_evidence_output_path"),
+        ("validate_immutable_copy", "validate_immutable_copy"),
+        ("validate_operation_intent_context", "validate_operation_intent_context"),
+        ("validate_receipt_chain", "validate_receipt_chain"),
+        ("validate_receipt_raw_binding", "validate_receipt_raw_binding"),
+        ("validate_store_receipt", "validate_store_receipt"),
+        ("verify_sealed", "verify_sealed"),
+        ("workflow_authority", "workflow_authority"),
+        ("write_evidence", "write_evidence"),
+    ),
+    ".reporting": (
+        ("FAILING_STATUSES", "FAILING_STATUSES"),
+        ("Finding", "Finding"),
+        ("Report", "Report"),
+        ("Status", "Status"),
+    ),
+    ".stores": (
+        ("StoreLaneReadback", "StoreLaneReadback"),
+        ("StoreRequest", "StoreRequest"),
+        ("close_store_operation_resources", "close_store_operation_resources"),
+        ("complete_store_operation", "complete_store_operation"),
+        ("execute_store_operation", "execute_store_operation"),
+        ("guard_ci_mutation", "guard_ci_mutation"),
+        ("new_store_lane_evidence", "new_store_lane_evidence"),
+        ("prepare_store_operation", "prepare_store_operation"),
+    ),
+    ".tooling": (("resolve_tooling_root", "resolve_tooling_root"),),
+    ".workflow": (("authenticate_operation_intent", "authenticate_operation_intent"),),
+    ".workflow_payloads": (
+        ("MissingWorkflowPlaceholder", "MissingWorkflowPlaceholder"),
+        ("TOOLING_REPOSITORY_RE", "TOOLING_REPOSITORY_RE"),
+        ("normalize_tooling_reference", "normalize_tooling_reference"),
+        ("pinned_schema_reference", "pinned_schema_reference"),
+        ("render_workflow_caller", "render_workflow_caller"),
+    ),
+    "._profile_callers": (("first_primary_context", "first_primary_context"),),
+}
+_LAZY_IMPORTS = {
+    alias: (module_name, attribute)
+    for module_name, exports in _LAZY_EXPORTS.items()
+    for alias, attribute in exports
+}
+
+
+def _load_module(module_name: str) -> None:
+    """Import one command dependency and preserve any already-patched names."""
+    module = importlib.import_module(module_name, __package__)
+    for alias, attribute in _LAZY_EXPORTS[module_name]:
+        if alias not in globals():
+            globals()[alias] = getattr(module, attribute)
+
+
+def __getattr__(name: str) -> Any:
+    export = _LAZY_IMPORTS.get(name)
+    if export is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    _load_module(export[0])
+    return globals()[name]
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_IMPORTS))
+
 
 DEFAULT_CONFIG = "release/mobile-release.json"
+_STORE_CONSOLE_HINT = "For the App Store Connect and Google Play dashboards, open Store Console in Desktop."
 
 
 def _add_config_argument(parser: argparse.ArgumentParser, *, optional: bool = False) -> None:
@@ -93,6 +171,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mobile-release",
         description="Fail-early Android/iOS Store release validation and exact-build orchestration.",
+        epilog=(
+            f"{_STORE_CONSOLE_HINT} Browsing is read-only by default. "
+            "A live Play snapshot requires consent for a "
+            "temporary edit. Publishing a review reply requires explicit approval."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -257,6 +340,7 @@ def _repository_path(
     label: str,
     must_exist: bool = False,
 ) -> Path:
+    _load_module(".config")
     try:
         candidate = config.project_path(os.fspath(value))
     except ConfigurationError as error:
@@ -269,11 +353,13 @@ def _repository_path(
 
 
 def _emit(report: Report, args: argparse.Namespace, config: Any) -> int:
+    _load_module(".reporting")
     report.emit(output_format=args.format, output=args.output, root=config.root)
     return 0 if report.ok else 1
 
 
 def _find_template_dir(root: Path, explicit: Path | None) -> Path | None:
+    _load_module(".tooling")
     del root
     if explicit:
         candidate = explicit.expanduser().absolute()
@@ -310,6 +396,8 @@ def _validate_init_destination(
 
 
 def _init_proposal(root: Path, *, include_git: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+    _load_module(".config")
+    _load_module(".discovery")
     discovered = discover_project(root, include_git=include_git)
     proposed = default_config(root, discovered)
     if not any(proposed[platform].get("enabled") for platform in ("android", "ios")):
@@ -318,6 +406,7 @@ def _init_proposal(root: Path, *, include_git: bool = True) -> tuple[dict[str, A
 
 
 def _init(args: argparse.Namespace) -> int:
+    _load_module(".init_transaction")
     root = args.root.expanduser().resolve()
     if args.apply and _lexical_project_path(root, args.config) != root / DEFAULT_CONFIG:
         raise ValidationError(
@@ -349,6 +438,10 @@ def _init(args: argparse.Namespace) -> int:
 
 
 def _init_apply(args: argparse.Namespace, root: Path, proposed: dict[str, Any], workspace: InitWorkspace) -> dict[str, Any]:
+    _load_module(".config_payloads")
+    _load_module(".init_transaction")
+    _load_module(".initialization_payloads")
+    _load_module(".workflow_payloads")
     config_path = _lexical_project_path(root, args.config)
     template_dir = _find_template_dir(root, args.template_dir)
     if template_dir is None:
@@ -408,6 +501,8 @@ def _init_apply(args: argparse.Namespace, root: Path, proposed: dict[str, Any], 
 
 
 def _doctor(args: argparse.Namespace) -> int:
+    _load_module(".config")
+    _load_module(".preflight")
     config = load_config(args.config)
     return _emit(
         doctor(config, _platforms(args.platform, config.enabled_platforms)), args, config
@@ -415,6 +510,9 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 def _credentials(args: argparse.Namespace) -> int:
+    _load_module(".config")
+    _load_module(".credentials")
+    _load_module(".reporting")
     config = load_config(args.config)
     report = Report("credentials", context={"stage": args.stage})
     report.extend(
@@ -431,6 +529,8 @@ def _credentials(args: argparse.Namespace) -> int:
 
 
 def _preflight(args: argparse.Namespace) -> int:
+    _load_module(".config")
+    _load_module(".preflight")
     mode = "signing" if args.signing else "online" if args.online else "offline"
     local_checks = bool(getattr(args, "local_project_checks", False))
     if local_checks and (mode != "offline" or not args.offline or args.run_builds or args.artifact
@@ -457,6 +557,9 @@ def _preflight(args: argparse.Namespace) -> int:
 
 
 def _status(args: argparse.Namespace) -> int:
+    _load_module(".config")
+    _load_module(".provenance")
+    _load_module(".reporting")
     config = load_config(args.config)
     report = Report("status")
     candidate: dict[str, Any] | None = None
@@ -582,6 +685,7 @@ EXPLANATIONS = {
 
 
 def _explain(args: argparse.Namespace) -> int:
+    _load_module(".config")
     if args.config:
         load_config(args.config)
     print(EXPLANATIONS[args.topic])
@@ -589,6 +693,10 @@ def _explain(args: argparse.Namespace) -> int:
 
 
 def _require_ci_policy(config: Any, platform: str, stage: str) -> None:
+    from .metadata import metadata_findings
+    from .preflight import doctor
+    from .reporting import FAILING_STATUSES
+
     del stage
     report = doctor(config, (platform,))
     report.extend(metadata_findings(config, platforms=(platform,)))
@@ -648,6 +756,8 @@ def _validate_ci_artifact_selection(
 
 
 def _candidate_context_matches(config: Any, candidate: Mapping[str, Any], platform: str) -> None:
+    _load_module(".metadata")
+    _load_module(".provenance")
     payload = verify_sealed(candidate)
     version = config.release_version()
     if payload.get("version") != {"marketing": version.name, "build": version.build}:
@@ -701,6 +811,7 @@ def _guard_partial_candidate_output(
 ) -> None:
     """Reject incompatible partial evidence before writing anything beside it."""
 
+    _load_module(".provenance")
     manifest_path = output_dir / "candidate-manifest.json"
     if not manifest_path.exists() or (output_dir / "candidate-receipt.json").exists():
         return
@@ -741,6 +852,7 @@ def _guard_complete_output(
     that boundary. A surviving final must never fall back to Store execution.
     """
 
+    _load_module(".provenance")
     receipt_path = output_dir / f"{stage}-receipt.json"
     if not receipt_path.exists() and not receipt_path.is_symlink():
         return
@@ -781,6 +893,7 @@ def _guard_complete_output(
 
 
 def _ci_request(args: argparse.Namespace, config) -> StoreRequest:
+    _load_module(".stores")
     output_dir = _repository_path(config, args.output_dir, label="output directory")
     operation_intent_path = _repository_path(config,
         args.operation_intent or output_dir / f"{args.ci_command}-operation-intent.json",
@@ -795,6 +908,7 @@ def _ci_request(args: argparse.Namespace, config) -> StoreRequest:
 
 
 def _ci_complete(payload: Mapping[str, object], *, resources: ExitStack, lane_evidence, cancellation) -> dict[str, object]:
+    _load_module(".stores")
     close_store_operation_resources(resources, lane_evidence, cancellation=cancellation)
     cancellation.check()
     return dict(payload)
@@ -802,6 +916,7 @@ def _ci_complete(payload: Mapping[str, object], *, resources: ExitStack, lane_ev
 
 def _ci_store_completion(readback: StoreLaneReadback, *, resources: ExitStack,
                          lane_evidence, cancellation) -> dict[str, object]:
+    _load_module(".stores")
     # First close the actual post-use metadata/snapshot/environment contexts;
     # then retire the still-original pending fence and allow final publication.
     close_store_operation_resources(resources, lane_evidence, cancellation=cancellation)
@@ -809,6 +924,11 @@ def _ci_store_completion(readback: StoreLaneReadback, *, resources: ExitStack,
 
 
 def _ci(args: argparse.Namespace) -> int:
+    _load_module("._profile_callers")
+    _load_module(".build_inputs")
+    _load_module(".cancellation")
+    _load_module(".config")
+    _load_module(".stores")
     modes = [args.prepare_operation, args.validate_operation_intent, args.execute_store]
     if sum(bool(value) for value in modes) != 1:
         raise ValidationError(
@@ -838,6 +958,15 @@ def _ci(args: argparse.Namespace) -> int:
 
 def _ci_operation(args: argparse.Namespace, *, config, request: StoreRequest, resources: ExitStack,
                   cancellation, lane_evidence, invocation) -> dict[str, object]:
+    _load_module(".android")
+    _load_module(".build_inputs")
+    _load_module(".discovery")
+    _load_module(".ios")
+    _load_module(".ios_artifacts")
+    _load_module(".provenance")
+    _load_module(".reporting")
+    _load_module(".stores")
+    _load_module(".workflow")
     platform, stage = args.platform, args.ci_command
     _require_ci_policy(config, platform, stage)
     release = config.release_version()
@@ -1271,6 +1400,10 @@ def _build_inputs(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] in ("asc", "play", "play-dashboard"):
+        parser.error(_STORE_CONSOLE_HINT)
     args = parser.parse_args(argv)
     try:
         handlers = {
@@ -1288,9 +1421,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     except MobileReleaseError as error:
         print(f"mobile-release: {error}", file=sys.stderr)
         return 2
-    except InitInterrupted as error:
-        print(f"mobile-release: {error}", file=sys.stderr)
+    except KeyboardInterrupt as error:
+        # InitInterrupted is a KeyboardInterrupt subtype in the intentionally
+        # lazy init_transaction module. Preserve its detailed recovery message
+        # without importing that module for every unrelated command.
+        init_interrupted = globals().get("InitInterrupted")
+        if init_interrupted is not None and isinstance(error, init_interrupted):
+            print(f"mobile-release: {error}", file=sys.stderr)
+        else:
+            print("mobile-release: interrupted", file=sys.stderr)
         return 130
-    except KeyboardInterrupt:
-        print("mobile-release: interrupted", file=sys.stderr)
-        return 130
+
+
+__all__ = sorted(
+    name
+    for name in {*globals(), *_LAZY_IMPORTS}
+    if not name.startswith("_") and name != "importlib"
+)

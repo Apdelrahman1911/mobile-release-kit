@@ -21,7 +21,7 @@ const ownString = (value: unknown, key: string): string | null => {
   try {
     if (value === null || typeof value !== 'object') return null;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor && 'value' in descriptor && typeof descriptor.value === 'string' ? descriptor.value : null;
+    return descriptor && Object.hasOwn(descriptor, 'value') && typeof descriptor.value === 'string' ? descriptor.value : null;
   } catch { return null; }
 };
 function errorType(value: unknown): WorkspaceFailure['errorType'] {
@@ -120,10 +120,20 @@ let journal: WorkspaceDiagnostics | null = null;
 export function workspaceDiagnostics(): WorkspaceDiagnostics {
   return journal ??= new WorkspaceDiagnostics(() => { try { return window.localStorage; } catch { return null; } });
 }
+function eventPayload(event: Event, key: 'error' | 'reason', prototype: object | null): unknown {
+  try {
+    const own = Object.getOwnPropertyDescriptor(event, key);
+    if (own && Object.hasOwn(own, 'value')) return own.value;
+    // DOM payloads are Web IDL getters. Use the platform getter directly so
+    // a synthetic event or subclass cannot substitute its own accessor.
+    if (prototype) return Object.getOwnPropertyDescriptor(prototype, key)?.get?.call(event);
+  } catch { /* A synthetic event may lack the native event's internal slots. */ }
+  return undefined;
+}
 export function installWorkspaceDiagnostics(target: Pick<Window, 'addEventListener' | 'removeEventListener'>,
   diagnostics = workspaceDiagnostics()): () => void {
-  const error = (event: Event) => { diagnostics.capture((event as ErrorEvent).error, 'window-error'); };
-  const rejection = (event: Event) => { diagnostics.capture((event as PromiseRejectionEvent).reason, 'unhandled-rejection'); };
+  const error = (event: Event) => { diagnostics.capture(eventPayload(event, 'error', typeof ErrorEvent === 'undefined' ? null : ErrorEvent.prototype), 'window-error'); };
+  const rejection = (event: Event) => { diagnostics.capture(eventPayload(event, 'reason', typeof PromiseRejectionEvent === 'undefined' ? null : PromiseRejectionEvent.prototype), 'unhandled-rejection'); };
   const focus = () => diagnostics.setPhase('focus-return');
   target.addEventListener('error', error); target.addEventListener('unhandledrejection', rejection); target.addEventListener('focus', focus);
   return () => { target.removeEventListener('error', error); target.removeEventListener('unhandledrejection', rejection); target.removeEventListener('focus', focus); };

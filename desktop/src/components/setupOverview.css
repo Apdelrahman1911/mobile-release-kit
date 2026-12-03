@@ -5,7 +5,7 @@
 .guided-overview { padding: 25px; }
 .guided-next-grid { display: grid; grid-template-columns: minmax(190px, .85fr) minmax(0, 1.5fr); gap: 28px; }
 .guided-saved-version { border-right: 1px solid var(--line); padding-right: 28px; }
-.guided-saved-version h2 { font-size: 15.5px; color: var(--muted); }
+.guided-saved-version h2 { font-size: 15.5px; color: var(--muted-foreground); }
 .guided-version-value { display: block; margin-block: 10px 5px; font-size: 24px; line-height: 1.35; overflow-wrap: anywhere; }
 .guided-saved-version .text-button { margin-top: 14px; text-align: left; }
 .guided-next-step h2 { font-size: 24px; margin-block: 10px; }
@@ -23,7 +23,7 @@
 .guided-current-step .guided-step-number { background: var(--c-e8f2ef); color: var(--primary); }
 .guided-step-link { display: inline-flex; align-items: center; gap: 8px; border: 0; padding: 2px 0; background: none; text-align: left; font-size: 15.5px; font-weight: 600; }
 .guided-step-link:hover:not(:disabled) { color: var(--primary); }
-.guided-step-link:disabled { color: var(--muted); }
+.guided-step-link:disabled { color: var(--muted-foreground); }
 .guided-steps li p { margin-top: 5px; font-size: 14.5px; }
 .guided-disclosure { margin-block: 16px; padding: 16px 19px; border: 1px solid var(--line); border-radius: 9px; background: var(--c-ffffff); }
 .guided-disclosure > summary { font-size: 15.5px; font-weight: 600; cursor: pointer; line-height: 1.5; }
@@ -33,14 +33,14 @@
 .guided-disclosure-description { margin-bottom: 16px; }
 .guided-attention-label { display: inline-block; color: var(--c-825d22); font-size: 14px; font-weight: 500; margin-left: 12px; }
 .guided-details-facts { display: grid; gap: 14px; margin-block: 18px; }
-.guided-details-facts dt { color: var(--muted); font-size: 14px; margin-bottom: 3px; }
+.guided-details-facts dt { color: var(--muted-foreground); font-size: 14px; margin-bottom: 3px; }
 .guided-details-facts dd { margin: 0; font-size: 14.5px; overflow-wrap: anywhere; }
 .guided-later-tasks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .guided-task-link { display: flex; align-items: flex-start; gap: 12px; padding: 14px; text-align: left; background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; }
 .guided-task-link:hover { border-color: var(--primary); }
 .guided-task-link > svg { margin-top: 2px; color: var(--primary); }
 .guided-task-link strong { display: block; font-size: 15.5px; }
-.guided-task-link span { display: block; margin-top: 5px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.guided-task-link span { display: block; margin-top: 5px; font-size: 14px; line-height: 1.55; color: var(--muted-foreground); }
 .guided-inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 16px; }
 .guided-dashboard .guided-notice p { font-size: 14.5px; }
 @media (max-width: 900px) {
@@ -56,3 +56,6 @@
   .guided-steps li > div { flex-basis: calc(100% - 39px); }
   .guided-disclosure { padding: 14px; }
 }
+
+.guided-step-action { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.guided-steps .guided-step-action .guided-blocker { font-size: 12px; }

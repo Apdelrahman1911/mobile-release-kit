@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { ReactNode } from 'react';
 import { fieldsFor } from '../catalog.ts';
 import { draftStatus } from '../certainty.ts';
@@ -13,8 +13,16 @@ import { Icon } from './Icon.tsx';
 import { DraftReview } from './DraftReview.tsx';
 import { DraftSaveActions } from './DraftSaveActions.tsx';
 import { DraftSuggestions } from './DraftSuggestions.tsx';
-import { GuidedConfigurationFields } from './GuidedConfigurationFields.tsx';
 import { RemovedFields } from './RemovedFields.tsx';
+
+import { beginUiTiming } from '../perf/perfMetrics.ts';
+
+const GuidedConfigurationFields = lazy(async () => {
+  const finishLoad = beginUiTiming('configuration-load');
+  const { GuidedConfigurationFields } = await import('./GuidedConfigurationFields.tsx');
+  finishLoad();
+  return { default: GuidedConfigurationFields };
+});
 
 interface EditorProps {
   catalog: Catalog | null;
@@ -66,8 +74,8 @@ export function DraftEditor({ catalog, session, metadataOnly = false, projectScr
   const metadataFields = metadataOnly ? fieldsFor(catalog, ['metadata']) : [];
   const count = metadataFields.filter((field) => guidedConfigFieldMatches(field, search, pathPicker.pendingField)).length;
   return <>
-    <div className="draft-banner"><Icon name="metadata" size={21} /><div><strong>{preview ? 'Example draft · no project files' : saved ? 'Changes saved' : dirty ? 'Draft not saved yet' : 'No unsaved changes'}</strong><p>Switching projects keeps your edits. Closing the app loses unsaved drafts. Use <strong>Review &amp; save…</strong> to inspect changes before confirming.</p>
-      <details className="context-details"><summary>How drafts and saving work</summary><p>Drafts and undo copies stay in memory. Refresh updates a separate file observation; it never replaces this draft or its retained comparison baseline. Native saving checks two destinations: <code>release/mobile-release.json</code> and <code>.gitignore</code>. Closing that review keeps the draft without saving. A confirmed save describes only the exact submitted revision; later edits need another review. A no-change result confirms the reviewed values were already saved, not build or release readiness.</p></details>
+    <div className="draft-banner"><Icon name="metadata" size={21} /><div><strong>{preview ? 'Example draft · no project files' : saved ? 'Changes saved' : dirty ? 'Draft not saved yet' : 'No unsaved changes'}</strong><p>Review changes before saving. Unsaved drafts last until you close the app.</p>
+      <details className="context-details technical-only"><summary>How drafts and saving work</summary><p>Drafts and undo copies stay in memory. Refresh updates a separate file observation; it never replaces this draft or its retained comparison baseline. Native saving checks two destinations: <code>release/mobile-release.json</code> and <code>.gitignore</code>. Closing that review keeps the draft without saving. A confirmed save describes only the exact submitted revision; later edits need another review. A no-change result confirms the reviewed values were already saved, not build or release readiness.</p></details>
     </div><Badge tone={dirty ? 'warning' : 'neutral'} dot>{dirty ? 'Unsaved changes' : saved ? 'Saved' : 'No unsaved changes'}</Badge></div>
     {metadataOnly && <p className="metadata-config-prerequisite">Public-text saving uses only <code>release/mobile-release.json</code> already on disk. Use this separate configuration save to review root/locale changes and the fixed metadata journal rules in <code>.gitignore</code>, even when configuration JSON is unchanged. Conflicting ignore rules require explicit reconciliation. Configuration save never saves or discards a text draft; text save never changes configuration or ignore rules.</p>}
     {session.lastSave && !saved && <div className="notice notice-info"><Icon name="info" size={18} /><div><strong>{session.lastSave.result === 'saved' ? 'Earlier changes were saved' : 'An earlier save check found no changes'}</strong><p>Your newer edits are still in this draft; that earlier check did not save or replace them. Keep editing, then review and save when ready.</p></div></div>}
@@ -76,7 +84,7 @@ export function DraftEditor({ catalog, session, metadataOnly = false, projectScr
     {session.snapshotError && <ErrorNotice error={session.snapshotError} title="Refresh failed; your draft was preserved" />}
     {session.editError && <ErrorNotice error={session.editError} title="The draft was not changed" />}
     {metadataOnly && !contextFresh && <p className="context-refresh-note">Current field requirements have not been reviewed. Open <strong>Check without saving</strong> below and choose <strong>Review draft changes</strong> for missing or conflicting settings. No dependent values are automatically removed.</p>}
-    <p className="context-refresh-note">{preview ? 'Example folder only: ' : 'Selected project folder: '}<code>{session.project.path}</code>. Browse existing items inside this folder. Choosing one only edits this draft; it does not create or save files.</p>
+    <p className="context-refresh-note technical-only">{preview ? 'Example folder only: ' : 'Selected project folder: '}<code>{session.project.path}</code>. Browse existing items inside this folder. Choosing one only edits this draft; it does not create or save files.</p>
     {metadataOnly ? <div className="guided-configuration">
       <div className="editor-controls"><label className="search-field"><Icon name="search" size={17} /><span className="sr-only">Search metadata fields</span><input type="search" value={search} disabled={pathPicker.pendingField !== null} placeholder="Find a setting…" onChange={(event) => { if (pathPicker.pendingField === null) setSearch(event.target.value); }} /></label></div>
       <section className="card form-card" hidden={count === 0}><SectionHeading title="1. Configure the saved locale context" description="Configure the public metadata root and locales. These are configuration settings, not locale text; changing or removing a locale never deletes its files." />
@@ -85,7 +93,9 @@ export function DraftEditor({ catalog, session, metadataOnly = false, projectScr
         </div>)}</div>
       </section>
       {count === 0 && <div className="card"><EmptyState compact icon="search" title="No matching metadata settings" description="Try a different term." /></div>}
-    </div> : <GuidedConfigurationFields catalog={catalog} session={session} preview={preview} pathPicker={pathPicker} reviewReason={reviewReason} onReview={onReview} onProjectIdentity={onProjectIdentity} onEdit={onEdit} onHelp={onHelp} />}
+    </div> : <Suspense fallback={<p role="status">Loading configuration fields…</p>}>
+      <GuidedConfigurationFields catalog={catalog} session={session} preview={preview} pathPicker={pathPicker} reviewReason={reviewReason} onReview={onReview} onProjectIdentity={onProjectIdentity} onEdit={onEdit} onHelp={onHelp} />
+    </Suspense>}
     {!metadataOnly && projectScripts}
     <DraftSaveActions session={session} status={{ tone: status.tone, label: statusText }} saveReason={saveReason} discardReason={discardReason}
       validateReason={validateReason} reviewReason={reviewReason} onPrepareSave={onPrepareSave} onDiscard={onDiscard}

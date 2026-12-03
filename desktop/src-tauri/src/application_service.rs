@@ -59,7 +59,7 @@ struct State {
     revision: Revision, saved: Persisted,
     // Runtime aliases are NEVER persisted or restored. Each genuine native
     // picker must supply a fresh binding in this service instance.
-    runtime_aliases: BTreeMap<String, Id>, grant: Option<Grant>, stopped: bool,
+    runtime_aliases: BTreeMap<String, Id>, grant: Option<Grant>, read_retired: bool, stopped: bool,
 }
 
 /// Not serializable/constructible by a protocol request. Only admission under
@@ -171,7 +171,7 @@ impl ApplicationService {
         let local_checks = Arc::new(crate::agent_local_checks::Inbox::new(instance.clone()));
         let build_requests = Arc::new(crate::agent_build_requests::Inbox::new(instance.clone()));
         Ok(Self { store, instance, tool_setup_requests, version_edit_requests, upload_key_requests, configuration_requests, store_requests, apple_provisioning_requests, play_cleanup_requests, github_action_requests, version_reserve_requests, git_index_requests, identity_requests, local_checks, build_requests, android_tools, repository_summary, native_history_fenced: AtomicBool::new(false), history_lease: None, state: Mutex::new(State { revision: snapshot.revision, saved,
-            runtime_aliases: BTreeMap::new(), grant: None, stopped: false }) })
+            runtime_aliases: BTreeMap::new(), grant: None, read_retired: false, stopped: false }) })
     }
     pub(crate) fn instance(&self) -> &Id { &self.instance }
     pub(crate) fn identity_requests(&self) -> &Arc<crate::agent_identity_requests::Inbox> { &self.identity_requests }
@@ -390,6 +390,7 @@ impl ApplicationService {
         let upload_key_epoch = self.upload_key_requests.read_epoch()?;
         if projects.is_empty() || projects.len() > p::PROJECT_LIMIT || lifetime.is_some_and(|life| life.is_zero() || life > MAX_ACCESS) { return Err(Error::InvalidRequest); }
         let mut state = self.lock()?; self.check(&state)?;
+        if state.read_retired { return Err(Error::Unavailable); }
         let selected: BTreeSet<_> = projects.into_iter().collect();
         if selected.iter().any(|id| !state.runtime_aliases.values().any(|registered| registered == id)) { return Err(Error::Conflict); }
         let expires = match (&self.history_lease, lifetime) {
@@ -411,7 +412,9 @@ impl ApplicationService {
         let status = access_status(&state);
         self.read_publication_current()?; Ok(status)
     }
-    pub(crate) fn revoke_agent_read(&self) -> Result<(), Error> {
+    pub(crate) fn revoke_agent_read(&self) -> Result<(), Error> { self.end_agent_read(false) }
+    pub(crate) fn retire_agent_read(&self) -> Result<(), Error> { self.end_agent_read(true) }
+    fn end_agent_read(&self, retiring: bool) -> Result<(), Error> {
         let at = Instant::now();
         self.version_reserve_requests.read_revoked(at); self.upload_key_requests.read_revoked(at); // Memory only, before possible store/IO wait.
         self.tool_setup_requests.revoke_all(crate::service_tool_setup_protocol::Reason::PermissionRevoked,at);
@@ -419,6 +422,7 @@ impl ApplicationService {
         let _=self.apple_provisioning_requests.revoke(crate::service_apple_provisioning_protocol::Reason::PermissionRevoked,at);
         let mut state = self.lock()?;
         if let Some(old) = &state.grant { old.reserve_read.revoke(at); old.upload_key_read.revoke(at); }
+        state.read_retired |= retiring;
         state.grant = None; Ok(())
     }
     pub(crate) fn read_access_status(&self) -> Result<ReadAccessStatus, Error> {
@@ -650,6 +654,7 @@ fn consistent_status(state: p::OperationState, settlement: p::Settlement) -> boo
     }
 }
 fn live_grant(state: &State) -> Result<&Grant, Error> {
+    if state.read_retired { return Err(Error::Unavailable); }
     let grant = state.grant.as_ref().ok_or(Error::AccessDenied)?;
     if Instant::now() >= grant.expires { return Err(Error::Expired); }
     Ok(grant)

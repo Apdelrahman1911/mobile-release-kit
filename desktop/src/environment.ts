@@ -202,14 +202,19 @@ export class EnvironmentController {
   constructor(selectedProject: () => ProjectSession | null, otherOperationReason: () => string | null = () => null) {
     this.selectedProject = selectedProject; this.otherOperationReason = otherOperationReason;
   }
-  startReason = (): string | null => this.otherOperationReason() ?? environmentStartReason(this.state);
+  private peerReason(): string | null {
+    try { return this.otherOperationReason(); } catch { return 'Check the other operation’s status before loading requirements.'; }
+  }
+  startReason = (): string | null => this.peerReason() ?? environmentStartReason(this.state);
   passiveBusyReason = (): string | null => this.passivePending > 0 ? 'An original environment-requirements query is still pending.' : null;
   getSnapshot = (): EnvironmentState => this.state;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(patch: Partial<EnvironmentState>): void {
     if (this.disposed) return;
     this.state = freeze({ ...this.state, ...patch });
-    for (const listener of this.listeners) listener();
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* A display error cannot interrupt the original operation. */ }
+    }
   }
   private invalidate(patch: Partial<EnvironmentState>): void {
     this.update({ ...patch, pending: null, error: null, stale: this.state.result !== null });
@@ -264,7 +269,7 @@ export class EnvironmentController {
       contextGeneration: this.state.contextGeneration, platform: request.platform, operation: request.operation, mode: this.state.mode });
     this.update({ pending: binding, error: null, stale: this.state.result !== null });
     if (!this.current(binding)) return;
-    if (this.otherOperationReason()) { this.invalidate({}); return; }
+    if (this.peerReason()) { this.invalidate({}); return; }
     this.passivePending += 1;
     try {
       const raw: unknown = await api.environmentRequirements(request);

@@ -161,3 +161,35 @@ test('MAIN permission revision exhaustion and context replacement never admit a 
   assert.equal(h.permission.revokeReason(),null);
  }finally{h.close();}}
 });
+
+test('a failed history permission check can be refreshed before Allow', async () => {
+  const h = await fixture();
+  try {
+    await prepare(h);
+    await check(h, empty());
+    h.port.status = async () => { throw Error('temporary read failure'); };
+    await h.permission.status();
+    assert.equal(h.permission.acknowledge(true), false);
+    await check(h, empty());
+    assert.equal(h.permission.acknowledge(true), true);
+  } finally { h.close(); }
+});
+
+test('a temporary peer block before delegation preserves the unused history review', async () => {
+  const h = await fixture();
+  try {
+    await prepare(h);
+    await check(h, empty());
+    h.permission.acknowledge(true);
+    const stop = h.permission.subscribe(() => {
+      if (h.permission.getSnapshot().pending === 'allow') h.busy('peer');
+    });
+    assert.equal(await h.permission.allow(), false);
+    stop();
+    assert.deepEqual(h.calls, ['prepare']);
+    h.busy(null);
+    await check(h, empty());
+    await allow(h);
+    assert.deepEqual(h.calls, ['prepare', 'allow']);
+  } finally { h.close(); }
+});

@@ -6,7 +6,7 @@ import { Icon } from './Icon.tsx';
 import type { IconName } from './Icon.tsx';
 
 export function Badge({ children, tone = 'neutral', dot = false }: { children: ReactNode; tone?: Tone; dot?: boolean }) {
-  return <span className={`badge badge-${tone}`}>{dot && <span className="badge-dot" />}{children}</span>;
+  return <span className={`badge badge-${tone}`}>{dot && <span className="badge-dot" aria-hidden="true" />}{children}</span>;
 }
 
 export function HelpButton({ content, onHelp }: { content: HelpContent; onHelp: (help: HelpContent) => void }) {
@@ -18,8 +18,13 @@ export function HelpDialog({ content, onClose }: { content: HelpContent | null; 
   const titleId = useId();
   useEffect(() => {
     const element = dialog.current;
-    if (content && element && !element.open) element.showModal();
-    return () => { if (element?.open) element.close(); };
+    if (!content || !element || element.open) return;
+    const opener = document.activeElement;
+    element.showModal();
+    return () => {
+      if (element.open) element.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, [content]);
   if (!content) return null;
   return <dialog ref={dialog} className="help-dialog" aria-labelledby={titleId} onCancel={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -54,12 +59,12 @@ export function ConfirmDialog({ onCancel, onConfirm, blockedReason = null, obser
 }
 
 export function ErrorNotice({ error, title = 'The operation was not completed' }: { error: ApiError; title?: string }) {
-  return <div className="notice notice-danger" role="alert"><Icon name="info" /><div><strong>{title}</strong><p>{error.message}</p><span className="error-code">{error.code}</span></div></div>;
+  return <div className="notice notice-danger" role="alert"><Icon name="info" /><div><strong>{title}</strong><p>{error.message}</p><span className="error-code technical-only">{error.code}</span></div></div>;
 }
 
 export function Issues({ issues }: { issues: Issue[] }) {
   if (issues.length === 0) return null;
-  return <ul className="issues">{issues.map((issue, index) => <li key={`${issue.code}-${index}`}><Badge tone={issue.status === 'INVALID' ? 'danger' : 'warning'}>{issue.status === 'INVALID' ? 'Needs correction' : 'Incomplete'}</Badge><div><strong>{issue.message}</strong><p>{issue.remediation}</p><code>{issue.code}</code></div></li>)}</ul>;
+  return <ul className="issues">{issues.map((issue, index) => <li key={`${issue.code}-${index}`}><Badge tone={issue.status === 'INVALID' ? 'danger' : 'warning'}>{issue.status === 'INVALID' ? 'Needs correction' : 'Incomplete'}</Badge><div><strong>{issue.message}</strong><p>{issue.remediation}</p><code className="technical-only">{issue.code}</code></div></li>)}</ul>;
 }
 
 export function EmptyState({ icon, title, description, children, compact = false }: { icon: IconName; title: string; description: string; children?: ReactNode; compact?: boolean }) {
@@ -71,7 +76,7 @@ export function DisabledAction({ label, reason, icon }: { label: string; reason:
   return <div className="disabled-action"><button type="button" className="button secondary" disabled aria-describedby={id}>{icon && <Icon name={icon} size={17} />}{label}<Icon name="lock" size={14} /></button><p id={id}>{reason}</p></div>;
 }
 
-export function PageHeading({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: string; children?: ReactNode }) {
+export function PageHeading({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: ReactNode; children?: ReactNode }) {
   return <div className="page-heading"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{children && <div className="heading-actions">{children}</div>}</div>;
 }
 

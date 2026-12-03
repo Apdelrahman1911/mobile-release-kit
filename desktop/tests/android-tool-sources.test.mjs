@@ -167,6 +167,22 @@ const serviceStatus = () => ({ schemaVersion: 1, statusRevision: 1, setupGenerat
   observation: { state: 'requires-approval', outcome: 'observed', mutationEntered: false, mutationReturned: false,
     mutationUncertain: false, nativeSettled: true } });
 
+test('service status requires the macOS state behind each pre-mutation outcome', () => {
+  const status = serviceStatus();
+  for (const state of ['error', 'unavailable']) {
+    status.observation.state = state;
+    assert.equal(parseAndroidToolServiceStatus(status), null);
+  }
+  status.operation.action = 'request-registration';
+  status.observation.outcome = 'needs-approval';
+  status.observation.state = 'not-found';
+  assert.equal(parseAndroidToolServiceStatus(status), null);
+  status.observation.state = 'requires-approval';
+  assert.ok(parseAndroidToolServiceStatus(status));
+  status.observation.outcome = 'already-registered';
+  assert.equal(parseAndroidToolServiceStatus(status), null);
+});
+
 test('service route wiring and bounded consent keep setup independent of sources, copy and arbitrary destinations', async () => {
   const request = { schemaVersion: 1, setupGeneration: 0, context: serviceContext() };
   assert.ok(encodeAndroidToolServiceRequest('check_android_tool_service', request));

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 from subprocess import CompletedProcess
 import tempfile
+import textwrap
 import time
 from types import SimpleNamespace
 import unittest
@@ -135,7 +136,9 @@ def normal_diagnostic_data(*, removal=False, positive=False):
     path = ROOT / "desktop/tools/macos_normal_ui_runner.py"
     names = {"Refused", "need", "sha", "pairs", "document", "encoded", "failure_base",
         "normal_failure_diagnostics", "normal_admission_failure", "classify_normal_admission_failure", "ADMISSION_OWNER_REASONS",
-        "NORMAL_SELECTIONS", "OUTPUT_DATA_RESULT",
+        "NORMAL_SELECTIONS", "OUTPUT_DATA_RESULT", "SAVED_DIAGNOSTIC_STAGES", "ANDROID_CANDIDATE_RESULT",
+        "project_stage_diagnostics", "PANEL_TOPOLOGY_SELECTIONS", "panel_topology_diagnostics",
+        "recovery_field_diagnostics", "recovery_consent_diagnostics", "project_require_source_sites",
         "IOS_PENDING_RESULT", "IOS_PENDING_METHOD", "IOS_UNSIGNED_RESULT", "IOS_UNSIGNED_METHOD", "IOS_UNSIGNED_STAGES", "ios_unsigned_stage_diagnostics", "LOADER", "TOOLCHAIN_QUERIES", "ADMISSION_STAGES",
         "ADMISSION_EXCEPTION_TYPES", "ADMISSION_EXCEPTION_LABELS", "ADMISSION_SOURCE_FILES", "ADMISSION_COMMAND_ROLES",
         "TARGET", "PROJECT", "INTEL_TARGET", "PhaseClock", "NormalPhase", "original_command",
@@ -166,7 +169,12 @@ def ordinary_ui_producer_data(context):
     No workflow shell/owner/result writer runs. The actual singleton DATA
     function validates its synthetic recovery input before producing a result.
     """
-    lines = (ROOT / ".github/workflows/desktop-macos-installed.yml").read_text().splitlines()
+    recipes = ROOT / ".github/actions/macos-candidate-recipes"
+    lines = []
+    for recipe in ("normal_ui_result", "normal_project_ui_result", "normal_persistence_ui_result",
+                   "normal_diagnostics_ui_result", "normal_saved_checks_ui_result",
+                   "normal_saved_version_recovery_ui_result", "normal_remaining_saved_file_ui"):
+        lines.extend((recipes / recipe / "action.yml").read_text().splitlines())
     blocks = []
     for index, line in enumerate(lines):
         if "<<'PY_" not in line: continue
@@ -174,7 +182,7 @@ def ordinary_ui_producer_data(context):
         if delimiter not in ("PY_UI_RESULT", "PY_PERSISTENCE_RESULT", "PY_DIAGNOSTICS_RESULT",
                              "PY_SAVED_CHECKS_RESULT", "PY_SAVED_VERSION_RECOVERY_RESULT"): continue
         end = next(j for j in range(index + 1, len(lines)) if lines[j].strip() == delimiter)
-        body = "\n".join(item[10:] for item in lines[index + 1:end]) + "\n"
+        body = textwrap.dedent("\n".join(lines[index + 1:end])) + "\n"
         module = ast.parse(body)
         expression = next(node.value for node in module.body if isinstance(node, ast.Assign)
             and any(isinstance(target, ast.Name) and target.id == "result" for target in node.targets))
@@ -531,7 +539,7 @@ def app_absence_documents(context=CONTEXT):
     exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), "exec"), namespace)
     assignments = {}
     for function, field in (("prepare", "appAbsencePreparation"), ("package_complete", "appAbsenceBaseline"),
-                            ("restore", "appAbsenceRestore")):
+                            ("restore_from_initial", "appAbsenceRestore")):
         functions = [node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == function]
         if len(functions) != 1:
             raise AssertionError("app-absence writer changed")
@@ -541,6 +549,11 @@ def app_absence_documents(context=CONTEXT):
                 and isinstance(node.targets[0].slice, ast.Constant) and node.targets[0].slice.value == field]
         if len(rows) != 1:
             raise AssertionError("app-absence exact receipt clause changed")
+        if field == "appAbsencePreparation":
+            prepare_one = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "prepare_one")
+            data, = [node for node in prepare_one.body if isinstance(node, ast.Assign)
+                     and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "data"]
+            rows.insert(0, data)
         assignments[field] = compile(ast.Module(body=rows, type_ignores=[]), str(path), "exec")
     def serialized(value):
         return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
@@ -714,17 +727,28 @@ class PublicVerificationEvidenceData(unittest.TestCase):
             value = next(node.value for node in helper_parsed.body if isinstance(node, ast.Assign)
                 and any(isinstance(target, ast.Name) and target.id == name for target in node.targets))
             return ast.literal_eval(value.args[0] if isinstance(value, ast.Call) else value)
+        removal_reasons = {"prepared-main-remove-owner-binding", "remove-owner-current-source", "remove-owner-workflow"}
+        removal_guards = {node.args[1].value for node in ast.walk(functions["removal_package_receipt_data"])
+                          if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "need"
+                          and len(node.args) == 2 and isinstance(node.args[1], ast.Constant)}
+        self.assertLessEqual(removal_reasons, removal_guards)
         self.assertEqual(len(reasons), 45)
+        reasons.update(removal_reasons)
         self.assertEqual(set(declared("FINAL_IMAGE_INPUT_STAGER_REASONS")), reasons)
         self.assertEqual(DATA.FINAL_IMAGE_INPUT_STAGER_REASONS, reasons)
-        expected_stages = ('final-image-original-inputs', 'final-image-package-owner', 'final-image-original-readback', 'final-image-package-audit', 'final-image-producer', 'final-image-source-profiles', 'final-image-original-image')
+        expected_stages = ('final-image-original-inputs', 'final-image-removal-owner', 'final-image-package-owner', 'final-image-original-readback', 'final-image-package-audit', 'final-image-producer', 'final-image-source-profiles', 'final-image-original-image')
         self.assertEqual(declared("FINAL_IMAGE_INPUT_STAGES"), expected_stages)
         self.assertEqual(DATA.FINAL_IMAGE_INPUT_STAGES, expected_stages)
         input_method = next(node for node in ast.walk(helper_parsed) if isinstance(node, ast.FunctionDef) and node.name == "final_image_input")
         assigned = tuple(node.value.value for node in input_method.body if isinstance(node, ast.Assign)
             and any(isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
                 and target.value.id == "self" and target.attr == "stage" for target in node.targets))
-        self.assertEqual(assigned, expected_stages)
+        self.assertEqual(assigned, tuple(stage for stage in expected_stages if stage != "final-image-removal-owner"))
+        removal_input = next(node for node in ast.walk(helper_parsed) if isinstance(node, ast.FunctionDef)
+                             and node.name == "final_removal_image_input")
+        self.assertTrue(any(isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "self.stage"
+                            and isinstance(node.value, ast.Constant) and node.value.value == "final-image-removal-owner"
+                            for node in removal_input.body))
         for stage in expected_stages:
             for reason in reasons:
                 expected = {"stage": stage, "type": "Refused", "reason": reason, "errno": None}
@@ -893,10 +917,10 @@ class PublicVerificationEvidenceData(unittest.TestCase):
                     item = write(root, path, bodies[key]); originals.append((item, bodies[key]))
                 fd = DATA.open_root(str(root))
                 try:
-                    b = dict(budget(), files=120, bytes=0, outputBytes=16384)
+                    b = dict(budget(), files=123, bytes=0, outputBytes=16384)
                     result = DATA.ordinary_ui_observations(fd, context, statuses, phases, inventory,
                         DATA.project_summary(preview, context, False), b)
-                    self.assertEqual((b["files"], b["bytes"]), (128, 8 * (16384 + 1)))
+                    self.assertEqual((b["files"], b["bytes"]), (131, 8 * (16384 + 1)))
                     self.assertTrue(all(value is False for value in b["ordinaryUiReads"].values()))
                     self.assertIs(b["ordinaryUiOutputReserved"], True)
                     self.assertEqual(b["outputBytes"], 16384 + 8192)
@@ -999,11 +1023,11 @@ class PublicVerificationEvidenceData(unittest.TestCase):
             fd = DATA.open_root(directory)
             try:
                 empty = DATA.ordinary_ui_observations(fd, CONTEXT, {}, {}, {}, {},
-                    dict(budget(), files=120, bytes=0, outputBytes=16384))
+                    dict(budget(), files=123, bytes=0, outputBytes=16384))
             finally: os.close(fd)
             self.assertEqual(empty["receiptState"], "absent")
             self.assertTrue(all(row == {"receiptState": "absent"} for row in empty["results"].values()))
-        for changes in ({"files": 121}, {"bytes": DATA.INPUT_LIMIT - 8 * (16384 + 1) + 1},
+        for changes in ({"files": 124}, {"bytes": DATA.INPUT_LIMIT - 8 * (16384 + 1) + 1},
                         {"outputBytes": DATA.OUTPUT_LIMIT - 8192 + 1}):
             with self.assertRaises(DATA.Refused):
                 DATA.reserve_ordinary_ui_reads(dict(budget(), files=0, bytes=0, outputBytes=16384) | changes)
@@ -1028,11 +1052,11 @@ class PublicVerificationEvidenceData(unittest.TestCase):
             + len(DATA.INSTALLER_DIAGNOSTIC_INPUTS) + len(DATA.UI_DIAGNOSTICS) + 6
             + len(DATA.POSITIVE_UI_INPUTS) + len(DATA.ORDINARY_UI_INPUTS))
         self.assertEqual((len(DATA.STATUS_FILES), len(DATA.PHASES), len(DATA.UI_DIAGNOSTICS), len(DATA.POSITIVE_UI_INPUTS)),
-                         (76, 20, 3, 7))
-        self.assertEqual(attempts, 128)
+                         (76, 23, 3, 7))
+        self.assertEqual(attempts, 131)
         self.assertEqual(len(DATA.ORDINARY_UI_INPUTS), 8)
-        self.assertLessEqual(attempts, 128)
-        self.assertEqual((DATA.INPUT_LIMIT, DATA.OUTPUT_LIMIT), (3 * 1024 * 1024, 128 * 1024))
+        self.assertLessEqual(attempts, 131)
+        self.assertEqual((DATA.INPUT_LIMIT, DATA.OUTPUT_LIMIT), (3 * 1024 * 1024, 160 * 1024))
         # Each legal positive maximum remains finite without displacing old report facts.
         value, facts, test, summary, statuses, phases, inventory = positive_ui_data()
         value["observation"].update(artifactBytes=64 << 20, outputEntries=100000, outputNameBytes=2 << 20,
@@ -1294,7 +1318,7 @@ class PublicVerificationEvidenceData(unittest.TestCase):
             ("installed", "x86_64-apple-darwin", [], 0, "disabled"),
             *( ("installed", CONTEXT["target"], ["--removal-case", case], 0, case) for case in ("disabled", "ordinary", "abrupt") ),
             ("aqua", CONTEXT["target"], ["--removal-case", "ordinary"], 1, None),
-            ("installed", "x86_64-apple-darwin", ["--removal-case", "ordinary"], 1, None),
+            ("installed", "x86_64-apple-darwin", ["--removal-case", "ordinary"], 0, "ordinary"),
             ("installed", CONTEXT["target"], ["--removal-case", SENTINEL], 1, None),
             ("installed", CONTEXT["target"], ["--other", "ordinary"], 1, None),
             ("installed", CONTEXT["target"], ["--removal-case", "ordinary", "--removal-case", "ordinary"], 1, None))
@@ -1722,13 +1746,19 @@ class PublicVerificationEvidenceData(unittest.TestCase):
 
     def test_real_source_inventory_row_ceiling_has_sufficient_graph_budget(self):
         rows = [{"path": "public/source-%d.py" % index, "gitMode": "100644", "blob": "2" * 40,
-                 "size": 1, "sha256": "3" * 64} for index in range(4128)]
+                 "size": 1, "sha256": "3" * 64} for index in range(4608)]
         value = {"source": CONTEXT["source"], "tree": "4" * 40, "files": rows}
         body = json.dumps(value).encode()
+        spec = importlib.util.spec_from_file_location("macos_stager", ROOT / "desktop/tools/stage_macos_installed.py")
+        stager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stager)
+        self.assertEqual(stager.source_inventory_data(body), value)
         observed = DATA.project_inventory(DATA.decode(body, budget(), inventory=True), body, CONTEXT)
-        self.assertEqual(observed["fileCount"], 4128)
+        self.assertEqual(observed["fileCount"], 4608)
         self.assertNotIn("files", observed)
         value["files"].append(dict(rows[0], path="public/overflow.py"))
+        with self.assertRaisesRegex(stager.Refused, "json-shape-bound"):
+            stager.source_inventory_data(json.dumps(value).encode())
         with self.assertRaises(DATA.Refused):
             DATA.decode(json.dumps(value).encode(), budget(), inventory=True)
 
@@ -1846,7 +1876,7 @@ class PublicVerificationEvidenceData(unittest.TestCase):
                     + len(DATA.PACKAGE_SIGNATURE_CAPTURES) + len(DATA.INSTALLER_DIAGNOSTIC_INPUTS)
                     + len(DATA.UI_DIAGNOSTICS) + 6 + len(DATA.POSITIVE_UI_INPUTS) + len(DATA.ORDINARY_UI_INPUTS))
                 self.assertEqual(len(_ios_names), _ios_expected_attempts)
-                self.assertLessEqual(_ios_expected_attempts, 128)
+                self.assertLessEqual(_ios_expected_attempts, 131)
                 self.assertNotIn("normal-ui/ios-unsigned-archive.facts.json", _ios_names)
                 _ios_failure = _ios_public["positiveUiObservations"]["iosUnsignedArchive"]
                 self.assertEqual(_ios_failure["receiptState"], "refused")
@@ -1884,8 +1914,8 @@ class PublicVerificationEvidenceData(unittest.TestCase):
                         {}, {}, _ios_budget)
                 self.assertIs(_ios_budget["ordinaryUiOutputReserved"], False)
             finally: os.close(_ios_fd)
-        # The original fixed roster and combined/global output ceilings do not grow.
-        self.assertEqual((DATA.INPUT_LIMIT, DATA.OUTPUT_LIMIT), (3 << 20, 128 << 10))
+        # Keep the complete fixed report within its reviewed byte budgets.
+        self.assertEqual((DATA.INPUT_LIMIT, DATA.OUTPUT_LIMIT), (3 << 20, 160 << 10))
         self.assertEqual(len(DATA.UI_DIAGNOSTICS), 3)
         value = receipt(); value["passed"] = False
         value["failure"] = {"stage": "final-image-log", "type": "Refused", "reason": "notary-log-" + SENTINEL}
@@ -2205,12 +2235,12 @@ class PublicVerificationEvidenceData(unittest.TestCase):
         # Both file attempts and complete raw bounds are admitted prospectively,
         # consumed once including absence, never refunded or charged twice.
         charge = 2 * (DATA.PACKAGE_SIGNATURE_CAPTURE_LIMIT + 1)
-        fixed_budget = {'files': 126, 'bytes': DATA.INPUT_LIMIT - charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
+        fixed_budget = {'files': 129, 'bytes': DATA.INPUT_LIMIT - charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
         DATA.reserve_package_signature_reads(fixed_budget)
-        self.assertEqual((fixed_budget['files'], fixed_budget['bytes']), (128, DATA.INPUT_LIMIT))
+        self.assertEqual((fixed_budget['files'], fixed_budget['bytes']), (131, DATA.INPUT_LIMIT))
         with self.assertRaises(DATA.Refused): DATA.reserve_package_signature_reads(fixed_budget)
         for key in ('files', 'bytes'):
-            refused_budget = {'files': 126, 'bytes': DATA.INPUT_LIMIT - charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
+            refused_budget = {'files': 129, 'bytes': DATA.INPUT_LIMIT - charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
             refused_budget[key] += 1
             with self.assertRaises(DATA.Refused): DATA.reserve_package_signature_reads(refused_budget)
         with tempfile.TemporaryDirectory() as directory:
@@ -2253,7 +2283,7 @@ class PublicVerificationEvidenceData(unittest.TestCase):
 
         # Actual fixed Installer log originals: byte-preserving selector DATA,
         # failed original hash/status/context join, never arbitrary line text.
-        stage_names = {'need', 'Refused', 'digest', 'select_installer_log', 'LOG_INTERVAL_BYTES', 'LOG_LINE_BYTES', 'LOG_SELECTED_BYTES',
+        stage_names = {'need', 'Refused', 'digest', '_installer_log_patterns', 'select_installer_log', 'LOG_INTERVAL_BYTES', 'LOG_LINE_BYTES', 'LOG_SELECTED_BYTES',
                        'distribution_request_name', 'maintenance_hex', 'INSTALL_LOG'}
         stage_nodes = [node for node in ast.parse(stager_path.read_bytes()).body if
             isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in stage_names or
@@ -2469,12 +2499,12 @@ class PublicVerificationEvidenceData(unittest.TestCase):
 
         # Both fixed attempts are precharged and consume once even on absence.
         log_charge = 2 * (DATA.INSTALLER_DIAGNOSTIC_LIMIT + 1)
-        reserved = {'files': 126, 'bytes': DATA.INPUT_LIMIT - log_charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
+        reserved = {'files': 129, 'bytes': DATA.INPUT_LIMIT - log_charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
         DATA.reserve_installer_diagnostic_reads(reserved)
-        self.assertEqual((reserved['files'], reserved['bytes']), (128, DATA.INPUT_LIMIT))
+        self.assertEqual((reserved['files'], reserved['bytes']), (131, DATA.INPUT_LIMIT))
         with self.assertRaises(DATA.Refused): DATA.reserve_installer_diagnostic_reads(reserved)
         for key in ('files', 'bytes'):
-            bad_budget = {'files': 126, 'bytes': DATA.INPUT_LIMIT - log_charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
+            bad_budget = {'files': 129, 'bytes': DATA.INPUT_LIMIT - log_charge, 'deadline': time.monotonic_ns() + 45_000_000_000}
             bad_budget[key] += 1
             with self.assertRaises(DATA.Refused): DATA.reserve_installer_diagnostic_reads(bad_budget)
         for scenario in ('valid', 'mixed', 'absent', 'partial', 'metadata-linked', 'metadata-symlink', 'wrong-context', 'hash', 'wrong-status', 'linked', 'symlink', 'oversize'):
@@ -2612,7 +2642,7 @@ class PublicVerificationEvidenceData(unittest.TestCase):
             self.assertNotIn(SENTINEL, json.dumps(result))
             self.assertFalse(result["samePackageObservation"]["systemServiceExitClaimed"])
         for key, changed in (("newExportCount", 2), ("payloadWriteCount", 1), ("payloadWriteBytes", True),
-                             ("verifiedCurrentFiles", 2049), ("currentObjectsPreserved", 1),
+                             ("verifiedCurrentFiles", 16385), ("currentObjectsPreserved", 1),
                              ("baselineResultSha256", "b" * 64), ("productReady", True), ("requestId", SENTINEL)):
             invalid = copy.deepcopy(value); invalid["samePackageObservation"][key] = changed
             with self.subTest(key=key), self.assertRaises(DATA.Refused):
@@ -2777,7 +2807,7 @@ class PublicVerificationEvidenceData(unittest.TestCase):
                     "originalInstallerReturnedZero", "originalMountDetached", "retainedPrivateEvidence"):
             value = copy.deepcopy(documents[2]); value[fields[2]][key] = False
             with self.subTest(restore=key), self.assertRaises(DATA.Refused): reduce(2, value)
-        for key, bad in (("beforeExportCount", 0), ("afterExportCount", 3), ("newExportCount", True), ("verifiedCurrentFiles", 4097)):
+        for key, bad in (("beforeExportCount", 0), ("afterExportCount", 3), ("newExportCount", True), ("verifiedCurrentFiles", 16385)):
             value = copy.deepcopy(documents[2]); value[fields[2]][key] = bad
             with self.subTest(restore=key), self.assertRaises(DATA.Refused): reduce(2, value)
         # Cross-receipt joins and independent statuses are checked at the real

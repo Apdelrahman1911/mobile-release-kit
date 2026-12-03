@@ -17,10 +17,11 @@ const controller = new Proxy({ serviceActionReason: () => null, serviceRegistrat
 const results = [];
 for (const [generation, service, prerequisite] of [[1, 'requires-approval', 'approval-required'], [2, 'enabled', 'ready'],
   [3, 'not-registered', 'service-unavailable'], [4, 'unavailable', 'service-unavailable']]) {
+  const refused = service === 'unavailable';
   const status = parseAndroidToolServiceStatus({ schemaVersion: 1, statusRevision: generation, setupGeneration: generation,
-    availability: 'available', prerequisite, phase: 'complete', reason: 'none',
+    availability: 'available', prerequisite, phase: refused ? 'refused' : 'complete', reason: refused ? 'service-unavailable' : 'none',
     operation: { operationId: generation.toString(16).padStart(32, '0'), setupGeneration: generation, sourceGeneration: 0, action: 'check', context },
-    observation: { state: service, outcome: 'observed', mutationEntered: false, mutationReturned: false, mutationUncertain: false, nativeSettled: true } });
+    observation: { state: service, outcome: refused ? 'refused' : 'observed', mutationEntered: false, mutationReturned: false, mutationUncertain: false, nativeSettled: true } });
   assert.ok(status, service);
   const state = { toolService: status, serviceListening: true, serviceConsent: null, serviceUnconfirmed: false, serviceError: null };
   const html = renderToStaticMarkup(React.createElement(AndroidToolService, { state, controller }));

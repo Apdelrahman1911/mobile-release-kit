@@ -9,6 +9,9 @@ Observation only: never edits the DEB, never qualifies shipping.
 import argparse, hashlib, json, os, subprocess, sys, time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+from linux_package_metadata import deb_filename, require_ubuntu_candidate_host
+
 APP = '/usr/bin/mobile-release-kit-desktop'
 result = {'schema': 1, 'steps': [], 'shippingQualified': False, 'firstFailure': None}
 
@@ -126,7 +129,8 @@ def main():
     a = a.parse_args(); assert os.geteuid() == 0 and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
     user = os.environ['SUDO_USER']; home = f'/home/{user}'; ev = a.evidence; ev.mkdir(mode=0o755)
     try:
-        debs = list(a.download.rglob('mobile-release-kit-desktop_0.2.0-1_amd64.deb')); assert len(debs) == 1, 'exactly one DEB'
+        require_ubuntu_candidate_host()
+        debs = list(a.download.rglob(deb_filename())); assert len(debs) == 1, 'exactly one DEB'
         deb = debs[0]; step('inputs', debSha256=hashlib.sha256(deb.read_bytes()).hexdigest(), bytes=deb.stat().st_size)
         step('host', kernel=os.uname().release, machine=os.uname().machine, osRelease=Path('/etc/os-release').read_text()[:600])
         env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
@@ -145,6 +149,8 @@ def main():
             xvfb.terminate()
         rc, out, err = sh(['apt-get', 'remove', '-y', 'mobile-release-kit-desktop'], env=env)
         (ev / 'remove.log').write_text(out + '\n' + err); step('remove', exitCode=rc, appRemains=Path(APP).exists())
+        if rc or Path(APP).exists():
+            raise RuntimeError(f'apt-get remove returned {rc}, launcher present={Path(APP).exists()}')
     except Exception as e:
         result['firstFailure'] = f'{type(e).__name__}: {e}'
     (ev / 'result.json').write_text(json.dumps(result, indent=2) + '\n'); sh(['chmod', '-R', 'a+rX', str(ev)])

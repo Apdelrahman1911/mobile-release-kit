@@ -1,0 +1,109 @@
+"""Offline checks for the Debian candidate and the Fedora/RHEL spec template."""
+import configparser
+from email.parser import BytesParser
+import json
+from pathlib import Path
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+from desktop.tools import assemble_ubuntu_deb as assembly
+
+metadata = assembly.metadata
+debian = assembly.S.TEMPLATES
+
+
+class LinuxPackaging(unittest.TestCase):
+    def test_debian_control_and_filename_agree(self):
+        control = BytesParser().parsebytes(assembly.S.controls(metadata.deb_version(), "libc6 (>= 2.39)", 5))
+        cargo = tomllib.loads((metadata.DESKTOP / "src-tauri/Cargo.toml").read_text())
+        self.assertEqual(control["Version"], cargo["package"]["version"] + "-1")
+        self.assertEqual(control["Package"], metadata.PACKAGE)
+        self.assertEqual(control["Architecture"], "amd64")
+        self.assertEqual(metadata.deb_filename(), f'{control["Package"]}_{control["Version"]}_amd64.deb')
+        self.assertEqual(control["Installed-Size"], "5")
+        self.assertEqual(control["Depends"], "libc6 (>= 2.39)")
+        self.assertRegex(control["Maintainer"], r"^.+ <[^<> ]+@[^<> ]+>$")
+
+    def test_candidate_host_requires_exact_distro_arch_and_release(self):
+        for system, machine, distro, version, admitted in (
+            ("Linux", "x86_64", "ubuntu", "24.04", True),
+            ("Linux", "x86_64", "ubuntu", "22.04", False),
+            ("Linux", "x86_64", "fedora", "24.04", False),
+            ("Linux", "aarch64", "ubuntu", "24.04", False),
+            ("Darwin", "x86_64", "ubuntu", "24.04", False),
+        ):
+            with (
+                self.subTest(system=system, distro=distro, machine=machine, version=version),
+                patch.object(metadata.platform, "system", return_value=system),
+                patch.object(metadata.platform, "machine", return_value=machine),
+                patch.object(metadata.platform, "freedesktop_os_release", return_value={"ID": distro, "VERSION_ID": version}),
+            ):
+                if admitted:
+                    metadata.require_ubuntu_candidate_host()
+                else:
+                    with self.assertRaises(ValueError):
+                        metadata.require_ubuntu_candidate_host()
+
+    def test_version_drift_and_invalid_version_refused(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(metadata, "DESKTOP", Path(tmp)):
+            tauri = Path(tmp, "src-tauri/tauri.conf.json")
+            tauri.parent.mkdir()
+            for app, native in [("0.2.13", "0.2.0"), ("0.2.13\n", "0.2.13\n")]:
+                Path(tmp, "package.json").write_text(json.dumps(dict(name=metadata.PACKAGE, version=app)))
+                tauri.write_text(json.dumps(dict(version=native)))
+                with self.assertRaises(ValueError):
+                    metadata.desktop_version()
+
+    def test_appstream_describes_installed_launcher(self):
+        path, = debian.glob("*.metainfo.xml")
+        component = ET.parse(path).getroot()
+        self.assertEqual(component.get("type"), "desktop-application")
+        self.assertEqual(path.name, component.findtext("id") + ".metainfo.xml")
+        self.assertEqual(component.findtext("metadata_license"), "MIT")
+        self.assertEqual(component.findtext("project_license"), "MIT")
+        self.assertEqual(component.find("releases/release").get("version"), metadata.desktop_version())
+        entry = configparser.ConfigParser()
+        entry.read(debian / component.findtext("launchable[@type='desktop-id']"))
+        self.assertEqual(entry["Desktop Entry"]["Name"], component.findtext("name"))
+        self.assertEqual(entry["Desktop Entry"]["Exec"], "/" + assembly.S.BINARIES[metadata.PACKAGE])
+        control = BytesParser().parsebytes(assembly.S.controls(metadata.deb_version(), "libc6", 5))
+        self.assertEqual(component.findtext("url[@type='homepage']"), control["Homepage"])
+
+    def test_debian_maintenance_only_exits_on_remove_upgrade_and_purge(self):
+        # Inspect the complete command bodies. Running a regressed removal script
+        # on the developer's host could touch real data at its absolute paths.
+        for name, actions in {
+            "prerm": {"remove", "upgrade", "deconfigure", "failed-upgrade"},
+            "postrm": {"remove", "purge", "upgrade", "failed-upgrade", "abort-install", "abort-upgrade", "disappear"},
+        }.items():
+            with self.subTest(script=name):
+                commands = [line.strip() for line in (debian / name).read_text().splitlines()
+                            if line.strip() and not line.lstrip().startswith("#")]
+                setup, case, accepted, fallback, end = commands
+                self.assertEqual((setup, case, fallback, end), ("set -eu", 'case "${1-}" in', "*) exit 1 ;;", "esac"))
+                patterns, body = accepted.split(")", 1)
+                self.assertEqual(set(patterns.split("|")), actions)
+                self.assertEqual(body.strip(), "exit 0 ;;")
+
+    def test_rpm_metadata_and_build_refusal(self):
+        spec = metadata.rpm_spec()
+        preamble, sections = spec.split("%description\n")
+        fields = dict(line.split(":", 1) for line in preamble.splitlines() if line and not line.startswith("#"))
+        self.assertEqual(fields["Name"].strip(), metadata.PACKAGE)
+        self.assertEqual(fields["Version"].strip(), metadata.desktop_version())
+        self.assertEqual(fields["License"].strip(), "MIT")
+        self.assertEqual(fields["Release"].strip(), "1%{?dist}")
+        self.assertEqual(fields["ExclusiveArch"].strip(), "x86_64")
+        self.assertEqual(fields["URL"].strip(), "https://github.com/Apdelrahman1911/mobile-release-kit")
+        scriptlets, files = sections.split("%files\n")
+        self.assertEqual([line for line in scriptlets.splitlines() if line.startswith("%")], ["%install"])
+        self.assertEqual(scriptlets.strip().splitlines()[-1], "exit 1")
+        self.assertEqual(set(files.splitlines()), {
+            "%{_bindir}/mobile-release-kit-desktop", "%{_prefix}/lib/mobile-release-kit/",
+            "%{_datadir}/applications/mobile-release-kit.desktop",
+            "%{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml",
+            "%{_docdir}/mobile-release-kit/", "%license %{_licensedir}/%{name}/LICENSE",
+        })

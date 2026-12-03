@@ -30,7 +30,7 @@ pub(crate) fn native()->read::Native {
 }
 pub(crate) fn sources()->Sources {
     Sources {target_lock:TargetLock {identity:(1,9,0o100600,1001,1001,1,0,123,456),
-        parent_before:(1,10,0o40700,1001,1001,2,4096,111,222),parent_locked:(1,10,0o40700,1001,1001,2,4096,333,444)},
+        parent_before:(1,10,0o40700,1001,1001,2,4096,111,222),parent_locked:(1,10,0o40700,1001,1001,3,4096,333,444)},
         head_log:Some(read::Snapshot {identity:(1,11,0o100644,1001,1001,1,12,123,456),sha256:"9".repeat(64)}),
         files:vec![NamedSnapshot {path:"a.txt".into(),snapshot:read::Snapshot {identity:(1,12,0o100644,1001,1001,1,12,123,456),sha256:"7".repeat(64)}}]}
 }
@@ -175,10 +175,16 @@ fn switch_unknown_missing_fields_and_refusal_are_not_old_action_retry_or_success
 fn replacement_group_and_lock_parent_comparisons_do_not_allow_group_repairs_or_namespace_replacement() {
     let f=sources().files[0].snapshot.identity;let parent=native().directories.root;
     assert!(replacement_group(f,parent));let mut overridden=f;overridden.4+=1;assert!(!replacement_group(overridden,parent));
-    let old=sources().target_lock.parent_before;let next=sources().target_lock.parent_locked;assert!(parent_transition(old,next));
-    for changed in [(2,old.1,old.2,old.3,old.4,old.5,old.6,old.7,old.8),
-        (old.0,old.1,old.2,old.3,old.4+1,old.5,old.6,old.7,old.8),
-        (old.0,old.1,old.2,old.3,old.4,old.5+1,old.6,old.7,old.8)] {assert!(!parent_transition(old,changed));}
+    let old=sources().target_lock.parent_before;let next=sources().target_lock.parent_locked;assert!(local::apfs_parent_transition(old,next,1));
+    assert!(local::apfs_parent_transition(next,old,-1));
+    assert!(!local::apfs_parent_transition(old,next,2));
+    let mut other_device = next;
+    other_device.0 += 1;
+    let mut other_group = next;
+    other_group.4 += 1;
+    for changed in [old, other_device, other_group] {
+        assert!(!local::apfs_parent_transition(old, changed, 1));
+    }
 }
 
 #[test]

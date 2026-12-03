@@ -39,7 +39,7 @@ export class StorePreparationController {
  }
  choose(k:PreparationKind):boolean{if(!storePreparationKinds.includes(k)||this.disposed||this.ownerReason())return false;this.consent=null;this.patch({selected:k,acknowledged:false});this.syncContext();return true;}
  private startReady():boolean{const a=this.state.access;return !!a?.status?.prepared&&a.status.phase==='prepared'&&a.status.prepareReturned&&!a.status.startSubmitted&&!a.status.startGrantId;}
- private permissionReason(c:PreparationContext):string|null{return !this.permission||!same(c,this.permission.context)?'Check permission in this Desktop connection before confirming Allow.':nextStorePermissionRevision(this.permission.revision)===null?'Permission cannot be renewed in this Desktop session. Keep the original Stop controls.':null;}
+ private permissionReason(c:PreparationContext):string|null{return this.state.stale||!this.permission||!same(c,this.permission.context)?'Check permission in this Desktop connection before confirming Allow.':nextStorePermissionRevision(this.permission.revision)===null?'Permission cannot be renewed in this Desktop session. Keep the original Stop controls.':null;}
  consentReason():string|null{
   const c=this.read(),a=this.state.access;
   if(this.disposed)return'This controller is retired.';
@@ -79,8 +79,13 @@ export class StorePreparationController {
  }
  private async run(w:Work,send:()=>Promise<unknown>,admit:()=>boolean=()=>true):Promise<boolean>{let sent=false;
   try{if(!admit())return false;sent=true;const p=send();w.original=p;this.accept(w,await p);}
-  catch{if(!this.disposed&&w.generation===this.generation)this.unknown();}
-  finally{if(this.normal===w)this.normal=null;if(this.stop===w)this.stop=null;this.patch();w.finish();}return sent;
+  catch{
+      if(!this.disposed&&w.generation===this.generation){
+        if(w.kind==='status'&&!this.state.unknown&&!this.state.access?.grantId){
+          this.patch({stale:true,issue:'Permission status is unavailable. Check permission again.'});
+        }else this.unknown();
+      }
+    }finally{if(this.normal===w)this.normal=null;if(this.stop===w)this.stop=null;this.patch();w.finish();}return sent;
  }
  async allow():Promise<boolean>{this.syncContext();if(this.allowReason())return false;const consent=this.consent,c=this.read();
   if(!consent||this.consent!==consent||!same(consent.context,c)||consent.revision!==this.permission?.revision)return false;

@@ -3036,6 +3036,7 @@ class MacAndroidHelperPackagingData(unittest.TestCase):
                     normal = target / architecture / "release/libmrk_desktop_image.dylib"
                     normal.parent.mkdir(parents=True)
                     normal.write_bytes(b"inert original image bytes; never loaded")
+                    vault_helper = b"inert restored vault helper"
                     exported, trace, stub = work / "github-env", work / "calls.jsonl", work / "inert-cargo"
                     exported.write_bytes(b""); trace.write_bytes(b"")
                     # Only the five external Cargo executables are substituted.
@@ -3065,6 +3066,8 @@ sys.exit(status)
                         "MRK_MACOS_TARGET": architecture, "RUSTUP_TOOLCHAIN": toolchain, "MRK_MACOS_NATIVE_SCOPE": scope,
                         "GITHUB_REF": "refs/heads/verify/desktop-macos-" + ("candidate" if removal == "disabled" else "removal-lifecycle"),
                         "MRK_MACOS_REMOVAL_CASE": removal, "MRK_MACOS_INSTALL_INVENTORY_SHA256": "b" * 64,
+                        "MRK_MACOS_VAULT_HELPER_SHA256": TOOL.digest(vault_helper),
+                        "MRK_MACOS_VAULT_HELPER_BYTES": str(len(vault_helper)),
                         "MRK_TEST_TRACE": str(trace), "MRK_TEST_MESSAGES": json.dumps(rows), "MRK_TEST_FAIL_ROLE": fault or ""}
                     script = source.replace(cargo, shlex.quote(str(stub)))
                     def invoke(arguments):
@@ -5567,7 +5570,9 @@ sys.exit(status)
                         str(base / "packager/PrepareXcode-original.pkg")])
                     self.assertEqual(TOOL.tree(base / "scripts-original", packager=True), files)
                     self.assertEqual(TOOL.tree(base / "carrier"), {TOOL.XCODE_SETUP_CARRIER+"/Contents/Info.plist": (setup_source["CarrierInfo.plist"], 0o444)})
-                    (base / "packager/PrepareXcode-original.pkg").write_bytes(original)
+                    package = base / "packager/PrepareXcode-original.pkg"
+                    package.write_bytes(original)
+                    package.chmod(0o600)
                 elif called.endswith("-lsbom"):
                     self.assertEqual(argv, ["/usr/bin/lsbom", "-p", "fmugs", str(base / "parts/Bom")])
                     self.assertEqual((base / "parts/Bom").read_bytes(), packager_members["Bom"])
@@ -12297,7 +12302,8 @@ sys.exit(status)
                     ("RUSTUP_TOOLCHAIN", "1.98.0" if toolchain == "1.98.1" else "1.98.1", "hosted-source-bindings"),
                     ("RUNNER_ARCH", "X64" if runner == "ARM64" else "ARM64", "hosted-source-bindings"),
                     ("GITHUB_WORKFLOW_SHA", "b" * 40, "hosted-source-bindings"),
-                    ("GITHUB_REF", "refs/heads/main", "closed-workflow-route"),
+                    ("GITHUB_REF", "refs/heads/main", "candidate-companion-event-scope"),
+                    ("GITHUB_REF", "refs/heads/unrecognized", "closed-workflow-route"),
                     ("GITHUB_WORKFLOW_REF", ordinary["GITHUB_WORKFLOW_REF"], "hosted-source-bindings"),
                     ("MRK_MACOS_PACKAGE_ROLE", "ordinary-image", "hosted-source-bindings"),
                     ("MRK_MACOS_AQUA_SCOPE", "android-registration-lifecycle", "full-package-scope-only"),
@@ -13069,7 +13075,8 @@ class MacInstalledData(unittest.TestCase):
         current_only = {"project_recovery_bootstrap.py", "github_preflight_bootstrap.py",
                         "ios_archive_bootstrap.py", "github_release_bootstrap.py", "artifact_inspection_bootstrap.py", "github_setup_bootstrap.py", "github_history_bootstrap.py", "local_release_history_bootstrap.py",
                         "github_auth_bootstrap.py", "tool_acquisition_bootstrap.py",
-                        "android_upload_key_bootstrap.py", "git_local_bootstrap.py", "git_push_bootstrap.py", "git_push_helper_bootstrap.py", "git_read_bootstrap.py", "git_remote_bootstrap.py", "git_remote_helper_bootstrap.py", "github_device_bootstrap.py"}
+                        "android_upload_key_bootstrap.py", "git_local_bootstrap.py", "git_push_bootstrap.py", "git_push_helper_bootstrap.py", "git_read_bootstrap.py", "git_remote_bootstrap.py", "git_remote_helper_bootstrap.py", "github_device_bootstrap.py",
+                        "play_dashboard_bootstrap.py", "asc_dashboard_bootstrap.py"}
         self.assertEqual(TOOL.CURRENT_BOOTSTRAPS, TOOL.BOOTSTRAPS | current_only)
         self.assertEqual(len(TOOL.BOOTSTRAPS), 6)
         self.assertEqual(TOOL.PROTOCOL, "860d1cee0072730a487ac8e632206c69e3ba676cab849b144a61755c4b84e41e")

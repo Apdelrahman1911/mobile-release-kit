@@ -118,6 +118,8 @@
     "allow-github-play-cleanup-discard",
     "allow-github-play-cleanup-cancel",
     "allow-github-play-cleanup-allow-agent",
+    "allow-play-dashboard",
+    "allow-asc-dashboard",
     "allow-github-pull-request-status",
     "allow-github-pull-request-prepare",
     "allow-github-pull-request-create",

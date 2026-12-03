@@ -1,3 +1,4 @@
+import { ProgressiveDisclosure } from './ProgressiveDisclosure.tsx';
 import { TechnicalDetails } from './TechnicalDetails.tsx';
 import { useId } from 'react';
 import { IOSSigningInputsCheck, IOSSigningInputsResult } from './IOSSigningInputsCheck.tsx';
@@ -123,7 +124,7 @@ export function IOSArchive({ state, controller, projectName, operationProjectNam
       disabled={state.pending === 'start' || !!op && !['awaiting-consent', 'terminal'].includes(op.phase)}
       onChange={(event) => controller.setKeepCandidate(event.target.checked)} /><span>Keep this build for a release (saved to your local release history). Nothing is uploaded.</span></label>}
     {signed && state.keepCandidate && <TechnicalDetails label="Requirements"><p className="save-note">Requires local release opt-in, the configured candidate branch and an intact enrolled Local release history. Create records pending intent before signing and retains evidence on interruption. It does not enroll, repair, delete or retry another operation.</p></TechnicalDetails>}
-    <h3 id={label}>What will be built</h3>
+    <h3 id={label}>iOS build details</h3>
     <p><strong>Project:</strong> {projectName ?? 'No project selected'}. {onHelp && <HelpButton content={iosArchiveInputHelp} onHelp={onHelp} />}</p>
     <div className="notice notice-warning"><Icon name="shield" /><div><p><strong>Only build a project you trust.</strong> Building runs your project’s own code, which can change files or use the network. Cancel stops the build but cannot undo what already happened.</p><TechnicalDetails label="More about build safety"><p>Xcode build phases and saved preparation code can run programs, modify files, read account files and use the network. This is not a sandbox. {signed ? 'Signed export borrows the assigned P12/password/profile and the admitted account signing state. No toolkit Store upload, provisioning download or symbol uploader is requested.' : 'The toolkit requests an unsigned archive and no credentials or Store operation; that does not constrain arbitrary project code.'} Cancel does not undo prior effects.</p></TechnicalDetails></div></div>
     {project?.dirtyDraft && <p className="review-caution"><strong>Your unsaved settings changes are not used.</strong> {signed ? 'Save or undo your settings changes first — signing needs your saved settings.' : 'The build uses your saved settings. Your draft is kept.'}</p>}
@@ -230,46 +231,53 @@ export function IOSRecovery({ state, controller, projectName, operationProjectNa
   const report = state.mode === 'native' && recovery?.phase === 'terminal' ? recovery.report : null;
   const consent = state.consent, choice = consent?.binding.context.operation === 'ios-local-recovery' ? consent.binding.context.recovery : null;
   const inspectReason = controller.recoveryReason(), startReason = controller.startReason();
-  return <section className="card offline-preflight" aria-labelledby={label} data-mrk-ios-recovery="status" data-phase={recovery?.phase ?? 'idle'}>
-    <SectionHeading title="Local iOS signing and build-input recovery" description="Inspect first. Review only an exact session that the same original native owner has actually inspected.">
-      <Badge tone="warning">No forced cleanup</Badge>{onHelp && <HelpButton content={iosRecoveryHelp} onHelp={onHelp} />}
-    </SectionHeading>
-    <h3 id={label}>Selected project: {projectName ?? 'Choose a registered source project'}</h3>
-    <p>This uses the existing iOS operation owner and core recovery predicates, not a shell or an arbitrary path. No saved configuration, version, Xcode archive or private credential import is required. Account state is checked before project state; a failure does not start another inspection clock.</p>
-    <p><strong>A live Unknown operation must retain its original Status and Cancel.</strong> An elapsed timeout or your confirmation is not worker finality. Do not disconnect to bypass ownership, reset keychains, delete profiles, or remove project recovery controls.</p>
-    <p>{state.status ? iosArchiveAvailabilityText[iosArchiveModeAvailability(state.status, 'ios-local-recovery')] : 'A separately admitted native recovery capability has not been observed.'}</p>
-    <button type="button" className="button" data-mrk-ios-recovery-action="review-inspect" disabled={inspectReason !== null} onClick={() => void controller.prepareRecovery('inspect')}>Review local recovery inspection</button>
-    {inspectReason && <p className="review-caution">{inspectReason}</p>}
-    {consent && choice && <div className="session-review" role="group" aria-label="Confirm this exact local recovery action">
-      <h3>{choice.action === 'inspect' ? 'Inspect account and project state once?' : `Recover this exact ${choice.action} session once?`}</h3>
-      <p>Project <strong>{consent.binding.context.projectId}</strong>. {choice.action !== 'inspect' && <>Inspected session: <code>{choice.session}</code>. This label is a comparison, not authority; native Start must still match its original inspection.</>}</p>
-      <p>The one-use review lasts at most five minutes. Leaving it, changing project/context or losing the original acknowledgement retires consent. Status does not renew it.</p>
-      <label className="offline-ack"><input type="checkbox" data-mrk-ios-recovery-action="acknowledge" checked={consent.acknowledged} onChange={(event) => controller.setAcknowledged(consent.operationId, consent.ownerGeneration, event.target.checked)} />
-        <span>{choice.action === 'inspect' ? 'I authorize one local inspection of the account signing and selected project build-input recovery controls. Inspection does not recover or erase retained state.' : choice.action === 'account' ? 'I confirm this macOS account and signing services are idle and authorize ordinary restoration of only this inspected account session’s owned state. Do not override conflicts or treat my confirmation as worker finality.' : 'I confirm this project’s build inputs are idle and authorize ordinary restoration of only this inspected project session’s owned state. Do not override conflicts or treat my confirmation as worker finality.'}</span></label>
-      <button type="button" className="button" data-mrk-ios-recovery-action="start" disabled={startReason !== null} onClick={() => void controller.start(consent.operationId, consent.ownerGeneration)}>{choice.action === 'inspect' ? 'Inspect local state once' : `Recover inspected ${choice.action} session`}</button>
-      {startReason && <p className="review-caution">{startReason}</p>}
-    </div>}
-    <RecoveryDetails state={state} />
-    {state.error && <ErrorNotice error={state.error} title="No new local recovery outcome was confirmed" />}
-    {state.originalUnconfirmed && <p className="review-caution">Do not repeat Start. Check the original iOS owner status to settle or cancel the unconfirmed request; no observation can rearm its consent.</p>}
-    {recovery && <div className="session-progress" role="status" aria-live="polite"><h3>{operationProjectName ?? recovery.context.projectId} · {phases[recovery.phase]}</h3>
-      {recovery.stage && <p>{stages[recovery.stage]}. This is an actual phase, not proof that recovery or cleanup succeeded.</p>}
-      {recovery.outcome && <p>Operation outcome: {recovery.outcome}. {recovery.context.recovery.action === 'inspect' && 'A complete inspection can still find pending state; it is not completed recovery.'}</p>}
-      <p>{iosArchiveReasonText[recovery.reason]}</p>
-    </div>}
-    {report && recovery && <div className="session-review" aria-label="Native local recovery report">
-      {(['account', 'project'] as const).map((domain) => { const row = report[domain]; if (!row) return null;
-        const actionReason = controller.recoveryReason(domain, recovery);
-        return <div key={domain} role="group" aria-label={domain === 'account' ? 'Account signing recovery state' : 'Project build-input recovery state'}><h4>{domain === 'account' ? 'Account signing state' : 'Project build-input state'} · {row.status}</h4><p>{recoveryStates[row.status]}</p>
-          {row.session && <p>Exact inspected session: <code>{row.session}</code>.</p>}
-          {recovery.context.recovery.action === 'inspect' && <><button type="button" className="button secondary small" disabled={actionReason !== null} onClick={() => void controller.prepareRecovery(domain, recovery)}>Review ordinary {domain} recovery</button>{actionReason && <p className="save-note">{actionReason}</p>}</>}
-        </div>;
-      })}
-      {state.historical && <p className="review-caution">Historical original-operation data. It cannot authorize the current project or another recovery session.</p>}
-      <p>Local recovery only. No Store action or release-readiness claim. Inspect again after an action; another session is never silently substituted.</p>
-    </div>}
-    <div className="button-row"><button type="button" className="button secondary small" disabled={!controller.canCheckStatus()} onClick={() => void controller.checkStatus()}>Check iOS build status</button>
-      {operation && operation.phase !== 'terminal' && <button type="button" className="button secondary small" disabled={!controller.canCancel()} onClick={() => controller.cancel()}>Cancel original iOS operation</button>}</div>
-    <p className="save-note">Ordinary recovery is supported only when the existing core offers it. Exceptional interactive manual recheck is not implemented here; a manual-required or preserved conflict is an explicit limitation, not a successful recovery. Cancel never forces cleanup or undoes completed restoration.</p>
-  </section>;
+  const requiresReview = Boolean(recovery && recovery.phase === 'terminal' && recovery.outcome !== 'complete' ||
+    report && [report.account, report.project].some(row => row && !['idle', 'recovered'].includes(row.status)));
+  const needsAttention = Boolean(choice || state.error || state.originalUnconfirmed || state.observationIssue ||
+    state.nativeBlocked || state.integrityFailed || state.generationLost || state.pending ||
+    operation && operation.phase !== 'terminal' || requiresReview);
+  return <ProgressiveDisclosure title="Recover iOS signing and build inputs" needsAttention={needsAttention}>
+    <section className="card offline-preflight" aria-labelledby={label} data-mrk-ios-recovery="status" data-phase={recovery?.phase ?? 'idle'}>
+      <SectionHeading title="Local iOS signing and build-input recovery" description="Inspect first. Review only an exact session that the same original native owner has actually inspected.">
+        <Badge tone="warning">No forced cleanup</Badge>{onHelp && <HelpButton content={iosRecoveryHelp} onHelp={onHelp} />}
+      </SectionHeading>
+      <h3 id={label}>Selected project: {projectName ?? 'Choose a registered source project'}</h3>
+      <p>This uses the existing iOS operation owner and core recovery predicates, not a shell or an arbitrary path. No saved configuration, version, Xcode archive or private credential import is required. Account state is checked before project state; a failure does not start another inspection clock.</p>
+      <p><strong>A live Unknown operation must retain its original Status and Cancel.</strong> An elapsed timeout or your confirmation is not worker finality. Do not disconnect to bypass ownership, reset keychains, delete profiles, or remove project recovery controls.</p>
+      <p>{state.status ? iosArchiveAvailabilityText[iosArchiveModeAvailability(state.status, 'ios-local-recovery')] : 'A separately admitted native recovery capability has not been observed.'}</p>
+      <button type="button" className="button" data-mrk-ios-recovery-action="review-inspect" disabled={inspectReason !== null} onClick={() => void controller.prepareRecovery('inspect')}>Review local recovery inspection</button>
+      {inspectReason && <p className="review-caution">{inspectReason}</p>}
+      {consent && choice && <div className="session-review" role="group" aria-label="Confirm this exact local recovery action">
+        <h3>{choice.action === 'inspect' ? 'Inspect account and project state once?' : `Recover this exact ${choice.action} session once?`}</h3>
+        <p>Project <strong>{consent.binding.context.projectId}</strong>. {choice.action !== 'inspect' && <>Inspected session: <code>{choice.session}</code>. This label is a comparison, not authority; native Start must still match its original inspection.</>}</p>
+        <p>The one-use review lasts at most five minutes. Leaving it, changing project/context or losing the original acknowledgement retires consent. Status does not renew it.</p>
+        <label className="offline-ack"><input type="checkbox" data-mrk-ios-recovery-action="acknowledge" checked={consent.acknowledged} onChange={(event) => controller.setAcknowledged(consent.operationId, consent.ownerGeneration, event.target.checked)} />
+          <span>{choice.action === 'inspect' ? 'I authorize one local inspection of the account signing and selected project build-input recovery controls. Inspection does not recover or erase retained state.' : choice.action === 'account' ? 'I confirm this macOS account and signing services are idle and authorize ordinary restoration of only this inspected account session’s owned state. Do not override conflicts or treat my confirmation as worker finality.' : 'I confirm this project’s build inputs are idle and authorize ordinary restoration of only this inspected project session’s owned state. Do not override conflicts or treat my confirmation as worker finality.'}</span></label>
+        <button type="button" className="button" data-mrk-ios-recovery-action="start" disabled={startReason !== null} onClick={() => void controller.start(consent.operationId, consent.ownerGeneration)}>{choice.action === 'inspect' ? 'Inspect local state once' : `Recover inspected ${choice.action} session`}</button>
+        {startReason && <p className="review-caution">{startReason}</p>}
+      </div>}
+      <RecoveryDetails state={state} />
+      {state.error && <ErrorNotice error={state.error} title="No new local recovery outcome was confirmed" />}
+      {state.originalUnconfirmed && <p className="review-caution">Do not repeat Start. Check the original iOS owner status to settle or cancel the unconfirmed request; no observation can rearm its consent.</p>}
+      {recovery && <div className="session-progress" role="status" aria-live="polite"><h3>{operationProjectName ?? recovery.context.projectId} · {phases[recovery.phase]}</h3>
+        {recovery.stage && <p>{stages[recovery.stage]}. This is an actual phase, not proof that recovery or cleanup succeeded.</p>}
+        {recovery.outcome && <p>Operation outcome: {recovery.outcome}. {recovery.context.recovery.action === 'inspect' && 'A complete inspection can still find pending state; it is not completed recovery.'}</p>}
+        <p>{iosArchiveReasonText[recovery.reason]}</p>
+      </div>}
+      {report && recovery && <div className="session-review" aria-label="Native local recovery report">
+        {(['account', 'project'] as const).map((domain) => { const row = report[domain]; if (!row) return null;
+          const actionReason = controller.recoveryReason(domain, recovery);
+          return <div key={domain} role="group" aria-label={domain === 'account' ? 'Account signing recovery state' : 'Project build-input recovery state'}><h4>{domain === 'account' ? 'Account signing state' : 'Project build-input state'} · {row.status}</h4><p>{recoveryStates[row.status]}</p>
+            {row.session && <p>Exact inspected session: <code>{row.session}</code>.</p>}
+            {recovery.context.recovery.action === 'inspect' && <><button type="button" className="button secondary small" disabled={actionReason !== null} onClick={() => void controller.prepareRecovery(domain, recovery)}>Review ordinary {domain} recovery</button>{actionReason && <p className="save-note">{actionReason}</p>}</>}
+          </div>;
+        })}
+        {state.historical && <p className="review-caution">Historical original-operation data. It cannot authorize the current project or another recovery session.</p>}
+        <p>Local recovery only. No Store action or release-readiness claim. Inspect again after an action; another session is never silently substituted.</p>
+      </div>}
+      <div className="button-row"><button type="button" className="button secondary small" disabled={!controller.canCheckStatus()} onClick={() => void controller.checkStatus()}>Check iOS build status</button>
+        {operation && operation.phase !== 'terminal' && <button type="button" className="button secondary small" disabled={!controller.canCancel()} onClick={() => controller.cancel()}>Cancel original iOS operation</button>}</div>
+      <p className="save-note">Ordinary recovery is supported only when the existing core offers it. Exceptional interactive manual recheck is not implemented here; a manual-required or preserved conflict is an explicit limitation, not a successful recovery. Cancel never forces cleanup or undoes completed restoration.</p>
+    </section>
+  </ProgressiveDisclosure>;
 }

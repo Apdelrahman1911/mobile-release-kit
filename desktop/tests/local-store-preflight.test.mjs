@@ -90,3 +90,33 @@ test('Store saved-source observation needs no Android or Xcode selection and ref
   const changed=copy(session);changed.snapshotRequest=2;assert.equal(localStoreRequest(localStoreProjectObservation(changed,state),appleAssets()),null);
  }finally{version.dispose();}
 });
+
+test('initial listener and idle status failures recover on explicit refresh', async () => {
+  const {controller, api, emit} = await fixture();
+  try {
+    controller.beginConnection();
+    const read = api.localStorePreflightStatus;
+    const listen = api.subscribeLocalStorePreflight;
+    let registrations = 0;
+    api.subscribeLocalStorePreflight = async (...args) => {
+      if (++registrations === 1) throw Error('temporary listener failure');
+      return listen(...args);
+    };
+    await controller.connect(api);
+    assert.ok(controller.prepareReason());
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    emit(status(3));
+    api.localStorePreflightStatus = async () => { throw Error('temporary read failure'); };
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStorePreflightStatus = async () => status(2);
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStorePreflightStatus = read;
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    assert.equal(controller.getSnapshot().error, null);
+    assert.equal(registrations, 2);
+  } finally { controller.dispose(); }
+});

@@ -65,7 +65,7 @@ export class AgentStoreAccessController {
     this.consent=null;this.patch({selected:kind,acknowledged:false});this.syncContext();return true;
   }
   private permissionReason(c:AgentStoreContext):string|null {
-    return !this.permission||!same(c,this.permission.context)?'Check permission in this Desktop connection before confirming Allow.':
+    return this.state.stale||!this.permission||!same(c,this.permission.context)?'Check permission in this Desktop connection before confirming Allow.':
       nextStorePermissionRevision(this.permission.revision)===null?'Permission cannot be renewed in this Desktop session. Keep the original Stop controls.':null;
   }
   consentReason():string|null {
@@ -107,8 +107,12 @@ export class AgentStoreAccessController {
   }
   private async run(w:Work,send:()=>Promise<unknown>,admit:()=>boolean=()=>true):Promise<void>{
     try {if(!admit())return;const p=send();w.original=p;const raw=await p;this.accept(w,raw);}
-    catch{ // Even an unclassified synchronous throw can follow native handoff.
-      if(!this.disposed&&w.generation===this.generation)this.unknown();
+    catch{
+      if(!this.disposed&&w.generation===this.generation){
+        if(w.kind==='status'&&!this.state.unknown&&!this.state.access?.grantId){
+          this.patch({stale:true,issue:'Permission status is unavailable. Check permission again.'});
+        }else this.unknown();
+      }
     }finally{if(this.normal===w)this.normal=null;if(this.revokeWork===w)this.revokeWork=null;this.patch();w.finish();}
   }
   async status():Promise<boolean>{this.syncContext();if(this.statusReason())return false;const c=this.controls(),w=this.begin('status',c,null);await this.run(w,()=>c.port!.status());return true;}
@@ -116,13 +120,16 @@ export class AgentStoreAccessController {
     if(!consent||this.consent!==consent||!r||!same(c,consent.context)||!sameStoreReview(r,consent.review)||consent.permissionRevision!==this.permission?.revision)return false;
     // Pin the ACTUALLY returned revision before begin publishes to listeners.
     const expected=consent.permissionRevision;
-    this.attempted=r;const w=this.begin('allow',c,r,expected);let sent=false;
+    const w=this.begin('allow',c,r,expected);let sent=false;
     await this.run(w,()=>{sent=true;return c.port!.allow(r,expected);},()=>{
       const current=()=>{const live=this.read();return !this.disposed&&this.normal===w&&w.generation===this.generation&&!this.revokeWork&&same(c,live)&&this.permission?.revision===expected&&same(this.permission.context,c)&&!live.blockedReason;};
       const live=this.read();if(!current()||!sameStoreReview(live.reviews.find(v=>v.kind===r.kind)??null,r))return false;
       // This removes only the original GUI timer/Start choice. The actual
       // native Prepared/expiry is unchanged; failed or lost Allow cannot undo it.
-      const pin=this.source.delegate(r);return !!pin&&pin()&&current();
+      const pin=this.source.delegate(r);
+      if(!pin)return false;
+      this.attempted=r; // The original GUI review has been handed off.
+      return pin()&&current();
     });return sent;}
   async revoke():Promise<boolean>{if(this.revokeReason())return false;const c=this.controls(),w=this.begin('revoke',c,null);await this.run(w,()=>c.port!.revoke());return true;}
   dispose():void {if(this.disposed)return;this.disposed=true;this.consent=null;this.listeners.clear();/* Both original promises and finally remain retained, no automatic revoke. */}

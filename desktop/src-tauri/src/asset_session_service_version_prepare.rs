@@ -241,7 +241,7 @@ impl DocumentBinding {
         self.version_prepare_peers(state, true)?;
         self.version_prepare_root(state, &link.project)?;
         if !link.gate.same_publisher(publisher)
-            || publisher.tool_source_epoch()? != link.project.input_revision
+            || publisher.version_prepare_publication()?.0 != link.project.input_revision
             || !link.entry.admitting(Kind::Open)
             || !self
                 .inner

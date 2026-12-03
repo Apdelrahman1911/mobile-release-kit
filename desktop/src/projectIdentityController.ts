@@ -61,6 +61,7 @@ export class ProjectIdentityController {
   #frame: Frame = { context: null, owner: null };
   #listeners = new Set<() => void>();
   #unsubscribe: (() => void) | null = null;
+  #subscriptionFailed = false;
   #notifying = false;
   #disposed = false;
   #admitting = false;
@@ -84,21 +85,24 @@ export class ProjectIdentityController {
   subscribe = (listener: () => void): (() => void) => {
     if (this.#disposed) return () => {};
     this.#listeners.add(listener);
+    this.#listen();
+    return () => {
+      this.#listeners.delete(listener);
+      if (this.#listeners.size === 0) this.#stopListening();
+    };
+  };
+  #listen(): void {
     if (!this.#unsubscribe && this.#port) {
       // A local original-controller subscription, never bridge registration or
       // a native command. Component mounting cannot analyze or edit a project.
       try {
         const off = this.#port.subscribe(this.sync);
         if (typeof off !== 'function') this.#uncertain = true;
-        else this.#unsubscribe = off;
-      } catch { this.#uncertain = true; }
+        else { this.#unsubscribe = off; this.#subscriptionFailed = false; }
+      } catch { this.#subscriptionFailed = true; }
       this.sync();
     }
-    return () => {
-      this.#listeners.delete(listener);
-      if (this.#listeners.size === 0) this.#stopListening();
-    };
-  };
+  }
   #stopListening(): void {
     const off = this.#unsubscribe;
     this.#unsubscribe = null;
@@ -112,7 +116,7 @@ export class ProjectIdentityController {
   #notify(): void {
     if (this.#notifying) return;
     this.#notifying = true;
-    try { for (const listener of [...this.#listeners]) { try { listener(); } catch { this.#uncertain = true; } } }
+    try { for (const listener of [...this.#listeners]) { try { listener(); } catch { /* A display error cannot change native admission. */ } } }
     finally { this.#notifying = false; }
   }
   #bump(): void {
@@ -144,7 +148,7 @@ export class ProjectIdentityController {
     try { context = parseIdentityContext(this.#context()); } catch { /* No raw errors in UI. */ }
     if (this.#port) {
       try { owner = parseIdentityOwnerSnapshot(this.#port.getSnapshot()); } catch { /* Preserve unknown. */ }
-      if (!owner || !owner.status && this.#submitted) this.#uncertain = true;
+      if (!owner?.status && this.#submitted) this.#uncertain = true;
     }
     const old = this.#frame;
     if (!identityDataEqual(old.context, context) || old.owner?.status?.windowGeneration !== owner?.status?.windowGeneration) {
@@ -201,7 +205,7 @@ export class ProjectIdentityController {
     const recovery = selected && session?.checkout?.view.kind === 'project-identity-recovery' ? session.checkout.view : null;
     const busy = this.#admitting || owner?.busy === true;
     const ready = Boolean(this.#port && !this.#disposed && context && !context.preview && !context.blocked && !busy &&
-      !this.#uncertain && status?.capability.available);
+      !this.#uncertain && !this.#subscriptionFailed && status?.capability.available);
     const settled = !terminal || terminal.nativeFinality === 'settled' && terminal.coreOutcome?.resources !== 'unknown' && terminal.coreOutcome?.journal !== 'unknown';
     const idle = ready && !status?.active && settled;
     const editing = ready && active?.phase === 'editing' && !active.applySubmitted && !active.diagnostic && selected && !this.#retired.has(active.sessionId);
@@ -216,7 +220,7 @@ export class ProjectIdentityController {
       inspectRecovery: Boolean(idle && context?.projectId),
       prepareRecovery: Boolean(editing && active?.intent === 'recover' && recovery?.state === 'recoverable' && !this.#request),
       recover: Boolean(ready && bound && active?.intent === 'recover' && reviewAcknowledged),
-      discard: Boolean(this.#port && !this.#disposed && context && !context.preview && !busy && !this.#uncertain && active &&
+      discard: Boolean(this.#port && !this.#disposed && context && !context.preview && !busy && !this.#uncertain && !this.#subscriptionFailed && active &&
         !active.applySubmitted && ['editing', 'reviewing'].includes(active.phase)),
       checkStatus: Boolean(this.#port && !this.#disposed && context && !context.preview && !busy),
     };
@@ -235,6 +239,7 @@ export class ProjectIdentityController {
     // A missing/malformed later status is not evidence that an admitted change
     // never happened. Retained uncertainty must outlive generic disabled help.
     if (this.#uncertain) { message = UNKNOWN; tone = 'danger'; }
+    else if (this.#subscriptionFailed) { message = 'Check status to restore app ID updates.'; tone = 'warning'; }
     else if (committedNeedsAttention) {
       message = 'The ID change committed, but cleanup or final confirmation still needs attention. Do not apply it again. Check status, then review recovery if offered.'; tone = 'warning';
     } else if (unresolved) {
@@ -372,5 +377,9 @@ export class ProjectIdentityController {
     this.sync(); const p = this.#active(this.#frame);
     return p ? this.#invoke('discard', (port) => port.discard({ sessionId: p.sessionId }), () => this.#invalidate(false)) : false;
   }
-  checkStatus(): boolean { this.sync(); return this.#invoke('checkStatus', (port) => port.checkStatus()); }
+  checkStatus(): boolean {
+    if (this.#subscriptionFailed && this.#listeners.size && !this.#disposed) this.#listen();
+    this.sync();
+    return this.#invoke('checkStatus', (port) => port.checkStatus());
+  }
 }

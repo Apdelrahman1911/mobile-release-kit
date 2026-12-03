@@ -34,7 +34,7 @@ function complete(op, observation = observed()) {
       recoveredSession: op.context.action === 'recover' ? op.context.review.session : null,
       limitations: [...PROJECT_RECOVERY_LIMITATIONS] } };
 }
-function harness(t, initial = status()) {
+function harness(t, initial = status(), overrides = {}) {
   let workspace = workspaceReducer(initialWorkspace, { type: 'select', project: { id: 'project-1', name: 'Inert project', path: '/never-opened' } });
   let registry = clone(initial), now = 10, other = null;
   const calls = [], listeners = [];
@@ -45,6 +45,7 @@ function harness(t, initial = status()) {
     prepareProjectRecovery: (input) => { const call = { kind: 'prepare', input: clone(input), ...deferred() }; calls.push(call); return call.promise; },
     startProjectRecovery: (input) => { const call = { kind: 'start', input: clone(input), ...deferred() }; calls.push(call); return call.promise; },
     cancelProjectRecovery: (operationId, ownerGeneration) => { const call = { kind: 'cancel', input: { operationId, ownerGeneration }, ...deferred() }; calls.push(call); return call.promise; },
+    ...overrides,
   };
   const controller = new ProjectRecoveryController({ selectedProject: () => workspace.projects[workspace.selectedId] ?? null,
     otherOperationReason: () => other, now: () => now });
@@ -284,4 +285,26 @@ test('conflicting native revisions and provisional results are rejected before r
   const provisional = harness(t); await provisional.ready;
   provisional.emit(status(1, { ...complete(operation()), phase: 'running', outcome: null }));
   assert.equal(provisional.state.integrityFailed, true); assert.equal(provisional.state.consent, null);
+});
+
+test('Check status restores a failed subscription before allowing a fresh Inspect', async (t) => {
+  let subscriptions = 0, reads = 0;
+  const h = harness(t, status(), {
+    async subscribeProjectRecovery() {
+      if (++subscriptions === 1) throw new Error('PRIVATE subscription detail');
+      return () => {};
+    },
+    async projectRecoveryStatus() { reads++; return status(); },
+  });
+  await h.ready;
+  assert.ok(h.controller.prepareReason('inspect'));
+  assert.equal(h.state.observationIssue, 'bridge');
+  assert.ok(!JSON.stringify(h.state).includes('PRIVATE'));
+  await Promise.all([h.controller.checkStatus(), h.controller.checkStatus()]);
+  assert.equal(subscriptions, 2);
+  assert.equal(reads, 1);
+  assert.equal(h.state.listening, true);
+  assert.equal(h.state.error, null);
+  assert.equal(h.controller.prepareReason('inspect'), null);
+  assert.equal(h.calls.length, 0);
 });

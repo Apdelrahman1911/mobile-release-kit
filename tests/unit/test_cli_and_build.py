@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ import tomllib
 import types
 import unittest
 import zipfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ from mobile_release.cli import (
     _set_artifact_environment,
     _validate_ci_artifact_selection,
     build_parser,
+    main,
 )
 from mobile_release.config import load_config
 from mobile_release.discovery import GitContext
@@ -176,6 +178,17 @@ class CliBuildTests(unittest.TestCase):
             ]
         )
         self.assertEqual(ci.ci_command, "production-submit")
+
+    def test_dashboard_command_names_point_to_desktop_without_echoing_arguments(self) -> None:
+        for command in ("asc", "play", "play-dashboard"):
+            with self.subTest(command=command):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with redirect_stdout(stdout), redirect_stderr(stderr), self.assertRaises(SystemExit) as exit:
+                    main([command, "--token", "synthetic-secret"])
+                self.assertEqual(exit.exception.code, 2)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertIn("open Store Console in Desktop", stderr.getvalue())
+                self.assertNotIn("synthetic-secret", stderr.getvalue())
 
     def test_effective_android_identity_uses_modern_components_api(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

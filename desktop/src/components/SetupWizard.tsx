@@ -19,7 +19,7 @@ export function SetupWizard({ overview, onAction, onHelp }: {
   onHelp: (help: HelpContent) => void;
 }) {
   return <section className="card guided-steps" aria-label="Guided project setup">
-    <SectionHeading title="Setup steps" description="Start locally, then add signing and Store setup when your chosen action needs them. Opening a step does not approve a change.">
+    <SectionHeading title="Setup steps">
       <HelpButton content={setupWizardHelp} onHelp={onHelp} />
     </SectionHeading>
     <ol>
@@ -28,15 +28,15 @@ export function SetupWizard({ overview, onAction, onHelp }: {
         const reasonId = `guided-step-${stage.id}-reason`;
         return <li key={stage.id} aria-current={current ? 'step' : undefined} className={current ? 'guided-current-step' : undefined}>
           <span className="guided-step-number" aria-hidden="true">{stage.state === 'observed' ? <Icon name="check" size={16} /> : index + 1}</span>
-          <div>
+          <div className="guided-step-action">
             <button type="button" className="guided-step-link" disabled={stage.next.disabledReason !== null}
               aria-describedby={stage.next.disabledReason ? reasonId : undefined} onClick={() => onAction(stage.next.action)}>
               {stage.title}<Icon name="chevron" size={15} />
             </button>
-            {(current || stage.id === 'signing') && <p>{stage.summary}</p>}
-            {stage.next.disabledReason && <p id={reasonId} className="guided-blocker">{stage.next.disabledReason}</p>}
+            {(current || stage.id === 'signing') && <p className="technical-only">{stage.summary}</p>}
+            {stage.next.disabledReason && <p id={reasonId} title={stage.next.disabledReason} className="guided-blocker">{stage.id === 'version' && stage.statusLabel === 'Example only' ? 'Requires the desktop app.' : stage.next.disabledReason}</p>}
           </div>
-          <Badge tone={stage.state === 'observed' ? 'info' : stage.state === 'needs-action' || stage.state === 'unavailable' ? 'warning' : 'neutral'}>{stage.statusLabel}</Badge>
+          {stage.statusLabel !== 'Example only' && <Badge tone={stage.state === 'observed' ? 'info' : stage.state === 'needs-action' || stage.state === 'unavailable' ? 'warning' : 'neutral'}>{stage.statusLabel}</Badge>}
         </li>;
       })}
     </ol>

@@ -325,3 +325,33 @@ test('iOS execution History16 binds closed TestFlight receipt but never grants A
  for(const mutate of [v=>delete v.context.platform,v=>v.context.action='review-recovery',v=>v.result.executionReceipt.appStoreAppId='x',v=>v.result.executionReceipt.observation='current-store-state',v=>v.result.executionReceipt.priorExecutionFinality='complete',v=>v.result.executionReceipt.destination.channel='internal',v=>v.result.executionReceipt.applicationId='org.example.app',v=>v.result.history[0].phase='execute-pending']){const bad=copy(good);mutate(bad);assert.equal(parseLocalHistoryStatus(status(1,bad)),null);}
  const h=await fixture();try{h.emit(status(1,executionHistory(localHistoryRequest('p1','verify'))));h.controller.setInputPlatform('ios');assert.equal(h.controller.selectCandidate('review-execution',UUID),true);assert.equal(h.controller.getSnapshot().request.platform,'ios');await h.controller.prepare();h.controller.acknowledge(true);h.controller.setInputPlatform('android');await h.controller.start();assert.equal(h.counts().start,0);assert.equal(h.counts().cancel,1);}finally{h.controller.dispose();}
 });
+
+test('initial listener and idle status failures recover on explicit refresh', async () => {
+  const {controller, api, emit} = await fixture();
+  try {
+    controller.beginConnection();
+    const read = api.localReleaseHistoryStatus;
+    const listen = api.subscribeLocalReleaseHistory;
+    let registrations = 0;
+    api.subscribeLocalReleaseHistory = async (...args) => {
+      if (++registrations === 1) throw Error('temporary listener failure');
+      return listen(...args);
+    };
+    await controller.connect(api);
+    assert.ok(controller.prepareReason());
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    emit(status(3));
+    api.localReleaseHistoryStatus = async () => { throw Error('temporary read failure'); };
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localReleaseHistoryStatus = async () => status(2);
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localReleaseHistoryStatus = read;
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    assert.equal(controller.getSnapshot().error, null);
+    assert.equal(registrations, 2);
+  } finally { controller.dispose(); }
+});

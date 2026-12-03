@@ -51,7 +51,22 @@ struct Chain {
     pending: Option<(u64, u64, Step)>,
     failed: bool,
 }
+#[derive(Clone, Copy)]
+struct FrameCut { epoch: u64, end: Instant }
+impl FrameCut {
+    fn reserve(self, control: &Arc<crate::saved_command_owner::AndroidRegistrationControl>)
+        -> Result<RegistrationPublisher, BridgeError> {
+        control.reserve_version_prepare(self.epoch, self.end)
+    }
+}
 impl Chain {
+    fn frame_cut(&self, step: Step, end: Instant) -> Result<FrameCut, BridgeError> {
+        if self.failed || self.pending.is_some() || successor(self.stage, step).is_none() {
+            return Err(invalid_owner());
+        }
+        Ok(FrameCut { epoch: self.epoch, end })
+    }
+
     fn begin(&mut self, p: &RegistrationPublisher, step: Step) -> Result<(), BridgeError> {
         let live = !self.failed
             && self.pending.is_none()
@@ -460,7 +475,7 @@ impl EditOwner {
         if let Some(s) = session {
             if !entry.gui_owned() {
                 s.wake.notify_waiters();
-                self.inner.expire(&s.id, at);
+                self.inner.expire(&s, at);
             }
         }
         Ok(())
@@ -651,6 +666,61 @@ pub(super) async fn wait_command(s: &Session) -> Result<(), BridgeError> {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
+// The version watchdog polls every 100 ms. When the exact pending manual
+// preparation has no expiry to publish, taking a General publisher merely
+// for this clock read can invalidate the concurrent original frame's chain.
+pub(super) fn live_clock_deadline(inner: &Inner, session: &Session, now: Instant) -> Option<Instant> {
+    let link = session.agent_version_prepare.as_ref()?;
+    if link.reserved() || session.agent_version_edit.get().is_some() {
+        return None;
+    }
+    let r = inner.lock();
+    let active = r.active.as_ref().filter(|a| std::ptr::eq(a.session.as_ref(), session))?;
+    if active.cleanup_start.is_some() || active.unknown || active.projection.apply_submitted
+        || !matches!(active.projection.phase, Phase::Opening | Phase::Editing | Phase::Preparing | Phase::Reviewing)
+        || cancellation_at(session, now).is_some() {
+        return None;
+    }
+    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    if session.native_failure.lock().ok()?.is_some() {
+        return None;
+    }
+    let end = phase_deadline(active.review_end, active.phase_end, false)?;
+    (now < end).then_some(end)
+}
+
+// A Core response can reach the driver before the native Open/Prepare
+// caller has finished publishing its accepted epoch. Keep this exact frame
+// until that original finishes. Reserve off both Document and Edit locks.
+pub(super) fn frame_publication(
+    inner: &Inner, owner: &Session, frame: &ChildFrame,
+) -> Result<Option<RegistrationPublisher>, BridgeError> {
+    let Some(link) = owner.agent_version_prepare.as_ref().filter(|link| !link.reserved()) else {
+        return Ok(None);
+    };
+    let step = match frame {
+        ChildFrame::ReleaseVersionOpened(_) => Step::Opened,
+        ChildFrame::ReleaseVersionPrepared(_) => Step::Prepared,
+        _ => return Ok(None),
+    };
+    let cut = {
+        let registry = inner.lock();
+        let active = registry.active.as_ref().filter(|a| std::ptr::eq(a.session.as_ref(), owner))
+            .ok_or_else(invalid_owner)?;
+        if active.cleanup_start.is_some() {
+            return Ok(None); // Late frames still follow the original cleanup path.
+        }
+        if !link.permission() {
+            return Err(invalid_owner());
+        }
+        let end = active.phase_end.ok_or_else(invalid_owner)?
+            .min(active.review_end).min(link.entry.scope.read.end());
+        link.chain()?.frame_cut(step, end)?
+    };
+    let binding = inner.android_registration.get().ok_or_else(invalid_owner)?;
+    cut.reserve(&binding.control).map(Some)
+}
+
 pub(super) fn frame(
     a: &ActiveOwner,
     frame: &ChildFrame,
@@ -778,6 +848,44 @@ pub(super) fn retired(r: &Registry, s: &Session, unknown: bool, chain_current: b
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_review_frame_waits_for_its_prepare_publisher_and_rejects_a_changed_epoch() {
+        use crate::saved_command_owner::{AndroidRegistrationControl, AndroidRegistrationPublisherKind};
+        use crate::android_registration_app_protocol::Reason::ContextChanged;
+        let control = Arc::new(AndroidRegistrationControl::default());
+        let mut chain = Chain {epoch:0, stage:Stage::Editing, pending:None, failed:false};
+        let mut prepare = control.reserve(AndroidRegistrationPublisherKind::General, false).unwrap();
+        chain.begin(&prepare, Step::Prepare).unwrap();
+        prepare.accept(ContextChanged).unwrap();
+        chain.accepted(&prepare, Step::Prepare).unwrap();
+        let cut = chain.frame_cut(Step::Prepared, Instant::now() + Duration::from_secs(3)).unwrap();
+        // Previously the native frame acquired another General slot while
+        // Prepare still held its accepted publisher. The authority check
+        // failed, which accept_frame classified as an unknown edit.
+        let premature = control.reserve(AndroidRegistrationPublisherKind::General, false).unwrap();
+        assert!(premature.version_prepare_publication().is_err());
+        premature.reject();
+        std::thread::scope(|scope| {
+            let (entered, waiting) = std::sync::mpsc::sync_channel(0);
+            let reference = &control;
+            let frame = scope.spawn(move || {
+                entered.send(()).unwrap();
+                cut.reserve(reference)
+            });
+            waiting.recv().unwrap();
+            prepare.finish();
+            let mut owned = frame.join().unwrap().unwrap();
+            chain.begin(&owned, Step::Prepared).unwrap();
+            owned.accept(ContextChanged).unwrap();
+            chain.accepted(&owned, Step::Prepared).unwrap();
+            owned.finish();
+        });
+        assert_eq!(chain.stage, Stage::Reviewing);
+        assert!(cut.reserve(&control).is_err());
+        let expired = FrameCut {epoch:chain.epoch, end:Instant::now()};
+        assert!(expired.reserve(&control).is_err());
+    }
+
     #[test]
     fn manual_publication_chain_has_only_the_original_seven_successors() {
         let edges = [

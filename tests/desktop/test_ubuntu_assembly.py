@@ -18,7 +18,7 @@ class AssemblyData(unittest.TestCase):
    with self.assertRaises(ValueError): A.closure_output(value)
  def test_non_linux_refuses_before_mutation(self):
   from unittest.mock import patch
-  with patch.object(A.platform,'system',return_value='Darwin'):
+  with patch.object(A.metadata.platform,'system',return_value='Darwin'):
    with self.assertRaises(ValueError): A.assemble({},pathlib.Path('/absent'),'0'*64,O/'must-not-exist')
   self.assertFalse((O/'must-not-exist').exists())
  def test_python_syntax(self):

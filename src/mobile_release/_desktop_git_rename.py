@@ -100,7 +100,7 @@ def sources(value, *, phase, root, uid, selected):
             {"identity": locks[key], "sha256": hashlib.sha256(b"").hexdigest()}, uid, 0).identity
             for name, key in ((source, "sourceIdentity"), ("refs/heads/" + selected.name, "targetIdentity")))
         before, after = parent(locks["parentBefore"], uid), parent(locks["parentLocked"], uid)
-        wire.require(before[:6] == after[:6] and identities[0][:2] != identities[1][:2]
+        wire.require(before[:5] == after[:5] and after[5] == before[5] + 2 and identities[0][:2] != identities[1][:2]
                      and all(v[2] == 0o100600 and v[6] == 0 for v in identities))
         reference = fields._snapshot(root / ".git" / source, row["ref"], uid, 65)
         logs = tuple(None if row[key] is None else fields._snapshot(root / ".git" / name, row[key], uid, rename.MAX_LOG)

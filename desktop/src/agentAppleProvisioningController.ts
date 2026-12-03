@@ -17,6 +17,7 @@ export class AgentAppleProvisioningController {
   private readonly listeners=new Set<()=>void>();private context=absent();private origin:Origin|null=null;
   private normal:Work|null=null;private revokeWork:Work|null=null;private disposed=false;
   private consent:{context:AppleCliContext;review:AppleCliReview}|null=null;
+  private readFailureOnly = false;
   private state:AppleCliView=Object.freeze({review:null,acknowledged:false,access:null,status:null,pending:null,revoking:false,withdrawn:false,revoked:false,stale:true,unknown:false,issue:null});
   private readonly source: {current():AppleCliContext;syncOriginal():void;delegate(review:AppleCliReview,nonce:string):AppleCliDelegate|null;nonce?():string};
   constructor(source: AgentAppleProvisioningController['source']){this.source=source;this.syncContext();}
@@ -45,7 +46,12 @@ export class AgentAppleProvisioningController {
   revokeReason=():string|null=>this.usable(this.controls())??(!this.origin?'No exact attempted permission is retained.':this.revokeWork?'The original Revoke is returning.':this.disposed?'Closed.':null);
   private begin(kind:Work['kind'],c:AppleCliContext,o:Origin|null):Work{let finish!:()=>void;const completion=new Promise<void>(resolve=>{finish=resolve;});const w:Work={kind,context:c,origin:o,original:null,completion,finish};
     if(kind==='revoke')this.revokeWork=w;else this.normal=w;this.consent=null;this.patch({acknowledged:false});return w;}
-  private unknown():void{this.patch({unknown:true,issue:uncertain,stale:true,acknowledged:false});this.consent=null;this.origin?.delegate?.uncertain();}
+  private unknown(readFailure = false):void{
+    this.readFailureOnly = readFailure && (!this.state.unknown || this.readFailureOnly);
+    this.patch({unknown:true,issue:uncertain,stale:true,acknowledged:false});
+    this.consent=null;
+    this.origin?.delegate?.uncertain();
+  }
   private current(w:Work):boolean{return !this.disposed&&same(w.context,this.read())&&(w.kind==='revoke'?this.revokeWork===w:this.normal===w);}
   private async returned(w:Work,send:()=>Promise<unknown>):Promise<unknown>{const p=send();w.original=p;return await p;}
   private finish(w:Work):void{if(this.normal===w)this.normal=null;if(this.revokeWork===w)this.revokeWork=null;
@@ -86,8 +92,10 @@ export class AgentAppleProvisioningController {
       }else{
         const raw=await this.returned(w,()=>c.port!.access());const a=parseAppleCliAccess(raw);
         if(!a||o&&!this.sameAccess(a,o)){this.unknown();return true;}
+        const recovered = this.readFailureOnly && !o && !a.grantId && this.current(w);
+        if (recovered || a.grantId) this.readFailureOnly = false;
         if(a.unknown){this.patch({access:a});this.unknown();}
-        if(!this.state.unknown)this.patch({access:a,stale:!this.current(w),unknown:a.unknown,issue:a.unknown?uncertain:null});
+        if(recovered || !this.state.unknown)this.patch({access:a,stale:!this.current(w),unknown:a.unknown,issue:a.unknown?uncertain:null});
         if(o&&a.status){if(!this.acceptStatus(a.status,o)){this.unknown();return true;}
           // Separate actual exact-address Query, even when access contained a row.
           const result=await this.returned(w,()=>c.port!.request(o.query!));const s=parseAppleCliStatus(result);
@@ -96,7 +104,7 @@ export class AgentAppleProvisioningController {
           if(!this.state.unknown){this.patch({status:s,unknown:false,issue:null});await o.delegate?.observe(s);}
         }else if(o&&!a.enabled&&!a.pending&&!a.unknown&&!this.state.unknown)await o.delegate?.unusedReturned();
       }
-    }catch{this.unknown();}finally{this.finish(w);o?.delegate?.checkReturned();}return true;
+    }catch{this.unknown(!o && !this.state.access?.grantId);}finally{this.finish(w);o?.delegate?.checkReturned();}return true;
   }
   async revoke():Promise<boolean>{if(this.revokeReason())return false;const c=this.controls(),o=this.origin!;o.revoked=true;const w=this.begin('revoke',c,o);
     try{const raw=await this.returned(w,()=>c.port!.revoke(o.nonce));const a=parseAppleCliAccess(raw);

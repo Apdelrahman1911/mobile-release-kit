@@ -1,3 +1,4 @@
+import { LocalStoreStatusFeed, localStatusUnavailable } from './localStoreStatusFeed.ts';
 // UI coordination only. The native saved-command Session owns work and cleanup.
 import { localStoreStageExecuteContext } from './localStoreStage.ts';
 import { androidBuildOwnerReason, type AndroidBuildState, type AndroidBuildProject } from './androidBuild.ts';
@@ -52,7 +53,9 @@ export function localStoreExecuteRequest(project:ExecuteProject|null,assets:Asse
 }
 export class LocalStoreExecuteController {
  private state:LocalStoreExecuteState={mode:'unavailable',platform:'android',applicationId:null,prepared:null,request:null,status:null,pending:false,unconfirmed:false,blocked:false,historical:false,acknowledged:false,consentUntil:null,error:null};
- private api:Port|null=null;private unlisten:(()=>void)|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private reading=false;
+ // Keep the revision floor when an idle read failure clears the displayed snapshot.
+ private lastObservedStatus:LocalStoreExecuteStatus|null=null;
+ private api:Port|null=null;private feed:LocalStoreStatusFeed|null=null;private listeners=new Set<()=>void>();private disposed=false;private epoch=0;private get reading(){return this.feed?.reading??false;}
  private attempt:{delegated:boolean;prepareReturned:boolean;request:PrepareLocalStoreExecute;prepared:PreparedReview;epoch:number;after:number;previous:LocalStoreExecuteIdentity|null;id:LocalStoreExecuteIdentity|null;retired:boolean;started:boolean}|null=null;
  private cancelClaim:string|null=null;private failedCancel:string|null=null;private timer:ReturnType<typeof setTimeout>|null=null;
  private readonly source:Source;
@@ -86,25 +89,41 @@ export class LocalStoreExecuteController {
   // Monotone even if Allow is lost/refused. No fake started flag or native grant.
   return ()=>this.attempt===a&&this.api===api&&a.delegated&&this.agentPreparedMatches(id,revision);
  }
- beginConnection=()=>{this.invalidate();if(localStoreExecuteOwnerReason(this.state)){this.update({blocked:true});return;}this.unlisten?.();this.unlisten=null;this.api=null;this.update({mode:'unavailable',status:null});};
- async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;this.update({mode:api.mode});if(api.mode!=='native')return;
-  try{const unlisten=await api.subscribeLocalStoreExecute(v=>{if(this.api===api)this.receive(v);});if(this.api!==api){unlisten();return;}this.unlisten=unlisten;await this.checkStatus();}catch{this.fail();}}
+ beginConnection=()=>{this.invalidate();if(localStoreExecuteOwnerReason(this.state)){this.update({blocked:true});return;}this.feed?.close();this.feed=null;this.api=null;this.lastObservedStatus=null;this.update({mode:'unavailable',status:null,error:null});};
+ async connect(api:Port){if(this.disposed||this.api===api)return;if(this.api)this.beginConnection();if(this.api||this.state.blocked)return;this.api=api;
+  if(api.mode==='native')this.feed=new LocalStoreStatusFeed(fn=>api.subscribeLocalStoreExecute(fn),()=>api.localStoreExecuteStatus(),value=>this.receive(value));
+  this.update({mode:api.mode});await this.checkStatus();
+ }
  private fail(){this.update({blocked:true,unconfirmed:true,error});this.clearTimer();if(this.attempt)this.attempt.retired=true;void this.cancelOriginal(false);}
- private receive(input:unknown){const next=parseLocalStoreExecuteStatus(input),old=this.state.status;if(!next){this.fail();return;}
+ private receive(input:unknown){const next=parseLocalStoreExecuteStatus(input),old=this.lastObservedStatus;if(!next){this.fail();return;}
   if(old&&next.statusRevision<old.statusRevision)return;
-  if(old&&next.statusRevision===old.statusRevision){if(!sameOfflineData(old,next))this.fail();return;}
+  if(old&&next.statusRevision===old.statusRevision){
+   if(!sameOfflineData(old,next)){this.fail();return;}
+   if(this.state.status)return;
+  }
   const a=this.attempt,op=next.operation;
   if(a?.id&&active(old)&&!sameId(a.id,op)){this.fail();return;}
   if(a&&!a.id&&next.statusRevision>a.after&&op&&!sameId(a.previous,op)&&sameOfflineData(op.context,requestContext(a.request)))a.id=identity(op);
   const ours=!!a?.id&&sameId(a.id,op);
   if(ours&&!sameOfflineData(op!.context,requestContext(a!.request))){this.fail();return;}
   if(ours&&op?.result){const r=op.result.executionReceipt,p=a!.prepared;if(('bundleId' in p? !('bundleId' in r)||r.bundleId!==p.bundleId||r.appStoreAppId!==p.appStoreAppId : !('applicationId' in r)||r.applicationId!==p.applicationId)||r.sourceCommit!==p.sourceCommit||r.sourceTree!==p.sourceTree){this.fail();return;}}
-  this.update({status:next,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!op&&(!!a?.retired||!sameOfflineData(op.context,this.state.request?requestContext(this.state.request):null))});
+  this.lastObservedStatus=next;
+  this.update({status:next,error:!this.state.status&&!this.state.blocked?null:this.state.error,unconfirmed:a&&!a.id?this.state.unconfirmed:false,blocked:this.state.blocked||next.availability==='cleanup-unknown'||op?.phase==='unknown',historical:!!op&&(!!a?.retired||!sameOfflineData(op.context,this.state.request?requestContext(this.state.request):null))});
   if(ours&&a!.retired&&active(next))void this.cancelOriginal(false);
-  if(ours&&op?.phase==='terminal'){this.clearTimer();this.update({unconfirmed:false,pending:false,acknowledged:false,consentUntil:null});if(this.disposed){this.unlisten?.();this.unlisten=null;}}
+  if(ours&&op?.phase==='terminal'){this.clearTimer();this.update({unconfirmed:false,pending:false,acknowledged:false,consentUntil:null});if(this.disposed){this.feed?.close();this.feed=null;}}
  }
- async checkStatus(){if(!this.api||this.api.mode!=='native'||this.reading)return;this.reading=true;try{this.receive(await this.api.localStoreExecuteStatus());}catch{this.fail();}finally{this.reading=false;}}
- prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot upload to a Store.';if(localStoreExecuteOwnerReason(this.state))return localStoreExecuteOwnerReason(this.state);if(!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local Store execution.';if(!this.state.request&&this.source.assets()?.scope.stage!=='candidate')return'Review the current stage-prepared intent in Release history, read the matching saved version and assign the same stage-specific Store credentials and iOS review inputs. This reuses the original uploaded binary; Java, Xcode and another build are not required. A changed, pending or failed stage cannot be resent.';if(!this.state.request)return'Review the matching prepared intent in Release history, read the saved version, and assign the same credential in Credentials → This computer → the candidate platform → Candidate → Store (or Full). Android also requires the protected Android tool copy; iOS requires local Xcode (check Environment doctor).';return this.source.otherOperationReason();}
+ async checkStatus(){
+  const feed=this.feed;
+  if(!feed||feed.reading)return;
+  try{await feed.refresh();}
+  catch{
+   if(this.feed!==feed)return;
+   if(this.attempt||this.state.blocked||active(this.state.status))this.fail();
+   else this.update({status:null,error:localStatusUnavailable});
+  }
+ }
+
+ prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot upload to a Store.';if(localStoreExecuteOwnerReason(this.state))return localStoreExecuteOwnerReason(this.state);if(!this.feed?.listening||!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local Store execution.';if(!this.state.request&&this.source.assets()?.scope.stage!=='candidate')return'Review the current stage-prepared intent in Release history, read the matching saved version and assign the same stage-specific Store credentials and iOS review inputs. This reuses the original uploaded binary; Java, Xcode and another build are not required. A changed, pending or failed stage cannot be resent.';if(!this.state.request)return'Review the matching prepared intent in Release history, read the saved version, and assign the same credential in Credentials → This computer → the candidate platform → Candidate → Store (or Full). Android also requires the protected Android tool copy; iOS requires local Xcode (check Environment doctor).';return this.source.otherOperationReason();}
  async prepare(){this.syncProject();if(this.prepareReason()||!this.api||!this.state.request||!this.state.prepared||!this.state.status)return;const api=this.api,request=this.state.request;
   this.attempt={delegated:false,prepareReturned:false,request,prepared:this.state.prepared,epoch:this.epoch,after:this.state.status.statusRevision,previous:this.state.status.operation?identity(this.state.status.operation):null,id:null,retired:false,started:false};const a=this.attempt;
   this.update({pending:true,unconfirmed:true,error:null,historical:false});
@@ -127,5 +146,5 @@ export class LocalStoreExecuteController {
    // Retain blocked ownership; status/events must not start an automatic loop.
    if(this.cancelClaim===key){this.failedCancel=key;this.cancelClaim=null;}
    this.update({blocked:true,unconfirmed:true,error});}}
- dispose(){this.invalidate();this.disposed=true;this.listeners.clear();if(!localStoreExecuteOwnerReason(this.state)){this.unlisten?.();this.unlisten=null;}}
+ dispose(){this.invalidate();this.disposed=true;this.listeners.clear();if(!localStoreExecuteOwnerReason(this.state)){this.feed?.close();this.feed=null;}}
 }

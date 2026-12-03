@@ -15,7 +15,7 @@ import subprocess
 import time
 
 
-UI_TEST_ACTION_REVISION = "ba613cfd496c4bac706ce012fa6f0672e6cb7890"  # v4.2.4
+UI_TEST_ACTION_REVISION = "8d1fdc28f271bcc12778255d803723ab76a0c033"  # v4.4.2
 
 APP = Path("/Applications/Mobile Release Kit.app")
 PRODUCT = Path("/Library/Application Support/MobileReleaseKit")
@@ -28,6 +28,7 @@ CONSOLE_OCR = Path(__file__).with_name("macos_release_ui_privacy.swift")
 PAGE_HEADINGS = {
     "Overview": "Get your app ready.",
     "Build & release": "Build and release your app",
+    "Store Console": "Store Console",
     "Store listing": "Write your Store listing",
     "Signing & accounts": "Signing and Store accounts",
     "Project settings": "Set up your project",
@@ -41,7 +42,7 @@ NAVIGATION_SCENARIOS = {"nav-" + re.sub(r"[^a-z]+", "-", page.lower()).strip("-"
 EXPECTED_SCENARIOS = {
     "native-console-admission", "cold-runtime-and-cli-denial", "cancel-native-project-picker",
     "project-picker-and-saved-config", *NAVIGATION_SCENARIOS, "cli-grant-and-revoke",
-    "version-cancel-save-quit-reopen", "git-local-diff-and-no-side-effects", "window-layouts",
+    "version-cancel-save-quit-reopen", "git-local-diff-and-no-side-effects", "window-layouts", "sidebar-and-appearance",
 }
 
 SUITE_SCENARIOS = {
@@ -232,7 +233,9 @@ class UI:
                 for key in ("settle", "diff"):
                     metric = payload.get(key)
                     if isinstance(metric, dict):
-                        event[key] = {field: metric[field] for field in ("mode", "settled", "elapsed_ms") if field in metric}
+                        fields = ("mode", "settled", "elapsed_ms", "unchanged", "from_generation", "to_generation",
+                                  "recovery_reason", "counts")
+                        event[key] = {field: metric[field] for field in fields if field in metric}
         except Exception as error:
             event.update(error=type(error).__name__, httpStatus=getattr(error, "status", None))
             details = getattr(error, "details", None)
@@ -314,9 +317,8 @@ class UI:
             # The driver revalidates this unique, owner-checked target against the
             # live tree. Compact rendering may fold or change a control's label.
             try:
-                self.command("element.click", snapshot_id=snapshot, id=target["id"], settle="fast",
-                             settle_timeout_ms=2000, return_diff=True)
-                return
+                return self.command("element.click", snapshot_id=snapshot, id=target["id"], settle="fast",
+                                    settle_timeout_ms=2000, return_diff=True)
             except Exception as error:
                 status = (getattr(error, "status", None), getattr(error, "code", None))
                 details = getattr(error, "details", None)
@@ -395,7 +397,32 @@ class UI:
         heading = self.project_name if title == "Overview" and self.project_name else PAGE_HEADINGS[title]
         self.node(heading, category="heading")
 
+    def expand_sidebar(self):
+        # Small native windows start with the sidebar collapsed.
+        collapsed = self.command("element.find", selector=self.selector("Expand sidebar", category="button"))
+        if collapsed["nodes"]:
+            self.click("Expand sidebar", category="button")
+
+    def exercise_shell(self):
+        self.expand_sidebar()
+        receipt = self.click("Collapse sidebar", category="button")
+        delta = receipt.get("diff") or {}
+        changed = delta.get("from_generation") is not None and (
+            (delta.get("mode") == "diff" and delta.get("unchanged") is False)
+            or delta.get("recovery_reason") == "edit_ratio_exceeded")
+        need(changed, "sidebar-collapse-produced-no-structural-diff")
+        self.node("Expand sidebar", category="button")
+        self.page("Store Console")
+        self.keys("command", "b")
+        self.node("Collapse sidebar", category="button")
+        for label in ("Use dark appearance", "Use light appearance", "Follow system appearance"):
+            self.click(label, region="Appearance")
+            _, node = self.node(label, region="Appearance")
+            need(node["text"] in {"1", "True"}, f"appearance-selection-{label}")
+
     def pick(self, project, *, cancel=False):
+        if self.project_name:
+            self.expand_sidebar()  # The add-project button is hidden in compact mode.
         self.click("Open another project folder" if self.project_name else "Choose project folder", category="button")
         self.node("Choose a mobile project folder", contains=True)
         if cancel:
@@ -734,7 +761,7 @@ def observe(work, action, media, suite):
         need(title() == initial, "original-public-text-readback")
         edit_title("x" * 31)
         ui.click("Check text", category="button")
-        ui.node("Needs changes", category="statictext")
+        ui.node("Needs changes", category="statictext", region="Store text counters")
         need(not ui.node("Review changes", category="button")[1]["enabled"], "over-limit-title-can-be-reviewed")
         need(file_hash(project / METADATA_TITLE) == original[METADATA_TITLE], "invalid-edit-changed-file")
         edit_title(replacement)
@@ -757,7 +784,7 @@ def observe(work, action, media, suite):
 
     def permission_lifecycle():
         ui.page("Project settings")
-        ui.click("Advanced · CLI / AI access", contains=True)
+        ui.click("Advanced · CLI / AI access", category="disclosuretriangle", contains=True)
         ui.click("Check access", category="button")
         ui.click("Allow selected project for 1 hour", category="button")
         ui.node("1 project was allowed at last check", category="statictext", contains=True)
@@ -1009,9 +1036,9 @@ def observe(work, action, media, suite):
         ui.edit("Marketing version", "1.0.1")
         ui.edit("Build number", "2")
         ui.click("Validate and review values", category="button")
-        ui.node("Edit only the two selected value spans", category="heading", contains=True)
+        ui.node("Edit only the two selected value spans", category="heading")
         ui.click("Save version values…", category="button")
-        ui.node("Save the new version?", category="heading", contains=True)
+        ui.node("Save the new version?", category="heading")
         ui.click("Keep reviewing", category="button")
         need(file_hash(project / VERSION_FILE) == original[VERSION_FILE], "cancelled-save-modified-version")
         ui.click("Save version values…", category="button")
@@ -1048,7 +1075,7 @@ def observe(work, action, media, suite):
 
         end = time.monotonic() + 12
         need(ui.payload_pid() == reopened_pid, "reopened-payload-identity-changed")
-        ui.click("Overview", category="button")
+        ui.click("Overview", category="button", region="Workspace navigation")
         empty = PAGE_HEADINGS["Overview"]
         def reopened_overview():
             snapshot = ui.command("tree.snapshot")
@@ -1117,7 +1144,7 @@ def observe(work, action, media, suite):
         need(before == b" M README.md\n", "exact-synthetic-worktree-change")
         try:
             ui.page("GitHub")
-            ui.click("Connect", category="radiobutton", region="GitHub tasks")
+            ui.click("Local Git & Branches", category="radiobutton", region="GitHub sections")
             ui.click("Check local Git access", category="button")
             ui.node("Local Git reader available", category="heading")
             ui.click("Refresh changes", category="button")
@@ -1204,12 +1231,12 @@ def observe(work, action, media, suite):
                 scenarios["cli-grant-and-revoke"] = dict(status="Blocked", reason="Fixture project selection failed")
                 scenarios["version-cancel-save-quit-reopen"] = dict(status="Blocked", reason="Fixture project selection failed")
                 scenarios["git-local-diff-and-no-side-effects"] = dict(status="Blocked", reason="Fixture project selection failed")
+            scenario("sidebar-and-appearance", ui.exercise_shell)
             scenario("window-layouts", window_layouts)
             if selected:
                 scenario("version-cancel-save-quit-reopen", versions)
         else:
-            for name in ("project-picker-and-saved-config", "cli-grant-and-revoke", "workspace-navigation",
-                         "version-cancel-save-quit-reopen", "window-layouts", "git-local-diff-and-no-side-effects"):
+            for name in EXPECTED_SCENARIOS - scenarios.keys():
                 scenarios[name] = dict(status="Blocked", reason="Original UI session or initialization did not pass")
     finally:
         try:

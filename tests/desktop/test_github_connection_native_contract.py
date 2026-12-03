@@ -159,6 +159,10 @@ class GitHubNativeWiringTests(unittest.TestCase):
         # both. Every registered main-window command needs its explicit grant;
         # otherwise startup Status fails before the native owner is reached.
         registered = [command.strip() for command in handlers.split(",") if command.strip()]
+        # Tauri exposes the leaf name of this module-qualified command.
+        asc_handler = "crate::asc_dashboard::asc_dashboard"
+        self.assertEqual(registered.count(asc_handler), 1)
+        registered[registered.index(asc_handler)] = "asc_dashboard"
         self.assertTrue(all(command.isascii() and command.isidentifier() for command in registered))
         self.assertEqual(len(registered), len(set(registered)))
         self.assertEqual(set(manifest), set(registered))

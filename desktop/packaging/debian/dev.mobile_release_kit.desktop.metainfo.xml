@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.mobile_release_kit.desktop</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Mobile Release Kit</name>
+  <summary>Configure and prepare mobile releases</summary>
+  <description><p>Inspect a mobile project and prepare release configuration on the desktop.</p></description>
+  <launchable type="desktop-id">mobile-release-kit.desktop</launchable>
+  <url type="homepage">https://github.com/Apdelrahman1911/mobile-release-kit</url>
+  <releases>
+    <release version="0.2.13" type="development" date="2026-11-26"/>
+  </releases>
+</component>

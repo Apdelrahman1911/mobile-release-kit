@@ -35,12 +35,20 @@ def row(phase="prepare"):
         target = list(lock); target[1] += 1
         snapshot = {"identity": [1, 6, stat.S_IFREG | 0o644, 1001, 1001, 1, 41, 123, 456], "sha256": "2" * 64}
         value["rename"] = {"sourceRef": "refs/heads/main", "refLocks": {
-            "sourceIdentity": lock, "targetIdentity": target, "parentBefore": list(parent), "parentLocked": list(parent)},
+            "sourceIdentity": lock, "targetIdentity": target, "parentBefore": list(parent), "parentLocked": [*parent[:5], parent[5] + 2, *parent[6:]]},
             "ref": snapshot, "branchLog": snapshot, "headLog": snapshot}
     return value
 
 
 class RenameProtocolTests(unittest.TestCase):
+    def test_parent_count_tracks_exact_lock_creations(self):
+        for wrong_delta in (-1, 0, 3):
+            value = row(phase="apply")
+            locks = value["rename"]["refLocks"]
+            locks["parentLocked"][5] = locks["parentBefore"][5] + wrong_delta
+            with self.assertRaises(wire.ProtocolError):
+                wire.parse_request(old_wire.frame(value))
+
     def test_required_closed_rename_projection_and_old_actions_unchanged(self):
         for phase in ("prepare", "apply"):
             request = wire.parse_request(old_wire.frame(row(phase)))
@@ -103,11 +111,12 @@ class RenameWorkerTests(unittest.TestCase):
         def snapshot(path):
             return fields.FileSnapshot(path, fields.identity(path.stat()), hashlib.sha256(path.read_bytes()).hexdigest())
         if phase == "apply":
-            lock = tx.RefLocks(self.root, "refs/heads/main", "refs/heads/next"); lock.acquire()
-            parent = lambda stamp: (stamp[0], stamp[1], stamp[2], stamp[6], stamp[7],
-                lock.parent.stat().st_nlink, stamp[3], stamp[4], stamp[5])
+            lock = tx.RefLocks(self.root, "refs/heads/main", "refs/heads/next")
+            before = fields.identity(lock.parent.stat())
+            lock.acquire()
+            after = fields.identity(lock.parent.stat())
             native = codec.Sources("refs/heads/main", codec.RefLocks(*(fields.identity(p.stat()) for p in lock.paths),
-                parent(lock.parent_before), parent(lock.parent_current)), snapshot(self.root / ".git/refs/heads/main"),
+                before, after), snapshot(self.root / ".git/refs/heads/main"),
                 snapshot(self.root / ".git/logs/refs/heads/main"), snapshot(self.root / ".git/logs/HEAD"))
         # Fake native projection/root/uid DATA only; ordinary native admission
         # rejects this non-provider tool. The parent still owns the real FDs.

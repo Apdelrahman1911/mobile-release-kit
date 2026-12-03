@@ -281,7 +281,11 @@ def inspect_zip_directory(plan: ZipDirectoryPlan, data: bytes) -> AndroidZipMeta
             _reject("encryption")
         if compression not in (0, 8):
             _reject("compression")
-        if (needed not in (10, 20) or (compression == 8 and needed != 20)
+        # Android's Gradle ZIP writer emits zero creator/extractor versions
+        # on Unix ZIP32 entries with explicit local sizes and no flags.
+        gradle_zip32 = made == 0x0300 and needed == 0 and flags == 0
+        supported_version = needed == 20 or (needed == 10 and compression == 0) or gradle_zip32
+        if (not supported_version
                 or flags & ~(0x0006 | 0x0008 | 0x0800) or (compression == 0 and flags & 0x0006)):
             _reject("entry")
         if expanded > MAX_ENTRY_SIZE:

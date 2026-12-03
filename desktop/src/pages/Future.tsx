@@ -1,32 +1,84 @@
+import { ProgressiveDisclosure } from '../components/ProgressiveDisclosure.tsx';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { HelpContent } from '../types.ts';
 import type { RetainedEditAttention } from '../drafts.ts';
-import { EmptyState, HelpButton, PageHeading, SectionHeading } from '../components/Common.tsx';
+import { Badge, EmptyState, HelpButton, PageHeading, SectionHeading } from '../components/Common.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { TechnicalDetails } from '../components/TechnicalDetails.tsx';
-import { revealTaskSection, TaskTabs } from '../components/TaskTabs.tsx';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/index.ts';
+import '../release-pages.css';
 
 export type ReleaseTab = 'check' | 'android' | 'ios' | 'store' | 'github' | 'results';
+type ReleaseTabId = 'readiness' | 'local-builds' | 'store-release' | 'history';
 
-/** Kept for existing callers: reveal a section inside any task tab. */
-export const revealReleaseSection = revealTaskSection;
+const REVEAL_EVENT = 'mrk-release-section-reveal';
 
-export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, evidence, storeOperations, storeNeedsAttention = false, protectedWorkflows, workflowNeedsAttention = false, running = {}, onOpenGitHub }: { rehearsal?: ReactNode; offlineChecks: ReactNode; androidBuild: ReactNode; iosArchive: ReactNode; evidence: ReactNode; storeOperations?: ReactNode; storeNeedsAttention?: boolean; protectedWorkflows?: ReactNode; workflowNeedsAttention?: boolean; running?: Partial<Record<ReleaseTab, boolean>>; onOpenGitHub: () => void }) {
-  return <>
-    <PageHeading eyebrow="BUILD & RELEASE" title="Build and release your app" description="Choose what you want to do. Building happens on this computer; anything that reaches a Store or GitHub asks for your approval first." />
-    <TaskTabs label="Release tasks" tabs={[
-      { id: 'check', label: 'Local checks', running: running.check, summary: 'Run your project’s saved checks on this computer. Nothing is built or published.', content: offlineChecks },
-      { id: 'android', label: 'Android build', running: running.android, summary: 'Build an Android App Bundle from your saved settings, then inspect it. Nothing is published.', content: androidBuild },
-      { id: 'ios', label: 'iOS build', running: running.ios, summary: 'Archive your iOS app with Xcode, then check it. Signing and export are separate choices.', content: iosArchive },
-      { id: 'store', label: 'Store delivery', running: running.store, attention: storeNeedsAttention, summary: 'Check Store access, then prepare, upload or promote a build. Every Store step asks for its own approval.',
-        content: <section id="release-store-operations" tabIndex={-1}>{storeOperations}</section> },
-      { id: 'github', label: 'GitHub release', attention: workflowNeedsAttention, summary: 'Run a release through your repository’s GitHub workflows instead of this computer.', content: <>
-        <section id="release-github-operations" tabIndex={-1}>{protectedWorkflows}</section>
-        <section className="card"><EmptyState icon="github" title="See past GitHub releases" description="Open GitHub to connect your project and pick a release run to read. Missing results do not prove that no release happened, and past results do not show what is in the Store now."><button type="button" className="button secondary" onClick={onOpenGitHub}>Open GitHub history</button></EmptyState></section>
-      </> },
-      { id: 'results', label: 'Results', summary: 'Review saved build results, or continue from an earlier result instead of starting again.', content: <>{evidence}{rehearsal}</> },
-    ]} />
-  </>;
+/** Kept for existing callers: reveal a section inside the matching release tab. */
+export function revealReleaseSection(element: HTMLElement | null) {
+  if (!element) return;
+  const holder = element.closest<HTMLElement>('[data-release-panel]');
+  const tab = holder?.dataset.releasePanel as ReleaseTabId | undefined;
+  if (!tab) { element.focus({ preventScroll: true }); element.scrollIntoView({ block: 'start' }); return; }
+  window.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: { tab, element } }));
+}
+
+export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, evidence, storeOperations, storeNeedsAttention = false, historyNeedsAttention = false, protectedWorkflows, workflowNeedsAttention = false, running = {}, onOpenGitHub }: { rehearsal?: ReactNode; offlineChecks: ReactNode; androidBuild: ReactNode; iosArchive: ReactNode; evidence: ReactNode; storeOperations?: ReactNode; storeNeedsAttention?: boolean; historyNeedsAttention?: boolean; protectedWorkflows?: ReactNode; workflowNeedsAttention?: boolean; running?: Partial<Record<ReleaseTab, boolean>>; onOpenGitHub: () => void }) {
+  const [active, setActive] = useState<ReleaseTabId>(() => storeNeedsAttention || workflowNeedsAttention ? 'store-release' : historyNeedsAttention ? 'history' : 'readiness');
+  const localRunning = Boolean(running.check || running.android || running.ios);
+  useEffect(() => {
+    const reveal = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: ReleaseTabId; element?: HTMLElement | null }>).detail;
+      if (!detail?.tab) return;
+      flushSync(() => setActive(detail.tab!));
+      const element = detail.element;
+      if (element) requestAnimationFrame(() => { element.focus({ preventScroll: true }); element.scrollIntoView({ block: 'start' }); });
+    };
+    window.addEventListener(REVEAL_EVENT, reveal);
+    return () => window.removeEventListener(REVEAL_EVENT, reveal);
+  }, []);
+  return <div className="release-pages rp-releases">
+    <PageHeading eyebrow="BUILD & RELEASE" title="Build and release your app" description="Build locally, review the results, then approve each release step.">
+      <div className="heading-badges technical-only"><Badge>Explicit Store approvals</Badge></div>
+    </PageHeading>
+    <Tabs defaultValue="readiness" value={active} onValueChange={(value) => setActive(value as ReleaseTabId)} className="release-tabs">
+      <TabsList aria-label="Build and release sections">
+        <TabsTrigger value="readiness">Version &amp; Readiness</TabsTrigger>
+        <TabsTrigger value="local-builds">Local Builds{localRunning && <span className="tab-count">Running</span>}</TabsTrigger>
+        <TabsTrigger value="store-release">Store Release{(storeNeedsAttention || workflowNeedsAttention) && <span className="tab-count">Attention</span>}</TabsTrigger>
+        <TabsTrigger value="history">History{historyNeedsAttention && <span className="tab-count">Attention</span>}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="readiness">
+        <div data-release-panel="readiness" className="rp-tab-panel">
+          <div className="rp-tab-intro technical-only"><strong>Read saved status before choosing a change</strong><p>Review the status of each step here. Opening the walkthrough never starts a build, check, upload or release.</p></div>
+          {rehearsal ?? <EmptyState compact icon="rocket" title="Readiness guidance is unavailable" description="Open Local Builds or Store Release to check a task’s status." />}
+        </div>
+      </TabsContent>
+      <TabsContent value="local-builds">
+        <div data-release-panel="local-builds" className="rp-tab-panel">
+          <div className="rp-tab-intro"><strong>Local checks and builds</strong><p>Review a saved check, Android build or iOS archive before starting it.</p>{localRunning && <Badge tone="info">A local task is still running</Badge>}</div>
+          <div data-release-anchor="local-checks">{offlineChecks}</div>
+          <div data-release-anchor="android-build">{androidBuild}</div>
+          <div data-release-anchor="ios-build">{iosArchive}</div>
+        </div>
+      </TabsContent>
+      <TabsContent value="store-release">
+        <div data-release-panel="store-release" className="rp-tab-panel">
+          <div className="rp-tab-intro"><strong>Store access is separate from signing</strong><p>Review and approve each access check, upload or promotion.</p>{storeNeedsAttention && <Badge tone="warning">A Store task needs attention</Badge>}</div>
+          <section id="release-store-operations" tabIndex={-1}>{storeOperations ?? <EmptyState compact icon="rocket" title="Store controls are unavailable" description="Nothing was uploaded or changed." />}</section>
+          <section id="release-github-operations" tabIndex={-1}>{protectedWorkflows}</section>
+        </div>
+      </TabsContent>
+      <TabsContent value="history">
+        <div data-release-panel="history" className="rp-tab-panel">
+          <div className="rp-tab-intro"><strong>History is evidence, not current readiness</strong><p>Saved results and GitHub runs describe an earlier point in time. A missing record does not prove that a release did not happen.</p>{historyNeedsAttention && <Badge tone="warning">Local history needs attention</Badge>}</div>
+          {evidence}
+          <section className="card"><EmptyState icon="github" title="See past GitHub releases" description="Choose a past run in your connected GitHub repository."><button type="button" className="button secondary" onClick={onOpenGitHub}>Open GitHub history</button></EmptyState></section>
+        </div>
+      </TabsContent>
+    </Tabs>
+  </div>;
 }
 
 const editAttentionHelp: HelpContent = {
@@ -48,38 +100,51 @@ export function Recovery({ projectRecovery, attention, choosingProject, onOpenPr
   onOpenProject: (attention: RetainedEditAttention) => void;
   onHelp: (help: HelpContent) => void;
 }) {
-  return <>
-    <PageHeading eyebrow="RECOVER WORK" title="Check interrupted work safely" description="If a task stopped part-way, find out what actually happened before you try again. Nothing here repeats or undoes a step on its own." />
-    {evidenceGuidance}
-    {projectRecovery}
-    {onOpenReleases && <section className="card"><SectionHeading title="A GitHub release was interrupted" description="Check the release request on the Build & release page before running it again." /><button type="button" className="button secondary" onClick={onOpenReleases}>Open GitHub release</button></section>}
-    <div className="notice notice-warning"><Icon name="shield" /><div><strong>Before you retry anything</strong><p>Keep your project files, build files and release records as they are. A missing record doesn’t mean it’s safe to run a step again.</p>
-      <TechnicalDetails label="What this page can and can’t check"><p>The build-input action above does not recover file edits, signing accounts or Store operations. The retained alerts below are earlier file-edit observations, not a fresh journal inspection or an assessment of current local or remote operations. Use the public-text or saved-version editor’s explicit Inspect recovery only after original native settlement; complete matching journals may then offer one separately confirmed action. This screen does not establish that a project is clean or an operation can safely be retried.</p></TechnicalDetails></div></div>
-    <section className="card">
-      <SectionHeading title="Interrupted file saves" description="Saves of settings, Store text or the version number that didn’t finish cleanly in this session.">
-        <HelpButton content={editAttentionHelp} onHelp={onHelp} />
+  return <div className="release-pages rp-recovery">
+    <PageHeading eyebrow="RECOVER WORK" title="Check interrupted work safely" description="Check the original task before retrying an interrupted operation.">
+      <div className="heading-badges technical-only"><Badge>Read original status</Badge><Badge>No automatic retry</Badge></div>
+    </PageHeading>
+    <section className="card rp-triage-card" aria-label="Recovery triage">
+      <SectionHeading title={attention.length ? "Triage interrupted work" : "No interrupted saves in this session"} description={attention.length ? "Open the original task to check its latest status." : "For an earlier save, open the editor where you made the change."}>
+        <div className="rp-badge-row">{attention.length > 0 && <Badge tone="warning">{attention.length} retained save{alternation(attention.length)}</Badge>}<HelpButton content={editAttentionHelp} onHelp={onHelp} /></div>
       </SectionHeading>
-      {attention.length === 0
-        ? <EmptyState compact icon="recovery" title="No interrupted saves in this session" description="Earlier sessions aren’t checked here." />
-        : <ul className="plain-list">{attention.map((item, index) => <li key={`${item.page}:${item.projectId}`}>
-          <Icon name="shield" size={17} /><div>
-            <strong>{item.projectName ?? 'Project not loaded in this window'}</strong>
-            <p>{item.domain}: recovery was required by an earlier edit. Files have not been rechecked.</p>
-            {item.page === 'metadata' && <p>This alert does not retain a specific locale or file outcome.</p>}
-            <div className="button-row"><button type="button" className="button small secondary"
+      <ol className="rp-steps technical-only">
+        <li><span>1</span><div><strong>Keep files and records</strong><p>Do not rename, delete or replace project files, build artifacts, signing inputs or release records while an outcome is unconfirmed.</p></div></li>
+        <li><span>2</span><div><strong>Check the original task</strong><p>Use the status, cancel and recovery controls for the operation that stopped. A cancellation request is not proof that it stopped.</p></div></li>
+        <li><span>3</span><div><strong>Open only the matching editor</strong><p>Choose the project and area that produced the alert. Navigation keeps drafts and does not itself inspect or repair files.</p></div></li>
+        <li><span>4</span><div><strong>Verify before repeating</strong><p>Check the actual local or remote state before another build, upload or workflow run. A missing desktop record is not permission to retry.</p></div></li>
+      </ol>
+      {attention.length > 0 && <div className="rp-table-wrap"><table className="rp-table rp-triage-table">
+          <thead><tr><th scope="col">Project</th><th scope="col">Area</th><th scope="col">State</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
+          <tbody>{attention.map((item, index) => <tr key={`${item.page}:${item.projectId}`}>
+            <td><strong>{item.projectName ?? 'Project not loaded in this window'}</strong></td>
+            <td>{item.domain}{item.page === 'metadata' && <p className="save-note">The affected language and file are unknown.</p>}</td>
+            <td><Badge tone="warning">Recovery required</Badge><p className="save-note">Files have not been rechecked.</p></td>
+            <td className="rp-table-action"><button type="button" className="button small secondary"
               disabled={item.projectName === null || choosingProject} aria-describedby={`edit-attention-${index}`}
-              onClick={() => onOpenProject(item)}>Open {item.domain.toLowerCase()}</button></div>
-            <p id={`edit-attention-${index}`}>{item.projectName === null
-              ? 'Navigation is unavailable because the original project is not loaded here. Its alert remains retained.'
-              : choosingProject ? 'Finish choosing a project before navigating.'
-                : 'Opens the editor. Your drafts are kept, and nothing is recovered until you confirm.'}</p>
-          </div>
-        </li>)}</ul>}
+              onClick={() => onOpenProject(item)}>Open {item.domain.toLowerCase()}</button>
+              <p id={`edit-attention-${index}`} className="save-note">{item.projectName === null
+                ? 'Open the original project to review this alert.'
+                : choosingProject ? 'Finish choosing a project before navigating.'
+                  : 'Opens the editor. Your drafts are kept, and nothing is recovered until you confirm.'}</p></td>
+          </tr>)}</tbody>
+        </table></div>}
     </section>
-    <TechnicalDetails label="More recovery guidance">
-    <p className="review-caution">Text/version recovery cannot infer missing original context from legacy or incomplete journals. Keep public files, private journal names/contents, original operation details and unsaved drafts. Do not delete or rename controls, force an edit, use generic init --recover, or repeatedly retry a conflict; obtain manual reconciliation assistance.</p>
-    <p className="review-caution">Cancelling saved checks or an Android build cannot undo effects already performed by project code. A retained work folder is not a successful artifact or a safe retry. Project admission refusal does not establish a recoverable signing session or distinguish busy ownership from recovery need. Keep the original operation and its status. The build-input flow does not inspect or clean retained artifact folders or signing accounts.</p>
-    </TechnicalDetails>
-    <section className="card"><SectionHeading title="For other interrupted operations" /><ul className="plain-list"><li><Icon name="shield" size={17} /><span>Do not infer a safe retry from a missing desktop record.</span></li><li><Icon name="box" size={17} /><span>Keep original files, artifacts, and existing release evidence intact.</span></li><li><Icon name="github" size={17} /><span>Check the actual protected workflow or Store operation before considering another mutation.</span></li></ul></section>
-  </>;
+    {projectRecovery}
+    <ProgressiveDisclosure title="Saved evidence">{evidenceGuidance}</ProgressiveDisclosure>
+    <ProgressiveDisclosure title="Before retrying an interrupted operation">
+      {onOpenReleases && <section className="card"><SectionHeading title="Check an interrupted GitHub release" description="Check the release request on the Build & release page before running it again." /><button type="button" className="button secondary" onClick={onOpenReleases}>Open GitHub release</button></section>}
+      <div className="notice notice-warning"><Icon name="shield" /><div><strong>Before you retry anything</strong><p>Keep your project files, build files and release records as they are. A missing record doesn’t mean it’s safe to run a step again.</p>
+        <TechnicalDetails label="What this page can and can’t check"><p>The build-input action above does not recover file edits, signing accounts or Store operations. The retained alerts below are earlier file-edit observations, not a fresh journal inspection or an assessment of current local or remote operations. Use the public-text or saved-version editor’s explicit Inspect recovery only after original native settlement; complete matching journals may then offer one separately confirmed action. This screen does not establish that a project is clean or an operation can safely be retried.</p></TechnicalDetails></div></div>
+      <TechnicalDetails label="More recovery guidance">
+      <p className="review-caution">Text/version recovery cannot infer missing original context from legacy or incomplete journals. Keep public files, private journal names/contents, original operation details and unsaved drafts. Do not delete or rename controls, force an edit, use generic init --recover, or repeatedly retry a conflict; obtain manual reconciliation assistance.</p>
+      <p className="review-caution">Cancelling saved checks or an Android build cannot undo effects already performed by project code. A retained work folder is not a successful artifact or a safe retry. Project admission refusal does not establish a recoverable signing session or distinguish busy ownership from recovery need. Keep the original operation and its status. The build-input flow does not inspect or clean retained artifact folders or signing accounts.</p>
+      </TechnicalDetails>
+      <p>For a GitHub or Store operation, check its status there before running the step again.</p>
+    </ProgressiveDisclosure>
+  </div>;
+}
+
+function alternation(count: number): string {
+  return count === 1 ? '' : 's';
 }

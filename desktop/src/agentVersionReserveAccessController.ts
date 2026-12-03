@@ -57,6 +57,7 @@ export class AgentVersionReserveAccessController {
   private observedAt: number | null = null;
   private disposed = false;
   private listeners = new Set<() => void>();
+  private readFailureOnly = false;
   private state: AgentVersionReserveAccessView = Object.freeze({ access: null, review: null, acknowledged: false, stale: true,
     unknown: false, issue: null, pending: null, revoking: false });
   constructor(source: { current(): AgentVersionReserveContext; now?(): number }) { this.source = source; this.syncContext(); }
@@ -139,7 +140,10 @@ export class AgentVersionReserveAccessController {
       this.isCurrent(this.binding.context) ? this.completed : null;
   }
   private begin(kind: Work['kind'], context: AgentVersionReserveContext): Work {
-    if (kind === 'revoke') this.generation = {}; // Fence old Allow/status before callbacks or native handoff.
+    if (kind === 'revoke') {
+      this.readFailureOnly = false;
+      this.generation = {}; // Fence old Allow/status before callbacks or native handoff.
+    }
     this.completed = null;
     // An explicit new Check is not a refresh of earlier acknowledgement.
     this.consent = null;
@@ -156,7 +160,13 @@ export class AgentVersionReserveAccessController {
     this.patch(); w.finish();
   }
   private delivery(w: Work): boolean { return !this.disposed && w.generation === this.generation && this.originalContext !== null && this.sameHost(w.context, this.originalContext); }
-  private unknown(): void { this.completed = null; this.consent = null; this.checkedAllow = null; this.patch({ unknown: true, stale: true, acknowledged: false, issue: uncertain }); }
+  private unknown(readFailure = false): void {
+    this.readFailureOnly = readFailure && (!this.state.unknown || this.readFailureOnly);
+    this.completed = null;
+    this.consent = null;
+    this.checkedAllow = null;
+    this.patch({ unknown: true, stale: true, acknowledged: false, issue: uncertain });
+  }
   private failed(w: Work, error: unknown): void {
     if (!this.delivery(w)) return;
     let refused = false;
@@ -169,7 +179,7 @@ export class AgentVersionReserveAccessController {
     } catch { /* Lost or unusable errors are not proof of no admission. */ }
     if (!this.delivery(w)) return;
     if (refused) this.patch({ stale: true, issue: 'No new CLI permission was granted by this attempt. The review changed, expired or another task is busy. Check any earlier permission, then review again explicitly.' });
-    else this.unknown();
+    else this.unknown(w.kind === 'status' && !this.attemptedReview && !this.state.access?.grantId);
   }
   private accept(w: Work, raw: unknown): void {
     if (!this.delivery(w)) return;
@@ -187,16 +197,19 @@ export class AgentVersionReserveAccessController {
     const current = !this.disposed && this.sameContext(w.context, currentContext) && nativeReason(w.context) === null;
     // Only this actual returned explicit Check can supply the stamp for a
     // later acknowledgement. Neither Allow nor Revoke replies renew intent.
-    if (w.kind === 'status' && current && !this.state.unknown && w.context.review && currentContext.review === w.context.review) {
+    const recovered = w.kind === 'status' && current && !s.grantId && this.readFailureOnly;
+    if (recovered || s.grantId) this.readFailureOnly = false;
+    const unknown = this.state.unknown && !recovered;
+    if (w.kind === 'status' && current && !unknown && w.context.review && currentContext.review === w.context.review) {
       this.checkedAllow = { context: w.context, review: w.context.review, revision: s.allowRevision };
     }
-    if (w.kind === 'allow' && current && !this.state.unknown && w.context.review) this.binding = { context: w.context, review: w.context.review, access: s };
+    if (w.kind === 'allow' && current && !unknown && w.context.review) this.binding = { context: w.context, review: w.context.review, access: s };
     if (this.binding && !sameGrant(this.binding.access, s)) this.binding = null;
-    this.completed = w.kind === 'status' && !this.state.unknown && current && s.completedOperationId && this.binding &&
+    this.completed = w.kind === 'status' && !unknown && current && s.completedOperationId && this.binding &&
       sameGrant(this.binding.access, s) && this.isCurrent(this.binding.context) && w.context.projectId ?
       Object.freeze({ operationId: s.completedOperationId, projectId: w.context.projectId, review: this.binding.review, options: this.binding.context.options }) : null;
     this.observedAt = w.startedAt;
-    this.patch({ access: s, stale: !current || this.state.unknown, ...(this.state.unknown ? {} : { issue: null }) });
+    this.patch({ access: s, unknown, stale: !current || unknown, ...(unknown ? {} : { issue: null }) });
   }
   private async ordinary(kind: 'status' | 'allow'): Promise<boolean> {
     this.syncContext(); if ((kind === 'allow' ? this.allowReason() : this.statusReason()) !== null) return false;

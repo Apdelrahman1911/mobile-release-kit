@@ -152,11 +152,11 @@ class InstallationObservationDataTests(unittest.TestCase):
     def test_first_read_and_matching_payload_bounds_and_fixed_assurance_are_required(self):
         base = example()
         for name in ("cancelled", "matching"):
-            for field, values in (("verifiedFiles", (True, 0, 2049, "1")),
+            for field, values in (("verifiedFiles", (True, 0, 16_385, "1")),
                                   ("verifiedBytes", (True, 0, 512 * 1024 * 1024 + 1, "7"))):
                 for value in values:
                     self.assert_refused(changed(base, ("installationInspection", name, "firstRead", field), value))
-        for field, values in (("files", (True, 0, 2049, "3")),
+        for field, values in (("files", (True, 0, 16_385, "3")),
                               ("bytes", (True, 0, 512 * 1024 * 1024 + 1, "19")),
                               ("assurance", (None, "installed", "verified")),
                               ("maintenance", (None, "available"))):
@@ -304,7 +304,7 @@ class InstallationObservationDataTests(unittest.TestCase):
         reacquired = final_read.split("expected.verify()", 1)[1]
         self.assertLess(reacquired.index("self.record()"), reacquired.index("self.timely()"))
         self.assertLess(reacquired.index("self.timely()"), reacquired.index("installation_readback.as_ref()?.matches(&r)"))
-        self.assertIn("} else if r.fixture.verify(", finish)
+        self.assertIn("} else if !separate_fixture && r.fixture.verify(", finish)
         self.assertIn("record.normal_quit == self.normal_quit", source)
 
     def test_source_uses_start_bound_counts_dedicated_finality_and_existing_relay_only(self):
@@ -313,7 +313,7 @@ class InstallationObservationDataTests(unittest.TestCase):
         asset = (ROOT / "desktop/src-tauri/src/asset_session.rs").read_text()
         edits = (ROOT / "desktop/src-tauri/src/edit_owner.rs").read_text()
         limits = (ROOT / "desktop/src-tauri/src/macos_install_record.rs").read_text()
-        self.assertIn("const FILE_LIMIT: usize = 2048;", limits)
+        self.assertIn("const FILE_LIMIT: usize = 16_384;", limits)
         self.assertIn("const PAYLOAD_LIMIT: u64 = 512 * 1024 * 1024;", limits)
         self.assertIn("document.inspect_installation_observed(cancelled)", source)
         self.assertEqual(source.count("observation.first_read()"), 1)

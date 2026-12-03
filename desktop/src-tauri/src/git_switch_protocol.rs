@@ -146,7 +146,7 @@ impl Sources {
         native.valid()&&review.valid()&&native.files.index.as_ref().is_some_and(|s|file(s,native.uid,INDEX_LIMIT)&&s.sha256==review.expected_index)
             &&native.files.head.sha256==hash(format!("ref: {}\n",review.branch).as_bytes())
             &&file(&read::Snapshot {identity:lock.identity,sha256:hash(b"")},native.uid,0)&&lock.identity.2==0o100600
-            &&parent(lock.parent_before,native.uid)&&parent(lock.parent_locked,native.uid)&&parent_transition(lock.parent_before,lock.parent_locked)
+            &&parent(lock.parent_before,native.uid)&&parent(lock.parent_locked,native.uid)&&local::apfs_parent_transition(lock.parent_before,lock.parent_locked,1)
             &&match &self.head_log {Some(s)=>review.log.original_kind=="file"&&file(s,native.uid,LOG_LIMIT)&&s.sha256==review.log.original_sha256,
                                    None=>review.log.original_kind=="absent"}
             &&self.files.len()==review.files.len()&&self.files.iter().zip(&review.files).all(|(s,f)|s.path==f.path

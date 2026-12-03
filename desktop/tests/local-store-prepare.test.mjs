@@ -176,3 +176,33 @@ test('iOS-only workspace reaches Prepare through actual saved-version observatio
   await controller.prepare();controller.acknowledge(true);await version.read();await Promise.resolve();await controller.start();assert.equal(starts,0);assert.equal(cancels,1);assert.equal(controller.getSnapshot().consentUntil,null);
  }finally{unlisten();controller.dispose();version.dispose();android.dispose();}
 });
+
+test('initial listener and idle status failures recover on explicit refresh', async () => {
+  const {controller, api, emit} = await fixture();
+  try {
+    controller.beginConnection();
+    const read = api.localStorePrepareStatus;
+    const listen = api.subscribeLocalStorePrepare;
+    let registrations = 0;
+    api.subscribeLocalStorePrepare = async (...args) => {
+      if (++registrations === 1) throw Error('temporary listener failure');
+      return listen(...args);
+    };
+    await controller.connect(api);
+    assert.ok(controller.prepareReason());
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    emit(status(3));
+    api.localStorePrepareStatus = async () => { throw Error('temporary read failure'); };
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStorePrepareStatus = async () => status(2);
+    await controller.checkStatus();
+    assert.ok(controller.prepareReason());
+    api.localStorePrepareStatus = read;
+    await controller.checkStatus();
+    assert.equal(controller.prepareReason(), null);
+    assert.equal(controller.getSnapshot().error, null);
+    assert.equal(registrations, 2);
+  } finally { controller.dispose(); }
+});

@@ -22,8 +22,9 @@ UPGRADE_CODE = str(uuid.uuid5(NAMESPACE, 'dev.mobile-release-kit.desktop:msi:x64
 NS = 'http://wixtoolset.org/schemas/v4/wxs'
 LIMIT = 512 * 1024 * 1024
 TOTAL = 1024 * 1024 * 1024
+RUNTIME_FILE_COUNT = 67
 SOURCE_REQUIRED = {
-    'desktop/github-ca.pem',
+    'desktop/package.json', 'desktop/github-ca.pem',
     'desktop/src-tauri/src/lib.rs',
     'desktop/src-tauri/src/lib_windows_packaging.rs',
     'desktop/src-tauri/src/runtime_manifest_data.rs',
@@ -233,10 +234,10 @@ def version(value):
 
 def roster(source):
     body = read(source / 'desktop/native/windows-installed-native/src/publication.rs', 256 * 1024).decode()
-    match = re.search(r'pub const PUBLICATION_PAYLOADS: \[&str; 65\] = \[(.*?)\];', body, re.S)
+    match = re.search(rf'pub const PUBLICATION_PAYLOADS: \[&str; {RUNTIME_FILE_COUNT}\] = \[(.*?)\];', body, re.S)
     need(match is not None, 'fixed publisher roster missing')
     paths = re.findall(r'"([^"]+)"', match[1])
-    need(len(paths) == len(set(paths)) == 65, 'publisher roster count')
+    need(len(paths) == len(set(paths)) == RUNTIME_FILE_COUNT, 'publisher roster count')
     return [relative(p) for p in paths]
 
 def validate(source, inputs, binding, expected):
@@ -258,13 +259,16 @@ def validate(source, inputs, binding, expected):
         need(source_total <= 32 * 1024 * 1024, 'source aggregate bound')
         need(digest(data) == hex_value(sha), 'source digest mismatch: ' + name)
     config = decode(read(source / 'desktop/src-tauri/tauri.conf.json', 65536))
+    package = decode(read(source / 'desktop/package.json', 65536))
+    need(package['name'] == 'mobile-release-kit-desktop' and package['version'] == b['version']
+         and config['productName'] == 'Mobile Release Kit', 'desktop package metadata differs')
     need(config['version'] == b['version'] and config['identifier'] == 'dev.mobile-release-kit.desktop' and config['bundle']['active'] is False, 'product mapping')
     expected_paths = {SHELL, PUBLISHER} | {'runtime/' + p for p in roster(source)}
-    need(isinstance(b['files'], dict) and set(b['files']) == expected_paths, 'exact 67 input files required')
+    need(isinstance(b['files'], dict) and set(b['files']) == expected_paths, f'exact {len(expected_paths)} input files required')
     actual = set()
     # Bounded traversal; no recursive symlink following, hidden extras or empty directories.
     for root, dirs, files in os.walk(inputs, followlinks=False):
-        need(len(dirs) + len(files) <= 67, 'directory entry bound')
+        need(len(dirs) + len(files) <= len(expected_paths), 'directory entry bound')
         for name in dirs:
             p = Path(root) / name
             rel = p.relative_to(inputs).as_posix()
@@ -272,7 +276,7 @@ def validate(source, inputs, binding, expected):
                  and not getattr(p.lstat(), 'st_file_attributes', 0) & 0x400, 'unexpected directory')
         for name in files:
             actual.add((Path(root) / name).relative_to(inputs).as_posix())
-            need(len(actual) <= 67, 'input count bound')
+            need(len(actual) <= len(expected_paths), 'input count bound')
     need(actual == expected_paths, 'unexpected or missing input file')
     total = 0
     for name in sorted(expected_paths):

@@ -1398,3 +1398,18 @@ test('agent signed approval reuses actual saved policy and assigned key without 
   h.dispatch({type:'edit',projectId:'p1',path:'android.applicationId',value:'org.example.dirty'});
   assert.equal(h.controller.agentBuildApproval(),null);assert.equal(h.calls.length,0);
 });
+
+test('a malformed idle build status can be replaced by an explicit clean read', async t => {
+  const h = harness(t); await h.ready;
+  const original = h.api.androidBuildStatus;
+  h.api.androidBuildStatus = async () => ({ unexpected: 'PRIVATE' });
+  await h.controller.checkStatus();
+  assert.ok(h.controller.prepareReason());
+  await h.controller.prepare();
+  assert.equal(h.calls.length, 0);
+  assert.ok(!JSON.stringify(h.state).includes('PRIVATE'));
+  h.api.androidBuildStatus = original;
+  await h.controller.checkStatus();
+  assert.equal(h.controller.prepareReason(), null);
+  await reviewed(h);
+});

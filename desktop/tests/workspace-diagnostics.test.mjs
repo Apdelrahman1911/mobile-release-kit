@@ -103,3 +103,23 @@ test('focus/helper-approval return and failure listeners have symmetric teardown
   remove(); const before = journal.snapshot(); target.dispatchEvent(rejection); assert.deepEqual(journal.snapshot(), before);
   assert.doesNotMatch(storage.text, /private/);
 });
+
+test('global event listeners ignore shadowed and inherited payload accessors', () => {
+  const listeners = new Map(), storage = memory();
+  const journal = new WorkspaceDiagnostics(() => storage);
+  const remove = installWorkspaceDiagnostics({
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: name => listeners.delete(name),
+  }, journal);
+  let reads = 0;
+  for (const [name, field] of [['error', 'error'], ['unhandledrejection', 'reason']]) {
+    for (const inherited of [false, true]) {
+      const payload = Object.defineProperty({}, field, { get() { reads++; throw Error('PRIVATE'); } });
+      listeners.get(name)(inherited ? Object.create(payload) : payload);
+    }
+  }
+  assert.equal(reads, 0);
+  assert.equal(journal.snapshot().length, 2);
+  assert.doesNotMatch(storage.text, /PRIVATE/);
+  remove();
+});

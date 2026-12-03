@@ -84,6 +84,7 @@ jobs:
           PYTHONPATH: src:tests:tests/desktop
         run: |
           python -B -m unittest \
+            test_desktop_version_and_capabilities test_macos_third_party_notices \
             test_api test_config_edit test_credential_guide test_credential_policy test_environment \
             test_github_connection test_github_connection_transport \
             test_github_preflight test_github_preflight_frames test_github_release \

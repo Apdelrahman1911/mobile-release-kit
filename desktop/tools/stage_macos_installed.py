@@ -38,6 +38,8 @@ import zlib
 DESKTOP = Path(__file__).absolute().parents[1]
 BUILD_RELEASE_INPUT = DESKTOP / "macos-installed-inputs/build-release.json"
 BUILD_RELEASE_LIMIT = 4096
+SOURCE_INVENTORY_BYTES = 2 * 1024 * 1024
+SOURCE_INVENTORY_FILES = 4608
 ARM_TARGET = "aarch64-apple-darwin"
 INTEL_TARGET = "x86_64-apple-darwin"
 MAC_TARGETS = (ARM_TARGET, INTEL_TARGET)
@@ -153,6 +155,7 @@ CURRENT_BOOTSTRAPS = BOOTSTRAPS | {
   "project_recovery_bootstrap.py", "github_preflight_bootstrap.py",
   "ios_archive_bootstrap.py", "github_release_bootstrap.py", "artifact_inspection_bootstrap.py", "github_setup_bootstrap.py", "github_history_bootstrap.py", "local_release_history_bootstrap.py",
   "github_auth_bootstrap.py", "github_device_bootstrap.py", "tool_acquisition_bootstrap.py", "git_read_bootstrap.py", "git_local_bootstrap.py", "git_remote_bootstrap.py", "git_remote_helper_bootstrap.py", "git_push_bootstrap.py", "git_push_helper_bootstrap.py", "android_upload_key_bootstrap.py",
+  "play_dashboard_bootstrap.py", "asc_dashboard_bootstrap.py",
 }
 CURRENT_CA_SOURCE = "desktop/cpython-source-inputs/github-ca.pem"
 CURRENT_HELPER_SOURCE = "desktop/tools/prepare_runtime.py"
@@ -584,6 +587,11 @@ def decode(body, *, byte_limit=1024 * 1024, node_limit=20000):
     elif type(item) is float:
       need(float("-inf") < item < float("inf"), "json-constant")
   return value
+
+
+def source_inventory_data(body):
+  # Four container/header nodes and six nodes per five-field file record.
+  return decode(body, byte_limit=SOURCE_INVENTORY_BYTES, node_limit=4 + 6 * SOURCE_INVENTORY_FILES)
 
 
 def mac_target(target=ARM_TARGET):
@@ -3211,7 +3219,7 @@ def preview_command(args, *, prepared=None):
   args._carrier_validation_group = 'source-binding'
   if prepared is None:
     binding = decode(read(work / "source-binding.json", 65536))
-    source = decode(read(work / "source-inventory.json", 1024 * 1024))
+    source = source_inventory_data(read(work / "source-inventory.json", SOURCE_INVENTORY_BYTES))
     expected_scope = (_UPDATE_DISTRIBUTION_SCOPE if update else "current-macos-candidate" if candidate else
              "engineering-acl-probe-five-regressions-fixed-fixture-package-install-only"
              if installed else "normal-macos-early-preview")
@@ -3433,7 +3441,7 @@ def remove_preview_command(args, *, candidate_binding=None):
   work = Path(args.work)
   if candidate_binding is None:
     binding = maintenance_json(read(work / "source-binding.json", 65536), 65536)
-    source_inventory = maintenance_json(read(work / "source-inventory.json", 1024 * 1024), 1024 * 1024)
+    source_inventory = source_inventory_data(read(work / "source-inventory.json", SOURCE_INVENTORY_BYTES))
     need(type(binding) is dict and type(source_inventory) is dict
        and binding.get("source") == source_inventory.get("source") == args.expected_source
        and binding.get("workflowSource") == args.expected_source

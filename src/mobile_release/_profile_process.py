@@ -947,6 +947,16 @@ class TaskSlot:
     def _owned_body(self) -> None:
         self.context._check_origin()
         try:
+            self._create_if_granted()
+        except BaseException:
+            # Only the owning process propagates a pending creation error.
+            if self._finish_creation():
+                raise
+        else:
+            self._finish_creation()
+
+    def _create_if_granted(self) -> None:
+        try:
             self.actual = threading.current_thread()
             self.published.set()
             _role_event(self.context.role, "task_published", task=self)
@@ -962,15 +972,18 @@ class TaskSlot:
             self.result = native.create(self.acquisition, self.spec)
         except BaseException as error:
             self._contained_error(error)
-        finally:
-            if self.context.pid != os.getpid():
-                self.context.after_fork_child()
-                return
-            try:
-                self.context.collect_native()
-            except BaseException as error:
-                self._contained_error(error)
-                self.context.cleanup_unknown = True
+
+    def _finish_creation(self) -> bool:
+        """Finish the task and report whether this process owns it."""
+        if self.context.pid != os.getpid():
+            self.context.after_fork_child()
+            return False
+        try:
+            self.context.collect_native()
+        except BaseException as error:
+            self._contained_error(error)
+            self.context.cleanup_unknown = True
+        return True
 
     def start(self) -> None:
         # This slot already belongs to the context before Thread.start can create

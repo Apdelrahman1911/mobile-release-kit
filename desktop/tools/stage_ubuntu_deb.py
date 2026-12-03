@@ -64,6 +64,7 @@ def controls(version: str, depends: str, installed_size: int) -> bytes:
     D.need(type(depends) is str and len(depends) <= 4096
            and re.fullmatch(package + r"(?:, " + package + r")*", depends) is not None,
            "Explicit reviewed amd64 OS dependencies are required")
+    D.need(type(installed_size) is int and installed_size >= 0, "Nonnegative installed size required")
     raw = D.read(TEMPLATES / "control.in", 4096)
     for token, value in ((b"@VERSION@", version), (b"@DEPENDS@", depends),
                          (b"@INSTALLED_SIZE@", str(installed_size))):
@@ -174,10 +175,14 @@ def stage(args: argparse.Namespace) -> dict:
     for name, destination, mode in (
         ("postinst", "DEBIAN/postinst", 0o755), ("prerm", "DEBIAN/prerm", 0o755), ("postrm", "DEBIAN/postrm", 0o755),
         ("mobile-release-kit.desktop", "usr/share/applications/mobile-release-kit.desktop", 0o644),
+        ("dev.mobile_release_kit.desktop.metainfo.xml", "usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml", 0o644),
         ("README.md", DOCS + "/INSTALLATION.md", 0o644),
     ):
         source = TEMPLATES / name
         add(source, destination, D.file_record(source, 64 << 10), mode)
+    license_path = SOURCE / "LICENSE"
+    add(license_path, "usr/share/doc/mobile-release-kit-desktop/copyright",
+        D.file_record(license_path, 64 << 10), 0o644)
     installed_size = (sum(row["size"] for name, (_, row, _) in mapping.items() if not name.startswith("DEBIAN/")) + 1023) // 1024
     control = controls(args.version, args.depends, installed_size)
     # Shape/inventory-pin/control checks precede the first output mutation;

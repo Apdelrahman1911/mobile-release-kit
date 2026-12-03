@@ -23,6 +23,17 @@ test('strict safe projection has no material, recovery code, path or secret slot
   }
 });
 
+test('credential status rejects accessors and hidden fields without reading them', () => {
+  let reads = 0;
+  const accessor = { ...status(), get plan() { reads += 1; return 'reuse-ready'; } };
+  const hidden = Object.defineProperty(status(), 'recoveryCode', { value: 'synthetic' });
+  for (const value of [accessor, hidden]) {
+    assert.equal(parseCredentialSetupStatus(value), null);
+    assert.equal(credentialSetupReview(value, value.projectId, 7), null);
+  }
+  assert.equal(reads, 0);
+});
+
 test('saved preferences are not ready until current native assessment and Bind', () => {
   for (const plan of ['assessment-needed', 'select-existing', 'existing-key-required', 'conflict',
     'confirm-application-history', 'offer-generation', 'recovery-required', 'unlock-storage', 'unavailable']) {
@@ -59,4 +70,5 @@ test('CLI and UI share concise beginner guidance without technical identifiers',
   assert.match(credentialBackupHelp, /separately/u);
   assert.match(credentialBackupHelp, /not an account password/u);
   assert.match(credentialBackupHelp, /checked and assigned/u);
+  assert.match(formatCredentialSetupCli(status('confirm-application-history')), /before\? Use your app/u);
 });

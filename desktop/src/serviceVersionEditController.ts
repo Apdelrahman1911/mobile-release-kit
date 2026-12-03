@@ -45,7 +45,14 @@ export class ServiceVersionEditController {
     const permission: Permission = {candidate:c,nonce,end:performance.now()+900000,revoked:false}; this.permission = permission;
     // Retain identity and promise BEFORE any subscriber can revoke/navigate.
     const work = Promise.resolve().then(async () => {
-      if (this.permission !== permission || permission.revoked || !c.current() || this.api !== c.api || this.disposed) return;
+      if (this.permission !== permission || permission.revoked || this.disposed) return;
+      let current = false;
+      try { current = c.current(); } catch { /* A failed local check precedes dispatch. */ }
+      if (this.permission !== permission || permission.revoked || this.disposed) return;
+      if (!current || this.api !== c.api) {
+        this.permission = null;
+        return;
+      }
       try {
         const raw = await c.api.allow({projectId:c.projectId,original:c.review.original,statusRevision:c.review.nativeStatusRevision,nonce,consent:VERSION_EDIT_CONSENT});
         if (this.permission !== permission) return;
@@ -93,8 +100,18 @@ export class ServiceVersionEditController {
     this.statusWork = work; try { await work; } finally { if (this.statusWork === work) this.statusWork = null; }
   }
   observe(raw: unknown): void {
-    if (raw && typeof raw==='object' && !Array.isArray(raw) && Object.keys(raw).length===2 && Object.hasOwn(raw,'kind') && Object.hasOwn(raw,'request') &&
-        (raw as {kind:unknown}).kind==='preparation') { this.preparation?.observe((raw as {request:unknown}).request);return; }
+    let preparation: PropertyDescriptor | undefined;
+    try {
+      if (raw && typeof raw === 'object' && Object.hasOwn(raw, 'kind')) {
+        const proto = Object.getPrototypeOf(raw);
+        const kind = Object.getOwnPropertyDescriptor(raw, 'kind');
+        const request = Object.getOwnPropertyDescriptor(raw, 'request');
+        if ((proto === null || proto === Object.prototype) && Reflect.ownKeys(raw).length === 2 &&
+            kind?.enumerable && Object.hasOwn(kind, 'value') && kind.value === 'preparation' &&
+            request?.enumerable && Object.hasOwn(request, 'value')) preparation = request;
+      }
+    } catch { /* The access parser below also rejects unreadable input. */ }
+    if (preparation) { this.preparation?.observe(preparation.value); return; }
     const a = parseVersionEditAccess(raw), p = this.permission;
     if (!a) { this.revoke(); this.publish('Invalid version delegation observation. Keep the original request.'); return; }
     if (!p || a.nonce !== p.nonce || !a.review || !sameVersionEditReview(a.review,p.candidate.review)) return;

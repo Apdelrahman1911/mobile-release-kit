@@ -55,7 +55,7 @@ function harness({ initial = status(), listenError = null } = {}) {
     startEnvironmentDiagnostics: (input) => { const task = deferred(); calls.push({ kind: 'start', input: clone(input), ...task }); return task.promise; },
     cancelEnvironmentDiagnostics: (runId, ownerGeneration) => { const task = deferred(); calls.push({ kind: 'cancel', input: { runId, ownerGeneration }, ...task }); return task.promise; },
   };
-  const controller = new EnvironmentDiagnosticsController({ selectedProject: () => project, otherOperationReason: () => otherReason, now: () => clock });
+  const controller = new EnvironmentDiagnosticsController({ selectedProject: () => project, otherOperationReason: () => typeof otherReason === 'function' ? otherReason() : otherReason, now: () => clock });
   controller.syncProject(); controller.setVisible(true);
   return { api, controller, calls, reads, ready: controller.connect(api),
     get state() { return controller.getSnapshot(); }, get project() { return project; },
@@ -550,4 +550,37 @@ test('never-submitted doctor permission releases only after the original native 
   h.registry(status(1,owner()));assert.equal(await pin.readAfterReturned(null),false);assert.equal(h.state.delegated,true);
   h.registry(status(2,null,finished({outcome:'cancelled',reason:'cancelled',result:null})));
   assert.equal(await pin.readAfterReturned(null),true);assert.equal(h.calls.length,0);h.controller.dispose();
+});
+
+test('an explicit status read restores a failed diagnostics subscription once', async () => {
+  const h = harness({ listenError: Error('bridge unavailable') });
+  await h.ready;
+  assert.equal(h.controller.start(), false);
+  let subscriptions = 0;
+  h.api.subscribeEnvironmentDiagnostics = async () => { subscriptions++; return () => {}; };
+  await Promise.all([h.controller.checkStatus(), h.controller.checkStatus()]);
+  assert.equal(subscriptions, 1);
+  assert.equal(h.controller.startReason(), null);
+  assert.equal(h.calls.length, 0);
+  h.controller.dispose();
+});
+
+test('diagnostics peer read failures return a retryable start reason', async () => {
+  const h = harness();
+  await h.ready;
+  h.other(() => { throw Error('private peer detail'); });
+  assert.equal(typeof h.controller.startReason(), 'string');
+  assert.equal(h.controller.start(), false);
+  h.other(null);
+  assert.equal(h.controller.startReason(), null);
+  h.controller.dispose();
+});
+
+test('a display exception cannot latch a diagnostics status read', async () => {
+  const h = harness();
+  await h.ready;
+  const off = h.controller.subscribe(() => { throw Error('private display detail'); });
+  try { await h.controller.checkStatus(); } finally { off(); }
+  assert.equal(h.controller.startReason(), null);
+  h.controller.dispose();
 });

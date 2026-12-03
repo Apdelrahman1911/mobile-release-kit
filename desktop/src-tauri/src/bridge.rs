@@ -222,6 +222,10 @@ pub struct DesktopBridge {
     pub(crate) artifact_inspection: crate::saved_command_owner::SavedCommandOwner,
     pub(crate) tool_acquisition: crate::saved_command_owner::SavedCommandOwner,
     pub(crate) upload_key: crate::saved_command_owner::SavedCommandOwner,
+    #[cfg(feature = "desktop-shell")]
+    store_dashboard_runtime: RuntimeConfig,
+    #[cfg(feature = "desktop-shell")]
+    play_dashboard_gate: std::sync::Arc<tokio::sync::Mutex<crate::dashboard_boundary::PreparedReply>>,
     installed_project_selection_available: bool,
     installed_project_path_selection_available: bool,
     installed_android_source_selection_available: bool,
@@ -294,6 +298,10 @@ impl DesktopBridge {
             artifact_inspection: crate::saved_command_owner::SavedCommandOwner::artifact_inspection(runtime.clone()),
             tool_acquisition: crate::saved_command_owner::SavedCommandOwner::tool_acquisition(runtime.clone()),
             upload_key: crate::saved_command_owner::SavedCommandOwner::generate_upload_key(runtime.clone()),
+            #[cfg(feature = "desktop-shell")]
+            store_dashboard_runtime: runtime.clone(),
+            #[cfg(feature = "desktop-shell")]
+            play_dashboard_gate: Default::default(),
             ios_archive: crate::ios_archive_owner::IOSArchiveOwner::new(runtime),
             installed_project_selection_available,
             installed_project_path_selection_available,
@@ -310,6 +318,23 @@ impl DesktopBridge {
     pub(crate) fn installed_evidence_selection_available(&self) -> bool { self.installed_evidence_selection_available }
     pub(crate) fn installed_session_available(&self, document: &Arc<()>) -> bool { self.supervisor.installed_session_available(document) }
     pub(crate) fn installed_persistence_available(&self, document: &Arc<()>) -> bool { self.supervisor.installed_persistence_available(document) }
+    #[cfg(feature = "desktop-shell")]
+    pub(crate) fn play_dashboard_runtime(&self) -> Result<crate::runtime::VerifiedRuntime, BridgeError> {
+        self.store_dashboard_runtime.play_dashboard_selection()
+    }
+    #[cfg(feature = "desktop-shell")]
+    pub(crate) fn asc_dashboard_runtime(&self) -> Result<crate::asc_dashboard::SealedRuntime, BridgeError> {
+        self.store_dashboard_runtime.asc_dashboard_selection()
+    }
+    /// One original Play operation at a time. A second dashboard call must not
+    /// race a temporary read edit or its cleanup on the same account.
+    #[cfg(feature = "desktop-shell")]
+    pub(crate) fn play_dashboard_guard(
+        &self,
+    ) -> Result<tokio::sync::OwnedMutexGuard<crate::dashboard_boundary::PreparedReply>, BridgeError> {
+        self.play_dashboard_gate.clone().try_lock_owned()
+            .map_err(|_| crate::play_dashboard::busy())
+    }
     pub(crate) async fn app_info(&self, document: &crate::asset_session::DocumentBinding) -> AppInfo {
         let result = match document.passive_query(self, Method::Capabilities, json!({})) {
             Ok(query) => {

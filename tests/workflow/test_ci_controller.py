@@ -1291,10 +1291,10 @@ class CICoordinatorFilesystemTests(unittest.TestCase):
     def test_source_envelope_has_exact_finite_typed_bounds(self):
         controller = controller_module()
         self.assertEqual((controller.SOURCE_MAX_FILES, controller.SOURCE_MAX_FILE_BYTES,
-                          controller.SOURCE_MAX_TOTAL_BYTES), (4128, 32 * 1024**2, 160 * 1024**2))
+                          controller.SOURCE_MAX_TOTAL_BYTES), (4608, 32 * 1024**2, 160 * 1024**2))
         self.assertEqual(controller.read_regular.__kwdefaults__["maximum"], 8 * 1024**2)
         self.assertEqual(controller.DISK_RESERVE, 4 * 1024**3 + 512 * 1024**2)
-        empty_leaves = {str(i): {"bytes": 0} for i in range(4128)}
+        empty_leaves = {str(i): {"bytes": 0} for i in range(controller.SOURCE_MAX_FILES)}
         self.assertEqual(controller.source_inventory_bytes(empty_leaves), 0)
         full = {str(i): {"bytes": 32 * 1024**2} for i in range(5)}
         self.assertEqual(controller.source_inventory_bytes(full), 160 * 1024**2)
@@ -1359,7 +1359,8 @@ class CICoordinatorFilesystemTests(unittest.TestCase):
                         controller.snapshot_source(checkout, overflow, commit, deadline=2.0)
                 self.assertEqual([path.name for path in overflow.iterdir()], ["0"])
                 # Count is rejected before source reads, reservation or destination allocation.
-                rows = b"".join(f"100644 blob {blob}\t{i}\0".encode() for i in range(4129))
+                rows = b"".join(f"100644 blob {blob}\t{i}\0".encode()
+                                for i in range(controller.SOURCE_MAX_FILES + 1))
                 too_many = root / "too-many"
                 calls = reserve.call_count
                 with patch.object(controller, "read_regular", side_effect=AssertionError("must refuse before reading")):

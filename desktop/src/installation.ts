@@ -21,12 +21,11 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) return null;
-    const descriptors = Object.getOwnPropertyDescriptors(value);
-    if (Reflect.ownKeys(descriptors).length !== keys.length) return null;
-    const result: Record<string, unknown> = {};
+    if (Reflect.ownKeys(value).length !== keys.length) return null;
+    const result: Record<string, unknown> = Object.create(null);
     for (const key of keys) {
-      const descriptor = descriptors[key];
-      if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) return null;
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !(Object.hasOwn(descriptor, 'value')) || !descriptor.enumerable) return null;
       result[key] = descriptor.value;
     }
     return result;
@@ -52,7 +51,7 @@ export function installationError(error: unknown): ApiError {
   try {
     if (typeof error === 'object' && error !== null) {
       const descriptor = Object.getOwnPropertyDescriptor(error, 'code');
-      if (descriptor && 'value' in descriptor) code = descriptor.value;
+      if (descriptor && Object.hasOwn(descriptor, 'value')) code = descriptor.value;
     }
   } catch { /* Never retain raw rejection data. */ }
   if (code === 'installation_reveal_unavailable') return { code, message: 'Show in Finder is available only in the normal installed macOS app, not browser preview or this runtime profile.', retryable: false };
@@ -142,7 +141,7 @@ export function installationCheckError(error: unknown): ApiError {
   let code: unknown;
   try {
     const descriptor = typeof error === 'object' && error !== null ? Object.getOwnPropertyDescriptor(error, 'code') : undefined;
-    if (descriptor && 'value' in descriptor) code = descriptor.value;
+    if (descriptor && Object.hasOwn(descriptor, 'value')) code = descriptor.value;
   } catch { /* Do not retain arbitrary rejection details. */ }
   if (code === 'installation_check_unavailable') return { code, message: 'Installation checking is available only in the normal installed macOS app. This is not evidence that an installation is missing.', retryable: false };
   if (code === 'installation_check_busy' || code === 'busy') return { code: 'installation_check_busy', message: 'Finish or cancel the current native action or quit confirmation, then check again.', retryable: false };
@@ -220,7 +219,7 @@ export function installationPreparationError(error: unknown): ApiError {
   let code: unknown;
   try {
     const descriptor = typeof error === 'object' && error !== null ? Object.getOwnPropertyDescriptor(error, 'code') : undefined;
-    if (descriptor && 'value' in descriptor) code = descriptor.value;
+    if (descriptor && Object.hasOwn(descriptor, 'value')) code = descriptor.value;
   } catch { /* Raw native/provider rejection data is never retained. */ }
   if (code === 'macos_maintenance_not_admitted') return { code,
     message: 'Preparation did not start. Refresh preparation status before explicitly trying again.', retryable: false };

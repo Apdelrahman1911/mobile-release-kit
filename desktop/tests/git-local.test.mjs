@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGitLocalApi, gitLocalRequest, parseGitLocalStatus, parseGitLocalStartResult } from '../src/gitLocalProtocol.ts';
 import { GitLocalController } from '../src/gitLocalController.ts';
+import { GitReadController } from '../src/gitReadController.ts';
 import { GitRepositoryController } from '../src/gitRepositoryController.ts';
 
 const hash = 'a'.repeat(64), index = 'b'.repeat(64), digest = 'c'.repeat(64), head = 'd'.repeat(40);
@@ -46,7 +47,7 @@ async function harness(options = {}) {
     ({ revision: hash, staged: r.staged, paths: [...r.paths].sort(), text: 'bounded diff', withheld: null }) });
   await repository.refresh(); repository.select('app.txt', true);
   repository.editDraft('message', 'Explain the fixture change'); repository.editDraft('authorName', 'Fixture Author'); repository.editDraft('authorEmail', 'author@example.invalid');
-  let binding = { api, session: {}, projectId: 'project-1', epoch: 0, repository, blocked: null };
+  let binding = { api, session: {}, projectId: 'project-1', epoch: 0, repository, reader: options.reader, blocked: null };
   const controller = new GitLocalController({ current: () => binding, onMutationSubmitted: (projectId) => {
     submissions.push(projectId);
     if (options.invalidate !== false) { repository.invalidate(); binding = { ...binding, epoch: binding.epoch + 1 }; controller.beforeContextIntent(); }
@@ -135,6 +136,36 @@ test('commit reviews every staged file, retains exact local draft and rejects a 
   other.queue('prepare', started(preparedStatus('prepare-1', p), request('prepare', 'commit'))); await other.controller.prepare('commit');
   assert.equal(other.controller.getSnapshot().uncertain, true); assert.equal(other.controller.getSnapshot().review, null);
 });
+
+for (const kind of ['stage', 'unstage']) {
+  test(`settled ${kind} checks fresh read availability only on its post-submission binding`, async () => {
+    for (const changed of [false, true]) {
+      let checks = 0;
+      const readBinding = { session: {}, projectId: 'project-1', epoch: 0, blocked: null,
+        api: { status: async () => ({ schemaVersion: 1, documentRevision: ++checks, available: true, operation: null }) } };
+      const reader = new GitReadController({ current: () => readBinding });
+      reader.syncContext();
+      await reader.checkStatus();
+      assert.equal(reader.readReason('project-1'), null);
+      const h = await harness({ reader, onSubmitted: () => {
+        readBinding.epoch++;
+        reader.beforeContextIntent();
+      } });
+      await prepare(h, kind);
+      h.controller.approve(true);
+      const reply = deferred();
+      h.queue('apply', () => reply.promise);
+      const pending = h.controller.apply();
+      assert.equal(reader.readReason('project-1'), 'unavailable');
+      if (changed) { h.binding = { ...h.binding, epoch: h.binding.epoch + 1 }; h.controller.syncContext(); }
+      reply.resolve(started(applied('apply-1', kind), request('apply', kind)));
+      await pending;
+      assert.equal(checks, changed ? 1 : 2);
+      assert.equal(reader.readReason('project-1'), changed ? 'unavailable' : null);
+      assert.equal(h.repository.getSnapshot().stale, true);
+    }
+  });
+}
 
 test('approval is exact and one use; real Apply invalidates read eligibility without adopting its result or replacing draft', async () => {
   const h = await harness(); await prepare(h); const draft = h.repository.getSnapshot().draft, files = h.repository.getSnapshot().observation;

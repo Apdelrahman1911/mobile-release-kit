@@ -96,7 +96,7 @@ def sources(value, *, phase, root, uid, selected) -> Sources | None:
         identity = fields._snapshot(root / ".git" / ("refs/heads/" + selected.name + ".lock"),
             {"identity": lock["identity"], "sha256": hashlib.sha256(b"").hexdigest()}, uid, 0).identity
         before, after = _parent(lock["parentBefore"], uid), _parent(lock["parentLocked"], uid)
-        wire.require(stat.S_IMODE(identity[2]) == 0o600 and identity[6] == 0 and before[:6] == after[:6])
+        wire.require(stat.S_IMODE(identity[2]) == 0o600 and identity[6] == 0 and before[:5] == after[:5] and after[5] == before[5] + 1)
         log = None if row["headLog"] is None else fields._snapshot(root / ".git/logs/HEAD", row["headLog"], uid, switch.MAX_LOG)
         values = row["files"]
         wire.require(type(values) is list and len(values) <= switch.MAX_CHANGED)

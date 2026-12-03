@@ -24,7 +24,7 @@ export function useShowTechnicalDetails() {
 /** Collapsible home for IDs, hashes, paths and other technical facts. */
 export function TechnicalDetails({ children, label = 'Technical details' }: { children: ReactNode; label?: string }) {
   const open = useShowTechnicalDetails();
-  return <details className="tech-details" open={open} key={open ? 'open' : 'closed'}>
+  return <details className="tech-details ui-disclosure" open={open} key={open ? 'open' : 'closed'}>
     <summary>{label}</summary>
     <div className="tech-details-body">{children}</div>
   </details>;

@@ -1,3 +1,4 @@
+import { androidBuildOwnerReason } from '../androidBuild.ts';
 import { WorkspaceDiagnosticHistory } from '../components/WorkspaceDiagnosticHistory.tsx';
 import type { ReactNode } from 'react';
 import { InstallationDetails } from '../components/InstallationDetails.tsx';
@@ -59,53 +60,63 @@ export function Environment({ info, api, preparationController, preview, session
     controller.setContext(platform, operation);
   };
   return <>
-    <PageHeading eyebrow="BUILD TOOLS" title="Check your build tools" description="Pick what you want to do, then check that this computer has the right tools. Nothing is installed or changed automatically." />
-    <section className="card">
-      <SectionHeading title="What are you preparing?" description={session ? session.project.name : 'Choose a project in Home before checking its tools.'} />
+    <PageHeading eyebrow="BUILD TOOLS" title="Check your build tools" description="Choose a platform and activity to check the tools on this computer.">
+      <div className="heading-badges technical-only"><Badge>Checks only</Badge><Badge>No automatic install</Badge></div>
+    </PageHeading>
+    <EnvironmentDiagnostics state={diagnosticsState} controller={diagnosticsController} loading={loading}>
+      {!session && <p>Choose a project in Overview to check its tools.</p>}
       <div className="environment-controls">
         <div><label htmlFor="environment-platform">Release platform <HelpButton content={guide.platform} onHelp={onHelp} /></label>
           <select id="environment-platform" value={state.platform} disabled={loading || !session?.draft} onChange={(event) => setContext(event.target.value as EnvironmentPlatform, state.operation)}><option value="android">Android</option><option value="ios">iOS</option></select>
-          <p>The target you want to prepare for, not the host operating system.</p></div>
+        </div>
         <div><label htmlFor="environment-operation">Activity <HelpButton content={guide.operation} onHelp={onHelp} /></label>
           <select id="environment-operation" value={state.operation} disabled={loading || !session?.draft} onChange={(event) => setContext(state.platform, event.target.value as EnvironmentOperation)}><option value="build">Build / archive</option><option value="artifact-validation">Validate an existing artifact</option></select>
-          <p>Build guidance is not a complete signed-release checklist.</p></div>
+        </div>
       </div>
-    </section>
-    <EnvironmentDiagnostics state={diagnosticsState} controller={diagnosticsController} loading={loading} />
+      <div className="environment-context-strip technical-only" aria-label="Selected build-tool context">
+        <span><span>Platform</span><strong>{state.platform === 'ios' ? 'iOS' : 'Android'}</strong></span>
+        <span><span>Activity</span><strong>{activity(state.operation)}</strong></span>
+        <span><span>Project</span><strong>{session?.project.name ?? 'Not selected'}</strong></span>
+      </div>
+    </EnvironmentDiagnostics>
     {state.platform === 'android' && state.operation === 'build' && <>
       <PrepareBuildEnvironment {...toolPreparation} />
-      <AndroidToolSetup {...toolSetup} />
+      <ProgressiveDisclosure title="Choose or register Android tools"
+        needsAttention={Boolean(androidBuildOwnerReason(toolSetup.state) || toolSetup.state.catalogError ||
+          toolSetup.state.sourcesError || toolSetup.state.serviceError || toolSetup.state.registrationError)}>
+        <AndroidToolSetup {...toolSetup} />
+      </ProgressiveDisclosure>
     </>}
     {toolDelegation}
     <ProgressiveDisclosure title="Required tools & versions"
-      description="See what this project asks for. This list does not check what is installed on your computer."
       needsAttention={state.pending !== null || state.error !== null || (result !== null && state.stale)}>
-    <div className="notice notice-info"><Icon name="info" /><div><strong>{preview ? 'Browser design preview — example data only' : 'Requirements are not verification'}</strong><p>{preview ? 'The example rows and baselines below are illustrative, not a core assessment. No host, draft or tool has been checked.' : 'Expected versions describe toolkit policy, not installed versions. The computer check above is separate; neither proves signing, accounts or release readiness.'}</p></div></div>
-    <section className="card">
+    <div className="notice notice-info"><Icon name="info" /><div><strong>{preview ? 'Browser design preview — example data only' : 'Requirements are not verification'}</strong><p>{preview ? 'These examples show what a project might need. Your computer and project haven’t been checked.' : 'Use the computer check above to see what’s installed. Signing, accounts and release readiness need separate checks.'}</p></div></div>
+    <section className="card tool-status-panel">
       <SectionHeading title="Tools required by your draft" description={session ? `${session.project.name} · current draft ${session.revision}` : 'Select a project before loading its requirements.'} />
       <div className="button-row"><button type="button" className="button secondary" disabled={loading || reason !== null} onClick={() => void controller.refresh()}><Icon name="list" size={17} />{state.pending ? 'Loading requirements…' : preview ? 'Show example requirements' : 'Show required tools'}</button><button type="button" className="button secondary" onClick={onSettings}>Project settings</button></div>
       {reason && <p className="save-note">{reason}</p>}
       {state.error && <ErrorNotice error={state.error} title="Requirements were not loaded" />}
       {state.error?.code === 'environment_draft_invalid' && <p>Correct the current draft in Project settings, then load requirements again. No files were saved.</p>}
     </section>
-    {state.stale && <div className="notice notice-warning" role="status"><Icon name="refresh" /><div><strong>Earlier requirements are stale</strong><p>The selected project, draft, activity or core connection changed, or a refresh did not complete. {result ? 'The earlier rows below are retained only for reference.' : 'Rows from another project are not shown here.'} Load requirements again for the current context.</p></div></div>}
-    {result && <section className="card" aria-busy={state.pending !== null}>
+    {state.stale && <div className="notice notice-warning" role="status"><Icon name="refresh" /><div><strong>Requirements need a refresh</strong><p>{result ? 'The earlier rows below are retained only for reference.' : 'Rows from another project are not shown here.'} Load requirements again for your current project and activity.</p></div></div>}
+    {result && <section className="card tool-status-panel" aria-busy={state.pending !== null}>
       <SectionHeading title={resultPreview ? 'Example prerequisite cards' : activity(result.context.operation)} description={`${result.context.platform === 'ios' ? 'iOS' : 'Android'} · draft ${state.resultBinding?.draftRevision ?? 'unknown'} · ${state.stale ? 'earlier context' : resultPreview ? 'illustration only' : 'requirements only'}`} />
       <div className="button-row"><Badge tone={state.stale || resultPreview ? 'warning' : 'neutral'}>{resultPreview ? 'Example only · not verified' : state.stale ? 'Stale · not verified' : 'Tools not checked'}</Badge><Badge>Release readiness unknown</Badge><span className="save-note">{resultPreview ? 'Host not observed in browser preview' : `${state.stale ? 'Earlier core host' : 'Core host'}: ${result.hostPlatform}`}</span></div>
       {result.state === 'platform-disabled' ? <p>This target is disabled in the supplied configuration draft. Change Project settings if you intend to release it; this screen does not enable it.</p> : <>
         {!resultPreview && result.context.platform === 'ios' && result.hostPlatform !== 'macos' && <p className="review-caution">This requirements response came from a non-macOS core. Native iOS steps require a suitable local Mac or a GitHub Actions macOS runner.</p>}
-        {!resultPreview && result.context.platform === 'android' && result.hostPlatform === 'windows' && <p className="review-caution">Native Android execution on Windows is not qualified in this Desktop milestone.</p>}
-        <div className="environment-requirements">{result.requirements.map((row) => <article className="tool-card" key={row.id}>
-          <div className="environment-tool-heading"><h3>{row.help.label}</h3><HelpButton content={row.help} onHelp={onHelp} /></div><p>{row.help.what}</p>
-          <div className="button-row"><Badge>Not checked</Badge>{row.help.requiredness === 'conditional' && <Badge>Conditional</Badge>}</div>
-          {row.help.requiredWhen && <p className="save-note">{row.help.requiredWhen}</p>}
-          <dl className="environment-baseline"><dt>{row.baseline.kind === 'workflow-reference' ? 'Workflow reference · not a local compatibility rule' : row.baseline.kind === 'exact-pin' ? 'Expected toolkit baseline · not observed' : row.baseline.kind === 'project-defined' ? 'Defined by your project' : 'Defined by the native platform'}</dt>
-            <dd>{row.baseline.version ?? 'No universal version inferred'}{row.baseline.build && ` · build ${row.baseline.build}`}</dd>
-            {row.baseline.sha256 && <><dt>Expected SHA-256</dt><dd><code>{row.baseline.sha256}</code></dd></>}
-            {row.baseline.maxBytes !== null && <><dt>Maximum helper bytes</dt><dd>{row.baseline.maxBytes.toLocaleString()}</dd></>}
-          </dl>
-          <p><strong>Where to find it: </strong>{row.help.where}</p>
-        </article>)}</div>
+        {!resultPreview && result.context.platform === 'android' && result.hostPlatform === 'windows' && <p className="review-caution">Native Android execution on Windows is not supported in this release.</p>}
+        <div className="tool-status-grid" aria-label="Required tool status">
+          {result.requirements.map((row) => <article className="tool-status-row" key={row.id}>
+            <div className="tool-status-identity"><div className="environment-tool-heading"><h3>{row.help.label}</h3><HelpButton content={row.help} onHelp={onHelp} /></div><div className="button-row"><Badge>Not checked</Badge>{row.help.requiredness === 'conditional' && <Badge>Conditional</Badge>}</div></div>
+            <div className="tool-status-baseline"><span className="tool-status-label">{row.baseline.kind === 'workflow-reference' ? 'Workflow reference · not a local compatibility rule' : row.baseline.kind === 'exact-pin' ? 'Expected toolkit baseline · not observed' : row.baseline.kind === 'project-defined' ? 'Defined by your project' : 'Defined by the native platform'}</span><strong>{row.baseline.version ?? 'No universal version inferred'}{row.baseline.build && ` · build ${row.baseline.build}`}</strong>
+              {row.baseline.sha256 && <><span className="tool-status-label technical-only">Expected SHA-256</span><code className="technical-only">{row.baseline.sha256}</code></>}
+              {row.baseline.maxBytes !== null && <><span className="tool-status-label technical-only">Maximum helper bytes</span><span className="technical-only">{row.baseline.maxBytes.toLocaleString()}</span></>}
+            </div>
+            <div className="tool-status-detail"><p>{row.help.what}</p>{row.help.requiredWhen && <p className="save-note">{row.help.requiredWhen}</p>}
+              <details className="diagnostic-disclosure"><summary>Where to find it</summary><p>{row.help.where}</p></details>
+            </div>
+          </article>)}
+        </div>
       </>}
       <ul className="plain-list">{result.limitations.map((item, index) => <li key={index}><Icon name="shield" size={16} /><span>{item}</span></li>)}</ul>
     </section>}
@@ -119,13 +130,13 @@ export function Environment({ info, api, preparationController, preview, session
     <div className="button-row"><button type="button" className="button secondary" disabled={loading} onClick={onRetry}><Icon name="refresh" size={17} className={loading ? 'spin' : ''} />{loading ? 'Loading…' : 'Reload connection'}</button></div>
     <div className="environment-summary">
       <section className="card runtime-card"><span className="eyebrow">CORE RUNTIME</span><h2>{preview ? 'Browser preview' : runtime?.state === 'available' ? runtime.mode === 'development' ? 'Development runtime' : 'Bundled runtime' : 'Runtime unavailable'}</h2><Badge tone={runtime?.state === 'available' && !preview ? 'info' : 'warning'}>{preview ? 'No native connection' : runtime?.state ?? 'Not loaded'}</Badge><p>{preview ? 'This page is a design preview. No platform or engine capability has been verified.' : runtime?.reason ?? (runtime?.state === 'available' ? 'A runtime is available for the listed static functions. This does not establish native process finality or packaged release readiness.' : 'No runtime availability has been established. Capabilities and environment state remain unassessed.')}</p>{runtime?.mode === 'development' && <p className="warning-text">An explicit developer runtime is not a standalone end-user distribution.</p>}<div className="runtime-versions"><span>Desktop <strong>{info?.appVersion ?? 'Not loaded'}</strong></span><span>Core <strong>{capabilities?.coreVersion ?? 'Not loaded'}</strong></span><span>Platform <strong>{capabilities?.hostPlatform ?? 'Not observed'}</strong></span></div></section>
-      <section className="card platform-note"><div className="soft-icon"><Icon name="environment" size={24} /></div><h2>The right platform for the job</h2><p>The Desktop goal is Linux, macOS and Windows. Native iOS requires macOS; native Android Windows execution has separate unfinished qualification.</p><p>The finished app must bundle its runtime and non-SDK helpers, without manual Python, Rust or CLI setup. Installation and build availability depend on the current native profile; the sections above do not certify distribution or release readiness.</p></section>
+      <section className="card platform-note"><div className="soft-icon"><Icon name="environment" size={24} /></div><h2>The right platform for the job</h2><p>iOS archives require Xcode on macOS. Check the requirements for the platform and task you’ve selected.</p><p>The runtime status and capability list show what this installation can do.</p></section>
     </div>
-    <section className="card"><SectionHeading title="Implemented passive functions" description="Availability requires both core support and the current desktop runtime profile." /><div className="capability-list">{(capabilities?.methods ?? []).map((capability) => {
+    <section className="card tool-status-panel"><SectionHeading title="Implemented passive functions" description="Availability requires both core support and the current desktop runtime profile." /><div className="capability-list">{(capabilities?.methods ?? []).map((capability) => {
       const available = capability.available && runtime?.state === 'available' && !preview;
       return <div key={capability.method}><span className="capability-icon"><Icon name="list" size={19} /></span><div><strong>{methodLabels[capability.method] ?? capability.method}</strong><p>{preview ? 'Illustration only; no core service is connected.' : capability.reason}</p></div><Badge tone={available ? 'info' : 'neutral'}>{available ? 'Available · passive' : 'Unavailable'}</Badge></div>;
     })}</div>{!capabilities && <p>No core capability inventory has been loaded.</p>}<p className="save-note">Native editing has separate owned-session capabilities. Passive functions never enable signing, builds or release operations.</p></section>
-    {capabilities && capabilities.limitations.length > 0 && <section className="card"><SectionHeading title="Engine-reported boundaries" /><ul className="plain-list">{capabilities.limitations.map((limitation, index) => <li key={index}><Icon name="shield" size={16} /><span>{limitation}</span></li>)}</ul></section>}
+    {capabilities && capabilities.limitations.length > 0 && <section className="card tool-status-panel"><SectionHeading title="Engine-reported boundaries" /><ul className="plain-list">{capabilities.limitations.map((limitation, index) => <li key={index}><Icon name="shield" size={16} /><span>{limitation}</span></li>)}</ul></section>}
     </ProgressiveDisclosure>
   </>;
 }

@@ -7,10 +7,10 @@ export function ReleaseRehearsal({ context, onAction }: {
 }) {
   const view = releaseRehearsal(context);
   return <section id="release-rehearsal" className="card" tabIndex={-1} aria-label="Nonpublishing release walkthrough">
-    <SectionHeading title="Try the release steps without publishing" description="Continue from an existing result instead of starting again. Every operation below keeps its own review, consent and Stop controls." />
-    <div className={view.attention ? 'notice notice-warning' : 'notice notice-info'} role="status">
+    <SectionHeading title="Try the release steps without publishing" />
+    <div className={view.attention ? 'notice notice-warning' : 'rehearsal-next-step'} role="status">
       <p>{view.next.summary}</p>
-      <button type="button" className="button" onClick={() => onAction(view.next.action)}>{view.next.label}</button>
+      <button type="button" className="button primary" onClick={() => onAction(view.next.action)}>{view.next.label}</button>
     </div>
     <details><summary>Local build, candidate and Store checks are different steps</summary>
       <ol className="plain-list">{view.steps.map((step) => <li key={step.id}><div>

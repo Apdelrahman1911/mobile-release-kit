@@ -116,15 +116,37 @@ class FrozenMediaTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "observation-scenario-failure"):
             verify(dict(result, scenarios=dict(result["scenarios"], **{row: {"status": "Failed"}})))
 
+    def test_workspace_requires_store_console_and_shell_observations(self):
+        self.assertIn("sidebar-and-appearance", ui.SUITE_SCENARIOS["workspace"])
+        self.assertIn("nav-store-console", ui.SUITE_SCENARIOS["workspace"])
+        drive = ui.UI(None, self.root, {})
+        with patch.object(drive, "click") as click, patch.object(drive, "node") as node:
+            drive.page("Store Console")
+            click.assert_called_once_with("Store Console", category="button", region="Workspace navigation")
+            node.assert_called_once_with("Store Console", category="heading")
+
+    def test_shell_requires_a_structural_change_and_pressed_appearance(self):
+        drive = ui.UI(None, self.root, {})
+        changed = {"from_generation": 10, "mode": "diff", "unchanged": False}
+        for diff, pressed, failure in [({}, "1", "no-structural-diff"),
+                                       (dict(changed, unchanged=True), "1", "no-structural-diff"),
+                                       (changed, "0", "appearance-selection")]:
+            with self.subTest(diff=diff, pressed=pressed), patch.object(drive, "command", return_value={"nodes": []}), \
+                    patch.object(drive, "click", return_value={"diff": diff}), patch.object(drive, "keys"), \
+                    patch.object(drive, "node", return_value=("s", {"text": pressed})), self.assertRaisesRegex(AssertionError, failure):
+                drive.exercise_shell()
+
     def test_ui_folder_picker_cancel_expects_the_current_project(self):
         drive = ui.UI(None, self.root, {})
         for project, button, heading in (
             (None, "Choose project folder", ui.PAGE_HEADINGS["Overview"]),
             ("Original project", "Open another project folder", "Original project"),
         ):
-            with self.subTest(project=project), patch.object(drive, "click") as click, patch.object(drive, "node") as node:
+            with self.subTest(project=project), patch.object(drive, "expand_sidebar") as expand, \
+                    patch.object(drive, "click") as click, patch.object(drive, "node") as node:
                 drive.project_name = project
                 drive.pick(self.root / "Other project", cancel=True)
+                self.assertEqual(expand.call_count, int(project is not None))
                 self.assertEqual(click.call_args_list[0].args, (button,))
                 click.assert_called_with("Cancel", category="button")
                 node.assert_called_with(heading, category="heading")

@@ -1,3 +1,4 @@
+import { encodeServiceRequest } from './serviceRequestBody.ts';
 // Bounded comparison DATA only. The original native Prepared/lease owns Apply.
 import { createVersionPrepareApi } from './serviceVersionPrepareProtocol.ts';
 import type { VersionPrepareApi } from './serviceVersionPrepareProtocol.ts';
@@ -76,10 +77,17 @@ type Listen = (event: 'mrk:agent-version-edit', listener: (raw: unknown) => void
 export function createVersionEditAgentApi(mode: string, invoke: Invoke, listen?: Listen): VersionEditAgentApi | null {
   if (mode !== 'native' || !listen) return null;
   const error = () => ({code:'agent_version_edit_unconfirmed',message:'Keep and inspect the same version edit request. Do not resend Apply.',retryable:false});
-  const raw = (v: unknown) => { const bytes = new TextEncoder().encode(JSON.stringify(v)); if (bytes.length > 1024) throw error(); return bytes; };
-  const status = async (command: string, v: unknown) => { const parsed = parseVersionEditAccess(await invoke(command,raw(v))); if (!parsed) throw error(); return parsed; };
+  const send = async (command: string, value: unknown) => {
+    try { return await invoke(command, encodeServiceRequest(value, 1024)); }
+    catch { throw error(); }
+  };
+  const status = async (command: string, value: unknown) => {
+    const parsed = parseVersionEditAccess(await send(command, value));
+    if (!parsed) throw error();
+    return parsed;
+  };
   return Object.freeze({preparation:createVersionPrepareApi(invoke),status:(q?: VersionEditOrigin) => status('agent_version_edit_status',q ?? {}), allow:(v: VersionEditAllow) => status('allow_agent_version_edit_apply',v),
     revoke:(nonce: string) => status('revoke_agent_version_edit',{nonce}), apply:async (q: VersionEditOrigin) => {
-      const v = parseVersionEditStatus(await invoke('release_version_edit_apply',raw({intent:'agent-version-edit',origin:q}))); if (!v) throw error(); return v;
+      const v = parseVersionEditStatus(await send('release_version_edit_apply',{intent:'agent-version-edit',origin:q})); if (!v) throw error(); return v;
     }, subscribe:(fn: (v: unknown) => void) => listen('mrk:agent-version-edit',fn)});
 }

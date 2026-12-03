@@ -1000,6 +1000,54 @@ async fn project_snapshot(project_id: String, state: State<'_, ShellState>) -> R
     if let Some(q) = &state.observation { q.snapshot(&observed_project, &result); }
     result
 }
+struct ShellAscDashboardOwner {
+    bridge: Arc<DesktopBridge>,
+    document: DocumentBinding,
+}
+
+impl crate::asc_dashboard::Owner for ShellAscDashboardOwner {
+    fn material(&self) -> Result<crate::asc_dashboard::Material, BridgeError> {
+        // Refuse an unsupported profile before borrowing any selected key.
+        crate::runtime::RuntimeConfig::installed_store_dashboard_root()
+            .ok_or_else(crate::asc_dashboard::unavailable)?;
+        self.document.asc_dashboard_material()
+    }
+
+    fn runtime(&self) -> Result<crate::asc_dashboard::SealedRuntime, BridgeError> {
+        self.bridge.asc_dashboard_runtime()
+    }
+}
+
+#[tauri::command]
+async fn play_dashboard(webview: Webview, request: Value, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
+    if webview.label() != MAIN_WINDOW { return Err(BridgeError::invalid()); }
+    let input = crate::play_dashboard::Request::parse(&request)?;
+    let bridge = state.bridge.clone();
+    let document = state.document.clone();
+    // The guard is held across the blocking child lifetime so two dashboard
+    // calls cannot open/clean temporary edits against the same account.
+    let guard = bridge.play_dashboard_guard()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = guard;
+        let mut approval = std::mem::take(&mut *guard);
+        // A failed new prepare/read also retires the previous draft.
+        if input.action != Action::SubmitReply { approval.clear(); }
+        let runtime = bridge.play_dashboard_runtime()?;
+        use crate::play_dashboard::{Action, AuthMode};
+        let prepare = input.action == Action::PrepareReply;
+        let (account, material) = match input.auth_mode() {
+            AuthMode::Vault => document.play_dashboard_service_account(input.package_name(), prepare)?,
+            AuthMode::Adc => {
+                let bytes = crate::play_dashboard::adc_material()?.ok_or_else(crate::play_dashboard::unavailable)?;
+                (crate::dashboard_boundary::fingerprint(&[bytes.as_slice()]), if prepare { None } else { Some(bytes) })
+            }
+        };
+        let result = crate::play_dashboard::execute(&runtime, &input, material, account, &mut approval)?;
+        *guard = approval;
+        Ok(result)
+    }).await.map_err(|_| BridgeError::protocol())?
+}
+
 #[tauri::command]
 async fn validate_config(draft: Value, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
@@ -6053,6 +6101,10 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", feature = "macos-installed-observation", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer"), target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             if let Some(q) = &observation { q.attach_ios(&document, &bridge.ios_archive)?; q.attach_project_fields(&document)?; q.attach_vault(&document)?; q.attach_tool_setup(&document)?; q.attach_git_fetch(&document)?; q.attach_git_push(&document)?; q.attach_git_upstream(&document)?; q.attach_git_cli(&document)?; q.attach_recovery(&document, &bridge.project_recovery)?; }
             let (relay_stop, stop_receiver) = watch::channel(false);
+            app.manage(crate::asc_dashboard::NativeState::new(Arc::new(ShellAscDashboardOwner {
+                bridge: bridge.clone(),
+                document: document.clone(),
+            })));
             app.manage(ShellState {
                 #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
                 fixture: fixture.clone(),
@@ -6347,6 +6399,8 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             github_pull_request_status, github_pull_request_prepare, github_pull_request_create, github_pull_request_pending, github_pull_request_reconcile, github_pull_request_discard, github_pull_request_cancel,
             github_actions_retry_status, github_actions_retry_prepare, github_actions_retry_start, github_actions_retry_pending, github_actions_retry_reconcile, github_actions_retry_discard, github_actions_retry_cancel,
             github_play_cleanup_status, github_play_cleanup_prepare, github_play_cleanup_start, github_play_cleanup_pending, github_play_cleanup_observe, github_play_cleanup_discard, github_play_cleanup_cancel, github_play_cleanup_allow_agent,
+            play_dashboard,
+            crate::asc_dashboard::asc_dashboard,
             github_activity_status, github_activity_read, github_activity_cancel, github_browser_open,
             github_setup_publication_status, github_setup_publication_prepare, github_setup_publication_publish, github_setup_publication_pending, github_setup_publication_reconcile, github_setup_publication_discard, github_setup_publication_cancel,
             github_history_status, github_history_start, github_history_download_primary, github_history_cancel,

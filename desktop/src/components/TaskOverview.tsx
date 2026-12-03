@@ -13,13 +13,6 @@ export function TaskOverview({ overview, preview, onAction }: {
   const warning = activity && ['unknown', 'recovery-required', 'failed'].includes(activity.state);
   return <section className="card guided-overview" aria-label="Project release overview">
     <div className="guided-next-grid">
-      <div className="guided-saved-version">
-        <h2>Current release</h2>
-        <strong className="guided-version-value">{overview.versionLabel}</strong>
-        {overview.version && <p>Build {overview.version.build}</p>}
-        <p>{preview ? 'Example mode — no project version has been read.' : 'From your project files — not necessarily what’s live in the Store.'}</p>
-        <button type="button" className="text-button" onClick={() => onAction({ kind: 'open-version' })}>Review version &amp; build number<Icon name="chevron" size={15} /></button>
-      </div>
       <div className="guided-next-step" aria-live="polite">
         <Badge tone={warning ? 'warning' : 'info'}>{activity ? warning ? 'Attention needed' : 'Current task' : preview ? 'Explore the example' : 'Your next step'}</Badge>
         <h2>{activity ? activity.task : current.title}</h2>
@@ -31,7 +24,7 @@ export function TaskOverview({ overview, preview, onAction }: {
           {overview.next.label}<Icon name="arrow" size={17} />
         </button>
         {overview.next.disabledReason && <p id="guided-next-reason" className="guided-blocker">{overview.next.disabledReason}</p>}
-        <p className="guided-safety">{activity ? 'Keep the original task until its outcome is known.' : 'Opening a step never builds, uploads or publishes anything.'}</p>
+        <p className={activity ? "guided-safety" : "guided-safety technical-only"}>{activity ? 'Keep the original task until its outcome is known.' : 'Opening a step never builds, uploads or publishes anything.'}</p>
       </div>
     </div>
   </section>;

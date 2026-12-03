@@ -158,3 +158,30 @@ test('shared Store revision uses original Check, no implicit refresh, and exact 
  const calls=[],p=createAgentStoreAccessPort(async(n,b)=>{calls.push([n,JSON.parse(new TextDecoder().decode(b))]);return empty();});
  await assert.rejects(p.allow(review()));await p.allow(review(),'7');assert.equal(calls.length,1);assert.equal(calls[0][1].expectedPermissionRevision,'7');
 });
+
+test('a failed permission check can be refreshed before Allow', async () => {
+  const h = harness();
+  await check(h, empty());
+  const read = h.c.status();
+  h.last('status').reject(Error('temporary read failure'));
+  await read;
+  assert.equal(h.c.acknowledge(true), false);
+  await check(h, empty());
+  assert.equal(h.c.acknowledge(true), true);
+});
+
+test('a temporary peer block before delegation preserves the unused review', async () => {
+  const h = harness();
+  await check(h, empty());
+  h.c.acknowledge(true);
+  const stop = h.c.subscribe(() => {
+    if (h.c.getSnapshot().pending === 'allow') h.set({blockedReason:'peer'});
+  });
+  assert.equal(await h.c.allow(), false);
+  stop();
+  assert.equal(h.last('allow'), undefined);
+  h.set({blockedReason:null});
+  await check(h, empty());
+  await allow(h);
+  assert.equal(h.calls.filter(c => c.kind === 'allow').length, 1);
+});

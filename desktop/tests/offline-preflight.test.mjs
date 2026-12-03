@@ -456,6 +456,7 @@ test('unknown, foreign replacement, duplicate revision conflicts and counter exh
 
 test('late subscription setup is detached; replacing an active connection retains only the original observer', async (t) => {
   const gate = deferred(), h = harness(t, { listenGate: gate });
+  await flush(); // The original registration has reached the bridge.
   h.controller.beginConnection();
   let newer = 0; const next = { ...h.api, subscribeOfflinePreflight: async () => { newer++; return () => {}; } };
   await h.controller.connect(next); gate.resolve(); await h.ready;
@@ -692,4 +693,37 @@ test('late local preparation after scope retirement keeps original cancel/status
   assert.equal(h.state.status.operation.context.operation, 'local-project-checks');
   assert.equal(h.calls.at(-1).kind, 'cancel');
   assert.equal(h.calls.filter((entry) => entry.kind === 'prepare').length, 1);
+});
+
+test('an explicit status read restores a failed offline subscription once', async (t) => {
+  const gate = deferred(), h = harness(t, { listenGate: gate });
+  gate.reject(Error('bridge unavailable'));
+  await h.ready;
+  assert.ok(h.controller.prepareReason());
+  let subscriptions = 0;
+  h.api.subscribeOfflinePreflight = async () => { subscriptions++; return () => {}; };
+  await Promise.all([h.controller.checkStatus(), h.controller.checkStatus()]);
+  assert.equal(subscriptions, 1);
+  assert.equal(h.controller.prepareReason(), null);
+  assert.equal(h.calls.length, 0);
+});
+
+test('a failed peer availability recheck releases an unsent offline prepare', async (t) => {
+  const h = harness(t);
+  await h.ready;
+  let checks = 0;
+  h.other(() => { if (++checks === 2) throw Error('private peer detail'); return null; });
+  await h.controller.prepare();
+  assert.equal(h.state.pending, null);
+  assert.equal(h.state.originalUnconfirmed, false);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.controller.prepareReason(), null);
+});
+
+test('a display exception cannot latch an offline status read', async (t) => {
+  const h = harness(t);
+  await h.ready;
+  const off = h.controller.subscribe(() => { throw Error('private display detail'); });
+  try { await h.controller.checkStatus(); } finally { off(); }
+  assert.equal(h.controller.canCheckStatus(), true);
 });

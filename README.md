@@ -13,6 +13,19 @@ comprehensive production-readiness audit must then pass before a READY verdict. 
 focused tests and CI alone are not consumer-signing, physical-device or live Store evidence.
 No public release or live Store mutation is part of remediation verification.
 
+## Desktop App & Store Console
+
+The separate [Rust desktop application](docs/desktop.md) is under development.
+It is not yet a standalone distribution or a production-ready alternative to the CLI;
+desktop capabilities and qualification are tracked separately from toolkit remediation.
+
+In Desktop, open **Store Console → Portfolio** and select an app to inspect its builds, releases and reviews. Browsing App Store Connect leaves store data unchanged. A live Google Play snapshot requires consent to open a temporary edit, which can invalidate another edit in progress. Publishing a review reply on either store requires explicit approval.
+
+- If credentials are missing, check the iOS Store assignment for Apple or select Vault or Application Default Credentials for Google Play. See the [Store Console capability matrix](docs/STORE-CONSOLE-CAPABILITY-MATRIX.md).
+- To explore the redesigned navigation and review approval screens, see the [Desktop UI test results](docs/UI-TEST-ACTIONS-UX-REVIEW.md).
+- For measured Desktop bundle sizes and Python CLI startup times, see the [performance benchmarks](docs/PERFORMANCE-BASELINE-AND-OPTIMIZATIONS.md).
+- For platform targets and outstanding installed-app checks, see the [cross-platform roadmap](docs/CROSS-PLATFORM-ROADMAP.md).
+
 ## What lives here
 
 - `mobile-release`, a Python CLI for discovery, configuration, credential inventory, preflight, artifact validation, metadata validation, and evidence.
@@ -71,10 +84,6 @@ project-owned signing step; it is not supported by the shared profile inventory.
 validation still inspects the signed output, but does not provision those extra targets.
 
 Non-Gradle Android builds, non-Xcode Apple builds, certificate creation, account/IAM provisioning, and automatic public rollout are outside the toolkit's supported scope.
-
-The separate [Rust desktop application](docs/desktop.md) is under development.
-It is not yet a standalone distribution or a production-ready alternative to the CLI;
-desktop capabilities and qualification are tracked separately from toolkit remediation.
 
 ### Native validation prerequisites
 

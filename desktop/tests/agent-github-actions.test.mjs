@@ -161,3 +161,19 @@ test('service history Unknown and foreign final cannot clear retained original e
 
 // Reuse the same inert original-controller fixture; no second test owner.
 export { fixture, fixtureData, flush, deferred, consentId, draft, run, hex };
+
+test('failed access Check before Allow requires a fresh successful Check and acknowledgement', async () => {
+  const h = await fixture(), p = await permission(h);
+  const idle = p.controller.getSnapshot().access;
+  const failed = p.controller.check();
+  p.last('access').reject(Error('private'));
+  await failed;
+  assert.ok(p.controller.consentReason());
+  assert.equal(await p.controller.allow(), false);
+  const retry = p.controller.check();
+  p.last('access').resolve(idle);
+  await retry;
+  assert.equal(p.controller.acknowledge(true), true);
+  assert.equal(p.controller.allowReason(), null);
+  assert.equal(p.count('allow'), 0);
+});

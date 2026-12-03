@@ -267,6 +267,113 @@ impl DocumentBinding {
     }
 }
 
+impl DocumentBinding {
+    /// One bounded plaintext loan for the fixed Play dashboard child. The
+    /// selected document, Android package identity, current assignment and
+    /// encrypted-vault key lease are rechecked before this copy is made. The
+    /// caller must drop the Zeroizing buffer after its single child write.
+    #[cfg(feature = "desktop-shell")]
+    pub(crate) fn play_dashboard_service_account(&self, package_name: &str, prepare_only: bool)
+        -> Result<(crate::dashboard_boundary::Fingerprint, Option<zeroize::Zeroizing<Vec<u8>>>), BridgeError> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        self.expire(&mut state, now);
+        if state.stopping || state.unknown || state.exhausted || state.lock_pending
+            || state.retiring || state.quit_pending || !state.lifetime.original_bound()
+            || !self.native_qualified() || encrypted_mode(&state) && !self.persistence_qualified()
+        {
+            return Err(refused());
+        }
+        let native = state.context.as_ref()
+            .filter(|context| matches!(context.platform, Platform::Android | Platform::Both)
+                && matches!(context.purpose, Purpose::Full | Purpose::Store))
+            .cloned().ok_or_else(refused)?;
+        let draft: serde_json::Value = serde_json::from_slice(&native.draft).map_err(|_| refused())?;
+        let selected = draft.get("android").and_then(|value| value.get("applicationId"))
+            .and_then(serde_json::Value::as_str).filter(|value| *value == package_name);
+        if selected.is_none() || draft.get("android").and_then(|value| value.get("enabled"))
+            .and_then(serde_json::Value::as_bool) == Some(false)
+        {
+            return Err(refused());
+        }
+        let assignment = state.assignments.iter().find(|assignment|
+            assignment.kind == Kind::GoogleServiceAccount
+                && assignment.context_revision == native.revision
+                && assignment_available(&state, assignment))
+            .cloned().ok_or_else(refused)?;
+        let key = RecordKey { id: Token(assignment.record_id.0.clone()),
+            revision: assignment.record_revision };
+        if key.id.0.len() != 32 || !key.id.0.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || key.revision == 0
+        {
+            return Err(refused());
+        }
+        let payload = github_secret::assigned(&state, &key, Kind::GoogleServiceAccount, &native)
+            .ok_or_else(refused)?;
+        let bytes = payload.material.as_ref().filter(|material| material.observation.is_observed())
+            .map(|material| material.bytes()).filter(|bytes| !bytes.is_empty()
+                && bytes.len() <= 16 * 1024).ok_or_else(refused)?;
+        let selection = crate::dashboard_boundary::fingerprint(&[key.id.0.as_bytes(),
+            &key.revision.to_be_bytes(), &native.revision.to_be_bytes(), native.project_id.as_bytes(),
+            &state.revision.to_be_bytes()]);
+        if prepare_only { return Ok((selection, None)); }
+        let mut loan = zeroize::Zeroizing::new(Vec::new());
+        loan.try_reserve_exact(bytes.len()).map_err(|_| refused())?;
+        loan.extend_from_slice(bytes);
+        Ok((selection, Some(loan)))
+    }
+
+    /// One bounded plaintext loan for the fixed App Store Connect dashboard
+    /// worker. Rechecks the original document lifetime, iOS Store context,
+    /// current `AscP8` assignment, and encrypted-vault persistence before
+    /// copying the key bytes into `asc_dashboard::Material` (zeroized on drop).
+    #[cfg(feature = "desktop-shell")]
+    pub(crate) fn asc_dashboard_material(&self)
+        -> Result<crate::asc_dashboard::Material, BridgeError> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        self.expire(&mut state, now);
+        if state.stopping || state.unknown || state.exhausted || state.lock_pending
+            || state.retiring || state.quit_pending || !state.lifetime.original_bound()
+            || !self.native_qualified() || encrypted_mode(&state) && !self.persistence_qualified()
+        {
+            return Err(crate::asc_dashboard::unavailable());
+        }
+        let native = state.context.as_ref()
+            .filter(|context| matches!(context.platform, Platform::Ios | Platform::Both)
+                && matches!(context.purpose, Purpose::Full | Purpose::Store))
+            .cloned().ok_or_else(crate::asc_dashboard::unavailable)?;
+        let assignment = state.assignments.iter().find(|assignment|
+            assignment.kind == Kind::AscP8
+                && assignment.context_revision == native.revision
+                && assignment_available(&state, assignment))
+            .cloned().ok_or_else(crate::asc_dashboard::unavailable)?;
+        let key = RecordKey { id: Token(assignment.record_id.0.clone()),
+            revision: assignment.record_revision };
+        if key.id.0.len() != 32 || !key.id.0.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || key.revision == 0
+        {
+            return Err(crate::asc_dashboard::unavailable());
+        }
+        let payload = github_secret::assigned(&state, &key, Kind::AscP8, &native)
+            .ok_or_else(crate::asc_dashboard::unavailable)?;
+        let (key_bytes, key_id_bytes, issuer_bytes) = apple_parts(&payload)
+            .ok_or_else(crate::asc_dashboard::unavailable)?;
+        let key_id = std::str::from_utf8(key_id_bytes)
+            .map_err(|_| crate::asc_dashboard::unavailable())?.to_owned();
+        let issuer_id = std::str::from_utf8(issuer_bytes)
+            .map_err(|_| crate::asc_dashboard::unavailable())?.to_owned();
+        let mut key_copy = Vec::new();
+        key_copy.try_reserve_exact(key_bytes.len())
+            .map_err(|_| crate::asc_dashboard::unavailable())?;
+        key_copy.extend_from_slice(key_bytes);
+        let selection = crate::dashboard_boundary::fingerprint(&[key.id.0.as_bytes(),
+            &key.revision.to_be_bytes(), &native.revision.to_be_bytes(), native.project_id.as_bytes(),
+            &state.revision.to_be_bytes()]);
+        crate::asc_dashboard::Material::new(key_id, issuer_id, key_copy, selection)
+    }
+}
+
 #[cfg(all(test,any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),
     all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
 mod tests {

@@ -139,6 +139,8 @@ export class GitHubDeviceConnectionController {
       const a=this.#attempt;
       if(s.phase==='cleanup-unknown'&&a?.sent&&this.#match(s,a)){this.#accept(s,false);return}
       if(serial!==this.#serial||epoch!==this.#epoch||b!==this.#binding||!sameConnectionData(c,this.#current().context))return;
+      // With no prior status or Start, only the initial availability read could have failed.
+      if(s.phase==='idle'&&this.#issue==='unconfirmed'&&!this.#status&&!a?.sent)this.#issue=null;
       this.#accept(s,false);
     },()=>{if(serial===this.#serial)this.#fail()}).finally(()=>this.#finish(work));return true;}catch{this.#fail();this.#finish(work);return false}
   }

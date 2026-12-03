@@ -14,7 +14,7 @@ const uncertain='The original GitHub permission or request is unconfirmed. Keep 
 export class AgentGithubActionAccessController {
   private context=absent();private origin:Origin|null=null;private normal:Work|null=null;private revokeWork:Work|null=null;private disposed=false;
   private consent:{context:AgentGithubActionContext;selection:GithubActionSelection;revision:string}|null=null;
-  private accessWitness:{context:AgentGithubActionContext;revision:string}|null=null;
+  private accessWitness:{context:AgentGithubActionContext;revision:string;confirmed:boolean}|null=null;
   private readonly listeners=new Set<()=>void>();
   private state:AgentGithubActionView=Object.freeze({selected:'repository-create',review:null,acknowledged:false,access:null,status:null,pending:null,revoking:false,withdrawn:false,stale:true,unknown:false,issue:null});
   private readonly source:{current():AgentGithubActionContext;syncOriginal():void;delegate(selection:GithubActionSelection):GithubActionDelegate|null};
@@ -51,7 +51,7 @@ export class AgentGithubActionAccessController {
   choose(kind:GithubActionKind):boolean {if(this.disposed||!GITHUB_ACTION_KINDS.includes(kind)||this.ownerReason())return false;this.consent=null;this.patch({selected:kind,acknowledged:false});this.syncContext();return true;}
   consentReason():string|null {
     const c=this.read(),r=c.reviews.find(x=>x.kind===this.state.selected);
-    return this.disposed?'This controller is closed.':this.ownerReason()??this.usable(c)??c.blockedReason??(!c.projectId||!r?'Use the original action panel to finish its exact Review, or connect Activity, first.':null)??(!this.accessWitness||!same(c,this.accessWitness.context)?'Check the original CLI permission before confirming Allow.':this.accessWitness.revision==='18446744073709551615'?'The original permission revision is exhausted. Check and Stop remain available.':null);
+    return this.disposed?'This controller is closed.':this.ownerReason()??this.usable(c)??c.blockedReason??(!c.projectId||!r?'Use the original action panel to finish its exact Review, or connect Activity, first.':null)??(!this.accessWitness?.confirmed||!same(c,this.accessWitness.context)?'Check the original CLI permission before confirming Allow.':this.accessWitness.revision==='18446744073709551615'?'The original permission revision is exhausted. Check and Stop remain available.':null);
   }
   allowReason():string|null {const c=this.read(),r=c.reviews.find(x=>x.kind===this.state.selected)??null;return this.consentReason()??
     (!this.consent||!same(c,this.consent.context)||!sameGithubActionSelection(r,this.consent.selection)||this.accessWitness?.revision!==this.consent.revision?'Confirm one local CLI submission of this exact reviewed action or GET-only reconciliation.':null);}
@@ -114,7 +114,7 @@ export class AgentGithubActionAccessController {
         if(!a||o&&!this.acceptAccess(a,o)){this.unknown();return true;}
         if(!o&&this.current(w)&&!this.revokeWork&&!this.state.unknown){
           if(this.accessWitness&&same(this.accessWitness.context,c)&&BigInt(a.permissionRevision)<BigInt(this.accessWitness.revision)){this.unknown();return true;}
-          this.accessWitness={context:c,revision:a.permissionRevision};
+          this.accessWitness={context:c,revision:a.permissionRevision,confirmed:true};
         }
         if(!this.state.unknown)this.patch({access:a,status:o?.status??a.status,stale:!this.current(w),issue:null});
         if(a.unknown){this.unknown();return true;}
@@ -127,7 +127,14 @@ export class AgentGithubActionAccessController {
           if(s.settlement==='unknown')this.unknown();else if(!this.state.unknown)o.delegate?.observe(s);
         }else if(o&&!a.enabled&&!a.pending&&!this.state.unknown)o.delegate?.unusedReturned();
       }
-    }catch{this.unknown();}finally{this.finish(w);}return true;
+    } catch {
+      if (o || this.state.unknown) this.unknown();
+      else if (this.current(w)) {
+        if (this.accessWitness) this.accessWitness.confirmed = false;
+        this.patch({stale:true, issue:'Permission status is unavailable. Check again before confirming Allow.'});
+      }
+    } finally { this.finish(w); }
+    return true;
   }
   async revoke():Promise<boolean> {
     if(this.revokeReason())return false;const c=this.controls(),o=this.origin;
