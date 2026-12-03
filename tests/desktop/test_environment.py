@@ -172,7 +172,7 @@ class EnvironmentRequirementsTests(unittest.TestCase):
                     "BUNDLETOOL_MAX_BYTES": 32_520_401}
         self.assertEqual({key: getattr(pins, key) for key in expected}, expected)
         callers = {
-            "preflight.py": {"XCODE_VERSION": "XCODE_VERSION", "XCODE_BUILD": "XCODE_BUILD"},
+            "preflight.py": {"XCODE_VERSION": "XCODE_VERSION", "XCODE_BUILD": "XCODE_BUILD", "xcode_host_guidance": "xcode_host_guidance"},
             "android.py": {"BUNDLETOOL_VERSION": "BUNDLETOOL_VERSION", "BUNDLETOOL_SHA256": "BUNDLETOOL_SHA256"},
             "checked_files.py": {key: key for key in expected if key.startswith("BUNDLETOOL")},
             "build_inputs.py": {"BUNDLETOOL_MAX_BYTES": "_BUNDLETOOL_BYTES", "BUNDLETOOL_SHA256": "_BUNDLETOOL_SHA256"},
