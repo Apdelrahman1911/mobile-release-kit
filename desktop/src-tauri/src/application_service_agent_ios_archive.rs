@@ -141,6 +141,11 @@ mod tests {
             request_id: Id::random().unwrap(),
             expected_observation_revision: point.revision,
         };
+        if !crate::capabilities::LocalBuildPlatforms::current().ios {
+            let response = service.dispatch(&client, p::Request { version: p::VERSION, request_id: Id::random().unwrap(), request: p::RequestBody::IosArchivePrepare(input.clone()) });
+            assert_eq!(response.response, p::ResponseBody::Error(Error::UnsupportedPlatform));
+            assert!(service.build_requests.entries(archive::FAMILY).unwrap().is_empty());
+        }
         assert_eq!(
             service
                 .prepare_agent_ios_archive(&client, input.clone())

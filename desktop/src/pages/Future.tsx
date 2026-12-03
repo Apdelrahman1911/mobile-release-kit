@@ -57,10 +57,10 @@ export function Releases({ rehearsal, offlineChecks, androidBuild, iosArchive, e
       </TabsContent>
       <TabsContent value="local-builds">
         <div data-release-panel="local-builds" className="rp-tab-panel">
-          <div className="rp-tab-intro"><strong>Local checks and builds</strong><p>Review a saved check, Android build or iOS archive before starting it.</p>{localRunning && <Badge tone="info">A local task is still running</Badge>}</div>
+          <div className="rp-tab-intro"><strong>Local checks and builds</strong><p>Review the checks and builds available on this computer before starting a task.</p>{localRunning && <Badge tone="info">A local task is still running</Badge>}</div>
           <div data-release-anchor="local-checks">{offlineChecks}</div>
-          <div data-release-anchor="android-build">{androidBuild}</div>
-          <div data-release-anchor="ios-build">{iosArchive}</div>
+          {androidBuild && <div data-release-anchor="android-build">{androidBuild}</div>}
+          {iosArchive && <div data-release-anchor="ios-build">{iosArchive}</div>}
         </div>
       </TabsContent>
       <TabsContent value="store-release">

@@ -5191,6 +5191,8 @@ fn bootstrap_diagnostic_data_checks() -> bool {
     // arrays that could hide runtime-unavailable's legitimate None response.
     let info = |methods: &[Value], actions: &[Value]| AppInfo { app_name: "Mobile Release Kit", app_version: env!("CARGO_PKG_VERSION"),
         runtime: crate::runtime::RuntimeStatus { state: "available", reason: None, mode: "bundled" },
+        xcode_setup: None,
+        local_build_platforms: crate::capabilities::LocalBuildPlatforms::current(),
         capabilities: Some(json!({"methods":methods,"actions":actions})),
         project_selection: crate::bridge::ProjectSelectionAvailability { available: true, reason: None },
         project_path_selection: crate::bridge::ProjectPathSelectionAvailability { available: false, reason: None }, installation: None };

@@ -15,6 +15,17 @@ pub(super) fn recognizes(args: &[OsString]) -> bool {
     super::build_requests::recognizes(build::FAMILY, args)
 }
 pub(super) fn run(args: Vec<OsString>) -> u8 {
+    if !crate::capabilities::LocalBuildPlatforms::current().ios && parse(&args).is_ok() {
+        let message = crate::capabilities::IOS_PLATFORM_GUIDANCE;
+        let output = if args.iter().any(|arg| arg == "--json") {
+            serde_json::json!({"version": p::VERSION, "ok": false, "error": Error::UnsupportedPlatform, "message": message}).to_string()
+        } else {
+            message.to_owned()
+        };
+        return if writeln!(std::io::stdout().lock(), "{output}").is_ok() {
+            exit_code(Error::UnsupportedPlatform)
+        } else { 6 };
+    }
     super::build_requests::run(build::FAMILY, args)
 }
 pub(super) fn human(s: &build::RequestStatus) -> String {

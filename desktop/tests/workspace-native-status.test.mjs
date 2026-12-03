@@ -11,6 +11,7 @@ test('workspace survives native status backlogs, helper approval return and proj
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const report = JSON.parse(result.stdout.trim());
+  assert.deepEqual(report.platforms, ['macos', 'linux', 'windows']);
   assert.equal(report.ok, true);
   assert.equal(report.fatal, false);
   assert.equal(report.failure, null);

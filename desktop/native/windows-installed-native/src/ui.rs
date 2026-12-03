@@ -289,6 +289,17 @@ pub enum UiError {
     OrdinaryContext, InteractiveDesktop, ManagedRuntimeUnavailable,
     RuntimeOverrides, UserDataParent, NativeFailure, CleanupUnknown, State,
 }
+/// The startup refusal can precede token admission. Check the calling thread's
+/// actual input desktop independently before opening a modal UI on it.
+pub fn refusal_desktop_visible() -> bool {
+    let station = unsafe { D::GetProcessWindowStation() };
+    let desktop = unsafe { D::GetThreadDesktop(T::GetCurrentThreadId()) };
+    !station.is_null() && !desktop.is_null()
+        && user_object::<D::USEROBJECTFLAGS>(station, D::UOI_FLAGS)
+            .is_ok_and(|flags| flags.dwFlags & W::WSF_VISIBLE as u32 != 0)
+        && user_object::<i32>(desktop, D::UOI_IO) == Ok(1)
+}
+
 impl UiError {
     fn diagnostic(self) -> NativeError { match self {
         Self::OrdinaryContext => NativeError::Ordinary, Self::InteractiveDesktop => NativeError::Interactive,

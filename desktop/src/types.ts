@@ -332,6 +332,8 @@ export interface AppInfo {
     mode: 'bundled' | 'development' | 'unavailable';
   };
   capabilities: Capabilities | null;
+  xcodeSetup?: { guidance: string; state: 'check-installation' | 'update-macos' | 'install-full-xcode' | 'select-pinned-version' | 'install-ios-sdk' | 'detected' } | null;
+  localBuildPlatforms?: { android: boolean; androidSigning?: boolean; ios: boolean };
   // Optional additive profile DATA. It grants neither a live native request
   // nor availability of any core method or asset-session operation.
   projectSelection?: { available: boolean; reason: string | null };
