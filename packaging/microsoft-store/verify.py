@@ -101,6 +101,38 @@ def check_manifest(path):
     print("Microsoft Store manifest identity verified.")
 
 
+def check_listing(path):
+    listing = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(listing, dict):
+        raise SystemExit("Store listing draft must be a JSON object.")
+    require_equal(listing.get("schema_version"), 1, "listing schema version")
+    require_equal(listing.get("submission_enabled"), False, "submission gate")
+    require_equal(listing.get("product_id"), IDENTITY["product_id"], "listing product ID")
+    require_equal(listing.get("package_name"), IDENTITY["package_name"], "listing package name")
+    require_equal(listing.get("title"), IDENTITY["display_name"], "listing title")
+    short_description = listing.get("short_description", "")
+    if not isinstance(short_description, str) or not (1 <= len(short_description) <= 200):
+        raise SystemExit("Store listing short_description must be 1..200 characters.")
+    description = listing.get("description", "")
+    if not isinstance(description, str) or not (20 <= len(description) <= 10_000):
+        raise SystemExit("Store listing description must be 20..10000 characters.")
+    features = listing.get("features")
+    if (not isinstance(features, list) or not (1 <= len(features) <= 20)
+            or not all(isinstance(item, str) and 1 <= len(item) <= 200 for item in features)):
+        raise SystemExit("Store listing features must contain 1..20 items of 1..200 characters.")
+    for field in ("support_url", "privacy_policy_url"):
+        value = listing.get(field, "")
+        if not isinstance(value, str) or urlsplit(value).scheme != "https" or not urlsplit(value).netloc:
+            raise SystemExit(f"Store listing {field} must be an HTTPS URL.")
+    disclosures = listing.get("platform_disclosures")
+    if not isinstance(disclosures, list) or not disclosures or not all(isinstance(d, str) and d.strip() for d in disclosures):
+        raise SystemExit("Store listing platform_disclosures must be a non-empty string list.")
+    checklist = listing.get("pre_submission_checklist")
+    if not isinstance(checklist, list) or not checklist or not all(isinstance(c, str) and c.strip() for c in checklist):
+        raise SystemExit("Store listing pre_submission_checklist must be a non-empty string list.")
+    print("Microsoft Store listing draft verified (submission disabled).")
+
+
 def github_assertion():
     url = required_value("ACTIONS_ID_TOKEN_REQUEST_URL")
     if urlsplit(url).scheme != "https":
@@ -188,10 +220,14 @@ if __name__ == "__main__":
     commands = parser.add_subparsers(dest="command", required=True)
     manifest = commands.add_parser("manifest")
     manifest.add_argument("path", nargs="?", type=Path, default=ROOT / "AppxManifest.xml")
+    listing = commands.add_parser("listing")
+    listing.add_argument("path", nargs="?", type=Path, default=ROOT / "listing-draft.json")
     access = commands.add_parser("access")
     access.add_argument("--cli", type=Path, help="Pinned Microsoft Store CLI on a disposable runner")
     options = parser.parse_args()
     if options.command == "manifest":
         check_manifest(options.path)
+    elif options.command == "listing":
+        check_listing(options.path)
     else:
         check_access(options.cli)

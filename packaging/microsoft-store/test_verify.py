@@ -12,6 +12,25 @@ class ManifestTests(unittest.TestCase):
     def test_identity(self):
         verify.check_manifest(verify.ROOT / "AppxManifest.xml")
 
+    def test_listing_draft_valid(self):
+        verify.check_listing(verify.ROOT / "listing-draft.json")
+
+    def test_listing_draft_refuses_enabled_submission_or_bad_limits(self):
+        base = verify.json.loads((verify.ROOT / "listing-draft.json").read_text(encoding="utf-8"))
+        cases = [
+            (dict(base, submission_enabled=True), "submission gate"),
+            (dict(base, product_id="WRONGPRODUCT"), "listing product ID"),
+            (dict(base, short_description="x" * 201), "short_description"),
+            (dict(base, support_url="http://example.invalid"), "support_url"),
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "listing-draft.json")
+            for payload, expected in cases:
+                with self.subTest(expected=expected):
+                    path.write_text(verify.json.dumps(payload), encoding="utf-8")
+                    with self.assertRaisesRegex(SystemExit, expected):
+                        verify.check_listing(path)
+
     def test_changed_publisher_or_store_version_refused(self):
         manifest = (verify.ROOT / "AppxManifest.xml").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as root:

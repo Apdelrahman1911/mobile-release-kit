@@ -28,8 +28,10 @@ try {
     $assets = Join-Path $inputDir 'Assets'
     New-Item -Path $assets -ItemType Directory -Force | Out-Null
     $manifest = Join-Path $PSScriptRoot 'AppxManifest.xml'
+    $listing = Join-Path $PSScriptRoot 'listing-draft.json'
     $check = Join-Path $PSScriptRoot 'verify.py'
     Invoke-Checked python @('-I', '-B', $check, 'manifest', $manifest)
+    Invoke-Checked python @('-I', '-B', $check, 'listing', $listing)
     Copy-Item -LiteralPath $manifest -Destination $inputDir
 
     $source = Join-Path $root 'ValidationFixture.cs'
