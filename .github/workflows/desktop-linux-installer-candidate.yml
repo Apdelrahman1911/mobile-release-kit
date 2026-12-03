@@ -40,6 +40,14 @@ jobs:
         run: |
           plan_sha=$(sha256sum "$RUNNER_TEMP/preparation/plan.json" | cut -d' ' -f1)
           python3 -B desktop/tools/build_ubuntu_candidate.py --plan "$RUNNER_TEMP/preparation/plan.json" --plan-sha256 "$plan_sha" --work "$RUNNER_TEMP/candidate" --compiler-lock "$RUNNER_TEMP/preparation/compiler.lock"
+      - name: Inspect the built Debian package and retain Lintian findings
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/candidate/assembly/$(python3 desktop/tools/linux_package_metadata.py deb-filename)"
+          evidence="$RUNNER_TEMP/candidate/evidence"
+          dpkg-deb --info "$archive" | tee "$evidence/dpkg-deb-info.txt"
+          sudo apt-get install -y --no-install-recommends lintian
+          lintian --fail-on error "$archive" 2>&1 | tee "$evidence/lintian.txt"
       - name: Retain candidate and original evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

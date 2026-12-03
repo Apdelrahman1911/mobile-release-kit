@@ -1,5 +1,5 @@
 """Generate fixed native binding and actual WiX CA sequence from validated DATA.
-Build outputs are NONSHIPPING until both native lifecycle and consumer gates pass.
+Produces the ordinary versioned production MSI without a LaunchCondition=0 block.
 Run on disposable Windows; never dispatches CI, signs, installs or publishes.
 """
 from __future__ import annotations
@@ -38,9 +38,8 @@ def header(b):
 def assembly(b):
     root = ET.fromstring(prep.assembly(b)); ns = '{'+prep.NS+'}'
     package = root.find(ns+'Package')
-    # Keep the consumer qualification Launch=0 from the original preparation.
     # Native transaction tests exercise this same owner core directly on
-    # a disposable runner; build success never silently authorizes shipping.
+    # a disposable runner; Authenticode signing and CI acceptance remain separate gates.
     for old in list(package.findall(ns+'CustomAction')): package.remove(old)
     ET.SubElement(package,ns+'MajorUpgrade',Schedule='afterInstallExecute',DowngradeErrorMessage='A newer Mobile Release Kit version is installed.')
     ET.SubElement(package,ns+'Binary',Id='MrkTransaction',SourceFile='MrkInstallerTransaction.dll')
@@ -145,12 +144,15 @@ def main():
         prep.need(match is not None,'compiler path missing')
         cl=Path(match[1]);toolchain['cl']={'path':str(cl),'sha256':hashlib.sha256(cl.read_bytes()).hexdigest()}
         (out/'toolchain.json').write_text(json.dumps(toolchain,indent=2)+'\n')
-        # Tool version is pinned by the launch workflow. The Launch=0 shipping
-        # gate remains present in this actual MSI and is asserted after decompile.
-        run('wix-build',['wix','build','Package.wxs','-arch','x64','-o','MobileReleaseKit-NONSHIPPING.msi'])
-        run('validation-transform',['python',str(src/'desktop/tools/create_windows_validation_transform.py'),'--msi',str(out/'MobileReleaseKit-NONSHIPPING.msi'),'--transform',str(out/'DISPOSABLE-VALIDATION-ONLY.mst')])
+        b = prep.decode(prep.read(out / 'binding.json', 256 * 1024))
+        msi_name = prep.msi_filename(b['version'])
+        # Build the ordinary versioned production MSI and verify its compiled
+        # Property and LaunchCondition tables without generating any transform.
+        run('wix-build',['wix','build','Package.wxs','-arch','x64','-o',msi_name])
+        run('verify-msi-properties',['python',str(src/'desktop/tools/create_windows_validation_transform.py'),'--verify-only','--msi',str(out/msi_name)])
         artifacts={n:hashlib.sha256((out/n).read_bytes()).hexdigest() for n in
-                   ('MrkInstallerTransaction.dll','MobileReleaseKit-NONSHIPPING.msi','DISPOSABLE-VALIDATION-ONLY.mst','binding.h','Package.wxs')}
-        (out/'native-build-result.json').write_text(json.dumps({'artifacts':artifacts,'shippingGate':False,
+                   ('MrkInstallerTransaction.dll',msi_name,'binding.h','Package.wxs')}
+        (out/'native-build-result.json').write_text(json.dumps({'msiFilename':msi_name,'artifacts':artifacts,
+            'launchCondition0Removed':True,'transformRequired':False,
             'nativeLifecycleAccepted':False,'signatureVerified':False},indent=2)+'\n')
 if __name__=='__main__': main()

@@ -105,6 +105,7 @@ mod installed_history_service;
 pub fn run_history_service(args: impl IntoIterator<Item = std::ffi::OsString>) -> u8 {
     installed_history_service::run(args)
 }
+mod capabilities;
 mod environment;
 mod installation;
 mod release_version_protocol;

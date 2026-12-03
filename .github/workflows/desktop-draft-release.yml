@@ -1,0 +1,111 @@
+name: Assemble desktop draft release
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Full protected main commit (must equal dispatch SHA)
+        required: true
+        type: string
+      tag:
+        description: Desktop version tag for a new or matching incomplete draft
+        required: true
+        type: string
+      macos_run:
+        description: Successful frozen macOS carrier run ID
+        required: true
+        type: string
+      linux_run:
+        description: Successful Ubuntu installer run ID
+        required: true
+        type: string
+      windows_run:
+        description: Successful Windows installer run ID
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: desktop-draft-release
+  cancel-in-progress: false
+jobs:
+  cleanup-contract:
+    if: github.repository == 'Apdelrahman1911/mobile-release-kit' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.target_sha == github.sha
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14'
+      - name: Exercise cleanup against disposable user data
+        run: python -B -Werror::SyntaxWarning -m unittest discover -s tests/desktop -p test_retained_data_cleanup.py
+  assemble:
+    needs: cleanup-contract
+    if: github.repository == 'Apdelrahman1911/mobile-release-kit' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.target_sha == github.sha
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      TARGET_SHA: ${{ inputs.target_sha }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check release environment protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+            --jq 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))' | grep -qx true
+          echo "WORK=$RUNNER_TEMP/draft-release" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify platform runs, receipts and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS_RUN: ${{ inputs.macos_run }}
+          LINUX_RUN: ${{ inputs.linux_run }}
+          WINDOWS_RUN: ${{ inputs.windows_run }}
+        run: python3 desktop/tools/assemble_draft_release.py collect "$WORK"
+      - name: Optionally sign checksums with the configured release key
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.DESKTOP_RELEASE_GPG_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$RELEASE_GPG_KEY" ]]; then
+            export GNUPGHOME
+            GNUPGHOME=$(mktemp -d)
+            trap 'gpgconf --kill gpg-agent; rm -rf -- "$GNUPGHOME"' EXIT
+            printf '%s' "$RELEASE_GPG_KEY" | gpg --batch --import
+            cd "$WORK/assets"
+            gpg --batch --armor --detach-sign SHA256SUMS
+            gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+          fi
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/draft-release/assets/SHA256SUMS*
+      - name: Verify checksum provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$WORK/assets"
+          for checksum_file in SHA256SUMS*; do
+            gh attestation verify "$checksum_file" -R "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
+            --source-ref refs/heads/main --deny-self-hosted-runners \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/desktop-draft-release.yml"
+          done
+          sha256sum --strict -c SHA256SUMS
+      - name: Create or complete the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 desktop/tools/assemble_draft_release.py draft "$WORK"

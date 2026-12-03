@@ -99,11 +99,11 @@ mod tests {
         assert_eq!(value.package_version, crate::macos_install_paths::PACKAGE_VERSION);
         assert_eq!(value.release, crate::macos_install_paths::RELEASE);
         let arm = BuildRelease::parse(include_bytes!("../../macos-installed-inputs/build-release.json")).unwrap();
-        assert_eq!(arm.package_version, "0.2.13");
+        assert_eq!(arm.package_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(arm.release, "macos26-arm64-desktop-19");
         assert_eq!(arm.declarations(), concat!(
             "// Generated from the fixed source build-release.json; no runtime override.\n",
-            "pub const PACKAGE_VERSION: &str = \"0.2.13\";\n",
+            "pub const PACKAGE_VERSION: &str = \"", env!("CARGO_PKG_VERSION"), "\";\n",
             "pub const RELEASE: &str = \"macos26-arm64-desktop-19\";\n"));
     }
 
@@ -126,7 +126,7 @@ mod tests {
         assert!(BuildRelease::from_source("x86_64-apple-darwin", "linux").is_err());
         assert_eq!(intel.declarations(), concat!(
             "// Generated from the fixed source build-release-intel.json; no runtime override.\n",
-            "pub const PACKAGE_VERSION: &str = \"0.2.13\";\n",
+            "pub const PACKAGE_VERSION: &str = \"", env!("CARGO_PKG_VERSION"), "\";\n",
             "pub const RELEASE: &str = \"macos26-x86_64-desktop-19\";\n"));
     }
 

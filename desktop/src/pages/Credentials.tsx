@@ -149,7 +149,7 @@ function AssetGuide({ guide, selected, onSelect, sessionAvailable, onHelp }: { g
   </section>;
 }
 
-export function Credentials({ catalog, state, controller, project, inputState, inputController, onSettings, onHelp, onOfflineChecks, onAndroidSigning, onStoreAccess, delegation, nativeBusyReason = null }: { catalog: Catalog | null; state: AssetDisplayState; controller: AssetSessionController; project: ProjectSession | null; inputState: ReleaseInputGuidanceState; inputController: ReleaseInputGuidanceController; onSettings: () => void; onHelp: (help: HelpContent) => void; onOfflineChecks: () => void; onAndroidSigning: () => void; onStoreAccess: () => void; delegation?: ReactNode; nativeBusyReason?: string | null }) {
+export function Credentials({ showAndroidSigning, catalog, state, controller, project, inputState, inputController, onSettings, onHelp, onOfflineChecks, onAndroidSigning, onStoreAccess, delegation, nativeBusyReason = null }: { showAndroidSigning: boolean; catalog: Catalog | null; state: AssetDisplayState; controller: AssetSessionController; project: ProjectSession | null; inputState: ReleaseInputGuidanceState; inputController: ReleaseInputGuidanceController; onSettings: () => void; onHelp: (help: HelpContent) => void; onOfflineChecks: () => void; onAndroidSigning: () => void; onStoreAccess: () => void; delegation?: ReactNode; nativeBusyReason?: string | null }) {
   const [filter, setFilter] = useState('');
   const [selectedGuide, setSelectedGuide] = useState('');
   const [activeTab, setActiveTab] = useState<CredentialTab>('vault');
@@ -239,7 +239,7 @@ export function Credentials({ catalog, state, controller, project, inputState, i
       <div className="test-row"><div><h3>Check your project</h3><p>Runs your project’s saved checks. Doesn’t use your keys.</p></div>
         <button type="button" className="button secondary" disabled={!project || nativeBusyReason !== null} onClick={onOfflineChecks}>Open local checks</button></div>
       <div className="test-row"><div><h3>Test Android signing</h3><p>Builds your app and signs a private copy with your upload key, then verifies it. Nothing is uploaded.</p></div>
-        <button type="button" className="button secondary" disabled={!project || nativeBusyReason !== null} onClick={onAndroidSigning}>Open signing test</button></div>
+        {showAndroidSigning && <button type="button" className="button secondary" disabled={!project || nativeBusyReason !== null} onClick={onAndroidSigning}>Open signing test</button>}</div>
       <div className="test-row"><div><h3>Test Store account access</h3><p>Checks that your Store account key can sign in. Nothing is published.</p></div>
         <button type="button" className="button secondary" disabled={!project || nativeBusyReason !== null} onClick={onStoreAccess}>Open Store access test</button></div>
       {!project && <p className="save-note">Choose a project first.</p>}

@@ -880,7 +880,7 @@ class CliBuildTests(unittest.TestCase):
                 os.environ,
                 {"MOBILE_RELEASE_IOS_PROFILE_SPECIFIER": "PROFILE-UUID"},
                 clear=False,
-            ), patch.dict(sys.modules, {"plistlib": fake_plist}), patch(
+            ), patch("platform.mac_ver", return_value=("15.6", (), "")), patch.dict(sys.modules, {"plistlib": fake_plist}), patch(
                 "mobile_release.ios.sys", types.SimpleNamespace(platform="darwin")
             ), patch("mobile_release.ios._run_checked", side_effect=fake_run):
                 run_ios_build(config, signed=True, signing_session=session)
@@ -1233,6 +1233,22 @@ class CliBuildTests(unittest.TestCase):
                     root=root,
                 )
             self.assertFalse((target / "reports/report.json").exists())
+
+    def test_ios_archive_refuses_non_mac_before_project_access(self) -> None:
+        for host in ("linux", "win32"):
+            with self.subTest(host=host), patch("mobile_release.ios.sys", types.SimpleNamespace(platform=host)):
+                with self.assertRaisesRegex(ValidationError, "requires a macOS host"):
+                    run_ios_build(None, signed=False)
+
+    def test_old_macos_refuses_archive_and_preflight_before_tool_execution(self) -> None:
+        with patch("platform.mac_ver", return_value=("15.5.4", (), "")), patch(
+            "mobile_release.ios.sys", types.SimpleNamespace(platform="darwin")
+        ), patch("mobile_release.preflight.sys", types.SimpleNamespace(platform="darwin")), patch(
+            "mobile_release.preflight.run_owned", side_effect=AssertionError("unexpected tool")
+        ):
+            self.assertEqual(_xcode_toolchain_finding().status, Status.FAIL)
+            with self.assertRaisesRegex(ValidationError, "macOS 15.6"):
+                run_ios_build(None, signed=False)
 
     def test_xcode_toolchain_requires_exact_shared_baseline(self) -> None:
         exact = subprocess.CompletedProcess(

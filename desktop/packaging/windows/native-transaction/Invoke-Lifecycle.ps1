@@ -17,32 +17,29 @@ try {
  $manifest=$binding.manifestSha256
  $target=Join-Path $app ('versions\x86_64-pc-windows-msvc\'+$manifest)
  if($Scenario -eq 'msi'){
-  $msi=Join-Path $Stage 'MobileReleaseKit-NONSHIPPING.msi'
-  $mst=Join-Path $Stage 'DISPOSABLE-VALIDATION-ONLY.mst'
-  $transformReceipt=Get-Content (Join-Path $Stage 'DISPOSABLE-VALIDATION-ONLY.json') -Raw | ConvertFrom-Json
+  $msiName="MobileReleaseKit-$($binding.version)-windows-x64.msi"
+  $msi=Join-Path $Stage $msiName
+  $propsReceipt=Get-Content (Join-Path $Stage ($msiName -replace '\.msi$','.properties.json')) -Raw | ConvertFrom-Json
   $originalHash=(Get-FileHash $msi -Algorithm SHA256).Hash.ToLowerInvariant()
-  if($originalHash -cne $transformReceipt.originalMsiSha256 -or (Get-FileHash $mst -Algorithm SHA256).Hash.ToLowerInvariant() -cne $transformReceipt.transformSha256){throw 'Exact MSI/MST binding failed'}
-  function Invoke-Msi([string]$Name,[string]$Operation,[bool]$Transformed,[int]$Expected=0){
+  if($originalHash -cne $propsReceipt.msiSha256 -or !$propsReceipt.launchCondition0Removed -or $propsReceipt.transformRequired){throw 'Exact production MSI binding failed'}
+  function Invoke-Msi([string]$Name,[string]$Operation,[int]$Expected=0){
    $log=Join-Path $Evidence ($Name+'.msi-original.log')
    $arguments="$Operation `"$msi`" /qn /norestart /L*V `"$log`""
-   if($Transformed){$arguments+=" TRANSFORMS=`"$mst`" TRANSFORMSSECURE=1"}
    $process=Start-Process 'C:\Windows\System32\msiexec.exe' -ArgumentList $arguments -PassThru
    if(!$process.WaitForExit(120000)){throw 'Original MSI session timeout; result UNKNOWN'}
    if($process.ExitCode -ne $Expected){throw "$Name original exit $($process.ExitCode) expected $Expected"}
   }
-  Invoke-Msi 'shipping-refusal' '/i' $false 1603
-  if((Test-Path $app) -or (Test-Path $control)){throw 'Shipping refusal created native state'}
-  Invoke-Msi 'transformed-install' '/i' $true
+  Invoke-Msi 'ordinary-install' '/i'
   $completion=Join-Path $control "$manifest.complete"
   $receipt=Get-Content $completion -Raw
-  Invoke-Msi 'transformed-repair' '/fa' $true
+  Invoke-Msi 'ordinary-repair' '/fa'
   if((Get-Content $completion -Raw) -cne $receipt){throw 'Repair changed original completion'}
-  Invoke-Msi 'transformed-uninstall' '/x' $true
+  Invoke-Msi 'ordinary-uninstall' '/x'
   if(!(Test-Path $target) -or (Get-Content $completion -Raw) -cne $receipt){throw 'Uninstall deleted or changed retained native authority'}
   if(Test-Path (Join-Path $app 'mrk-windows-runtime-publish.exe')){throw 'MSI uninstall retained its managed publisher unexpectedly'}
-  Invoke-Msi 'transformed-reinstall' '/i' $true
-  if((Get-FileHash $msi -Algorithm SHA256).Hash.ToLowerInvariant() -cne $originalHash){throw 'Original shipping MSI mutated'}
-  [ordered]@{schema=1;scenario='msi';status='PASS';msiInstalled=$true;msiRepaired=$true;msiUninstalled=$true;msiReinstalled=$true;transformedValidationOnly=$true;originalShippingRefusalPreserved=$true;shippingAccepted=$false;msiSha256=$originalHash} | ConvertTo-Json | Set-Content (Join-Path $Evidence 'result.json')
+  Invoke-Msi 'ordinary-reinstall' '/i'
+  if((Get-FileHash $msi -Algorithm SHA256).Hash.ToLowerInvariant() -cne $originalHash){throw 'Original MSI mutated'}
+  [ordered]@{schema=1;scenario='msi';status='PASS';msiFilename=$msiName;msiInstalled=$true;msiRepaired=$true;msiUninstalled=$true;msiReinstalled=$true;transformRequired=$false;msiSha256=$originalHash;signatureVerified=$false} | ConvertTo-Json | Set-Content (Join-Path $Evidence 'result.json')
   return
  }
  New-Item -ItemType Directory -Path $app | Out-Null

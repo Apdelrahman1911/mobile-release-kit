@@ -361,14 +361,60 @@ pub(super) fn prepare() -> Result<(), InitializationFailed> {
     })
 }
 fn startup_refusal(error: native::UiError) {
-    diagnostic(match error {
-        native::UiError::OrdinaryContext => b"Mobile Release Kit requires an ordinary, non-elevated Windows account.\n",
-        native::UiError::InteractiveDesktop => b"Mobile Release Kit requires the current interactive Windows desktop.\n",
-        native::UiError::ManagedRuntimeUnavailable => b"A supported system-managed Microsoft Edge WebView2 Evergreen runtime is required. No downloader or per-user fallback was started.\n",
-        native::UiError::RuntimeOverrides => b"WebView2 browser, data, argument, or channel overrides are not supported. No system policy was changed.\n",
-        native::UiError::UserDataParent => b"A private local application-data directory could not be admitted. Shared profiles are not used.\n",
-        _ => b"The original Windows application could not initialize safely; its unresolved resources are retained.\n",
-    });
+    let line = refusal_message(error);
+    diagnostic(line.as_bytes());
+    let automated = cfg!(test) || ["CI", "GITHUB_ACTIONS", "TF_BUILD", "MRK_NONINTERACTIVE"]
+        .iter().any(|key| std::env::var_os(key).is_some());
+    if refusal_dialog_allowed(automated, error, native::refusal_desktop_visible) {
+        rfd::MessageDialog::new()
+            .set_title("Mobile Release Kit")
+            .set_description(line.trim_end())
+            .set_level(rfd::MessageLevel::Error)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+    }
+}
+
+fn refusal_dialog_allowed(automated: bool, error: native::UiError, visible: impl FnOnce() -> bool) -> bool {
+    !automated && error != native::UiError::InteractiveDesktop && visible()
+}
+
+fn refusal_message(error: native::UiError) -> &'static str {
+    match error {
+        native::UiError::OrdinaryContext => "Mobile Release Kit requires an ordinary, non-elevated Windows account. Open the app normally from Start. Elevated mode is unavailable in this version.\n",
+        native::UiError::InteractiveDesktop => "Mobile Release Kit requires the current interactive Windows desktop.\n",
+        native::UiError::ManagedRuntimeUnavailable => "A supported system-managed Microsoft Edge WebView2 Evergreen runtime is required. No downloader or per-user fallback was started.\n",
+        native::UiError::RuntimeOverrides => "WebView2 browser, data, argument, or channel overrides are not supported. No system policy was changed.\n",
+        native::UiError::UserDataParent => "A private local application-data directory could not be admitted. Shared profiles are not used.\n",
+        _ => "The original Windows application could not initialize safely; its unresolved resources are retained.\n",
+    }
+}
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use native::UiError::*;
+
+    #[test]
+    fn refusal_is_a_single_fixed_line_for_both_channels() {
+        for reason in [OrdinaryContext, InteractiveDesktop, ManagedRuntimeUnavailable, RuntimeOverrides,
+                       UserDataParent, NativeFailure, CleanupUnknown, State] {
+            let line = refusal_message(reason);
+            assert!(line.ends_with('\n'));
+            assert_eq!(line.lines().count(), 1);
+            assert!(!line.trim_end().is_empty());
+        }
+        assert!(refusal_message(OrdinaryContext).contains("Open the app normally from Start."));
+        assert_eq!(refusal_message(InteractiveDesktop).trim_end(),
+                   "Mobile Release Kit requires the current interactive Windows desktop.");
+    }
+
+    #[test]
+    fn refusals_require_a_visible_interactive_launch() {
+        assert!(!refusal_dialog_allowed(true, OrdinaryContext, || panic!("unexpected desktop probe")));
+        assert!(!refusal_dialog_allowed(false, InteractiveDesktop, || panic!("unexpected desktop probe")));
+        assert!(!refusal_dialog_allowed(false, OrdinaryContext, || false));
+        assert!(refusal_dialog_allowed(false, OrdinaryContext, || true));
+    }
 }
 pub(super) fn startup() -> Arc<Startup> {
     Arc::new(Startup { document: OnceLock::new(), order: Mutex::new(StartupBook::default()),

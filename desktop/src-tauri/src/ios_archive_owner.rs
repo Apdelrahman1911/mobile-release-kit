@@ -99,5 +99,8 @@ impl IOSArchiveOwner {
     }
 }
 pub(crate) fn unavailable() -> BridgeError {
+    if !crate::capabilities::LocalBuildPlatforms::current().ios {
+        return BridgeError::new("ios_archive_unavailable", crate::capabilities::IOS_PLATFORM_GUIDANCE);
+    }
     BridgeError::new("ios_archive_unavailable", "The selected local iOS action is unavailable for this original document, Mac and installed runtime qualification.")
 }

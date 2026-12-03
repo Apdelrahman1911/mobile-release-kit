@@ -293,7 +293,7 @@ int mrk_android_client_prepare_role_allowed(uint32_t client_role,uint8_t prepare
 // remain additional explicit originals; an exception retains Unknown.
 //
 // https://developer.apple.com/documentation/foundation/nsxpcconnection/synchronousremoteobjectproxywitherrorhandler(_:)
-static int maintenance_peer_poll(mrk_android_client *c);
+static int maintenance_peer_poll(mrk_android_client *c,uint32_t cleanup);
 static int client_exchange(void *raw,const uint8_t *input,size_t count,uint32_t cleanup,uint32_t preparing,uint8_t *output) {
     mrk_android_client *c=raw;
     if (!client_valid(c) || !input || c->facts.slots[2]!=2 || cleanup>1
@@ -393,7 +393,7 @@ static int client_exchange(void *raw,const uint8_t *input,size_t count,uint32_t 
         };
         // The same already-registered watcher is sampled at the last native
         // work cut before BeginDrain. An observed exit can never cut a new peer.
-        if (preparing==5 && (!maintenance_peer_poll(c) || c->peer_exited || !client_point(c,0))) {
+        if (preparing==5 && (!maintenance_peer_poll(c,0) || c->peer_exited || !client_point(c,0))) {
             client_failure(c,ENOTCONN,0);goto done;
         }
         if (receipt) [(id<MRKAndroidRegister>)c->objects[4] tailReceived:c->objects[5]];
@@ -487,11 +487,18 @@ int mrk_android_e2_fixture_missing_b(void *raw,const uint8_t *input,uint8_t *out
     return returned;
 }
 #endif
-static int maintenance_peer_poll(mrk_android_client *c) {
+static int maintenance_peer_poll(mrk_android_client *c,uint32_t cleanup) {
     if (c->facts.slots[7]!=2 || c->watcher_fd<3 || c->peer_pid<=1) return 0;
     if (c->peer_exited) return 1;
     struct kevent event;memset(&event,0,sizeof(event));const struct timespec zero={0,0};
-    const int count=kevent(c->watcher_fd,NULL,0,&event,1,&zero);
+    // Only the read-only poll may be re-entered. A signal gives no exit
+    // evidence. Check the original operation/cleanup clock before each retry.
+    int count;
+    for (;;) {
+        count=kevent(c->watcher_fd,NULL,0,&event,1,&zero);
+        if (count>=0 || errno!=EINTR) break;
+        if (!client_point(c,cleanup)) return 0;
+    }
     if (count==0) return 1;
     // Darwin also retains the requested EV_RECEIPT bit on the later exit event.
     const uint16_t allowed=EV_ADD|EV_ENABLE|EV_ONESHOT|EV_RECEIPT|EV_EOF|EV_CLEAR;
@@ -516,7 +523,7 @@ int mrk_android_e2_fixture_no_tail_exit(void *raw,uint32_t *exited) {
     if (!client_enter(c,1)) return 0;
     // No new watcher, EOF source, PID lookup, admission or release. The same
     // already-owned NOTE_EXIT registration remains owned until normal release.
-    const int ready=maintenance_peer_poll(c) && client_point(c,1);
+    const int ready=maintenance_peer_poll(c,1) && client_point(c,1);
     if (ready) *exited=c->peer_exited;
     return client_leave(c,ready);
 }
@@ -540,7 +547,7 @@ int mrk_android_maintenance_watch(void *raw) {
     // Require success and reject flags that were neither requested nor EV_ERROR.
     if (count!=1 || receipt.ident!=(uintptr_t)c->peer_pid || receipt.filter!=EVFILT_PROC
         || !(receipt.flags&EV_ERROR) || (receipt.flags&~(EV_ERROR|change.flags)) || receipt.data!=0 || receipt.udata) { client_failure(c,EPROTO,0);goto done; }
-    if (!maintenance_peer_poll(c) || c->peer_exited || !client_point(c,0)) { client_failure(c,ENOTCONN,0);goto done; }
+    if (!maintenance_peer_poll(c,0) || c->peer_exited || !client_point(c,0)) { client_failure(c,ENOTCONN,0);goto done; }
     c->maintenance_phase=2;ready=1;
 done:return client_leave(c,ready);
 }
@@ -583,11 +590,11 @@ int mrk_android_maintenance_step(void *raw,uint8_t *output,uint32_t capacity,uin
     if (!maintenance_pipe_same(c,c->tail_fd,&c->tail_identity)) { client_failure(c,EPROTO,1);goto done; }
     if (!c->tail_eof) {
         const ssize_t got=read(c->tail_fd,output,capacity);
-        if (got<0 && errno!=EAGAIN && errno!=EWOULDBLOCK) { client_failure(c,errno,0);goto done; }
+        if (got<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR) { client_failure(c,errno,0);goto done; }
         if (got==0) c->tail_eof=1;
         if (got>0) *bytes=(uint32_t)got;
     }
-    if (!maintenance_peer_poll(c) || !client_point(c,1)) goto done;
+    if (!maintenance_peer_poll(c,1) || !client_point(c,1)) goto done;
     *eof=c->tail_eof;*exited=c->peer_exited;ready=1;
 done:return client_leave(c,ready);
 }

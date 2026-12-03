@@ -15,6 +15,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 TARGET = 'x86_64-pc-windows-msvc'
+CLI = 'mrk.exe'
 SHELL = 'mobile-release-kit-desktop.exe'
 PUBLISHER = 'mrk-windows-runtime-publish.exe'
 NAMESPACE = uuid.UUID('40694ebf-3ae5-568c-b89a-d4d46075a688')
@@ -23,7 +24,12 @@ NS = 'http://wixtoolset.org/schemas/v4/wxs'
 LIMIT = 512 * 1024 * 1024
 TOTAL = 1024 * 1024 * 1024
 RUNTIME_FILE_COUNT = 67
-SOURCE_REQUIRED = {
+NOTICES_NAME = 'THIRD-PARTY-NOTICES.txt'
+NOTICES_DIR = 'desktop/packaging/windows/notices/'
+NOTICES_SOURCE = NOTICES_DIR + NOTICES_NAME
+NOTICES_INDEX = NOTICES_DIR + 'third-party-inputs.json'
+NOTICE_LOCKS = {'desktop/src-tauri/Cargo.lock', 'desktop/package-lock.json'}
+SOURCE_REQUIRED = NOTICE_LOCKS | {NOTICES_SOURCE, NOTICES_INDEX,
     'desktop/package.json', 'desktop/github-ca.pem',
     'desktop/src-tauri/src/lib.rs',
     'desktop/src-tauri/src/lib_windows_packaging.rs',
@@ -46,6 +52,7 @@ SOURCE_REQUIRED = {
     'desktop/native/windows-installed-native/src/publication_exclusion.rs',
     'desktop/native/windows-installed-native/src/lib.rs',
     'desktop/src-tauri/build.rs', 'desktop/src-tauri/Cargo.toml',
+    'desktop/src-tauri/src/installed_cli_main.rs', 'desktop/src-tauri/src/installed_cli.rs',
     'desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/tauri.conf.json',
 }
 # Exact cumulative successor implementation inputs; source/tree remains authoritative.
@@ -263,7 +270,11 @@ def validate(source, inputs, binding, expected):
     need(package['name'] == 'mobile-release-kit-desktop' and package['version'] == b['version']
          and config['productName'] == 'Mobile Release Kit', 'desktop package metadata differs')
     need(config['version'] == b['version'] and config['identifier'] == 'dev.mobile-release-kit.desktop' and config['bundle']['active'] is False, 'product mapping')
-    expected_paths = {SHELL, PUBLISHER} | {'runtime/' + p for p in roster(source)}
+    index = decode(read(source / NOTICES_INDEX, 1024 * 1024))
+    need(index['lockfiles'] == {name: b['sourceFiles'][name] for name in NOTICE_LOCKS}
+         and index['targets'] == [TARGET] and index['workspaces'] == ['src-tauri']
+         and index['noticeSha256'] == b['sourceFiles'][NOTICES_SOURCE], 'stale Windows notices')
+    expected_paths = {SHELL, PUBLISHER, CLI} | {'runtime/' + p for p in roster(source)}
     need(isinstance(b['files'], dict) and set(b['files']) == expected_paths, f'exact {len(expected_paths)} input files required')
     actual = set()
     # Bounded traversal; no recursive symlink following, hidden extras or empty directories.
@@ -315,6 +326,9 @@ def identity(b):
             'productCode': str(uuid.uuid5(NAMESPACE, 'product:' + b['version'])).upper(),
             'assemblyBindingSha256': digest(canonical), 'packageCode': None}
 
+def msi_filename(value):
+    return 'MobileReleaseKit-' + version(value) + '-windows-x64.msi'
+
 def assembly(b):
     ET.register_namespace('', NS)
     def add(parent, tag, **attrs): return ET.SubElement(parent, '{'+NS+'}'+tag, attrs)
@@ -323,8 +337,7 @@ def assembly(b):
     package = add(root, 'Package', Name='Mobile Release Kit', Manufacturer='Mobile Release Kit', Version=b['version'],
                   ProductCode=ids['productCode'], UpgradeCode=ids['upgradeCode'],
                   Scope='perMachine', InstallerVersion='500', Compressed='yes')
-    # Deliberate constant, not a public MSI property an operator can override.
-    add(package, 'Launch', Condition='0', Message='NONSHIPPING: native transaction owner and Windows installed consumer are unqualified.')
+    add(package, 'Launch', Condition='VersionNT64', Message='Mobile Release Kit requires 64-bit Windows.')
     add(package, 'MediaTemplate', EmbedCab='yes')
     pf = add(package, 'StandardDirectory', Id='ProgramFiles64Folder')
     app = add(pf, 'Directory', Id='MRKApp', Name='Mobile Release Kit')
@@ -333,13 +346,16 @@ def assembly(b):
     manifest_dir = add(target, 'Directory', Id='MRKManifest', Name=b['manifestSha256'])
     python = add(manifest_dir, 'Directory', Id='MRKPython', Name='python')
     feature = add(package, 'Feature', Id='Main', Title='Mobile Release Kit', Level='1')
-    for name in sorted(b['files']):
+    for name in sorted([*b['files'], NOTICES_NAME]):
         parent = python if name.startswith('runtime/python/') else manifest_dir if name.startswith('runtime/') else app
         key = 'F' + digest(name.encode())[:24]
         # Path-stable GUIDs; manifest directory is part of the runtime-input identity.
         dest = name if not name.startswith('runtime/') else b['manifestSha256'] + '/' + name
         component = add(parent, 'Component', Id='C'+key, Guid=str(uuid.uuid5(NAMESPACE, 'component:'+dest)).upper(), Bitness='always64')
         add(component, 'File', Id=key, Name=PurePosixPath(name).name, Source='payload/' + name, KeyPath='yes')
+        if name == CLI:
+            add(component, 'Environment', Id='MrkCliPath', Name='PATH', Value='[MRKApp]',
+                Action='set', Part='last', System='yes', Permanent='no')
         add(feature, 'ComponentRef', Id='C'+key)
     # Unscheduled until a native owner can hold originals through exit and block
     # maintenance after parent death. No registry receipt can supply that proof.
@@ -376,15 +392,20 @@ def prepare(source, inputs, binding, expected, output):
             need_unchanged(opened, os.fstat(reader.fileno()), 'copy source changed')
         need_unchanged(before, regular(src), 'copy pathname changed')
         need(count == row['size'] and h.hexdigest() == row['sha256'], 'copy digest mismatch')
+    notice = read(source / NOTICES_SOURCE, 4 * 1024 * 1024)
+    need(digest(notice) == b['sourceFiles'][NOTICES_SOURCE], 'notice copy digest mismatch')
+    with (output / 'payload' / NOTICES_NAME).open('xb') as writer:
+        writer.write(notice)
     # Any failed copy leaves its exclusive output occupied for diagnosis; no cleanup.
     # Bytes are staged as DATA; signature/PE/ACL checks remain native gates.
     (output / 'Package.wxs').write_text(assembly(b))
     (output / 'binding.json').write_text(json.dumps(b, indent=2) + '\n')
-    (output / 'assembly.json').write_text(json.dumps({'status':'NONSHIPPING_ASSEMBLY_ONLY', **identity(b),
+    (output / 'assembly.json').write_text(json.dumps({'status':'PRODUCTION_MSI_ASSEMBLY', **identity(b),
         'target': TARGET, 'wixArchitecture': 'x64', 'version': b['version'],
+        'msiFilename': msi_filename(b['version']),
         'inputBindingSha256': expected, 'compilerExecuted': False, 'installerExists': False,
         'payloadLayout': 'payload/<binding files keys>', 'nativeTransactionOwnerQualified': False,
-        'installedConsumerQualified': False}, indent=2) + '\n')
+        'installedConsumerQualified': False, 'signatureVerified': False}, indent=2) + '\n')
     return b
 
 def require_build_qualification():

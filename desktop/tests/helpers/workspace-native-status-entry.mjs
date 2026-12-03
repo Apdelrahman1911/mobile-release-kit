@@ -83,6 +83,23 @@ async function run() {
   createRoot(document.getElementById('root')).render(React.createElement(Boundary, null, React.createElement(App)));
   await wait(() => calls.includes('app_info') && button('Open another project folder') && !button('Open another project folder').disabled, 'initial connection');
   await settle();
+  if (globalThis.fixturePlatform) {
+    const mac = globalThis.fixturePlatform === 'macos';
+    if (!mac && document.getElementById('apple-signing-setup-title'))
+      throw Error('Unexpected Apple signing setup');
+    await click('Build & release');
+    await click('Local Builds');
+    if (Boolean(document.getElementById('release-ios-build')) !== mac)
+      throw Error('Incorrect iOS archive visibility');
+    if (Boolean(document.getElementById('release-android-build')) !== (globalThis.fixturePlatform !== 'windows'))
+      throw Error('Incorrect Android build visibility');
+    if (document.body.textContent.includes('Sign locally with my upload key') !== mac)
+      throw Error('Incorrect Android signing visibility');
+    await click('Store Release');
+    if (!document.getElementById('release-store-operations')) throw Error('Store operations missing');
+    report({ok: true, platform: globalThis.fixturePlatform});
+    return;
+  }
   await burst('no-project-status-backlog');
   if (done) return;
 
