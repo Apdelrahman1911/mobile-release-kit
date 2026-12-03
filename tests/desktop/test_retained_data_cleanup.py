@@ -1,0 +1,157 @@
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "desktop/tools"))
+import retained_data_cleanup as clean
+
+
+class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.local = self.home / "AppData/Local"
+        self.project = self.home / "project"
+        self.project.mkdir()
+        (self.project / "key").write_text("keep")
+
+    def test_platform_directory_rosters(self):
+        self.assertEqual(clean.locations("win32", self.home, {}, self.local), [self.local / clean.APP])
+        paths = clean.locations("darwin", self.home, {})
+        self.assertEqual(len(paths), 24)
+        for domain in (clean.APP, clean.APP+".entry", clean.APP+".launcher"):
+            for filename in ("Preferences/"+domain+".plist", "Saved Application State/"+domain+".savedState",
+                             "HTTPStorages/"+domain+".binarycookies"):
+                self.assertIn(self.home / "Library" / filename, paths)
+        paths = clean.locations("linux", self.home, {"XDG_DATA_HOME": str(self.home / "storage")})
+        self.assertEqual(paths, [self.home/"storage"/clean.APP, self.home/".cache"/clean.APP,
+                                 self.home/".config"/clean.APP])
+
+    def test_refuses_relative_external_nested_or_traversal_roots(self):
+        for value in ("relative", "/", str(self.home/"x/../project"), str(self.home/".cache"/clean.APP/"nested")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                clean.locations("linux", self.home, {"XDG_DATA_HOME": value})
+        with self.assertRaises(ValueError):
+            clean.locations("unknown", self.home, {})
+
+    def invoke(self, platform, *args, credentials=None):
+        output = StringIO()
+        cleanup = clean.cleanup
+        # Patch platform selection after obtaining native Path objects. File
+        # operations still use the host implementation and disposable paths.
+        with patch.object(clean, "user_folders", return_value=(self.home, self.local)), \
+                patch.object(clean, "cleanup", side_effect=lambda a, r: cleanup(a, r, platform)), patch.dict(os.environ, {}, clear=True), \
+                patch.object(clean, "credentials", credentials or Mock()), patch.object(clean.subprocess, "run"), \
+                redirect_stdout(output):
+            result = clean.main([*args, "--json"])
+        return result, json.loads(output.getvalue())
+
+    def test_default_confirmation_and_project_preservation(self):
+        for platform in ("linux", "win32", "darwin"):
+            target = clean.locations(platform, self.home, {}, self.local)[0]
+            child = target / "nested/history"
+            child.parent.mkdir(parents=True)
+            child.write_text("fixture")
+            credentials = Mock()
+            result, report = self.invoke(platform, credentials=credentials)
+            self.assertEqual((result, report["mode"]), (0, "dry-run"))
+            self.assertTrue(child.exists())
+            credentials.assert_not_called()
+            result, report = self.invoke(platform, "--confirm", clean.TOKEN, credentials=credentials)
+            self.assertEqual(result, 0, report)
+            self.assertIn(str(target.relative_to(self.home)), report["removed"])
+            credentials.assert_called_once_with(platform)
+            self.assertFalse(target.exists())
+            self.assertEqual((self.project/"key").read_text(), "keep")
+            self.assertEqual(self.invoke(platform, "--dry-run")[1]["present"], [])
+
+    def test_invalid_confirmation(self):
+        for args in (["--confirm", "yes"], ["--dry-run", "--confirm", clean.TOKEN]):
+            with redirect_stderr(StringIO()), patch.object(clean, "cleanup") as cleanup, self.assertRaises(SystemExit):
+                clean.main(args)
+            cleanup.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink fixture")
+    def test_links_refused_before_any_deletion(self):
+        target = self.home / ".local/share" / clean.APP
+        target.mkdir(parents=True)
+        keep = target / "history"
+        keep.touch()
+        other = self.home/".cache"/clean.APP
+        other.mkdir(parents=True)
+        link = other / "link"
+        link.symlink_to(self.project, target_is_directory=True)
+        credentials = Mock()
+        self.assertEqual(self.invoke("darwin", "--dry-run")[0], 0)
+        for candidate in (link, other, other.parent):
+            if not candidate.is_symlink():
+                candidate.rmdir()
+                candidate.symlink_to(self.project, target_is_directory=True)
+            result, report = self.invoke("linux", "--confirm", clean.TOKEN, credentials=credentials)
+            self.assertEqual(result, 1, report)
+            credentials.assert_not_called()
+            self.assertTrue(keep.exists())
+            candidate.unlink()
+        self.assertTrue((self.project/"key").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction fixture")
+    def test_windows_junction_preserves_project(self):
+        target = self.local / clean.APP
+        target.mkdir(parents=True)
+        link = target / "redirect"
+        subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(self.project)],
+                       check=True, capture_output=True)
+        try:
+            result, report = self.invoke("win32", "--confirm", clean.TOKEN)
+            self.assertEqual(result, 1, report)
+            self.assertTrue((self.project / "key").exists())
+        finally:
+            link.rmdir()
+
+    def test_wrong_target_type_is_preserved(self):
+        leaf = self.home / "Library/Preferences" / (clean.APP + ".plist")
+        leaf.mkdir(parents=True)
+        (leaf / "unexpected-content").touch()
+        rc, report = self.invoke("darwin", "--confirm", clean.TOKEN)
+        self.assertEqual(rc, 1, report)
+        self.assertTrue(leaf.is_dir())
+
+    def test_special_entries_and_reparse_points(self):
+        for mode, attributes in [(stat.S_IFDIR, 0x400), (stat.S_IFSOCK, 0), (stat.S_IFLNK, 0)]:
+            with self.assertRaises(ValueError):
+                clean.check_entry(SimpleNamespace(st_mode=mode, st_file_attributes=attributes))
+
+    def test_credential_failure_preserves_files(self):
+        target = self.local / clean.APP
+        target.mkdir(parents=True)
+        rc, report = self.invoke("win32", "--confirm", clean.TOKEN, credentials=Mock(side_effect=OSError("locked")))
+        self.assertEqual((rc, report["status"]), (1, "incomplete"))
+        self.assertTrue(target.exists())
+
+    def test_linux_keyring_filter(self):
+        item = Mock()
+        item.get_attributes.return_value = dict(clean.ATTRIBUTES, **{"vault-id": "a"*32, "generation-id": "b"*32})
+        store = Mock()
+        store.Collection.return_value.search_items.side_effect = [[item], []]
+        with patch.dict(sys.modules, secretstorage=store):
+            clean.credentials("linux")
+        self.assertEqual(store.Collection.call_args.args[1], "/org/freedesktop/secrets/collection/login")
+        item.delete.assert_called_once()
+        item.get_secret.assert_not_called()
+        self.assertEqual(store.Collection.return_value.search_items.call_args.args, (clean.ATTRIBUTES,))
+
+    def test_mac_keychain_only_exact_services_and_propagates_refusal(self):
+        returns = [SimpleNamespace(returncode=n) for n in (0, 44, 44, 1)]
+        with patch.object(clean.subprocess, "run", side_effect=returns) as run, self.assertRaises(ValueError):
+            clean.credentials("darwin")
+        self.assertEqual([c.args[0][-1] for c in run.call_args_list], [clean.SERVICES[0], *clean.SERVICES])
