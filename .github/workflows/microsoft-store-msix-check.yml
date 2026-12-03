@@ -1,0 +1,26 @@
+name: Microsoft Store MSIX packaging check
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/microsoft-store-*.yml
+      - packaging/microsoft-store/**
+      - desktop/src-tauri/icons/icon.png
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msix-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Store identity and authentication behavior offline
+        run: python -B -m unittest discover -s packaging/microsoft-store
+      - name: Pack and inspect a disposable MSIX fixture
+        shell: pwsh
+        run: ./packaging/microsoft-store/Test-MsixPackaging.ps1

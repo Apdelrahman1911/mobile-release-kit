@@ -242,14 +242,39 @@ function Session($label) {
   Step "$label-after-exit" @{ remainingProductProcesses = $left.Count }
 }
 try {
-  $msi = Join-Path $Stage 'MobileReleaseKit-NONSHIPPING.msi'; $mst = Join-Path $Stage 'DISPOSABLE-VALIDATION-ONLY.mst'
-  Step 'inputs' @{ msiSha256 = (Get-FileHash $msi -Algorithm SHA256).Hash; mstSha256 = (Get-FileHash $mst -Algorithm SHA256).Hash; runnerEnableLua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue).EnableLUA }
+  $binding = Get-Content (Join-Path $Stage 'binding.json') -Raw | ConvertFrom-Json
+  $msiName = "MobileReleaseKit-$($binding.version)-windows-x64.msi"
+  $msi = Join-Path $Stage $msiName
+  Step 'inputs' @{ msiFilename = $msiName; msiSha256 = (Get-FileHash $msi -Algorithm SHA256).Hash; transformRequired = $false; runnerEnableLua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue).EnableLUA }
   $log = Join-Path $Evidence 'install.log'
-  $i = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", "TRANSFORMS=`"$mst`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
+  $i = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
   Step 'install' @{ exitCode = $i.ExitCode }
   if ($i.ExitCode -ne 0) { throw "msiexec install returned $($i.ExitCode)" }
   $exe = Join-Path ${env:ProgramFiles} 'Mobile Release Kit\mobile-release-kit-desktop.exe'
   if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+  $appDir = Split-Path $exe
+  $cli = Join-Path $appDir 'mrk.exe'
+  function MachinePathEntries {
+    ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') | ForEach-Object { $_.TrimEnd('\') }
+  }
+  if (!(Test-Path $cli) -or $appDir -notin (MachinePathEntries)) { throw 'Installed CLI or machine PATH entry missing' }
+  $oldPath = $env:Path
+  try {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    if ((Get-Command mrk.exe -CommandType Application).Source -ne $cli) { throw 'Unexpected CLI on machine PATH' }
+    $version = & mrk.exe --version
+    if ($LASTEXITCODE -ne 0 -or $version -ne 'mrk application-observation protocol 1') { throw 'Installed CLI version failed' }
+    $json = & mrk.exe capabilities --json
+    if ($LASTEXITCODE -ne 0 -or ($json | ConvertFrom-Json).protocolVersion -ne 1) { throw 'Installed CLI capabilities failed' }
+    Step 'installed-cli' @{ protocolVersion = 1 }
+  } finally { $env:Path = $oldPath }
+  $binding = Get-Content (Join-Path $Stage 'binding.json') -Raw | ConvertFrom-Json
+  $installedNotice = Join-Path (Split-Path $exe) 'THIRD-PARTY-NOTICES.txt'
+  $noticeHash = (Get-FileHash $installedNotice -Algorithm SHA256).Hash
+  if ($noticeHash -ne $binding.sourceFiles.'desktop/packaging/windows/notices/THIRD-PARTY-NOTICES.txt') {
+    throw 'Installed third-party notices differ from the MSI source binding'
+  }
+  Step 'installed-notices' @{ sha256 = $noticeHash }
   $result.installedExecutable = $exe
   Step 'installed' @{ exeSha256 = (Get-FileHash $exe -Algorithm SHA256).Hash; files = @(Get-ChildItem (Split-Path $exe) -Recurse -File).Count }
   TestElevatedRefusal $exe
@@ -257,6 +282,7 @@ try {
   Session 'reopen'
   $u = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$(Join-Path $Evidence 'uninstall.log')`"") -Wait -PassThru
   Step 'uninstall' @{ exitCode = $u.ExitCode; executableRemains = (Test-Path $exe) }
+  if ((Test-Path $cli) -or $appDir -in (MachinePathEntries)) { throw 'MSI left CLI executable or PATH entry after uninstall' }
   if ($u.ExitCode -ne 0) { throw "msiexec uninstall returned $($u.ExitCode)" }
 } catch {
   $result.firstFailure = $_.Exception.Message

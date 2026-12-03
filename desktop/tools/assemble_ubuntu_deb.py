@@ -1,7 +1,7 @@
 """Nonshipping Ubuntu assembly; no compile, install, signing, or cleanup.
 
 Config is the existing stage_ubuntu_deb arguments as JSON. Receipt is independently
-admitted build evidence binding exact current source, compiler pair, runtime and
+admitted build evidence binding exact current source, compiler outputs, runtime and
 notices. A digest of a caller-created receipt is not compiler provenance.
 """
 import argparse
@@ -119,7 +119,14 @@ def assemble(config, receipt_path, receipt_sha, work):
     current_runtime(Path(config['runtime']))
     work.mkdir(mode=0o700)
     (work / 'debian').mkdir()
-    (work / 'debian/control').write_text('Source: mobile-release-kit-desktop\nSection: devel\nPriority: optional\nMaintainer: Mobile Release Kit contributors <noreply@github.com>\n\nPackage: mobile-release-kit-desktop\nArchitecture: amd64\nDescription: nonshipping validation assembly\n')
+    # dpkg-shlibdeps reads a source control file before the ELF dependency
+    # closure is known. Reuse the binary template for its package metadata.
+    template = (S.TEMPLATES / "control.in").read_text()
+    fields = dict(line.split(": ", 1) for line in template.splitlines() if line and not line.startswith(" "))
+    (work / "debian/control").write_text(
+        f"Source: {fields['Package']}\nSection: {fields['Section']}\nPriority: {fields['Priority']}\n"
+        f"Maintainer: {fields['Maintainer']}\n\nPackage: {fields['Package']}\n"
+        f"Architecture: {fields['Architecture']}\nDescription: {fields['Description']}\n")
     (work / 'debian/shlibs.local').write_text(
         ''.join(f'{lib} 3 mobile-release-kit-desktop (= {metadata.deb_version()})\n' for lib in ('libssl', 'libcrypto')))
     args = dict(config)

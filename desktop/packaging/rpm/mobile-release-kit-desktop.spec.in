@@ -16,6 +16,7 @@ exit 1
 
 %files
 %{_bindir}/mobile-release-kit-desktop
+%{_bindir}/mrk
 %{_prefix}/lib/mobile-release-kit/
 %{_datadir}/applications/mobile-release-kit.desktop
 %{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml

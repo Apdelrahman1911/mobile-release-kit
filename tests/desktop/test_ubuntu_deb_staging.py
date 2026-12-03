@@ -88,8 +88,13 @@ class DebianStaging(unittest.TestCase):
         self.assertEqual({p.name for p in root.iterdir()}, {"DEBIAN", "usr"})
         self.assertEqual((root / "usr/share/doc/mobile-release-kit-desktop/copyright").read_bytes(),
                          (SOURCE / "LICENSE").read_bytes())
+        icon = root / "usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
+        self.assertEqual(icon.read_bytes(), (SOURCE / "desktop/src-tauri/icons/icon.svg").read_bytes())
         metainfo, = (root / "usr/share/metainfo").iterdir()
         self.assertEqual(metainfo.read_bytes(), (S.TEMPLATES / metainfo.name).read_bytes())
+        cli = root / "usr/bin/mrk"
+        self.assertEqual(cli.read_bytes(), (self.args.compiled / "mrk").read_bytes())
+        self.assertEqual(stat.S_IMODE(cli.stat().st_mode), 0o755)
         prefix = root / "usr/lib/mobile-release-kit/runtime-input" / S.TARGET / self.args.manifest_sha256
         for row in self.records(self.args.runtime):
             copied = prefix / row["path"]
@@ -108,6 +113,13 @@ class DebianStaging(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((root / "DEBIAN" / name).stat().st_mode), 0o755)
         self.assertIn(b"Architecture: amd64\n", (root / "DEBIAN/control").read_bytes())
         self.assertEqual(result["files"], len(self.records(root)))
+
+    def test_missing_cli_refuses_even_with_matching_compiler_inventory(self):
+        (self.args.compiled / "mrk").unlink()
+        self.inventory("compiler_files", self.args.compiled)
+        with self.assertRaises(ValueError):
+            S.stage(self.args)
+        self.assertFalse(self.args.output.exists())
 
     def test_bad_inventory_manifest_protocol_or_control_refuses_before_output(self):
         for key, value in (("compiler_files_sha256", "0" * 64), ("prepared_files_sha256", "0" * 64),

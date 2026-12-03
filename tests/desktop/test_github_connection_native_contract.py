@@ -211,7 +211,7 @@ class GitHubNativeWiringTests(unittest.TestCase):
         installed = source("desktop/src-tauri/src/installed_runtime.rs")
         profile = section(runtime, LINUX_CFG + "\nimpl GitHubReadOnlyInstalledProfile {", "\n}")
         self.assertIn('bootstrap: cwd.join("github_connection_bootstrap.py")', profile)
-        self.assertIn('release == b"6.17.0-1022-azure"', profile)
+        self.assertIn('crate::installed_runtime::supported_kernel(sysname, machine, release)', profile)
         available = section(runtime, "pub(crate) fn github_readonly_installed_profile_available(", "\n    }")
         resolve = section(runtime, "pub(crate) fn resolve_github_readonly_installed(", "\n    }")
         self.assertIn("self.github_readonly_installed_profile()", available)
