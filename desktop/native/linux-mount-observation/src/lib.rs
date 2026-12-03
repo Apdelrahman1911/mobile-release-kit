@@ -24,6 +24,8 @@ pub const KNOWN_ATTRIBUTES: u64 = (uapi::MOUNT_ATTR_RDONLY | uapi::MOUNT_ATTR_NO
     | uapi::MOUNT_ATTR_NODIRATIME | uapi::MOUNT_ATTR_IDMAP | uapi::MOUNT_ATTR_NOSYMFOLLOW) as u64;
 pub const EXT4_MAGIC: u64 = uapi::EXT4_SUPER_MAGIC as u64;
 pub const XFS_MAGIC: u64 = uapi::XFS_SUPER_MAGIC as u64;
+// Linux UAPI <linux/magic.h> BTRFS_SUPER_MAGIC (0x9123683e), #89 / OD-21.
+pub const BTRFS_MAGIC: u64 = 0x9123_683e;
 pub const PROC_MAGIC: u64 = uapi::PROC_SUPER_MAGIC as u64;
 pub const NAMESPACE_MAGIC: u64 = uapi::NSFS_MAGIC as u64;
 
@@ -158,6 +160,9 @@ mod pure_tests {
         assert_eq!(ID_MAPPED & NO_EXEC, 0);
         assert_eq!(KNOWN_ATTRIBUTES & uapi::MOUNT_ATTR__ATIME as u64, NO_ATIME | STRICT_ATIME);
         assert_ne!(EXT4_MAGIC, XFS_MAGIC);
+        assert_ne!(EXT4_MAGIC, BTRFS_MAGIC);
+        assert_ne!(XFS_MAGIC, BTRFS_MAGIC);
+        assert_eq!(BTRFS_MAGIC, 0x9123_683e);
         assert_ne!(PROC_MAGIC, NAMESPACE_MAGIC);
     }
 }

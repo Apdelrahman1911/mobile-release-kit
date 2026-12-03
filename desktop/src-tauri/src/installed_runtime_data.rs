@@ -99,7 +99,7 @@ pub(crate) fn known_mount_attributes(attributes: u64) -> bool {
 }
 
 pub(crate) fn protected_mount(observation: mount::MountObservation) -> bool {
-    matches!(observation.filesystem_magic(), mount::EXT4_MAGIC | mount::XFS_MAGIC)
+    matches!(observation.filesystem_magic(), mount::EXT4_MAGIC | mount::XFS_MAGIC | mount::BTRFS_MAGIC)
         && known_mount_attributes(observation.attributes()) && observation.attributes() & mount::NO_EXEC == 0
 }
 
@@ -358,14 +358,65 @@ pub(crate) fn parse_root_mount(bytes: &[u8]) -> AdmissionResult<RootMount> {
             return Err(AdmissionFailure::Namespace);
         }
         if fields[4] != "/" { continue; }
-        if fields[3] != "/" || root.is_some() { return Err(AdmissionFailure::Namespace); }
+        if root.is_some() { return Err(AdmissionFailure::Namespace); }
         let magic = match fields[separator + 1] {
-            "ext4" => mount::EXT4_MAGIC, "xfs" => mount::XFS_MAGIC,
+            "ext4" => {
+                if fields[3] != "/" { return Err(AdmissionFailure::Namespace); }
+                mount::EXT4_MAGIC
+            }
+            "xfs" => {
+                if fields[3] != "/" { return Err(AdmissionFailure::Namespace); }
+                mount::XFS_MAGIC
+            }
+            "btrfs" => {
+                if !btrfs_root_subvolume(fields[3], fields[separator + 3]) {
+                    return Err(AdmissionFailure::Namespace);
+                }
+                mount::BTRFS_MAGIC
+            }
             _ => return Err(AdmissionFailure::Mount),
         };
         root = Some(RootMount { old_id: id, device, magic });
     }
     root.ok_or(AdmissionFailure::Namespace)
+}
+
+fn btrfs_subvolume_path(path: &str) -> bool {
+    if !path.starts_with('/') || path.len() > 128 || path.ends_with('/') {
+        return false;
+    }
+    let mut parts = 0usize;
+    for component in path[1..].split('/') {
+        parts += 1;
+        if component.is_empty() || component == "." || component == ".." || parts > 8 {
+            return false;
+        }
+        if !component.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@')) {
+            return false;
+        }
+    }
+    parts > 0
+}
+
+fn btrfs_root_subvolume(root_field: &str, super_options: &str) -> bool {
+    if root_field == "/" {
+        return true;
+    }
+    if !btrfs_subvolume_path(root_field) {
+        return false;
+    }
+    // Require an exact kernel-reported `subvol=<root_field>` superblock option
+    // so an arbitrary directory bind-mount cannot impersonate a Btrfs root subvolume.
+    let mut matched = false;
+    for option in super_options.split(',') {
+        if let Some(subvol) = option.strip_prefix("subvol=") {
+            if subvol != root_field || matched {
+                return false;
+            }
+            matched = true;
+        }
+    }
+    matched
 }
 
 fn release_value(value: &str) -> AdmissionResult<&str> {

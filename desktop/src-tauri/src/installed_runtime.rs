@@ -2459,6 +2459,38 @@ mod pure_tests {
     }
 
     #[test]
+    fn mountinfo_admits_fedora_opensuse_btrfs_subvolumes_and_refuses_tampering() {
+        let fedora = "29 1 0:31 /root / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,seclabel,compress=zstd:1,subvol=/root\n30 29 0:22 / /proc rw,nosuid,nodev,noexec - proc proc rw\n";
+        let opensuse = "29 1 0:31 /@/.snapshots/1/snapshot / rw,relatime shared:1 - btrfs /dev/sda2 rw,subvol=/@/.snapshots/1/snapshot\n";
+        let plain = "29 1 0:31 / / rw,relatime shared:1 - btrfs /dev/sda2 rw\n";
+        let expected = RootMount { old_id: 29, device: (0, 31), magic: mount::BTRFS_MAGIC };
+        assert_eq!(parse_root_mount(fedora.as_bytes()), Ok(expected));
+        assert_eq!(parse_root_mount(opensuse.as_bytes()), Ok(expected));
+        assert_eq!(parse_root_mount(plain.as_bytes()), Ok(expected));
+        // Adversarial Btrfs / mount tampering MUST stay refused
+        for bad in [
+            // Subvolume root without matching superblock subvol= option (bind-mount spoof)
+            "29 1 0:31 /root / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,compress=zstd:1\n",
+            // Mismatched subvol= option
+            "29 1 0:31 /root / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,subvol=/other\n",
+            // Duplicate subvol= options
+            "29 1 0:31 /root / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,subvol=/root,subvol=/root\n",
+            // Traversal / malformed subvolume paths
+            "29 1 0:31 /../root / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,subvol=/../root\n",
+            "29 1 0:31 /root/ / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,subvol=/root/\n",
+            "29 1 0:31 /root//a / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,subvol=/root//a\n",
+            "29 1 0:31 /root\\057a / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,subvol=/root\\057a\n",
+            // Duplicate root mount
+            "29 1 0:31 /root / rw,relatime shared:1 - btrfs /dev/nvme0n1p3 rw,subvol=/root\n31 1 0:31 /root / rw - btrfs /dev/nvme0n1p3 rw,subvol=/root\n",
+            // Non-btrfs must NOT accept subroots
+            "29 1 8:2 /root / rw,relatime shared:1 - xfs /dev/sda2 rw,subvol=/root\n",
+            "29 1 0:31 /root / rw,relatime shared:1 - overlay overlay rw,subvol=/root\n",
+        ] {
+            assert!(parse_root_mount(bad.as_bytes()).is_err(), "unexpectedly admitted: {bad}");
+        }
+    }
+
+    #[test]
     fn os_identity_requires_exact_distribution_and_version() {
         assert_eq!(ubuntu_2404(b"NAME=Ubuntu\nID=ubuntu\nVERSION_ID=\"24.04\"\n"), Ok(()));
         for value in [b"ID=ubuntu\nVERSION_ID=22.04\n".as_slice(), b"ID=debian\nVERSION_ID=24.04\n",
