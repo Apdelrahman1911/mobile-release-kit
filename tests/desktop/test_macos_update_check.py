@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("macos_update_check", ROOT / "desktop/tools/macos_update_check.py")
@@ -183,6 +184,37 @@ class LaunchSmokeSourceTests(unittest.TestCase):
 
 
 
+class PrepareQuitObservationTests(unittest.TestCase):
+    def test_app_disappearance_without_confirmed_quit_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(M, "recent_crashes", return_value=[]), \
+             mock.patch.object(M, "start_app_window", return_value=123), \
+             mock.patch.object(M, "click_when_ready", side_effect=lambda pid, work, title, *args: {"clicked": title}), \
+             mock.patch.object(M, "payload_pids", return_value=[]), \
+             mock.patch.object(M.subprocess, "run"), \
+             self.assertRaisesRegex(M.Failed, "prepare-quit-sheet-unconfirmed"):
+            M.exercise_prepare_quit(Path(folder), Path(folder), [], {})
+
+    def test_confirmed_cleanup_requires_absent_service_and_empty_census(self):
+        for status, process, expected in [(113, "", None), (0, "", "helper-still-registered"),
+                                          (113, str(M.APP / "Contents/MacOS/helper"), "left-installed-processes")]:
+            with self.subTest(status=status, process=process), \
+                 mock.patch.object(M, "android_helper_status", return_value=status), \
+                 mock.patch.object(M, "run", return_value=(mock.Mock(returncode=0, stdout=process), {})):
+                if expected:
+                    with self.assertRaisesRegex(M.Failed, expected):
+                        M.confirm_prepare_cleanup({})
+                else:
+                    result = {}
+                    M.confirm_prepare_cleanup(result)
+                    self.assertEqual(result, {"helperStatusAfterPrepare": 113, "remainingInstalledProcesses": 0})
+
+    def test_failed_process_lookup_is_not_absence(self):
+        with mock.patch.object(M.subprocess, "run", return_value=mock.Mock(returncode=2)), \
+             self.assertRaisesRegex(M.Failed, "payload-process-query-failed"):
+            M.payload_pids()
+
+
 class FirstLaunchObservationTests(unittest.TestCase):
     """#45/#46/#50 first-launch evidence; no app, osascript or CLI runs."""
 
@@ -195,12 +227,13 @@ class FirstLaunchObservationTests(unittest.TestCase):
         self.assertIn("e.click()", M.UI_JXA)
         self.assertIn("AXStaticText", M.UI_JXA)
 
-    def observe(self, overview, tools, cli_rc=3, cli_text="... CLI / AI access ..."):
-        from unittest import mock
-        replies = iter([overview, {"clicked": "Build tools", "role": "AXLink"}, tools])
+    def observe(self, overview, tools, cli_rc=3, cli_text="... CLI / AI access ...", followups=()):
+        clock = iter(range(0, 120, 3))
+        replies = iter([overview, {"clicked": "Build tools", "role": "AXLink"}, tools, *followups])
         cli = mock.Mock(returncode=cli_rc, stdout=cli_text, stderr="")
         with tempfile.TemporaryDirectory() as folder, \
-             mock.patch.object(M, "ui_query", side_effect=lambda *a, **k: next(replies)), \
+             mock.patch.object(M, "ui_query", side_effect=lambda *a, **k: next(replies, {"error": "no-window"})), \
+             mock.patch.object(M.time, "monotonic", side_effect=lambda: next(clock)), \
              mock.patch.object(M.time, "sleep"), \
              mock.patch.object(M.subprocess, "run", return_value=cli):
             return M.first_launch_observe(123, Path(folder), Path(folder), "first-launch")
@@ -214,20 +247,31 @@ class FirstLaunchObservationTests(unittest.TestCase):
         unseen = self.observe({"error": "timeout"}, {"error": "no-window"})
         self.assertEqual((unseen["runtimeCard"], unseen["overviewError"]), ("not-observed", "timeout"))
 
+    def test_cold_loading_card_settles_on_original_connection(self):
+        observed = self.observe({}, {"texts": ["Runtime unavailable", "Not loaded"]},
+                                followups=[{"texts": ["Bundled runtime", "available"]}])
+        self.assertEqual(observed["runtimeCard"], "bundled")
+
+    def test_collapsed_card_is_opened_despite_stale_overview_text(self):
+        observed = self.observe({"texts": ["Runtime unavailable"]}, {"texts": []},
+                                followups=[{"clicked": M.RUNTIME_DETAILS_LABEL}, {"texts": ["Bundled runtime"]}])
+        self.assertEqual(observed["runtimeCard"], "bundled")
+        self.assertEqual(observed["runtimeDetails"]["clicked"], M.RUNTIME_DETAILS_LABEL)
+
     def test_workspace_error_and_cli_guidance_are_recorded(self):
         value = self.observe({"texts": ["Minified React error #185"]}, {"texts": ["Bundled runtime"]},
                              cli_rc=0, cli_text="{}")
         self.assertEqual(value["workspaceErrorMarkers"], ["Minified React error"])
         self.assertEqual(value["cliStatus"], {"returncode": 0, "guidance": False})
 
-    def test_fresh_check_enforces_only_definite_failures(self):
+    def test_fresh_check_requires_observed_first_connection(self):
         source = (ROOT / "desktop/tools/macos_update_check.py").read_text()
         fresh = source[source.index("def fresh_check"):source.index("SHEET_JXA = ")]
         for reason in ('"fresh-first-launch-runtime-unavailable"', '"fresh-first-launch-workspace-error"',
                        '"fresh-cli-status-guidance"'):
             self.assertIn(reason, fresh)
         self.assertIn('observe=first_launch_observe', fresh)
-        self.assertIn('!= "unavailable"', fresh)
+        self.assertIn('need(ui.get("runtimeCard") == "bundled", "fresh-first-launch-runtime-unobserved")', fresh)
 
 
 if __name__ == "__main__":
