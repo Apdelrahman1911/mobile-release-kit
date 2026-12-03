@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "submission_enabled": false,
+  "product_id": "9NC323KV4W9D",
+  "package_name": "Abdelrahmanfahmyawad.MobileReleaseKit",
+  "locale": "en-us",
+  "title": "Mobile Release Kit",
+  "category": "Developer tools",
+  "pricing": "Free",
+  "short_description": "Desktop release workspace for preparing, inspecting, and validating Android and mobile app releases.",
+  "description": "Mobile Release Kit is a local-first desktop release workspace for mobile engineering teams. Organize release inputs, review project configuration, validate build artifacts, manage release metadata, and prepare store release workflows from one auditable interface.\n\nKey capabilities on Windows:\n- Inspect Android APK and AAB artifacts, manifests, and release readiness checks locally.\n- Review and edit store metadata text and visual assets before release.\n- Inspect local Git repository state, branches, tags, and release history.\n- Connect to GitHub using Device Flow or personal access tokens with explicit least-privilege controls.\n- Review Google Play Console and App Store Connect release dashboards (read-only and explicitly confirmed operations).\n\nPlatform note: Native iOS Xcode archiving and Apple macOS notarization require macOS with Xcode and are not executed on Windows.",
+  "features": [
+    "Local-first desktop workspace for mobile release preparation and preflight validation",
+    "Android APK and AAB artifact inspection with manifest and signing readiness checks",
+    "Store metadata text and screenshot asset review workflows",
+    "Local Git branch, tag, and release history inspection",
+    "Explicitly gated GitHub connection and release workflow visibility",
+    "Read-only and confirmation-gated Store Console status views"
+  ],
+  "support_url": "https://github.com/Apdelrahman1911/mobile-release-kit/blob/main/SUPPORT.md",
+  "privacy_policy_url": "https://github.com/Apdelrahman1911/mobile-release-kit/blob/main/SECURITY.md",
+  "minimum_os": "Windows 10 version 2004 (build 19041) or later (x64)",
+  "platform_disclosures": [
+    "iOS Xcode archiving and Apple notarization require macOS and are clearly marked unavailable on Windows.",
+    "Some release workflows require external developer tools (such as Git or Android SDK) and user-provided store or GitHub accounts."
+  ],
+  "certification_notes": "Mobile Release Kit runs as an as-invoker full-trust desktop application (no automatic elevation). Network connections are only initiated when the user explicitly triggers GitHub or Store API actions. No telemetry is collected.",
+  "pre_submission_checklist": [
+    "Build and qualify an as-invoker Windows Store MSIX candidate with bundled runtime.",
+    "Run Windows App Certification Kit (WACK) against the exact MSIX candidate and archive the report.",
+    "Capture Windows 11 desktop screenshots using synthetic sample data (no personal credentials or private projects).",
+    "Complete Partner Center age-rating questionnaire and review markets, pricing, and support metadata.",
+    "Obtain explicit owner approval before any Partner Center upload or certification submission."
+  ]
+}
