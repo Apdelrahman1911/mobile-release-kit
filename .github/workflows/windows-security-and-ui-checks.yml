@@ -1,0 +1,146 @@
+name: Windows security boundaries and UI automation checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-security-and-ui-checks.yml
+      - desktop/native/windows-installed-native/**
+      - desktop/packaging/windows/**
+      - desktop/src-tauri/src/shell_windows.rs
+      - desktop/tools/windows_security_ui_check.py
+      - docs/security/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-security-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-native-security-tests:
+    name: Windows native privilege-boundary tests
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-win-sec-target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+      - name: Run Windows token, ACL, and credential boundary tests
+        shell: bash
+        run: cargo test --manifest-path desktop/native/windows-installed-native/Cargo.toml --lib -- --nocapture
+      - name: Run Windows privileged publication boundary tests
+        shell: bash
+        run: cargo test --manifest-path desktop/native/windows-installed-native/Cargo.toml --features runtime-publication --lib -- --nocapture
+      - name: Run Windows desktop UI native invariant tests
+        shell: bash
+        run: cargo test --manifest-path desktop/native/windows-installed-native/Cargo.toml --features desktop-ui --lib -- --nocapture
+
+  windows-ui-test-actions-smoke:
+    name: Windows UI automation and elevated-refusal smoke
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-win-ui-target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: 8d1fdc28f271bcc12778255d803723ab76a0c033 # v4.4.2
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Build desktop frontend
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Build Windows desktop shell
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
+      - name: Start loopback Windows UI security observer
+        id: observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(python -I -B - <<'PY'
+          import hashlib, json, os, secrets, tempfile
+          from pathlib import Path
+          work = Path(tempfile.mkdtemp(prefix="mrk-win-ui-sec.", dir=os.environ["RUNNER_TEMP"]))
+          (work / "evidence").mkdir(parents=True, exist_ok=True)
+          token = secrets.token_hex(32)
+          (work / "token").write_text(token + "\n", encoding="utf-8")
+          previous = sorted(map(str, Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")))
+          (work / "previous-sessions.json").write_text(json.dumps(previous), encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("token-digest=" + hashlib.sha256(token.encode("ascii")).hexdigest() + "\n")
+          print(str(work))
+          PY
+          )"
+          printf 'MRK_WIN_UI_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          (
+            set +e
+            python -I -B desktop/tools/windows_security_ui_check.py \
+              --work "$work" \
+              --action "$GITHUB_WORKSPACE/ui-action-source" \
+              --desktop-exe "$CARGO_TARGET_DIR/debug/mobile-release-kit-desktop.exe"
+            printf '%s\n' "$?" > "$work/observer-status"
+          ) > "$work/evidence/observer.log" 2>&1 &
+      - uses: ui-test-actions/ui-test-actions@8d1fdc28f271bcc12778255d803723ab76a0c033 # v4.4.2
+        with:
+          target: windows
+          transport: local
+          token-sha256: ${{ steps.observer.outputs.token-digest }}
+          duration-minutes: '5'
+          startup-timeout-seconds: '120'
+      - name: Require passing Windows UI security observer result
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((i=0; i<20; i++)); do
+            [[ -f "$MRK_WIN_UI_WORK/observer-status" ]] && break
+            sleep 1
+          done
+          cat "$MRK_WIN_UI_WORK/evidence/observer.log"
+          status="$(tr -d '\r\n' < "$MRK_WIN_UI_WORK/observer-status")"
+          [[ "$status" == "0" ]]
+      - name: Upload Windows UI security evidence
+        if: always() && env.MRK_WIN_UI_WORK != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-security-ui-evidence-${{ github.run_id }}
+          path: ${{ env.MRK_WIN_UI_WORK }}/evidence
+          retention-days: 7
+          if-no-files-found: warn

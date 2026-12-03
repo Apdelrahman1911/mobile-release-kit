@@ -19,11 +19,14 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'desktop/native/macos-installed-native/src/android_registration.m'
 
 
-def production_predicate() -> str:
+def production_function(signature: str) -> str:
     text = SOURCE.read_text()
-    start = text.index('static int maintenance_pipe_same(mrk_android_client *c,int fd,const struct stat *before) {')
+    start = text.index(signature)
     end = text.index('\n}\n', start) + 3
     return text[start:end]
+
+
+PIPE_SIGNATURE = "static int maintenance_pipe_same(mrk_android_client *c,int fd,const struct stat *before) {"
 
 
 HARNESS = r"""
@@ -79,10 +82,73 @@ int main(void) {
 """
 
 
+# Exercise the actual poll and drain step while injecting syscall results.
+POLL_HARNESS = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/event.h>
+#include <sys/stat.h>
+#include <unistd.h>
+typedef struct {
+    struct { int slots[8]; } facts;
+    int watcher_fd, peer_pid, peer_exited, role, maintenance_phase, tail_valid, tail_fd, tail_eof;
+    struct stat tail_identity;
+} mrk_android_client;
+
+static int polls, reads, allow_retry, checkpoint_phase, emit_exit, fail_code;
+static int client_valid(mrk_android_client *c) { return c != NULL; }
+static int client_enter(mrk_android_client *c, int mode) { return c && mode == 1; }
+static int client_leave(mrk_android_client *c, int ready) { return c && ready; }
+static int client_point(mrk_android_client *c, uint32_t cleanup) {
+    checkpoint_phase = cleanup;
+    return c && allow_retry;
+}
+static void client_failure(mrk_android_client *c, int code, int unknown) {
+    assert(c && unknown); fail_code = code;
+}
+static int maintenance_pipe_same(mrk_android_client *c, int fd, const struct stat *before) {
+    return fd == c->tail_fd && before == &c->tail_identity;
+}
+static int next_poll(struct kevent *event) {
+    if (++polls == 1) { errno = EINTR; return -1; }
+    if (!emit_exit) return 0;
+    EV_SET(event, 99, EVFILT_PROC, EV_EOF, NOTE_EXIT, 0, NULL);
+    return 1;
+}
+static ssize_t next_read(uint8_t *out) {
+    if (++reads == 1) { errno = EINTR; return -1; }
+    if (reads == 2) { *out = 42; return 1; }
+    return 0;
+}
+#define MRK_ANDROID_MAINTENANCE_BYTES 384
+#define kevent(fd, changes, nchanges, event, nevents, timeout) ((void)(timeout), next_poll(event))
+#define read(fd, output, capacity) next_read(output)
+PRODUCTION_POLL
+PRODUCTION_STEP
+int main(void) {
+    mrk_android_client c = {.role=3, .maintenance_phase=5, .tail_valid=1, .watcher_fd=7, .peer_pid=99};
+    c.facts.slots[6] = c.facts.slots[7] = 2;
+    assert(!maintenance_peer_poll(&c, 0));
+    assert(polls == 1 && checkpoint_phase == 0 && !c.peer_exited);
+    polls = 0; allow_retry = 1;
+    uint8_t out; uint32_t bytes, eof, exited;
+    assert(mrk_android_maintenance_step(&c, &out, 1, &bytes, &eof, &exited));
+    assert(!bytes && !eof && !exited && polls == 2 && checkpoint_phase == 1);
+    assert(mrk_android_maintenance_step(&c, &out, 1, &bytes, &eof, &exited));
+    assert(bytes == 1 && out == 42 && !eof && !exited);
+    emit_exit = 1; polls = 0;
+    assert(mrk_android_maintenance_step(&c, &out, 1, &bytes, &eof, &exited));
+    assert(!bytes && eof && exited && polls == 2 && !fail_code);
+}
+"""
+
+
 @unittest.skipUnless(sys.platform == 'darwin', 'Darwin pipe semantics')
 class MaintenancePipeTests(unittest.TestCase):
     def test_source_has_no_root_owner_pipe_predicate(self):
-        predicate = production_predicate()
+        predicate = production_function(PIPE_SIGNATURE)
         self.assertNotIn('st_uid==0', predicate)
         self.assertIn('now.st_uid==geteuid()', predicate)
         self.assertIn('now.st_gid==getegid()', predicate)
@@ -93,7 +159,13 @@ class MaintenancePipeTests(unittest.TestCase):
         self.assertIn('S_ISFIFO(now.st_mode)', predicate)
 
     def test_real_pipe_predicate(self):
-        code = HARNESS.replace('PREDICATE', production_predicate())
+        code = HARNESS.replace('PREDICATE', production_function(PIPE_SIGNATURE))
+        result = self.compile_and_run(code)
+        self.assertRegex(result.stdout, r'"negativeCases":(7|8)')
+        if os.geteuid() != 0:
+            self.assertIn('"formerOwnerPredicateHolds":false', result.stdout)
+
+    def compile_and_run(self, code):
         with tempfile.TemporaryDirectory(prefix='mrk-pipe-') as directory:
             source, binary = Path(directory) / 'pipe.c', Path(directory) / 'pipe'
             source.write_text(code)
@@ -102,9 +174,12 @@ class MaintenancePipeTests(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertRegex(result.stdout, r'"negativeCases":(7|8)')
-            if os.geteuid() != 0:
-                self.assertIn('"formerOwnerPredicateHolds":false', result.stdout)
+            return result
+
+    def test_interrupted_tail_and_exit_observations(self):
+        poll = production_function("static int maintenance_peer_poll(mrk_android_client *c,uint32_t cleanup) {")
+        step = production_function("int mrk_android_maintenance_step(")
+        self.compile_and_run(POLL_HARNESS.replace("PRODUCTION_POLL", poll).replace("PRODUCTION_STEP", step))
 
 
 if __name__ == '__main__':

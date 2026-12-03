@@ -1,9 +1,11 @@
 """Desktop release projections, Core compatibility, and Store Console IPC scope."""
 import json
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 
+from desktop.tools import desktop_version
 from mobile_release import __version__
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -12,24 +14,27 @@ DESKTOP = ROOT / "desktop"
 
 class DesktopVersionAndCapabilities(unittest.TestCase):
     def test_desktop_release_projections(self):
-        package = json.loads((DESKTOP / "package.json").read_text())
-        cargo = tomllib.loads((DESKTOP / "src-tauri/Cargo.toml").read_text())["package"]
-        locked = tomllib.loads((DESKTOP / "src-tauri/Cargo.lock").read_text())["package"]
-        npm = json.loads((DESKTOP / "package-lock.json").read_text())
-        release = DESKTOP / "macos-installed-inputs"
-        version = json.loads((release / "build-release.json").read_text())["packageVersion"]
-        projections = {
-            "npm": package["version"],
-            "npm lock": npm["version"],
-            "npm lock root": npm["packages"][""]["version"],
-            "Cargo": cargo["version"],
-            "Tauri": json.loads((DESKTOP / "src-tauri/tauri.conf.json").read_text())["version"],
-            "Intel": json.loads((release / "build-release-intel.json").read_text())["packageVersion"],
-        }
-        for name, value in projections.items():
-            with self.subTest(source=name):
-                self.assertEqual(value, version)
-        self.assertEqual([p["version"] for p in locked if p["name"] == cargo["name"]], [version])
+        self.assertEqual(desktop_version.project(DESKTOP),
+                         json.loads((DESKTOP / desktop_version.SOURCE).read_bytes())["packageVersion"])
+
+    def test_sync_updates_every_projection_after_editing_one_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            desktop = Path(tmp)
+            for name in {desktop_version.SOURCE, *(p for p, _ in desktop_version.projections())}:
+                (desktop / name).parent.mkdir(parents=True, exist_ok=True)
+                (desktop / name).write_bytes((DESKTOP / name).read_bytes())
+            source = desktop / desktop_version.SOURCE
+            build = json.loads(source.read_bytes())
+            build["packageVersion"] = "1.23.456"
+            source.write_text(json.dumps(build))
+            with self.assertRaisesRegex(ValueError, "Desktop version drift"):
+                desktop_version.project(desktop)
+            desktop_version.project(desktop, sync=True)
+            self.assertEqual(desktop_version.project(desktop), "1.23.456")
+            npm = json.loads((desktop / "package-lock.json").read_bytes())
+            self.assertEqual(npm["version"], npm["packages"][""]["version"])
+            self.assertEqual(npm["packages"]["node_modules/react"],
+                             json.loads((DESKTOP / "package-lock.json").read_bytes())["packages"]["node_modules/react"])
 
     def test_desktop_embeds_current_core_version(self):
         core = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]

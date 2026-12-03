@@ -341,3 +341,281 @@ mod credential_tests {
             + facts.aces.capacity() * size_of::<AceFact>() + facts.aces[0].sid.bytes.capacity()));
     }
 }
+
+#[cfg(test)]
+mod token_boundary_tests {
+    use super::*;
+
+    const ALLOWED_PRIVS: [u64; 5] = [19, 23, 25, 33, 34];
+
+    fn make_sid(authority: u8, sub: &[u32]) -> Sid {
+        let mut bytes = vec![1, sub.len() as u8, 0, 0, 0, 0, 0, authority];
+        for value in sub {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        match sid_at(&bytes, 0, bytes.len()) {
+            Ok(parsed) => parsed,
+            Err(_) => panic!("valid test SID failed to parse"),
+        }
+    }
+
+    fn ordinary_user() -> Sid { make_sid(5, &[21, 11, 22, 33, 1001]) }
+    fn system_sid() -> Sid { make_sid(5, &[18]) }
+    fn admins_sid() -> Sid { make_sid(5, &[32, 544]) }
+    fn trusted_installer_sid() -> Sid {
+        make_sid(5, &[80, 956008885, 3418522649, 1831038044, 1853292631, 2271478464])
+    }
+    fn users_sid() -> Sid { make_sid(5, &[32, 545]) }
+    fn medium_il() -> Sid { make_sid(16, &[8192]) }
+    fn high_il() -> Sid { make_sid(16, &[12288]) }
+    fn system_il() -> Sid { make_sid(16, &[16384]) }
+
+    fn aligned_len(value: usize) -> usize { (value + 3) & !3 }
+
+    fn build_single_sid_struct(header_size: usize, sid_field: usize, attr_field: usize, sid: &Sid, attributes: u32) -> Vec<u8> {
+        let sid_offset = aligned_len(header_size);
+        let mut raw = vec![0u8; sid_offset + sid.bytes.len()];
+        raw[sid_offset..sid_offset + sid.bytes.len()].copy_from_slice(&sid.bytes);
+        let ptr = (raw.as_ptr() as usize + sid_offset) as u64;
+        raw[sid_field..sid_field + 8].copy_from_slice(&ptr.to_le_bytes());
+        raw[attr_field..attr_field + 4].copy_from_slice(&attributes.to_le_bytes());
+        raw
+    }
+
+    fn token_user_buf(sid: &Sid, attributes: u32) -> Vec<u8> {
+        build_single_sid_struct(
+            size_of::<S::TOKEN_USER>(),
+            offset_of!(S::TOKEN_USER, User) + offset_of!(S::SID_AND_ATTRIBUTES, Sid),
+            offset_of!(S::TOKEN_USER, User) + offset_of!(S::SID_AND_ATTRIBUTES, Attributes),
+            sid,
+            attributes,
+        )
+    }
+
+    fn token_integrity_buf(sid: &Sid, attributes: u32) -> Vec<u8> {
+        build_single_sid_struct(
+            size_of::<S::TOKEN_MANDATORY_LABEL>(),
+            offset_of!(S::TOKEN_MANDATORY_LABEL, Label) + offset_of!(S::SID_AND_ATTRIBUTES, Sid),
+            offset_of!(S::TOKEN_MANDATORY_LABEL, Label) + offset_of!(S::SID_AND_ATTRIBUTES, Attributes),
+            sid,
+            attributes,
+        )
+    }
+
+    fn token_groups_buf(entries: &[(Sid, u32)]) -> Vec<u8> {
+        let header = offset_of!(S::TOKEN_GROUPS, Groups);
+        let extent = aligned_len(header + entries.len() * size_of::<S::SID_AND_ATTRIBUTES>());
+        let total = extent + entries.iter().map(|(s, _)| aligned_len(s.bytes.len())).sum::<usize>();
+        let mut raw = vec![0u8; total];
+        raw[offset_of!(S::TOKEN_GROUPS, GroupCount)..offset_of!(S::TOKEN_GROUPS, GroupCount) + 4]
+            .copy_from_slice(&(entries.len() as u32).to_le_bytes());
+        let mut cursor = extent;
+        for (i, (sid, attrs)) in entries.iter().enumerate() {
+            raw[cursor..cursor + sid.bytes.len()].copy_from_slice(&sid.bytes);
+            let ptr = (raw.as_ptr() as usize + cursor) as u64;
+            let base = header + i * size_of::<S::SID_AND_ATTRIBUTES>();
+            raw[base + offset_of!(S::SID_AND_ATTRIBUTES, Sid)..base + offset_of!(S::SID_AND_ATTRIBUTES, Sid) + 8]
+                .copy_from_slice(&ptr.to_le_bytes());
+            raw[base + offset_of!(S::SID_AND_ATTRIBUTES, Attributes)..base + offset_of!(S::SID_AND_ATTRIBUTES, Attributes) + 4]
+                .copy_from_slice(&attrs.to_le_bytes());
+            cursor += aligned_len(sid.bytes.len());
+        }
+        raw
+    }
+
+    fn token_privileges_buf(entries: &[(u64, u32)]) -> Vec<u8> {
+        let header = offset_of!(S::TOKEN_PRIVILEGES, Privileges);
+        let step = size_of::<S::LUID_AND_ATTRIBUTES>();
+        let mut raw = vec![0u8; header + entries.len() * step];
+        raw[offset_of!(S::TOKEN_PRIVILEGES, PrivilegeCount)..offset_of!(S::TOKEN_PRIVILEGES, PrivilegeCount) + 4]
+            .copy_from_slice(&(entries.len() as u32).to_le_bytes());
+        for (i, (luid, attrs)) in entries.iter().enumerate() {
+            let at = header + i * step;
+            raw[at + offset_of!(S::LUID_AND_ATTRIBUTES, Luid)..at + offset_of!(S::LUID_AND_ATTRIBUTES, Luid) + 8]
+                .copy_from_slice(&luid.to_le_bytes());
+            raw[at + offset_of!(S::LUID_AND_ATTRIBUTES, Attributes)..at + offset_of!(S::LUID_AND_ATTRIBUTES, Attributes) + 4]
+                .copy_from_slice(&attrs.to_le_bytes());
+        }
+        raw
+    }
+
+    fn base_identity(group_count: u32, priv_count: u32) -> TokenIdentity {
+        TokenIdentity { token_id: 101, authentication_id: 202, modified_id: 303, groups: group_count, privileges: priv_count }
+    }
+
+    fn descriptor_bytes(owner: &Sid, aces: &[(bool, u8, u32, Sid)]) -> Vec<u8> {
+        let header = size_of::<S::SECURITY_DESCRIPTOR_RELATIVE>();
+        let acl_at = header + owner.bytes.len();
+        let acl_size = size_of::<S::ACL>() + aces.iter().map(|ace| 8 + ace.3.bytes.len()).sum::<usize>();
+        let mut raw = vec![0u8; acl_at + acl_size];
+        raw[0] = 1;
+        raw[2..4].copy_from_slice(&(S::SE_SELF_RELATIVE | S::SE_DACL_PRESENT).to_le_bytes());
+        raw[4..8].copy_from_slice(&(header as u32).to_le_bytes());
+        raw[16..20].copy_from_slice(&(acl_at as u32).to_le_bytes());
+        raw[header..acl_at].copy_from_slice(&owner.bytes);
+        raw[acl_at] = 2;
+        raw[acl_at + 2..acl_at + 4].copy_from_slice(&(acl_size as u16).to_le_bytes());
+        raw[acl_at + 4..acl_at + 6].copy_from_slice(&(aces.len() as u16).to_le_bytes());
+        let mut offset = acl_at + size_of::<S::ACL>();
+        for (allow, flags, mask, sid) in aces {
+            let size = 8 + sid.bytes.len();
+            raw[offset] = if *allow { SS::ACCESS_ALLOWED_ACE_TYPE as u8 } else { SS::ACCESS_DENIED_ACE_TYPE as u8 };
+            raw[offset + 1] = *flags;
+            raw[offset + 2..offset + 4].copy_from_slice(&(size as u16).to_le_bytes());
+            raw[offset + 4..offset + 8].copy_from_slice(&mask.to_le_bytes());
+            raw[offset + 8..offset + size].copy_from_slice(&sid.bytes);
+            offset += size;
+        }
+        raw
+    }
+
+    #[test]
+    fn ordinary_medium_il_token_is_admitted() {
+        let user = token_user_buf(&ordinary_user(), 0);
+        let il_attrs = (SS::SE_GROUP_INTEGRITY | SS::SE_GROUP_INTEGRITY_ENABLED) as u32;
+        let integrity = token_integrity_buf(&medium_il(), il_attrs);
+        let groups = token_groups_buf(&[
+            (users_sid(), (SS::SE_GROUP_MANDATORY | SS::SE_GROUP_ENABLED) as u32),
+            (admins_sid(), SS::SE_GROUP_USE_FOR_DENY_ONLY as u32),
+        ]);
+        let privs = token_privileges_buf(&[
+            (ALLOWED_PRIVS[0], S::SE_PRIVILEGE_ENABLED),
+            (ALLOWED_PRIVS[1], 0),
+        ]);
+        let result = token_facts(
+            base_identity(2, 2),
+            S::TokenPrimary as u32,
+            0,
+            S::TokenElevationTypeLimited as u32,
+            0,
+            0,
+            &user,
+            &integrity,
+            &groups,
+            &privs,
+            &ALLOWED_PRIVS,
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn elevated_high_il_system_and_impersonation_tokens_are_refused() {
+        let user = token_user_buf(&ordinary_user(), 0);
+        let system_user = token_user_buf(&system_sid(), 0);
+        let il_attrs = (SS::SE_GROUP_INTEGRITY | SS::SE_GROUP_INTEGRITY_ENABLED) as u32;
+        let med = token_integrity_buf(&medium_il(), il_attrs);
+        let high = token_integrity_buf(&high_il(), il_attrs);
+        let sys_il = token_integrity_buf(&system_il(), il_attrs);
+        let groups = token_groups_buf(&[(users_sid(), SS::SE_GROUP_ENABLED as u32)]);
+        let privs = token_privileges_buf(&[(ALLOWED_PRIVS[0], S::SE_PRIVILEGE_ENABLED)]);
+
+        // Elevated == 1 must refuse
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 1, S::TokenElevationTypeLimited as u32, 0, 0, &user, &med, &groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        // TokenElevationTypeFull must refuse
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeFull as u32, 0, 0, &user, &med, &groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        // High IL and System IL must refuse
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeLimited as u32, 0, 0, &user, &high, &groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeDefault as u32, 0, 0, &user, &sys_il, &groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        // NT AUTHORITY\SYSTEM user SID must refuse
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeDefault as u32, 0, 0, &system_user, &med, &groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        // Impersonation token must refuse
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenImpersonation as u32, 0, S::TokenElevationTypeLimited as u32, 0, 0, &user, &med, &groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+    }
+
+    #[test]
+    fn ui_access_virtualization_and_non_deny_only_trusted_groups_are_refused() {
+        let user = token_user_buf(&ordinary_user(), 0);
+        let il_attrs = (SS::SE_GROUP_INTEGRITY | SS::SE_GROUP_INTEGRITY_ENABLED) as u32;
+        let med = token_integrity_buf(&medium_il(), il_attrs);
+        let safe_groups = token_groups_buf(&[(users_sid(), SS::SE_GROUP_ENABLED as u32)]);
+        let privs = token_privileges_buf(&[(ALLOWED_PRIVS[0], S::SE_PRIVILEGE_ENABLED)]);
+
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeLimited as u32, 1, 0, &user, &med, &safe_groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeLimited as u32, 0, 1, &user, &med, &safe_groups, &privs, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        // Enabled Administrators, merely-disabled Administrators (without DENY_ONLY), and enabled TrustedInstaller must all refuse
+        for bad_group in [
+            (admins_sid(), SS::SE_GROUP_ENABLED as u32),
+            (admins_sid(), 0),
+            (admins_sid(), (SS::SE_GROUP_USE_FOR_DENY_ONLY | SS::SE_GROUP_ENABLED) as u32),
+            (trusted_installer_sid(), SS::SE_GROUP_ENABLED as u32),
+            (system_sid(), 0),
+        ] {
+            let bad = token_groups_buf(&[bad_group]);
+            assert_eq!(
+                token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeLimited as u32, 0, 0, &user, &med, &bad, &privs, &ALLOWED_PRIVS),
+                Err(Error::Unsafe)
+            );
+        }
+    }
+
+    #[test]
+    fn unapproved_or_duplicate_privileges_are_refused() {
+        let user = token_user_buf(&ordinary_user(), 0);
+        let il_attrs = (SS::SE_GROUP_INTEGRITY | SS::SE_GROUP_INTEGRITY_ENABLED) as u32;
+        let med = token_integrity_buf(&medium_il(), il_attrs);
+        let groups = token_groups_buf(&[(users_sid(), SS::SE_GROUP_ENABLED as u32)]);
+
+        // Unapproved privilege (even disabled) must refuse
+        let unapproved = token_privileges_buf(&[(999, 0)]);
+        assert_eq!(
+            token_facts(base_identity(1, 1), S::TokenPrimary as u32, 0, S::TokenElevationTypeLimited as u32, 0, 0, &user, &med, &groups, &unapproved, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+        // Duplicate allowlisted privilege must refuse
+        let duplicate = token_privileges_buf(&[(ALLOWED_PRIVS[0], 0), (ALLOWED_PRIVS[0], 0)]);
+        assert_eq!(
+            token_facts(base_identity(1, 2), S::TokenPrimary as u32, 0, S::TokenElevationTypeLimited as u32, 0, 0, &user, &med, &groups, &duplicate, &ALLOWED_PRIVS),
+            Err(Error::Unsafe)
+        );
+    }
+
+    #[test]
+    fn immutable_runtime_acl_rejects_untrusted_owner_and_mutation_rights() {
+        let sys = system_sid();
+        let usr = ordinary_user();
+        let users = users_sid();
+
+        let valid = descriptor_bytes(&sys, &[
+            (true, 0, FS::FILE_ALL_ACCESS, sys.clone()),
+            (true, 0, FS::FILE_GENERIC_READ | FS::FILE_GENERIC_EXECUTE, users.clone()),
+        ]);
+        assert!(descriptor(&valid, FileKind::File, AuthorityScope::ImmutableVersion).is_ok());
+
+        // Ordinary user owner must refuse
+        let bad_owner = descriptor_bytes(&usr, &[(true, 0, FS::FILE_GENERIC_READ, users.clone())]);
+        assert_eq!(descriptor(&bad_owner, FileKind::File, AuthorityScope::ImmutableVersion), Err(Error::Unsafe));
+
+        // Any write/delete/ACL-control right for non-trusted principal must refuse
+        for right in [FS::FILE_WRITE_DATA, FS::FILE_APPEND_DATA, FS::DELETE, FS::WRITE_DAC, FS::WRITE_OWNER, F::GENERIC_WRITE, F::GENERIC_ALL] {
+            let bad_ace = descriptor_bytes(&sys, &[
+                (true, 0, FS::FILE_ALL_ACCESS, sys.clone()),
+                (true, 0, right, users.clone()),
+            ]);
+            assert_eq!(descriptor(&bad_ace, FileKind::File, AuthorityScope::ImmutableVersion), Err(Error::Unsafe));
+        }
+    }
+}

@@ -231,6 +231,13 @@ try {
     if ($LASTEXITCODE -ne 0 -or ($json | ConvertFrom-Json).protocolVersion -ne 1) { throw 'Installed CLI capabilities failed' }
     Step 'installed-cli' @{ protocolVersion = 1 }
   } finally { $env:Path = $oldPath }
+  $binding = Get-Content (Join-Path $Stage 'binding.json') -Raw | ConvertFrom-Json
+  $installedNotice = Join-Path (Split-Path $exe) 'THIRD-PARTY-NOTICES.txt'
+  $noticeHash = (Get-FileHash $installedNotice -Algorithm SHA256).Hash
+  if ($noticeHash -ne $binding.sourceFiles.'desktop/packaging/windows/notices/THIRD-PARTY-NOTICES.txt') {
+    throw 'Installed third-party notices differ from the MSI source binding'
+  }
+  Step 'installed-notices' @{ sha256 = $noticeHash }
   $result.installedExecutable = $exe
   Step 'installed' @{ exeSha256 = (Get-FileHash $exe -Algorithm SHA256).Hash; files = @(Get-ChildItem (Split-Path $exe) -Recurse -File).Count }
   Session 'first-launch'

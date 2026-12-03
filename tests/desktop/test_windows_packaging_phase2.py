@@ -66,7 +66,7 @@ class WindowsPackaging(unittest.TestCase):
         self.assertEqual(len(list(package.iter(W + "Directory"))), 5)
         files = dirs["ProgramFiles64Folder"].findall(".//" + W + "File")
         self.assertEqual(len(files), len(package.findall(".//" + W + "File")))
-        self.assertEqual({f.get("Source") for f in files}, {"payload/" + p for p in self.binding["files"]})
+        self.assertEqual({f.get("Source") for f in files}, {"payload/" + p for p in (*self.binding["files"], prep.NOTICES_NAME)})
         self.assertEqual([r.get("Root") for r in package.iter(W + "RegistryValue")], ["HKLM"])
         for tag in ("RemoveFile", "RemoveFolder", "RemoveRegistryKey", "RemoveRegistryValue"):
             self.assertFalse(package.findall(".//" + W + tag))
