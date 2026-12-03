@@ -523,6 +523,8 @@ impl ApplicationService {
                 p::RequestBody::AndroidBuildStart(input) => return self.start_agent_android_build(client, input),
                 p::RequestBody::AndroidBuildStatus(query) => return self.query_agent_android_build(client, query, false),
                 p::RequestBody::AndroidBuildCancel(query) => return self.query_agent_android_build(client, query, true),
+                p::RequestBody::IosArchivePrepare(_) | p::RequestBody::IosArchiveStart(_)
+                    if !crate::capabilities::LocalBuildPlatforms::current().ios => return Err(Error::UnsupportedPlatform),
                 p::RequestBody::IosArchivePrepare(input) => return self.prepare_agent_ios_archive(client, input.clone()),
                 p::RequestBody::IosArchiveStart(input) => return self.start_agent_ios_archive(client, input),
                 p::RequestBody::IosArchiveStatus(query) => return self.query_agent_ios_archive(client, query, false),

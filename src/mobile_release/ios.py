@@ -28,6 +28,7 @@ from ._profile_callers import consume_profile_evidence, fatal_cancellation_error
 from .errors import ValidationError
 from .inspection import InspectionDeadline
 from .reporting import FAILING_STATUSES, Finding, Status
+from .toolchain_policy import xcode_host_guidance
 from .tooling import private_build_directory
 
 if TYPE_CHECKING:
@@ -1648,8 +1649,9 @@ def run_ios_build(config: ReleaseConfig, *, signed: bool, signing_session: Signi
         # Diagnostic compatibility value only. Desktop consumes the original
         # operation.artifact(), and the validator owns its one finite snapshot.
         return {"ios-archive": artifact.path}
-    if sys.platform != "darwin":
-        raise ValidationError("iOS archive/export requires a macOS host")
+    guidance = xcode_host_guidance(sys.platform)
+    if guidance:
+        raise ValidationError(guidance)
     if signed and signing_session is None:
         raise ValidationError("signed iOS builds require an active account signing session")
     if signing_session is not None:

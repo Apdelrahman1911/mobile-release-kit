@@ -6,6 +6,7 @@
 // This is a compiler setting, not an IPC, output, or execution-limit change.
 #![recursion_limit = "256"]
 
+mod capabilities;
 mod service_protocol;
 mod service_upload_key_protocol;
 mod service_upload_key_requests;

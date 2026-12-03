@@ -45,7 +45,7 @@ from .local_signing import SigningLease, local_signing_lease
 from .owned_process import OUTPUT_LIMIT, ProcessError, run_owned
 from .reporting import FAILING_STATUSES, Finding, Report, Status
 from .stores import online_preflight_findings
-from .toolchain_policy import XCODE_BUILD, XCODE_VERSION
+from .toolchain_policy import XCODE_BUILD, XCODE_VERSION, xcode_host_guidance
 
 ANDROID_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
 IOS_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
@@ -59,6 +59,9 @@ def _normalized_fingerprint(value: str | None) -> str | None:
 
 
 def _xcode_toolchain_finding(*, execution_source=None, cancellation: DefaultCancellation | None = None) -> Finding:
+    if sys.platform == "darwin" and (guidance := xcode_host_guidance(sys.platform)):
+        return Finding("ios.xcode-toolchain", Status.FAIL, guidance, category="toolchain",
+                       remediation=f"Use a Mac compatible with Xcode {XCODE_VERSION} ({XCODE_BUILD}).")
     if sys.platform != "darwin" or not shutil.which("xcodebuild"):
         return Finding(
             "ios.xcode-toolchain",

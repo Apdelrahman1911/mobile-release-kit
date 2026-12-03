@@ -107,10 +107,10 @@ export function AndroidToolSetupControls({ state, controller }: { state: Android
   </>;
 }
 
-export function AndroidBuild({ state, controller, projectName, operationProjectName, compact = false, onShow, onRefresh, onReadVersion,
+export function AndroidBuild({ state, controller, projectName, operationProjectName, compact = false, showSigning = true, onShow, onRefresh, onReadVersion,
   refreshReason = null, versionReason = null, onHelp, onCredentials, onSettings, onRecovery }: {
   state: AndroidBuildState; controller: AndroidBuildController; projectName: string | null; operationProjectName: string | null;
-  compact?: boolean; onShow?: () => void; onRefresh?: () => void; onReadVersion?: () => void;
+  showSigning?: boolean; compact?: boolean; onShow?: () => void; onRefresh?: () => void; onReadVersion?: () => void;
   onCredentials?: () => void; onSettings?: () => void; onRecovery?: () => void;
   refreshReason?: string | null; versionReason?: string | null; onHelp?: (help: HelpContent) => void;
 }) {
@@ -162,7 +162,7 @@ export function AndroidBuild({ state, controller, projectName, operationProjectN
       {onReadVersion && <button type="button" className="button secondary small" disabled={!project || !!versionReason || project.versionPending} onClick={() => { controller.versionIntent(); onReadVersion(); }}>Read saved version</button>}
     </div>
     {refreshReason && <p className="save-note">Configuration refresh: {refreshReason}</p>}{versionReason && <p className="save-note">Version read: {versionReason}</p>}
-    <fieldset className="session-review" disabled={state.pending === 'start' || !!op && !['awaiting-consent', 'terminal'].includes(op.phase)}>
+    {showSigning && <fieldset className="session-review" disabled={state.pending === 'start' || !!op && !['awaiting-consent', 'terminal'].includes(op.phase)}>
       <legend>Local signing</legend>
       <label className="offline-ack"><input type="checkbox" checked={state.buildMode === 'signed'}
         onChange={(event) => controller.setBuildMode(event.target.checked ? 'signed' : 'unsigned')} />
@@ -176,7 +176,7 @@ export function AndroidBuild({ state, controller, projectName, operationProjectN
         </div>
         <p className="save-note">Obtain the existing keystore, alias and both passwords from your key owner or secure backup—not your Google login. Never replace a production key simply to pass validation. The original selected files are not copied into source control.</p>
       </>}
-    </fieldset>
+    </fieldset>}
     {state.buildMode === 'signed' && <div className="session-review">
       <label className="offline-ack"><input type="checkbox" checked={state.retainCandidateInputs}
         disabled={!state.catalogStatus?.selected || state.pending === 'start' || !!op && !['awaiting-consent', 'terminal'].includes(op.phase)}
