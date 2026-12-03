@@ -25,6 +25,25 @@ class CompilerOutput(unittest.TestCase):
     def read(self): return m.compiler_output_record(self.exe, binary=BIN, limit=1 << 20, logs=self.logs, role='publisher')
     def facts(self): return json.loads((self.logs / 'publisher-compiler-output-metadata.json').read_text())
 
+    def test_cli_requires_its_own_entry_point_features_and_original_compiler_event(self):
+        root = Path(self.tmp.name)
+        cli = self.release / 'mrk.exe'
+        cli.write_bytes(b'inert cli fixture')
+        crate = TOOLS.parent / 'src-tauri'
+        target = dict(name='mrk', src_path=str(crate / 'src/installed_cli_main.rs'),
+                      kind=['bin'], crate_types=['bin'])
+        row = dict(reason='compiler-artifact', manifest_path=str(crate / 'Cargo.toml'), target=target,
+                   profile=dict(test=False, debug_assertions=False, opt_level='3'), fresh=False,
+                   features=['installed-cli'], executable=str(cli), filenames=[str(cli)])
+        def select(event):
+            raw = (json.dumps(event) + '\n' + json.dumps(dict(reason='build-finished', success=True))).encode()
+            return m.selected_artifact(raw, role='cli', source=TOOLS.parents[1], output=root)
+        self.assertEqual(select(row)['path'], str(cli))
+        for wrong in [dict(features=['desktop-shell']), dict(fresh=True),
+                      dict(target={**target, 'src_path': str(crate / 'src/main.rs')})]:
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                select({**row, **wrong})
+
     def test_single_link(self):
         self.exe.write_bytes(b'MZ1'); r = self.read()
         self.assertEqual((r['size'], r['links'], r['cargoOriginal']), (3, 1, None))

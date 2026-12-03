@@ -19,7 +19,7 @@ W = "{" + prep.NS + "}"
 class WindowsPackaging(unittest.TestCase):
     def setUp(self):
         self.version = json.loads((DESKTOP / "package.json").read_bytes())["version"]
-        files = [prep.SHELL, prep.PUBLISHER, *("runtime/" + p for p in prep.roster(DESKTOP.parent))]
+        files = [prep.SHELL, prep.PUBLISHER, prep.CLI, *("runtime/" + p for p in prep.roster(DESKTOP.parent))]
         self.binding = dict(version=self.version, manifestSha256="a" * 64, files=dict.fromkeys(files))
         self.package = ET.fromstring(transaction.assembly(self.binding)).find(W + "Package")
 
@@ -40,6 +40,18 @@ class WindowsPackaging(unittest.TestCase):
         self.assertNotEqual(previous["productCode"], package.get("ProductCode"))
         self.assertEqual(previous["upgradeCode"], package.get("UpgradeCode"))
 
+    def test_cli_and_machine_path_share_a_stable_upgrade_component(self):
+        def cli_component(package):
+            return package.find(".//{0}Directory[@Id='MRKApp']/{0}Component/{0}File[@Name='mrk.exe']/..".format(W))
+        original = cli_component(self.package)
+        self.assertIsNotNone(original)
+        updated = ET.fromstring(transaction.assembly({**self.binding, "version": "0.2.14"})).find(W + "Package")
+        self.assertEqual(original.get("Guid"), cli_component(updated).get("Guid"))
+        path, = self.package.iter(W + "Environment")
+        self.assertIn(path, list(original))
+        self.assertEqual((path.get("Name"), path.get("Value"), path.get("Part"),
+                          path.get("Permanent"), path.get("System")), ("PATH", "[MRKApp]", "last", "no", "yes"))
+
     def test_uninstall_owns_only_packaged_inputs_and_machine_shortcut(self):
         package = self.package
         self.assertEqual(package.get("Scope"), "perMachine")
@@ -54,7 +66,7 @@ class WindowsPackaging(unittest.TestCase):
         self.assertEqual(len(list(package.iter(W + "Directory"))), 5)
         files = dirs["ProgramFiles64Folder"].findall(".//" + W + "File")
         self.assertEqual(len(files), len(package.findall(".//" + W + "File")))
-        self.assertEqual({f.get("Source") for f in files}, {"payload/" + p for p in self.binding["files"]})
+        self.assertEqual({f.get("Source") for f in files}, {"payload/" + p for p in (*self.binding["files"], prep.NOTICES_NAME)})
         self.assertEqual([r.get("Root") for r in package.iter(W + "RegistryValue")], ["HKLM"])
         for tag in ("RemoveFile", "RemoveFolder", "RemoveRegistryKey", "RemoveRegistryValue"):
             self.assertFalse(package.findall(".//" + W + tag))

@@ -12,6 +12,7 @@ claim that package contains the new shell.
 
 ## What the package owns
 
+- The installed CLI at `/usr/bin/mrk`. Run `mrk --version` or `mrk capabilities --json` from a terminal.
 - The non-elevated `/usr/bin/mobile-release-kit-desktop` launcher.
 - `/usr/lib/mobile-release-kit/mrk-runtime-publish`, a headless Rust helper.
 - An inert, exact manifest-named runtime under

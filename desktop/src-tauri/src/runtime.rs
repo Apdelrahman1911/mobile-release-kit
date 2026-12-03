@@ -833,7 +833,7 @@ impl GitHubWorkflowInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -891,7 +891,7 @@ impl GitHubReadOnlyInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1014,7 +1014,7 @@ impl GitHubPreflightInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1128,7 +1128,7 @@ impl GitHubReleaseInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1151,7 +1151,7 @@ impl MetadataTextInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1179,7 +1179,7 @@ impl ReleaseVersionInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1204,7 +1204,7 @@ impl MetadataImagesInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1234,7 +1234,7 @@ impl ProjectRecoveryInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1252,7 +1252,7 @@ impl EnvironmentDiagnosticsInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1268,7 +1268,7 @@ impl OfflinePreflightInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -1292,7 +1292,7 @@ impl ConfigurationInstalledProfile {
             core: cwd.join("core.zip"), cwd })
     }
     pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
-        sysname == b"Linux" && machine == b"x86_64" && release == b"6.17.0-1022-azure"
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
     }
 }
 
@@ -3114,9 +3114,9 @@ mod tests {
             assert_eq!(selected.bootstrap, root.join("github_connection_bootstrap.py"));
             assert_eq!(selected.python, root.join("python/bin/python3"));
             assert_eq!(selected.core, root.join("core.zip")); assert_eq!(selected.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure-custom"));
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.8.0--azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
         } else {
             // Closed selection performs no native inspection, and cannot mint a
             // capability from a path, passive profile, or the legacy TLS flag.
@@ -3162,9 +3162,9 @@ mod tests {
             assert_eq!(selected.bootstrap, root.join("github_preflight_bootstrap.py"));
             assert_eq!(selected.python, root.join("python/bin/python3"));
             assert_eq!(selected.core, root.join("core.zip")); assert_eq!(selected.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure-custom"));
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.8.0--azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
         } else {
             // Refusal happens before inspection: no ledger or launch authority.
             let mut slots = crate::installed_runtime::GitHubPreflightRuntimeSlots::new();
@@ -3204,10 +3204,10 @@ mod tests {
             assert_eq!(selected.bootstrap, root.join("github_release_bootstrap.py"));
             assert_eq!(selected.python, root.join("python/bin/python3"));
             assert_eq!(selected.core, root.join("core.zip")); assert_eq!(selected.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"Darwin", b"x86_64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure-custom"));
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Darwin", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.8.0--azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
         } else {
             // No publisher/normal tuple means no inspection or release capability.
             let mut slots = crate::installed_runtime::GitHubReleaseRuntimeSlots::new();
@@ -3329,17 +3329,17 @@ mod tests {
             let data = profile.selection().unwrap();
             assert_eq!(data.bootstrap, root.join("environment_bootstrap.py"));
             assert_eq!(data.python, root.join("python/bin/python3")); assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure-custom"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.8.0--azure"));
         }
         if let Ok(profile) = offline {
             let data = profile.selection().unwrap();
             assert_eq!(data.bootstrap, root.join("offline_preflight_bootstrap.py"));
             assert_eq!(data.python, root.join("python/bin/python3")); assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.8.0-91-generic"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.8.0-91-generic"));
         }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu",
@@ -3468,12 +3468,10 @@ mod tests {
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            for release in [b"6.8.0-91-generic".as_slice(), b"6.17.0-1021-azure", b"6.17.0-1022-azure-custom"] {
-                assert!(!profile.accepts_platform(b"Linux", b"x86_64", release));
-            }
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.7.0-1-generic"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"7.0.0-1017-azure"));
             let mut slots = crate::installed_runtime::GitHubWorkflowRuntimeSlots::new();
             let (_sender, stop) = tokio::sync::watch::channel(true);
             // Sticky STOP precedes uname/open: this is empty DATA bookkeeping,
@@ -3568,12 +3566,10 @@ mod tests {
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            for release in [b"6.8.0-91-generic".as_slice(), b"6.17.0-1021-azure", b"6.17.0-1022-azure-custom"] {
-                assert!(!profile.accepts_platform(b"Linux", b"x86_64", release));
-            }
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.7.0-1-generic"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"7.0.0-1017-azure"));
             // Sticky STOP precedes uname/open: these are the original empty DATA
             // slots, not a native witness, transferred ledger or child capability.
             assert!(runtime.resolve_release_version_installed(&mut slots, Instant::now() + std::time::Duration::from_secs(1), &stop).is_err());
@@ -3617,12 +3613,10 @@ mod tests {
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            for release in [b"6.8.0-91-generic".as_slice(), b"6.17.0-1021-azure", b"6.17.0-1022-azure-custom"] {
-                assert!(!profile.accepts_platform(b"Linux", b"x86_64", release));
-            }
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.7.0-1-generic"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"7.0.0-1017-azure"));
             let mut slots = crate::installed_runtime::MetadataTextRuntimeSlots::new();
             let (_sender, stop) = tokio::sync::watch::channel(true);
             // Sticky STOP precedes uname/open: this is empty DATA bookkeeping,
@@ -3668,12 +3662,10 @@ mod tests {
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            for release in [b"6.8.0-91-generic".as_slice(), b"6.17.0-1021-azure", b"6.17.0-1022-azure-custom"] {
-                assert!(!profile.accepts_platform(b"Linux", b"x86_64", release));
-            }
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.7.0-1-generic"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"7.0.0-1017-azure"));
             let mut slots = crate::installed_runtime::ConfigurationRuntimeSlots::new();
             let (_sender, stop) = tokio::sync::watch::channel(true);
             assert!(runtime.resolve_configuration_installed(&mut slots, Instant::now() + std::time::Duration::from_secs(1), &stop).is_err());
@@ -3738,12 +3730,10 @@ mod tests {
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("engine_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip"));
-            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"6.17.0-1022-azure"));
-            for release in [b"6.8.0-91-generic".as_slice(), b"6.17.0-1021-azure", b"6.17.0-1022-azure-custom"] {
-                assert!(!profile.accepts_platform(b"Linux", b"x86_64", release));
-            }
-            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"6.17.0-1022-azure"));
-            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"6.17.0-1022-azure"));
+            assert!(profile.accepts_platform(b"Linux", b"x86_64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.7.0-1-generic"));
+            assert!(!profile.accepts_platform(b"Linux", b"aarch64", b"7.0.0-1017-azure"));
+            assert!(!profile.accepts_platform(b"FreeBSD", b"x86_64", b"7.0.0-1017-azure"));
         }
     }
 }

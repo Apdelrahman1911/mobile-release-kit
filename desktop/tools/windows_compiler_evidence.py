@@ -75,12 +75,16 @@ def compiler_output_record(path,*,binary,limit,logs,role):
 
 def selected_artifact(raw, *, role, source, output):
     """Select only the actual final compiler event, never a predicted path alone."""
-    need(role in ('publisher','shell'), 'role')
+    roles = {
+        'publisher': ('mrk-windows-runtime-publish', 'bin/windows_runtime_publish.rs', ['windows-runtime-publisher']),
+        'shell': ('mobile-release-kit-desktop', 'main.rs', ['custom-protocol', 'desktop-shell']),
+        'cli': ('mrk', 'installed_cli_main.rs', ['installed-cli']),
+    }
+    need(role in roles, 'role')
     need(isinstance(raw,bytes) and 0<len(raw)<=LIMIT, 'stream-bound')
     lines=raw.splitlines();need(0<len(lines)<=8192,'message-count')
-    binary='mrk-windows-runtime-publish' if role=='publisher' else 'mobile-release-kit-desktop'
-    src=source/'desktop/src-tauri/src'/('bin/windows_runtime_publish.rs' if role=='publisher' else 'main.rs')
-    features=['windows-runtime-publisher'] if role=='publisher' else ['custom-protocol','desktop-shell']
+    binary, entry_point, features = roles[role]
+    src = source / 'desktop/src-tauri/src' / entry_point
     expected=output/'target'/TARGET/'release'/(binary+'.exe')
     selected=None;finished=False;units=0
     for line in lines:

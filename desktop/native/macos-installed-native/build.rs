@@ -242,7 +242,7 @@ fn main() {
             // exports are renamed, and no Rust path can call this translation.
             syntax.define("MRK_INSTALL_PRODUCER_SIGNING", Some("1"));
             syntax.include(&compile_only).file("src/install_producer.m")
-                .flag("-fno-objc-arc").flag("-fblocks").flag("-mmacosx-version-min=26.0")
+                .flag("-fno-objc-arc").flag("-fblocks").flag("-mmacosx-version-min=15.0")
                 .warnings(true).compile("mrk_install_producer_compile_only");
         }
     }
@@ -340,7 +340,7 @@ fn main() {
         build.file("../macos-installed-entry/gate.c");
     }
     build.file("src/native.m").file("src/github_browser.m").file("src/android_registration.m").file("src/android_service_management.m").file("src/wrapping_keychain.m").file("src/vault_filesystem.m").file("src/vault_helper_control.m").flag("-fno-objc-arc").flag("-fblocks")
-        .flag("-mmacosx-version-min=26.0").warnings(true).compile("mrk_macos_installed_native");
+        .flag("-mmacosx-version-min=15.0").warnings(true).compile("mrk_macos_installed_native");
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=ServiceManagement");

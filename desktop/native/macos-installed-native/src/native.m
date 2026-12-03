@@ -87,7 +87,7 @@ int mrk_platform_product_version_data(const char *version, size_t length) {
     while (at < length - 1) {
         size_t start = at;
         while (at < length - 1 && version[at] >= '0' && version[at] <= '9') {
-            if (parts == 0) major = major >= 26 ? 26 : major * 10 + (unsigned)(version[at] - '0');
+            if (parts == 0) major = major >= 15 ? 15 : major * 10 + (unsigned)(version[at] - '0');
             ++at;
         }
         if (at == start || (at - start > 1 && version[start] == '0')) return ENOTSUP;
@@ -95,7 +95,7 @@ int mrk_platform_product_version_data(const char *version, size_t length) {
         if (at == length - 1) break;
         if (version[at++] != '.' || parts == 3 || at == length - 1) return ENOTSUP;
     }
-    return (parts == 2 || parts == 3) && major >= 26 ? 0 : ENOTSUP;
+    return (parts == 2 || parts == 3) && major >= 15 ? 0 : ENOTSUP;
 }
 int mrk_platform(void) {
     struct utsname u; char version[64] = {0}; size_t length = sizeof(version);
@@ -392,6 +392,21 @@ int mrk_publish(int from, const char *source, int to, const char *destination) {
     if (renameatx_np(from, source, to, destination, RENAME_EXCL)) return errno ? errno : EIO;
     return 0;
 }
+static unsigned mrk_install_swap_flags(void) {
+    // Both validated names are single components relative to the held root.
+    // Keep the extra kernel boundary on systems that implement it. Select
+    // flags before the single consuming syscall; its outcome is never retried.
+    unsigned flags = RENAME_SWAP | RENAME_NOFOLLOW_ANY;
+    if (__builtin_available(macOS 26.0, *)) {
+#ifdef RENAME_RESOLVE_BENEATH
+        flags |= RENAME_RESOLVE_BENEATH;
+#else
+        // Darwin ABI value from sys/stdio.h, absent from the macOS 15 SDK.
+        flags |= 0x00000020;
+#endif
+    }
+    return flags;
+}
 int mrk_swap_installation_state(int root, const char *archived) {
     // The parent owns both held originals and EX. These last name/shape checks
     // are defense in depth, not a substitute for that custody or content pins.
@@ -417,11 +432,7 @@ int mrk_swap_installation_state(int root, const char *archived) {
         || canonical.st_size <= 0 || canonical.st_size > 16384 || pending.st_size <= 0 || pending.st_size > 16384
         || directory.st_dev != canonical.st_dev || directory.st_dev != pending.st_dev
         || canonical.st_ino == pending.st_ino) return EPERM;
-    // Apple rename(2): SWAP is atomic and cannot be combined with EXCL. Single
-    // fixed leaves plus nofollow/beneath prohibit redirected intermediate paths.
-    // Nonzero is never retried as an overwrite or a second rename.
-    if (renameatx_np(root, archived, root, "installation-v2.json",
-        RENAME_SWAP | RENAME_NOFOLLOW_ANY | RENAME_RESOLVE_BENEATH)) return errno ? errno : EIO;
+    if (renameatx_np(root, archived, root, "installation-v2.json", mrk_install_swap_flags())) return errno ? errno : EIO;
     return 0;
 }
 int mrk_main_thread(void) { return pthread_main_np(); }

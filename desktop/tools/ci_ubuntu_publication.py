@@ -2990,6 +2990,8 @@ def package_rows(stager, binary_rows, runtime_rows, kit_rows, notice_rows, manif
                                    ("dev.mobile_release_kit.desktop.metainfo.xml", "usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml", 0o644),
                                    ("README.md", stager.DOCS + "/INSTALLATION.md", 0o644)):
         add(destination, D.file_record(stager.TEMPLATES / name, 64 << 10), mode)
+    add("usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg",
+        D.file_record(stager.SOURCE / "desktop/src-tauri/icons/icon.svg", 64 << 10), 0o644)
     add("usr/share/doc/mobile-release-kit-desktop/copyright", D.file_record(stager.SOURCE / "LICENSE", 64 << 10), 0o644)
     installed = (sum(row["size"] for name, row in mapping.items() if not name.startswith("DEBIAN/")) + 1023) // 1024
     control = stager.controls(version, depends, installed)
