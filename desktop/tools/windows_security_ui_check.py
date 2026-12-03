@@ -41,7 +41,7 @@ def wait_for_connection(runner_temp: Path, previous: set[str], timeout_s: float 
     raise RuntimeError("ui-action-never-ready")
 
 
-def load_ui_client(action_dir: Path, connection_path: Path, token: str):
+def load_ui_client(action_dir: Path, connection_path: Path, token_path: Path):
     revision = subprocess.check_output(
         ["git", "-C", str(action_dir), "rev-parse", "HEAD"],
         text=True,
@@ -58,12 +58,14 @@ def load_ui_client(action_dir: Path, connection_path: Path, token: str):
     require(connection.get("target") == "windows", "unexpected-target")
     url = connection.get("url", "")
     require(bool(re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", url)), f"non-loopback-url:{url}")
-    client = module.Client(url, token)
+    client = module.Client(connection, token_path)
     return connection, client
 
 
 def command(client, name: str, **params):
-    return client.command(name, **params)
+    response = client.command(name, params)
+    require(bool(response.get("ok")), f"{name}-failed:{response.get('error')}")
+    return response.get("result")
 
 
 def run(work: Path, action_dir: Path, desktop_exe: Path) -> int:
@@ -71,10 +73,10 @@ def run(work: Path, action_dir: Path, desktop_exe: Path) -> int:
     evidence.mkdir(parents=True, exist_ok=True)
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     previous = set(json.loads((work / "previous-sessions.json").read_text(encoding="utf-8")))
-    token = (work / "token").read_text(encoding="utf-8").strip()
+    token_path = work / "token"
 
     connection_path = wait_for_connection(runner_temp, previous)
-    connection, client = load_ui_client(action_dir, connection_path, token)
+    connection, client = load_ui_client(action_dir, connection_path, token_path)
     summary: dict[str, object] = {
         "schemaVersion": 1,
         "target": connection.get("target"),
@@ -82,6 +84,9 @@ def run(work: Path, action_dir: Path, desktop_exe: Path) -> int:
         "desktopExeExists": desktop_exe.is_file(),
     }
     try:
+        # 0. Verify loopback capabilities endpoint
+        capabilities = json.loads(client.fetch("/v2/capabilities"))
+        summary["capabilitiesScreen"] = capabilities.get("screen")
         # 1. Verify live Windows UI Automation tree and PNG screenshot capture
         tree = command(client, "tree.snapshot", format="compact", limit=120)
         (evidence / "windows-uia-tree.json").write_text(json.dumps(tree, indent=2) + "\n", encoding="utf-8")
