@@ -91,7 +91,7 @@ required-features = ["desktop-shell", "custom-protocol"]
 [features]
 default = []
 installed-cli = ["tokio/signal"]
-desktop-shell = ["dep:tauri", "dep:tauri-build", "dep:rfd", "dep:webkit2gtk", "dep:gtk", "mrk-windows-installed-native/desktop-ui-dialogs"]
+desktop-shell = ["dep:os-keyring", "dep:reqwest", "dep:tauri", "dep:tauri-build", "dep:rfd", "dep:webkit2gtk", "dep:gtk", "mrk-windows-installed-native/desktop-ui-dialogs"]
 custom-protocol = ["tauri/custom-protocol"]
 development-runtime = []
 # Selects the standalone privileged publisher, not any execution qualification.
@@ -133,6 +133,7 @@ macos-local-git-acceptance = ["desktop-shell", "custom-protocol", "macos-install
 windows-installed-observation = ["mrk-windows-installed-native/windows-installed-observation"]
 
 [dependencies]
+reqwest = { version = "=0.13.5", optional = true, default-features = false, features = ["blocking", "native-tls-no-alpn", "form"] }
 mrk-android-catalogue-schema = { path = "../catalogues/macos-android-schema", version = "=0.1.0", default-features = false }
 mrk-android-catalogue-arm64 = { path = "../catalogues/macos-android-arm64", version = "=0.1.0", default-features = false }
 mrk-android-catalogue-x86_64 = { path = "../catalogues/macos-android-x86_64", version = "=0.1.0", default-features = false }
@@ -152,6 +153,12 @@ getrandom = "=0.3.4"
 tokio = { version = "=1.51.6", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tauri = { version = "=2.11.5", optional = true, default-features = false, features = ["wry", "compression"] }
 rfd = { version = "=0.15.4", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+os-keyring = { package = "keyring", version = "=3.6.3", optional = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+os-keyring = { package = "keyring", version = "=3.6.3", optional = true, features = ["windows-native"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "=0.30.1", default-features = false, features = ["fs", "poll", "user"] }
@@ -182,6 +189,7 @@ mrk-windows-installed-native = { path = "../native/windows-installed-native" }
 mrk-windows-installed-native = { path = "../native/windows-installed-native", features = ["qualification-result"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+os-keyring = { package = "keyring", version = "=3.6.3", optional = true, features = ["sync-secret-service", "crypto-rust"] }
 gtk = { version = "=0.18.2", optional = true, default-features = false, features = [] }
 webkit2gtk = { version = "=2.0.2", optional = true, default-features = false, features = ["v2_20"] }
 

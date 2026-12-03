@@ -1,3 +1,6 @@
+mod capability_preferences;
+#[cfg(feature = "desktop-shell")]
+mod github_account;
 pub mod protocol;
 mod git_read_protocol;
 mod version_enrollment_protocol;

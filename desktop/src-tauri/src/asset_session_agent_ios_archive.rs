@@ -302,6 +302,13 @@ impl DocumentBinding {
         entry: &Arc<agent::Entry>,
         kind: agent::ClaimKind,
     ) -> Result<(), BridgeError> {
+        use crate::capability_preferences::Capability::*;
+        self.require_capability(CliAgent)?;
+        self.require_capability(LocalBuilds)?;
+        let review = &entry.scope().review;
+        if review.android().is_some_and(|r| r.signing.is_some()) || review.ios().is_some_and(|r| r.signing.is_some()) {
+            self.require_capability(Signing)?;
+        }
         if entry.family() != agent::FAMILY {
             return Err(public(Error::Conflict));
         }
