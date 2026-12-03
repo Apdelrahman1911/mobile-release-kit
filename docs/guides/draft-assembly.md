@@ -1,0 +1,13 @@
+# Assemble a combined desktop draft
+
+Dispatch **Assemble desktop draft release** on protected main at the target revision. Supply its full SHA, the version-matching `desktop-vX.Y.Z` tag and three successful run IDs for that same main commit. The `release` environment must have required reviewers. The workflow verifies provenance, prepares the checksum list, attests it and uploads only verified assets to a private prerelease draft. Git tags must still be absent. An optional environment secret `DESKTOP_RELEASE_GPG_PRIVATE_KEY` enables a supplemental detached signature using a batch-capable signing key. The default uses GitHub attestations with no GPG key.
+
+| Producer | Input accepted by assembly | Current readiness |
+| --- | --- | --- |
+| macOS installed | `macos-release-frozen-SHA-RUN-ATTEMPT` containing the signed ARM64 Install and Remove DMGs, manifest and original checksums | The protected main carrier already attests all four files. Assembly preserves the DMGs and RELEASE-MANIFEST.json and generates combined checksums. |
+| Linux installer candidate | `linux-candidate-RUN-attempt-ATTEMPT` with the versioned DEB and matching `candidate/assembly/assembly.json` | The current producer is verification-branch only. It must qualify the production package on main and attest the exact DEB in that workflow. |
+| Windows installer native transaction | First-attempt `windows-native-transaction-build` with binding.json, `msi/MobileReleaseKit-VERSION-windows-x64.msi` and the matching artifacts entry and affirmative shippingGate in `msi/native-build-result.json` | The current verification-branch producer emits a NONSHIPPING MSI. It must qualify the ordinary MSI on main, record the shipping receipt and attest those exact bytes. Confirm the production filename when the producer lands. |
+
+Producer attestations require a pinned attestation action with `attestations: write` and `id-token: write` in the attesting job. An assembly run cannot establish provenance for an unattested platform binary. The three-platform workflow is blocked until these producers meet the contract.
+
+An interrupted upload can resume against its original target, generated notes and identical existing asset digests. A renamed, edited, published or conflicting release requires manual review. Leave human notes edits until the upload is complete. If optional GPG signing produces a different signature on retry, review the partial draft. The workflow refuses to replace its existing assets. After assembly, complete the release notes and verify downloaded media and platform acceptance before any separate publication decision.

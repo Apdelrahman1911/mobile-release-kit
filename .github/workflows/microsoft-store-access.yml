@@ -1,0 +1,59 @@
+name: Microsoft Store read-only access
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_cli:
+        description: Also verify Microsoft Store Developer CLI access (requires seller ID)
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: microsoft-store-access
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'Apdelrahman1911/mobile-release-kit' && github.ref == 'refs/heads/main'
+    environment: microsoft-store-verification
+    runs-on: windows-2025
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Microsoft Store Developer CLI
+        if: inputs.verify_cli
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'msstore-cli.zip'
+          $install = Join-Path $env:RUNNER_TEMP 'msstore-cli'
+          Invoke-WebRequest -TimeoutSec 120 -Uri 'https://github.com/microsoft/msstore-cli/releases/download/v0.4.4/MSStoreCLI-win-x64.zip' -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ine 'd288a324541dc68244a683eb5b6445e9239bb47d1e6acf5cca4d1476017f1447') {
+            throw 'Microsoft Store CLI archive digest mismatch.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $install
+          Remove-Item -LiteralPath $archive
+      - name: Verify the exact Store application using read-only access
+        shell: pwsh
+        env:
+          MICROSOFT_AUTH_MODE: ${{ vars.MICROSOFT_AUTH_MODE }}
+          MICROSOFT_STORE_PRODUCT_ID: ${{ vars.MICROSOFT_STORE_PRODUCT_ID }}
+          MICROSOFT_TENANT_ID: ${{ vars.MICROSOFT_TENANT_ID }}
+          MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
+          MICROSOFT_SELLER_ID: ${{ vars.MICROSOFT_SELLER_ID }}
+          VERIFY_CLI: ${{ inputs.verify_cli }}
+        run: |
+          $arguments = @()
+          if ($env:VERIFY_CLI -eq 'true') {
+            $cli = @(Get-ChildItem "$env:RUNNER_TEMP/msstore-cli" -Recurse -File -Filter 'msstore.exe')
+            if ($cli.Count -ne 1) { throw 'Microsoft Store CLI executable is missing or ambiguous.' }
+            $arguments = @('--cli', $cli[0].FullName)
+          }
+          python -I -B packaging/microsoft-store/verify.py access @arguments
