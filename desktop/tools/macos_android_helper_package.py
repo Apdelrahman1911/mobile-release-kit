@@ -11082,10 +11082,10 @@ def app_signature_summary(target, environment, stager, work):
     need(tool_hex(environment.get("MRK_APP_SIGNATURE_SOURCE_INVENTORY_SHA256"))
          and digest(inventory_body) == environment["MRK_APP_SIGNATURE_SOURCE_INVENTORY_SHA256"],
          "app-signature-source-inventory-original")
-    inventory = stager.maintenance_json(inventory_body, 2 * 1024 * 1024)
+    inventory = stager.source_inventory_data(inventory_body)
     need(set(inventory) == {"source", "tree", "files"} and inventory["source"] == environment["GITHUB_SHA"]
          and inventory["tree"] == binding["tree"] and type(inventory["files"]) is list
-         and 1 <= len(inventory["files"]) <= 4128, "app-signature-source-inventory")
+         and 1 <= len(inventory["files"]) <= stager.SOURCE_INVENTORY_FILES, "app-signature-source-inventory")
     names = set()
     for row in inventory["files"]:
         need(type(row) is dict and set(row) == {"path", "gitMode", "blob", "size", "sha256"}

@@ -29,6 +29,7 @@ TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 PHASES = (
     "prepare", "verify-before", "verify-after", "sign-vault-helper", "sign-desktop-image",
     "sign-desktop-payload", "sign-root-app", "sign-root-installer", "sign-remover",
+    "sign-installed-cli", "sign-applications-launcher", "sign-xcode-setup",
     "notarize-payload", "finalize-package", "package-install", "finalize-image",
     "finalize-remove-package", "package-remove", "finalize-remove-image",
     "prepare-removal-observers", "package-removal-fixture", "same-package-noop", "update-baseline",
@@ -69,8 +70,8 @@ REMOVAL_ROLES = {case: REMOVAL_ROLE_PREFIX + middle + REMOVAL_ROLE_SUFFIX for ca
     ("ordinary", ("removal-live-cancel", "removal-observer-after-cancel", "removal-live-continue")),
     ("abrupt", ("removal-live-cut", "removal-observer-after-cut", "removal-resume")))}
 REMOVAL_METHODS = {"ordinary": "testInstalledRemovalCancelThenContinue", "abrupt": "testInstalledRemovalContinueBeforeInterruption"}
-REMOVAL_RELEASES = {"aarch64-apple-darwin": "macos26-arm64-desktop-02",
-                    "x86_64-apple-darwin": "macos26-x86_64-desktop-02"}
+REMOVAL_RELEASES = {"aarch64-apple-darwin": "macos26-arm64-desktop-19",
+                    "x86_64-apple-darwin": "macos26-x86_64-desktop-19"}
 NATIVE_ROLES = frozenset((
     "update-baseline-attach", "update-baseline-installer", "update-baseline-detach",
     *REMOVAL_ROLES["ordinary"], *REMOVAL_ROLES["abrupt"],
@@ -368,6 +369,8 @@ UI_OWNER_REASONS = frozenset(("incomplete-output", "original-deadline", "output-
     "parent-ended", "observer-ended", "fence-collision", "unknown"))
 UI_ADMISSION_ROLES = frozenset(("normal-ui-source-roster", "normal-ui-build", "normal-ui-summary", "normal-build-settings",
     "saved-version-source-roster", "saved-version-core-interrupt", "verify-generated-runner", "generated-runner-entitlements",
+    "ios-account-produce", "ios-account-observe", "candidate-fixture-git-init", "candidate-fixture-git-add",
+    "candidate-fixture-git-commit", "candidate-fixture-git-identity", "candidate-fixture-git-clean",
     "one-admitted-ui-test", "normal-ui-test-tree", "normal-toolchain-xcode", "normal-toolchain-sdkPath",
     "normal-toolchain-sdkVersion", "normal-toolchain-sdkBuild"))
 BUILD_SETTINGS = ("ARCHS", "VALID_ARCHS", "EXCLUDED_ARCHS", "NATIVE_ARCH_ACTUAL",
@@ -377,8 +380,9 @@ BUILD_PLATFORMS = ("macosx", "iphoneos", "iphonesimulator", "appletvos", "applet
     "watchos", "watchsimulator", "xros", "xrsimulator", "driverkit")
 DESTINATION_REJECTIONS = ("non-ascii-or-control", "row-envelope", "field-count", "field-format",
     "duplicate-key", "missing-required-field")
+INPUT_FILE_LIMIT = 131
 INPUT_LIMIT = 3 * 1024 * 1024
-OUTPUT_LIMIT = 128 * 1024
+OUTPUT_LIMIT = 160 * 1024
 JSON_NODE_LIMIT = 250000
 READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
@@ -626,6 +630,10 @@ def project_ui_failure(value, phase):
     fields = {"schemaVersion", "scope", "phase", "selection", "originalReturncode", "stdoutBytes", "stdoutSha256",
         "stderrBytes", "stderrSha256", "status", "findingsTruncated", "errorCodes", "sourceFailures",
         "queryObservations", "requireObservations", "dashboardReadiness", "markers"}
+    if phase == "test" and value.get("selection") == IOS_PENDING_SELECTION:
+        # These producer-only observations have no public projection.
+        private_fields = {"recoveryField", "recoveryConsent", "iosPendingProgress", "panelTopology"}
+        value = {key: item for key, item in value.items() if key not in private_fields}
     unsigned = phase == "test"
     build_fields = {"compilerDiagnostics"} if phase == "build" else set()
     if unsigned and "iosUnsignedStages" in value:
@@ -1036,7 +1044,7 @@ def decode(body, budget, *, inventory=False, ui_admission=False):
             need(len(item) <= 128)
             pending.extend((part, depth + 1) for pair in item.items() for part in pair)
         elif type(item) is list:
-            need(len(item) <= (4128 if inventory else 128))
+            need(len(item) <= (4608 if inventory else 128))
             pending.extend((part, depth + 1) for part in item)
     need(type(value) is dict)
     clock(budget)
@@ -1653,7 +1661,7 @@ def project_inventory(value, body, context, *, collect_paths=None):
     need(set(value) == {"source", "tree", "files"} and value["source"] == context["source"])
     tree = hex_value(value["tree"], 40)
     rows = value["files"]
-    need(type(rows) is list and 0 < len(rows) <= 4128)
+    need(type(rows) is list and 0 < len(rows) <= 4608)
     paths = set()
     for row in rows:
         need(type(row) is dict and set(row) == {"path", "gitMode", "blob", "size", "sha256"})
@@ -1728,7 +1736,7 @@ def reserve_package_signature_reads(budget):
     clock(budget)
     need("packageSignatureReads" not in budget)
     charge = len(PACKAGE_SIGNATURE_CAPTURES) * (PACKAGE_SIGNATURE_CAPTURE_LIMIT + 1)
-    need(budget["files"] + len(PACKAGE_SIGNATURE_CAPTURES) <= 128
+    need(budget["files"] + len(PACKAGE_SIGNATURE_CAPTURES) <= INPUT_FILE_LIMIT
          and budget["bytes"] + charge <= INPUT_LIMIT)
     budget["files"] += len(PACKAGE_SIGNATURE_CAPTURES)
     budget["bytes"] += charge
@@ -1820,7 +1828,7 @@ def reserve_installer_diagnostic_reads(budget):
     clock(budget)
     need("installerDiagnosticReads" not in budget)
     charge = len(INSTALLER_DIAGNOSTIC_INPUTS) * (INSTALLER_DIAGNOSTIC_LIMIT + 1)
-    need(budget["files"] + 2 <= 128 and budget["bytes"] + charge <= INPUT_LIMIT)
+    need(budget["files"] + 2 <= INPUT_FILE_LIMIT and budget["bytes"] + charge <= INPUT_LIMIT)
     budget["files"] += 2
     budget["bytes"] += charge
     budget["installerDiagnosticReads"] = {name: True for name in INSTALLER_DIAGNOSTIC_INPUTS}
@@ -2123,7 +2131,7 @@ def read_input(root, name, limit, budget, *, package_signature_reserved=False, i
         reserved[name] = False  # Consume before original open; absent attempts are not reusable.
     else:
         budget["files"] += 1
-        need(budget["files"] <= 128)
+        need(budget["files"] <= INPUT_FILE_LIMIT)
     parents, directory = [], root
     try:
         parts = name.split("/")  # name is from the fixed SOURCE roster only.
@@ -2698,7 +2706,7 @@ def reserve_ordinary_ui_reads(budget):
     clock(budget)
     need("ordinaryUiReads" not in budget)
     charge = len(ORDINARY_UI_INPUTS) * (ORDINARY_UI_LIMIT + 1)
-    need(budget["files"] + len(ORDINARY_UI_INPUTS) <= 128
+    need(budget["files"] + len(ORDINARY_UI_INPUTS) <= INPUT_FILE_LIMIT
          and budget["bytes"] + charge <= INPUT_LIMIT
          and budget["outputBytes"] + ORDINARY_UI_OUTPUT_LIMIT <= OUTPUT_LIMIT)
     budget["files"] += len(ORDINARY_UI_INPUTS)
@@ -2920,11 +2928,11 @@ def project(work, *, profile, source, workflow_source, run_id, run_attempt, targ
     context = {"profile": profile, "source": hex_value(source, 40), "workflowSource": hex_value(workflow_source, 40),
                "runId": identifier(run_id), "runAttempt": identifier(run_attempt), "target": target,
                "expectedRemovalCase": removal_case, "deliveryPurpose": delivery_purpose}
-    need(source == workflow_source and len(PHASES) <= 20 and len(STATUS_FILES) <= 100
+    need(source == workflow_source and len(PHASES) <= 23 and len(STATUS_FILES) <= 100
          and len(set(STATUS_FILES)) == len(STATUS_FILES))
     # All fixed attempts count, including absent originals, before any read.
     need(len(STATUS_FILES) + len(PHASES) + 4 + len(PACKAGE_SIGNATURE_CAPTURES) + len(INSTALLER_DIAGNOSTIC_INPUTS)
-         + (len(UI_DIAGNOSTICS) + 6 + len(POSITIVE_UI_INPUTS) + len(ORDINARY_UI_INPUTS) if profile == "installed" else 0) <= 128)
+         + (len(UI_DIAGNOSTICS) + 6 + len(POSITIVE_UI_INPUTS) + len(ORDINARY_UI_INPUTS) if profile == "installed" else 0) <= INPUT_FILE_LIMIT)
     budget = {"deadline": time.monotonic_ns() + 45_000_000_000, "files": 0, "bytes": 0, "nodes": 0,
               "outputBytes": 16384}  # Reserve the fixed roster keys/envelope/caller-status duplicates.
     reserve_package_signature_reads(budget)
