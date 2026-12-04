@@ -151,9 +151,16 @@ def provider_reply(role: str, value: dict) -> dict:
                 and _integer(value["expires_in"], 900) and _integer(value.get("interval", 5), 900))
         return {"kind": "code", "deviceCode": value["device_code"], "userCode": value["user_code"],
                 "expiresIn": value["expires_in"], "interval": max(5, value.get("interval", 5))}
-    require(set(value) in ({"access_token", "token_type", "scope"}, {"access_token", "token_type", "scope", "expires_in"})
+    base = {"access_token", "token_type", "scope"}
+    expiring = base | {"expires_in"}
+    with_refresh = expiring | {"refresh_token", "refresh_token_expires_in"}
+    require(set(value) in (base, expiring, with_refresh)
             and printable(value["access_token"], TOKEN_LIMIT) and value["token_type"] == "bearer"
             and type(value["scope"]) is str and len(value["scope"]) <= 2048)
+    # The connection owner has a finite session and never needs a refresh credential.
+    if "refresh_token" in value:
+        require(value["scope"] == "" and printable(value["refresh_token"], TOKEN_LIMIT)
+                and _integer(value["refresh_token_expires_in"], 2**32-1))
     scopes = value["scope"].split(",") if value["scope"] else []
     require(len(scopes) <= 32 and len(set(scopes)) == len(scopes)
             and all(_SCOPE.fullmatch(scope) is not None for scope in scopes)
@@ -166,7 +173,7 @@ def form(role: str, client_id: str, device_code: str | None) -> bytes:
     require(type(client_id) is str and _CLIENT.fullmatch(client_id) is not None)
     if role == "start":
         require(device_code is None)
-        fields = (("client_id", client_id), ("scope", "repo"))
+        fields = (("client_id", client_id),)
     else:
         require(role == "poll" and printable(device_code, DEVICE_LIMIT))
         fields = (("client_id", client_id), ("device_code", device_code), ("grant_type", GRANT))
@@ -185,7 +192,7 @@ def validate_body(role: str, raw: bytes | None) -> None:
     require(len(dict(pairs)) == len(pairs))
     values = dict(pairs)
     if role == "device-start":
-        require(set(values) == {"client_id", "scope"} and values["scope"] == "repo")
+        require(set(values) == {"client_id"})
         expected = form("start", values["client_id"], None)
     else:
         require(set(values) == {"client_id", "device_code", "grant_type"} and values["grant_type"] == GRANT)

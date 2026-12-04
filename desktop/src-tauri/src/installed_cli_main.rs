@@ -7,6 +7,7 @@
 #![recursion_limit = "256"]
 
 mod capabilities;
+mod capability_preferences;
 mod service_protocol;
 mod service_upload_key_protocol;
 mod service_upload_key_requests;

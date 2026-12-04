@@ -64,7 +64,7 @@ impl Error {
         match self {
             Self::InvalidRequest => "The service request is invalid or unsupported.",
             Self::Unavailable => cli_guidance::READ_UNAVAILABLE,
-            Self::AccessDenied => "This host or grant does not allow the request. Actions require separate Desktop permission; serve-history allows only five cached reads.",
+            Self::AccessDenied => "This host, grant, or restriction in Desktop Settings does not allow the request. Actions require separate Desktop permission; serve-history allows only five cached reads.",
             Self::Expired => "Read access expired. Explicitly allow it in Desktop or start a new foreground history invocation; access is not renewed automatically.",
             Self::Busy => "The application service is busy. Try again after current work settles.",
             Self::Conflict => "Saved service state changed. Reopen Desktop and inspect the conflict; do not replace the state files.",

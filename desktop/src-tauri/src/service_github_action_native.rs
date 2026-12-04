@@ -417,6 +417,8 @@ impl DocumentBinding {
         // These are the same typed adapters used by the GUI. Every adapter rechecks
         // its own Doc/root/Edit/Connection and optional origin before Consent.take.
         let v = &scope.review;
+        self.require_capability(crate::capability_preferences::Capability::CliAgent)?;
+        if v.kind().mutation() { self.require_capability(crate::capability_preferences::Capability::GithubWrites)?; }
         match v.kind() {
             p::Kind::RepositoryPrepare | p::Kind::RepositoryPending | p::Kind::RepositoryReconcile
             | p::Kind::PrPrepare | p::Kind::PrPending | p::Kind::PrReconcile

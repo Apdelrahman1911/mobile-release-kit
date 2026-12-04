@@ -1,4 +1,7 @@
 import { showsLocalBuild } from './capabilities.ts';
+import { capabilityRefusalEvent } from './permissionsFeedback.ts';
+import { PermissionSettings } from './permissionsSettings.tsx';
+import { GitHubAccount } from './githubAccount.tsx';
 import { AgentLocalHistoryController } from './agentLocalHistoryController.ts';
 import { StorePreparationController } from './agentStorePreparationController.ts';
 import { storePreparationInput, storePreparationPeerReason, storePreparationNativeOperation, storePreparationRelease } from './agentStorePreparation.ts';
@@ -261,6 +264,12 @@ function savedIdentityInput(session: ProjectSession | null, input?: IdentityInpu
 }
 
 export function App() {
+  const [capabilityRefused, setCapabilityRefused] = useState(false);
+  useEffect(() => {
+    const refused = () => setCapabilityRefused(true);
+    window.addEventListener(capabilityRefusalEvent, refused);
+    return () => window.removeEventListener(capabilityRefusalEvent, refused);
+  }, []);
   const showTechnicalDetails = useShowTechnicalDetails();
   const [api, setApi] = useState<DesktopApi | null>(null);
   const [installationPreparation] = useState(() => new InstallationPreparationConnection());
@@ -2515,6 +2524,11 @@ export function App() {
         </div>
       </header>
       <main id="main-content" tabIndex={-1} ref={main} className="shell-main">
+        {capabilityRefused && <div role="alert" className="notice">
+          This action is restricted on this computer.
+          <button type="button" onClick={() => { setCapabilityRefused(false); navigate('settings'); }}>Review allowed capabilities</button>
+          <button type="button" onClick={() => setCapabilityRefused(false)}>Dismiss</button>
+        </div>}
         <section className="activity-region" aria-label="Activity and alerts">
         {page !== 'automation' && automationAttention && <div className="notice notice-warning" role="status">
           <Icon name="terminal" /><div><strong>A command-line request needs your attention</strong>
@@ -2670,6 +2684,7 @@ export function App() {
           onChoose={() => void chooseProject()} onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} onNavigate={navigate} onHelp={setHelp} />}
         {page === 'settings' && <div className="shell-settings-page">
           <PageHeading eyebrow="PROJECT SETTINGS" title="Set up your project" description="Change your app settings one group at a time. Review the proposed file changes before saving." />
+          <PermissionSettings />
           <div className="shell-settings-layout">
             <div className="shell-settings-form">
               {editor()}
@@ -2744,6 +2759,7 @@ export function App() {
         {page === 'github' && <GitHub info={info} session={session} state={githubState} controller={githubSetup} loading={loading} onReload={() => void bootstrap()} onNavigate={navigate} credentialHelp={catalog?.credentials ?? null} onHelp={setHelp} nativeReview={workflowPanel(true)}
           applicationRepository={applicationRepository}
           connectionView={<>
+            <GitHubAccount projectId={session?.project.id} repository={applicationRepository} canConnect={githubConnection.canConnect()} refresh={() => githubConnection.checkStatus()} />
             <GitHubConnection state={connectionState} controller={githubConnection} onHelp={setHelp} nativeBusyReason={savedCommandBusy()}
             repositoryInput={applicationRepository} onRepository={changeApplicationRepository} projectSelected={session !== null && !choosing}
             handoff={connectionHandoffRef.current}

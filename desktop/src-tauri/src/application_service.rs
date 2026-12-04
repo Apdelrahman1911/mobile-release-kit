@@ -113,7 +113,7 @@ mod agent_play_cleanup;
 #[path="application_service_upload_key_requests.rs"]
 mod upload_key;
 
-pub(crate) struct ApplicationService { store: Arc<PrivateStateDirectory>, instance: Id, state: Mutex<State>, native_history_fenced: AtomicBool,
+pub(crate) struct ApplicationService { preferences_root: std::path::PathBuf, store: Arc<PrivateStateDirectory>, instance: Id, state: Mutex<State>, native_history_fenced: AtomicBool,
     history_lease: Option<Arc<HistoryLease>>,
     git_index_requests: Arc<crate::service_git_requests::Inbox>,
     version_edit_requests: Arc<crate::service_version_edit_requests::Inbox>,
@@ -170,7 +170,9 @@ impl ApplicationService {
         let identity_requests = Arc::new(crate::agent_identity_requests::Inbox::new(instance.clone()));
         let local_checks = Arc::new(crate::agent_local_checks::Inbox::new(instance.clone()));
         let build_requests = Arc::new(crate::agent_build_requests::Inbox::new(instance.clone()));
-        Ok(Self { store, instance, tool_setup_requests, version_edit_requests, upload_key_requests, configuration_requests, store_requests, apple_provisioning_requests, play_cleanup_requests, github_action_requests, version_reserve_requests, git_index_requests, identity_requests, local_checks, build_requests, android_tools, repository_summary, native_history_fenced: AtomicBool::new(false), history_lease: None, state: Mutex::new(State { revision: snapshot.revision, saved,
+        let preferences_root = store.ipc_directory().map_err(|e| e.code)?.directory()
+            .map_err(|e| e.code)?.path().parent().ok_or(Error::Unavailable)?.to_owned();
+        Ok(Self { preferences_root, store, instance, tool_setup_requests, version_edit_requests, upload_key_requests, configuration_requests, store_requests, apple_provisioning_requests, play_cleanup_requests, github_action_requests, version_reserve_requests, git_index_requests, identity_requests, local_checks, build_requests, android_tools, repository_summary, native_history_fenced: AtomicBool::new(false), history_lease: None, state: Mutex::new(State { revision: snapshot.revision, saved,
             runtime_aliases: BTreeMap::new(), grant: None, read_retired: false, stopped: false }) })
     }
     pub(crate) fn instance(&self) -> &Id { &self.instance }
@@ -459,6 +461,22 @@ impl ApplicationService {
             if request.version != p::VERSION { return Err(Error::InvalidRequest); }
             if self.history_lease.is_some() && !history_policy::history_request(&request.request) {
                 return Err(Error::AccessDenied);
+            }
+            use crate::capability_preferences::Capability::*;
+            use p::RequestBody::*;
+            let check = |cap: crate::capability_preferences::Capability| {
+                if cap.enabled(&self.preferences_root).unwrap_or(false) { Ok(()) } else { Err(Error::AccessDenied) }
+            };
+            check(CliAgent)?;
+            match &request.request {
+                AndroidBuildPrepare(_) | AndroidBuildStart(_) => check(LocalBuilds)?,
+                IosArchivePrepare(_) | IosArchiveStart(_) => check(LocalBuilds)?,
+                AppleProvisioningPrepare(_) | AppleProvisioningSubmit(_) | UploadKeySubmit(_) => check(Signing)?,
+                PlayCleanupSubmit(_) => check(GithubWrites)?,
+                GitHubActionSubmit(_) if self.github_action_requests.access()?.review.is_some_and(|r| r.kind().mutation()) => check(GithubWrites)?,
+                StoreStart(_) if self.store_requests.preparation_access()?.selection.is_some_and(|r| r.kind.native_kind() == crate::service_store_protocol::Kind::Execute) => check(StoreUploads)?,
+                StoreSubmit(_) if self.store_requests.access()?.review.is_some_and(|r| r.kind == crate::service_store_protocol::Kind::Execute) => check(StoreUploads)?,
+                _ => {}
             }
             // These two fixed routes touch only the bounded proposal inbox.
             // No native callback, executor or GUI approval runs in a socket.

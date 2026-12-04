@@ -528,6 +528,9 @@ impl DocumentBinding {
         let request=wire::StartRequest {phase:wire::Phase::Prepare,project_id:args.project_id.clone(),expected_document_revision:args.expected_document_revision,
             action:Some(args.action.public()),review_id:None};
         let outcome=(|| {
+            if matches!(args.action.kind(), wire::Kind::Push | wire::Kind::PushNewBranch) {
+                self.require_capability(crate::capability_preferences::Capability::GithubWrites)?;
+            }
             self.git_local_new_gate_for(&state,args.action.kind())?;
             if state.git_local_review.is_some() {return Err(BridgeError::new("busy","Use or close the current Git review first."))}
             if state.revision!=args.expected_document_revision {return Err(changed())}if !args.action.valid(){return Err(BridgeError::invalid())}
@@ -572,6 +575,10 @@ impl DocumentBinding {
             // publisher reservation: it properly refuses pending publishers.
             let outcome=(|| {
                 let kind=state.git_local_review.as_ref().ok_or_else(changed)?.action.kind();
+                if matches!(kind, wire::Kind::Push | wire::Kind::PushNewBranch)
+                    && !crate::capability_preferences::Capability::GithubWrites.enabled(app_data).unwrap_or(false) {
+                    return Err(BridgeError::new("capability_disabled", "GitHub writes are disabled in Settings."));
+                }
                 if state.git_local_review.as_ref().and_then(|r|r.public.review.upstream_details()).is_some_and(|r|r.unchanged) {return Err(BridgeError::invalid())}
                 self.git_local_new_gate_for(&state,kind)?;
                 if state.revision!=args.expected_document_revision {return Err(changed())}

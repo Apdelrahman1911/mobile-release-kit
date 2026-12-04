@@ -356,6 +356,9 @@ class _ReadSession(core._Session):
         return dict(self.config)
 
     def names(self, path: Path) -> tuple[str, ...]:
+        return self._scan_names(path)
+
+    def _scan_names(self, path: Path, expected: frozenset[str] | None = None) -> tuple[str, ...]:
         self.checkpoint()
         # At most one scan can be active. A lost open/close remains on THIS
         # original session; no implicit iterator finalizer or numeric retry.
@@ -372,6 +375,13 @@ class _ReadSession(core._Session):
             result = []
             for entry in original.iterator:
                 self.checkpoint()
+                if expected is not None:
+                    # An unexpected spelling could alias a fixed lookup on a
+                    # case-insensitive filesystem. Fall back to all lookups.
+                    if entry.name not in expected or len(result) >= len(expected):
+                        return tuple(expected)
+                    result.append(entry.name)
+                    continue
                 core._need(len(result) < MAX_LOOSE_REFS + MAX_REF_DIRECTORIES, "limit")
                 result.append(_decoded(os.fsencode(entry.name), 255))
             return tuple(sorted(result))
