@@ -1,0 +1,116 @@
+name: Security and dependency audit
+
+on:
+  pull_request:
+    paths:
+      - '**/Cargo.lock'
+      - '**/Cargo.toml'
+      - 'desktop/package-lock.json'
+      - 'desktop/tools/check_workflow_secret_custody.py'
+      - 'tests/desktop/test_workflow_secret_custody.py'
+      - '.github/workflows/**'
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.lock'
+      - '**/Cargo.toml'
+      - 'desktop/package-lock.json'
+      - 'desktop/tools/check_workflow_secret_custody.py'
+      - 'tests/desktop/test_workflow_secret_custody.py'
+      - '.github/workflows/**'
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-custody-and-npm-audit:
+    name: Workflow secret custody and npm audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Verify workflow secret-custody invariants (#52, #30)
+        run: |
+          python3 -I -B desktop/tools/check_workflow_secret_custody.py
+          python3 -B -m unittest tests/desktop/test_workflow_secret_custody.py
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+      - name: Audit shipping desktop npm dependencies
+        working-directory: desktop
+        run: npm audit --omit=dev --audit-level=moderate
+
+  cargo-audit:
+    name: Rust dependency security audit (cargo-audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_AUDIT_VERSION: '0.23.0'
+      CARGO_AUDIT_SHA256: 'b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify pinned cargo-audit binary
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/cargo-audit.tgz"
+          URL="https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-gnu-v${CARGO_AUDIT_VERSION}.tgz"
+          curl -fsSL "$URL" -o "$ARCHIVE"
+          echo "${CARGO_AUDIT_SHA256}  ${ARCHIVE}" | sha256sum --strict -c -
+          mkdir -p "$RUNNER_TEMP/cargo-audit-bin"
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/cargo-audit-bin"
+          BIN="$(find "$RUNNER_TEMP/cargo-audit-bin" -name cargo-audit -type f | head -n 1)"
+          chmod +x "$BIN"
+          "$BIN" --version
+          echo "CARGO_AUDIT_BIN=$BIN" >> "$GITHUB_ENV"
+      - name: Audit all shipping Rust lockfiles
+        run: |
+          set -euo pipefail
+          REPORT_DIR="$RUNNER_TEMP/cargo-audit-reports"
+          mkdir -p "$REPORT_DIR"
+          DB_DIR="$RUNNER_TEMP/rustsec-advisory-db"
+          LOCKFILES=(
+            desktop/src-tauri/Cargo.lock
+            desktop/native/windows-installed-native/Cargo.lock
+            desktop/native/macos-installed-native/Cargo.lock
+            desktop/helpers/macos-desktop-image/Cargo.lock
+            desktop/helpers/macos-github-seal/Cargo.lock
+            desktop/helpers/macos-android-register/Cargo.lock
+            desktop/helpers/macos-vault-helper/Cargo.lock
+          )
+          FAILED=0
+          FIRST=1
+          for lf in "${LOCKFILES[@]}"; do
+            echo "=== Auditing ${lf} ==="
+            SAFE_NAME="$(echo "$lf" | tr '/' '_').json"
+            ARGS=(audit --db "$DB_DIR" -f "$lf")
+            if [ "$FIRST" -eq 0 ]; then
+              ARGS+=(--no-fetch)
+            fi
+            FIRST=0
+            if ! "$CARGO_AUDIT_BIN" "${ARGS[@]}"; then
+              FAILED=1
+            fi
+            "$CARGO_AUDIT_BIN" "${ARGS[@]}" --json > "$REPORT_DIR/$SAFE_NAME" || true
+          done
+          exit "$FAILED"
+      - name: Upload Rust security audit JSON reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cargo-audit-reports-${{ github.run_id }}
+          path: ${{ runner.temp }}/cargo-audit-reports
+          retention-days: 14
