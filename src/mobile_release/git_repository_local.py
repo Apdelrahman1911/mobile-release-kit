@@ -26,7 +26,8 @@ from . import git_repository_read as read
 from . import git_service as core
 
 _REF_MESSAGE = "MRK: record reviewed staged changes"
-_OBJECT_FANOUTS = tuple(f"{number:02x}" for number in range(256))
+_OBJECT_FANOUTS = frozenset(f"{number:02x}" for number in range(256))
+_OBJECT_NAMES = _OBJECT_FANOUTS | {"info", "pack"}
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -333,17 +334,24 @@ class _LocalSession(read._ReadSession):
         is a bounded cooperation policy, NOT hostile namespace/ABA protection.
         """
         assert self.git_dir is not None
-        current = {}
-        for name in _OBJECT_FANOUTS:
+        parent = self.git_dir / "objects"
+        before_scan = parent.lstat()
+        core._need(stat.S_ISDIR(before_scan.st_mode), "unsupported-repository")
+        current = dict.fromkeys(_OBJECT_FANOUTS)
+        for name in self._scan_names(parent, expected=_OBJECT_NAMES):
+            if name not in _OBJECT_FANOUTS:
+                continue
             self.checkpoint()
             try:
-                info = (self.git_dir / "objects" / name).lstat()
+                info = (parent / name).lstat()
             except FileNotFoundError:
                 current[name] = None
                 continue
             core._need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
                        and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH), "unsupported-repository")
             current[name] = (*core._identity(info), info.st_uid, info.st_gid)
+        self.checkpoint()
+        core._need(core._identity(parent.lstat()) == core._identity(before_scan), "stale-observation")
         if self.object_parents is None:
             self.object_parents = current
             return

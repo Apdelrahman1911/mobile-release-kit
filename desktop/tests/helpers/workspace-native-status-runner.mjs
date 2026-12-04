@@ -1,7 +1,7 @@
 // Build and execute this regression in a clean process: other frontend contract
 // tests intentionally install window/document doubles in their own Node process.
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, rm, realpath} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, writeFile, rm, realpath} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -25,10 +25,20 @@ async function run() {
     const compiled = spawnSync('xcrun', ['swiftc', '-module-cache-path', cache, '-o', probe, join(helpers, 'WorkspaceNativeProbe.swift')], {encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024});
     assert.equal(compiled.error, undefined);
     assert.equal(compiled.status, 0, compiled.stderr);
-    const result = spawnSync(probe, [join(temp, 'output')], {encoding: 'utf8', timeout: 25_000, maxBuffer: 1024 * 1024});
-    assert.equal(result.error, undefined);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const report = JSON.parse(result.stdout.trim());
+    const runProbe = () => {
+      const result = spawnSync(probe, [join(temp, 'output')], {encoding: 'utf8', timeout: 25_000, maxBuffer: 1024 * 1024});
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      return JSON.parse(result.stdout.trim());
+    };
+    const report = runProbe();
+    const index = join(temp, 'output/index.html');
+    const html = await readFile(index, 'utf8');
+    report.platforms = [];
+    for (const platform of ['macos', 'linux', 'windows']) {
+      await writeFile(index, html.replace('<head>', `<head><script>globalThis.fixturePlatform = '${platform}';</script>`));
+      report.platforms.push(runProbe().platform);
+    }
     return report;
   } finally {
     // Only this test's freshly created private directory is removed.

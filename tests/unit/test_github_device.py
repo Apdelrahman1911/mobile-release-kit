@@ -40,6 +40,21 @@ class DeviceProtocolTests(unittest.TestCase):
             for bad in (raw+b'&client_id=other',raw+b'&redirect_uri=https%3A%2F%2Fevil',raw.replace(b'repo',b'repo%20workflow'),raw+b'&scope=repo'):
                 if bad==raw:continue
                 with self.assertRaises(w.ProtocolError):w.validate_body('device-'+role,bad)
+    def test_app_start_uses_registered_permissions(self):
+        self.assertEqual(w.form("start", "INERT", None), b"client_id=INERT")
+        with self.assertRaises(w.ProtocolError):
+            w.validate_body("device-start", b"client_id=INERT&scope=repo")
+
+    def test_expiring_app_token_drops_refresh_credential_before_private_frame(self):
+        response = dict(TOKEN, scope="", expires_in=28800,
+                        refresh_token="INERT-REFRESH", refresh_token_expires_in=15897600)
+        reply = w.provider_reply("poll", response)
+        self.assertEqual(reply, dict(kind="token", token=TOKEN["access_token"], scopes=[], expiresIn=28800))
+        self.assertNotIn(b"INERT-REFRESH", w.terminal(w.parse_request(w.encode(request("poll"))), "ok", reply))
+        for field in ("expires_in", "refresh_token", "refresh_token_expires_in"):
+            with self.subTest(field=field), self.assertRaises(w.ProtocolError):
+                w.provider_reply("poll", {k: v for k, v in response.items() if k != field})
+
     def test_code_provider_expiry_fixed_url_and_bounds(self):
         got=w.provider_reply('start',CODE);self.assertEqual((got['kind'],got['expiresIn'],got['interval']),('code',900,5))
         self.assertEqual(w.provider_reply('start',{k:v for k,v in CODE.items() if k!='interval'})['interval'],5)

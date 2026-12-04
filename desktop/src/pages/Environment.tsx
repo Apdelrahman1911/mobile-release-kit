@@ -1,3 +1,4 @@
+import { showsLocalBuild } from '../capabilities.ts';
 import { androidBuildOwnerReason } from '../androidBuild.ts';
 import { WorkspaceDiagnosticHistory } from '../components/WorkspaceDiagnosticHistory.tsx';
 import type { ReactNode } from 'react';
@@ -49,6 +50,7 @@ export function Environment({ info, api, preparationController, preview, session
 }) {
   const runtime = info?.runtime;
   const capabilities = info?.capabilities;
+  const showAndroid = showsLocalBuild('android', info, preview, toolSetup.state.status);
   const reason = controller.startReason();
   const result = state.resultBinding?.projectId === session?.project.id ? state.result : null;
   const resultPreview = state.resultBinding?.mode === 'preview';
@@ -79,7 +81,11 @@ export function Environment({ info, api, preparationController, preview, session
         <span><span>Project</span><strong>{session?.project.name ?? 'Not selected'}</strong></span>
       </div>
     </EnvironmentDiagnostics>
-    {state.platform === 'android' && state.operation === 'build' && <>
+    {state.platform === 'ios' && info?.xcodeSetup && <p className="save-note">{info.xcodeSetup.guidance}</p>}
+    {showAndroid && state.platform === 'android' && state.operation === 'build' && <>
+      {toolSetup.state.status?.availability === 'toolchain-unqualified' && <p className="review-caution">
+        In Choose or register Android tools, inspect and select the JDK, Android SDK and Gradle versions required by your project.
+      </p>}
       <PrepareBuildEnvironment {...toolPreparation} />
       <ProgressiveDisclosure title="Choose or register Android tools"
         needsAttention={Boolean(androidBuildOwnerReason(toolSetup.state) || toolSetup.state.catalogError ||
@@ -87,7 +93,7 @@ export function Environment({ info, api, preparationController, preview, session
         <AndroidToolSetup {...toolSetup} />
       </ProgressiveDisclosure>
     </>}
-    {toolDelegation}
+    {showAndroid && toolDelegation}
     <ProgressiveDisclosure title="Required tools & versions"
       needsAttention={state.pending !== null || state.error !== null || (result !== null && state.stale)}>
     <div className="notice notice-info"><Icon name="info" /><div><strong>{preview ? 'Browser design preview — example data only' : 'Requirements are not verification'}</strong><p>{preview ? 'These examples show what a project might need. Your computer and project haven’t been checked.' : 'Use the computer check above to see what’s installed. Signing, accounts and release readiness need separate checks.'}</p></div></div>

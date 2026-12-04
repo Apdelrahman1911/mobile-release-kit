@@ -484,6 +484,7 @@ impl DocumentBinding {
     fn start_apple_provisioning_delegated(&self,input:wire::Start,
         delegated:Option<(&Arc<agent::Grant>,&Arc<crate::service_apple_provisioning_requests::Entry>)>)->Result<wire::Status,BridgeError>{
         let admitted_at=delegated.map_or_else(Instant::now,|(_,entry)|entry.submitted_at());
+        self.require_capability(crate::capability_preferences::Capability::Signing)?;
         let mut state = self.lock();
         let gate = self.apple_provisioning_gate(&state);
         let original = self

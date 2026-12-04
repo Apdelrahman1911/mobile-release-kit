@@ -32,6 +32,7 @@ from .cancellation import DefaultCancellation
 from .config import MAX_CONFIG_BYTES, MAX_VERSION_BYTES, ReleaseConfig
 from .inspection import InspectionDeadline
 from .owned_process import fatal_lifetime_error, run_owned
+from .toolchain_policy import XCODE_BUILD, XCODE_VERSION
 
 _OS_SCANDIR, _OS_UNLINK, _OS_RMDIR = os.scandir, os.unlink, os.rmdir
 _SCAN_REFUSALS = {errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EPERM, errno.EBADF, errno.EMFILE, errno.ENFILE}
@@ -1327,7 +1328,8 @@ class IOSArchiveOperation:
         self.require(self.inputs.config, self.guard)
         program = self.request.native["toolchain"]["developerDir"] + "/usr/bin/xcodebuild"
         version = self._run("xcode-version", (program, "-version")).stdout
-        if type(version) is not str or re.fullmatch(r"Xcode [0-9]+(?:\.[0-9]+){0,2}\nBuild version [0-9A-Za-z]+\s*", version) is None:
+        expected = f"Xcode {XCODE_VERSION}\nBuild version {XCODE_BUILD}"
+        if type(version) is not str or version.rstrip("\r\n") != expected:
             self.fail("toolchain-mismatch")
         sdk = self._run("ios-sdk", (program, "-version", "-sdk", "iphoneos", "Path")).stdout
         if type(sdk) is not str:

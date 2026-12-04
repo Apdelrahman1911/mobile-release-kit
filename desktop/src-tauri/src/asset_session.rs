@@ -1232,6 +1232,7 @@ pub(crate) mod agent_version_prepare;
 pub(crate) use agent_version_prepare::VersionPrepareGate;
 
 struct Inner {
+    preferences_root: std::sync::OnceLock<std::path::PathBuf>,
     state: Mutex<DocumentState>, bridge: Arc<DesktopBridge>, changes: watch::Sender<u32>,
     session_identity: Arc<()>,
     #[cfg(any(target_os="linux",target_os="macos"))]
@@ -3261,7 +3262,7 @@ impl DocumentBinding {
     pub(crate) fn new(bridge: Arc<DesktopBridge>) -> Self {
         let (changes, _) = watch::channel(0);
         let android_registration_control = bridge.android_build.registration_control();
-        let document = Self { inner: Arc::new(Inner { bridge, changes, session_identity: Arc::new(()), android_registration_control,
+        let document = Self { inner: Arc::new(Inner { preferences_root: std::sync::OnceLock::new(), bridge, changes, session_identity: Arc::new(()), android_registration_control,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             agent_identity_service: std::sync::OnceLock::new(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -4025,7 +4026,20 @@ impl DocumentBinding {
         })();
         if let Some(publisher) = publisher { finish_registration_publisher(publisher); } result
     }
+    pub(crate) fn bind_preferences(&self, root: std::path::PathBuf) -> Result<(), BridgeError> {
+        self.inner.preferences_root.set(root).map_err(|_| BridgeError::invalid())
+    }
+
+    fn require_capability(&self, cap: crate::capability_preferences::Capability) -> Result<(), BridgeError> {
+        if self.inner.preferences_root.get().is_some_and(|root| cap.enabled(root).unwrap_or(false)) {
+            return Ok(());
+        }
+        Err(BridgeError::new("capability_disabled", "This action is restricted in Settings."))
+    }
+
     pub(crate) fn prepare_android_build(&self, args: crate::android_build_protocol::Prepare) -> Result<crate::android_build_protocol::Status, BridgeError> {
+        self.require_capability(crate::capability_preferences::Capability::LocalBuilds)?;
+        if args.context().signed() { self.require_capability(crate::capability_preferences::Capability::Signing)?; }
         let mut state = self.lock();
         let gate = self.android_build_gate(&state);
         if gate != crate::android_build_protocol::Availability::Available {
@@ -4044,6 +4058,8 @@ impl DocumentBinding {
     }
     pub(crate) fn start_android_build(&self, args: crate::android_build_protocol::Start) -> Result<crate::android_build_protocol::Status, BridgeError> {
         let admitted_at = Instant::now(); // Original T before the document lock, lookup, executor or await.
+        self.require_capability(crate::capability_preferences::Capability::LocalBuilds)?;
+        if args.requires_signing() { self.require_capability(crate::capability_preferences::Capability::Signing)?; }
         let mut state = self.lock();
         let project = self.inner.bridge.android_build.prepared_project(&args.operation_id, &args.owner_generation)?;
         let selected = self.registry_result(&mut state, self.inner.bridge.native_project(&project), None).ok();
@@ -4153,6 +4169,8 @@ impl DocumentBinding {
         self.inner.bridge.ios_archive.status(self.ios_archive_gate(&state))
     }
     pub(crate) fn prepare_ios_archive(&self, args: crate::ios_archive_protocol::Prepare) -> Result<crate::ios_archive_protocol::Status, BridgeError> {
+        self.require_capability(crate::capability_preferences::Capability::LocalBuilds)?;
+        if args.signing.is_some() { self.require_capability(crate::capability_preferences::Capability::Signing)?; }
         let mut state = self.lock();
         let gate = self.ios_archive_gate(&state);
         if gate != crate::ios_archive_protocol::Availability::Available {
@@ -4171,6 +4189,8 @@ impl DocumentBinding {
     }
     pub(crate) fn start_ios_archive(&self, args: crate::ios_archive_protocol::Start) -> Result<crate::ios_archive_protocol::Status, BridgeError> {
         let admitted_at = Instant::now(); // Original T before the document lock, lookup, executor or await.
+        self.require_capability(crate::capability_preferences::Capability::LocalBuilds)?;
+        if args.requires_signing() { self.require_capability(crate::capability_preferences::Capability::Signing)?; }
         let mut state = self.lock();
         let project = self.inner.bridge.ios_archive.prepared_project(&args.operation_id, &args.owner_generation)?;
         let selected = self.registry_result(&mut state, self.inner.bridge.native_project(&project), None).ok();

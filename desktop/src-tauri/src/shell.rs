@@ -183,6 +183,66 @@ pub(crate) fn diagnostic(line: &'static [u8]) {
 }
 
 #[tauri::command]
+async fn github_account_action(webview: Webview, state: State<'_, ShellState>, action: String,
+    input: Option<String>) -> Result<crate::github_account::View, &'static str> {
+    edit_window(&webview).map_err(|_| "The installed window is unavailable.")?;
+    if !webview.url().is_ok_and(|url| trusted_document(&url)) { return Err("The installed window is unavailable."); }
+    let document = state.document.clone();
+    let input = input.map(zeroize::Zeroizing::new);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::github_account::account(&action, input, || {
+            if let Some(session) = document.github_connection_status().session {
+                document.github_connection_disconnect(&serde_json::json!({"sessionId":session.id}))
+                    .map_err(|_| "Disconnect the repository session and try signing out again.")?;
+            }
+            Ok(())
+        })
+    }).await.map_err(|_| "The GitHub account request did not complete.")?
+}
+
+#[tauri::command]
+async fn github_account_connect(webview: Webview, state: State<'_, ShellState>, project_id: String,
+    repository: String) -> Result<(), &'static str> {
+    edit_window(&webview).map_err(|_| "The installed window is unavailable.")?;
+    if !webview.url().is_ok_and(|url| trusted_document(&url)) { return Err("The installed window is unavailable."); }
+    let document = state.document.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::github_account::saved(|token| {
+        let mut request = serde_json::json!({"token": token, "repository":repository, "projectId":project_id});
+        let result = document.github_connection_connect_token(&request);
+        if let Some(Value::String(secret)) = request.get_mut("token") { zeroize::Zeroize::zeroize(secret); }
+        result.map(|_| ()).map_err(|_| "This repository connection is unavailable. Check the selected project and native connection status.")
+    })).await.map_err(|_| "The GitHub account request did not complete.")?
+}
+
+fn preferences_error() -> BridgeError {
+    BridgeError::new("capability_unavailable", "Capability settings could not be read or saved.")
+}
+
+fn preferences_root(webview: &Webview) -> Result<std::path::PathBuf, BridgeError> {
+    edit_window(webview)?;
+    webview.path().app_local_data_dir().map_err(|_| preferences_error())
+}
+
+#[tauri::command]
+fn capability_settings(webview: Webview) -> Result<Value, BridgeError> {
+    let root = preferences_root(&webview)?;
+    let mut values = serde_json::Map::new();
+    for cap in crate::capability_preferences::ALL {
+        values.insert(cap.key().into(), Value::Bool(cap.enabled(&root).map_err(|_| preferences_error())?));
+    }
+    Ok(Value::Object(values))
+}
+
+#[tauri::command]
+fn set_capability(webview: Webview, capability: String, enabled: bool) -> Result<Value, BridgeError> {
+    let root = preferences_root(&webview)?;
+    let cap = crate::capability_preferences::ALL.into_iter().find(|v| v.key() == capability)
+        .ok_or_else(BridgeError::invalid)?;
+    cap.set(&root, enabled).map_err(|_| preferences_error())?;
+    capability_settings(webview)
+}
+
+#[tauri::command]
 async fn app_info(state: State<'_, ShellState>) -> Result<AppInfo, BridgeError> {
     diagnostic(b"MRKDBG_DESKTOP_BOOTSTRAP=app-info-enter\n");
     fixture_command!(state, AppInfo, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
@@ -6082,6 +6142,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             } else { DocumentBinding::new(bridge.clone()) };
             #[cfg(not(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
             let document = DocumentBinding::new(bridge.clone());
+            document.bind_preferences(app.path().app_local_data_dir()?).map_err(|_| "Capability settings could not be bound.")?;
             // One native-only nomination on this original Document. Resolver
             // or binding failure leaves only tool acquisition unavailable;
             // no alternate path, retry, directory creation or action is used.
@@ -6317,9 +6378,17 @@ fn builder() -> tauri::Builder<tauri::Wry> {
                     return true;
                 }
             }
+            for &cap in crate::capability_preferences::required(invoke.message.command()) {
+                let enabled = preferences_root(invoke.message.webview_ref()).ok()
+                    .and_then(|path| cap.enabled(&path).ok()).unwrap_or(false);
+                if !enabled {
+                    invoke.resolver.reject(BridgeError::new("capability_disabled", "This action is restricted in Settings."));
+                    return true;
+                }
+            }
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
                 tauri::generate_handler![
-            app_info, application_read_status, allow_application_read, revoke_application_read,
+            github_account_action, github_account_connect, capability_settings, set_capability, app_info, application_read_status, allow_application_read, revoke_application_read,
             allow_agent_identity_action, agent_identity_action_status, revoke_agent_identity_action,
             agent_identity_status, allow_agent_identity, revoke_agent_identity, decline_agent_identity, review_agent_identity, prepare_agent_identity, apply_agent_identity,
             agent_local_check_access, allow_agent_local_check, revoke_agent_local_check,

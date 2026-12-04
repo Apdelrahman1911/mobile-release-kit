@@ -589,6 +589,22 @@ class LocalFacetTests(unittest.TestCase):
         self.assertEqual((self.root / ".git/index").read_bytes(), OLD_INDEX)
         self.refused("already-used", lambda: self.apply(repository, review, owner))
 
+    def test_sparse_object_census_skips_absent_fanouts_and_falls_back_on_aliases(self):
+        root = self.root / ".git" / "objects"
+        seen = set()
+        original = Path.lstat
+        def observe(path, *args, **kwargs):
+            if path.parent == root and len(path.name) == 2:
+                seen.add(path.name)
+            return original(path, *args, **kwargs)
+        (root / "ab").mkdir()
+        with patch.object(Path, "lstat", observe):
+            self.repo().observe()
+            self.assertEqual(seen, {"ab"})
+            (root / "unrecognised").mkdir()
+            self.repo().observe()
+            self.assertEqual(seen, set(local._OBJECT_FANOUTS))
+
     def test_fanout_symlink_or_foreign_replacement_refuses_before_candidate_write(self):
         repository, review, owner = self.prepared()
         (self.root / ".git/objects/33").symlink_to(self.base, target_is_directory=True)

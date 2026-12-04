@@ -82,7 +82,7 @@ function StartOrdinary($exe, $label) {
     return $p
   }
   $task = "MRK-smoke-$label"
-  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /c `"`"$exe`" 2>`"$err`"`"" -WorkingDirectory (Split-Path $exe)
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /c set MRK_NONINTERACTIVE=1&& `"$exe`" 2>`"$err`"" -WorkingDirectory (Split-Path $exe)
   $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
   Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings -Force | Out-Null
@@ -182,6 +182,41 @@ function AnswerQuit($proc, $label) {
   $script:QuitNotes = $notes -join '; '
   return $false
 }
+function TestElevatedRefusal($exe) {
+  $start = [System.Diagnostics.ProcessStartInfo]::new($exe)
+  $start.UseShellExecute = $false
+  $start.RedirectStandardError = $true
+  foreach ($key in @('CI', 'GITHUB_ACTIONS', 'TF_BUILD', 'MRK_NONINTERACTIVE')) {
+    $start.EnvironmentVariables.Remove($key)
+  }
+  $proc = [System.Diagnostics.Process]::Start($start)
+  try {
+    $expected = 'Mobile Release Kit requires an ordinary, non-elevated Windows account. Open the app normally from Start. Elevated mode is unavailable in this version.'
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+      $handle = [MrkQuitDialog]::Find($proc.Id, 'Mobile Release Kit')
+      if ($handle -ne [IntPtr]::Zero) { break }
+      Start-Sleep -Milliseconds 200
+    } while (!$proc.HasExited -and [DateTime]::UtcNow -lt $deadline)
+    if ($handle -eq [IntPtr]::Zero) { throw 'Elevated startup refusal dialog missing' }
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+      [System.Windows.Automation.AutomationElement]::NameProperty, $expected)
+    if (!$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+      throw 'Elevated startup refusal text differs from the expected message'
+    }
+    Shot 'elevated-startup-refusal'
+    [MrkQuitDialog]::CommandOk($handle)
+    if (!$proc.WaitForExit(10000)) { throw 'Refusal dialog failed to dismiss' }
+    if ($proc.ExitCode -ne 1 -or $proc.StandardError.ReadToEnd().TrimEnd() -cne $expected) {
+      throw 'Elevated refusal exit code or diagnostic differs'
+    }
+    Step 'elevated-startup-refusal' @{ dialogText = $expected; exitCode = $proc.ExitCode }
+  } finally {
+    if (!$proc.HasExited) { $proc.Kill() }
+    $proc.Dispose()
+  }
+}
 function Session($label) {
   $exe = $result.installedExecutable
   $p = StartOrdinary $exe $label
@@ -242,6 +277,7 @@ try {
   Step 'installed-notices' @{ sha256 = $noticeHash }
   $result.installedExecutable = $exe
   Step 'installed' @{ exeSha256 = (Get-FileHash $exe -Algorithm SHA256).Hash; files = @(Get-ChildItem (Split-Path $exe) -Recurse -File).Count }
+  TestElevatedRefusal $exe
   Session 'first-launch'
   Session 'reopen'
   $u = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$(Join-Path $Evidence 'uninstall.log')`"") -Wait -PassThru

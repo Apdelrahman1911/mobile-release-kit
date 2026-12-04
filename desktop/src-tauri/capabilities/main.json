@@ -36,7 +36,7 @@
     "allow-agent-ios-archive-access",
     "allow-allow-agent-ios-archive",
     "allow-revoke-agent-ios-archive",
-    "allow-app-info", "allow-reveal-installation", "allow-installation-status", "allow-inspect-installation", "allow-cancel-installation",
+    "allow-github-account-action", "allow-github-account-connect", "allow-capability-settings", "allow-set-capability", "allow-app-info", "allow-reveal-installation", "allow-installation-status", "allow-inspect-installation", "allow-cancel-installation",
     "allow-installation-preparation-status", "allow-prepare-installation-quit",
     "allow-choose-project", "allow-choose-project-path", "allow-project-snapshot", "allow-catalog",
     "allow-environment-requirements", "allow-release-version-observe",

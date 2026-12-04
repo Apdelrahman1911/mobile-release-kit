@@ -256,6 +256,9 @@ impl DocumentBinding {
             Weak<crate::application_service::ApplicationService>,
         >,
     ) -> Result<p::Status, BridgeError> {
+        if matches!(command, p::Command::Start(_)) {
+            self.require_capability(crate::capability_preferences::Capability::GithubWrites)?;
+        }
         let nonce = if matches!(command, p::Command::Prepare(_) | p::Command::Pending(_)) {
             let mut bytes = [0u8; 16];
             getrandom::fill(&mut bytes).map_err(|_| s::refused(p::Reason::RuntimeUnavailable))?;
