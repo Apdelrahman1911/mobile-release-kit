@@ -65,9 +65,13 @@ jobs:
           npm run build
       - name: Build Windows Desktop and mrk CLI release binaries
         working-directory: desktop/src-tauri
+        shell: pwsh
         run: |
-          cargo build --locked --release --bin mobile-release-kit-desktop
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --release --bin mobile-release-kit-desktop --features desktop-shell,custom-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked --release --bin mrk --features installed-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Pack, verify, sideload-test, and remove real MSIX package (Store submission disabled)
         shell: pwsh
         run: |
