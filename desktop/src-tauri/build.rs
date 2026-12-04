@@ -278,7 +278,7 @@ fn main() {
     #[cfg(feature = "desktop-shell")]
     {
         const COMMANDS: &[&str] = &[
-            "app_info", "reveal_installation", "installation_status", "inspect_installation", "cancel_installation",
+            "github_account_action", "github_account_connect", "capability_settings", "set_capability", "app_info", "reveal_installation", "installation_status", "inspect_installation", "cancel_installation",
             "installation_preparation_status", "prepare_installation_quit",
             "choose_project", "choose_project_path", "project_snapshot", "catalog",
             "application_read_status", "allow_application_read", "revoke_application_read",

@@ -30,6 +30,9 @@ const finished = (row, state) => ({ ...row, statusRevision: row.statusRevision +
 globalThis.fixtureInvoke = async (command, args) => {
   calls.push(command); if (calls.length > 600) throw Error('unexpected invocation loop');
   if (command === 'app_info') return { ...await previewApi.appInfo(), appVersion: '0.1.4',
+    localBuildPlatforms: { android: globalThis.fixturePlatform !== 'windows',
+      androidSigning: (globalThis.fixturePlatform ?? 'macos') === 'macos',
+      ios: (globalThis.fixturePlatform ?? 'macos') === 'macos' },
     projectSelection: { available: true, reason: null },
     runtime: connected ? { state: 'available', mode: 'bundled', reason: null } : { state: 'unavailable', mode: 'unavailable', reason: 'Installed Mac runtime native or data inspection could not finish.' },
     capabilities: connected ? JSON.parse(readFileSync(new URL('./capabilities.json', import.meta.url))) : null };

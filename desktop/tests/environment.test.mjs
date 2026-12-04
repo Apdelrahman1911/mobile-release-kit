@@ -283,3 +283,20 @@ test('a display exception cannot latch an environment read', async () => {
   assert.equal(h.controller.getSnapshot().pending, null);
   assert.equal(h.calls.length, 1);
 });
+
+test('live local build visibility follows the installed profile across connection changes', async () => {
+  const { showsLocalBuild } = await import('../src/capabilities.ts');
+  for (const [hostPlatform, android, ios] of [
+    ['macos', true, true], ['linux', true, false], ['windows', false, false], ['other', false, false],
+  ]) {
+    const platforms = { android, ios };
+    for (const target of ['android', 'ios']) {
+      assert.equal(showsLocalBuild(target, { capabilities: { hostPlatform } }, false, null), platforms[target]);
+      const disconnected = { capabilities: null, localBuildPlatforms: platforms };
+      assert.equal(showsLocalBuild(target, disconnected, false, null), platforms[target]);
+      assert.equal(showsLocalBuild(target, disconnected, false, { availability: 'unsupported-platform' }), false);
+    }
+  }
+  assert.equal(showsLocalBuild('ios', null, false, null), false);
+  assert.equal(showsLocalBuild('ios', null, true, null), true);
+});

@@ -29,6 +29,7 @@ use windows_sys::Win32::UI::Shell as SH;
 
 mod decode;
 mod security;
+pub mod elevated_policy;
 mod loader;
 pub use loader::SystemImage;
 // Pure closed DATA is also used by the headless Windows startup scalar route.

@@ -1,3 +1,6 @@
+mod capability_preferences;
+#[cfg(feature = "desktop-shell")]
+mod github_account;
 pub mod protocol;
 mod git_read_protocol;
 mod version_enrollment_protocol;
@@ -102,6 +105,7 @@ mod installed_history_service;
 pub fn run_history_service(args: impl IntoIterator<Item = std::ffi::OsString>) -> u8 {
     installed_history_service::run(args)
 }
+mod capabilities;
 mod environment;
 mod installation;
 mod release_version_protocol;

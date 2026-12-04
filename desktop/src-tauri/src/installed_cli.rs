@@ -286,11 +286,15 @@ const IDENTITY_ACTION_COMMANDS: [CommandCapability; 4] = [
 /// A bounded description of this compiled interface, never a live ServiceInfo
 /// response or a grant. Missing/unavailable Desktop is deliberately irrelevant.
 fn capabilities(json: bool) -> Result<Vec<u8>, Error> {
+    let local_builds = crate::capabilities::LocalBuildPlatforms::current();
+    let xcode_setup = crate::capabilities::xcode_setup();
     let mut bytes = if json {
         serde_json::to_vec(&serde_json::json!({
             "protocolVersion": p::VERSION,
             "scope": "compiled-interface",
             "runtimeChecked": false,
+            "localBuildPlatforms": local_builds,
+            "xcodeSetup": xcode_setup,
             "serviceTransportImplemented": cfg!(any(target_os = "linux", target_os = "macos")),
             "supportsDirectMutationCommands": false,
             "supportsExactDelegatedIdentityEdits": true,
@@ -447,6 +451,13 @@ fn capabilities(json: bool) -> Result<Vec<u8>, Error> {
             Delegated edits reuse the same native source read and original session, never a headless writer.\n\n");
         if !cfg!(any(target_os = "linux", target_os = "macos")) {
             text.push_str("The local Desktop service transport is not implemented on this platform.\n\n");
+        }
+        text.push_str(&format!("Local build platform support: Android {}, iOS {}. Tool and project checks run in Desktop.\n",
+            if local_builds.android { "supported" } else { "unsupported" },
+            if local_builds.ios { "supported" } else { "unsupported" }));
+        if let Some(setup) = xcode_setup {
+            text.push_str(setup.guidance);
+            text.push('\n');
         }
         for command in READ_COMMANDS.iter().chain(IDENTITY_REQUEST_COMMANDS.iter()).chain(IDENTITY_ACTION_COMMANDS.iter()).chain(LOCAL_CHECK_COMMANDS.iter()).chain(ANDROID_BUILD_COMMANDS.iter()).chain(IOS_ARCHIVE_COMMANDS.iter()).chain(GIT_INDEX_COMMANDS.iter()).chain(git_commit::COMMANDS.iter()).chain(git_repository::COMMANDS.iter()).chain(git_remote::COMMANDS.iter()).chain(configuration::COMMANDS.iter()).chain(initialization::COMMANDS.iter()).chain(workflow_edit::COMMANDS.iter()).chain(metadata_text::COMMANDS.iter()).chain(metadata_images::COMMANDS.iter()).chain(metadata_images_prepare::COMMANDS.iter()).chain(local_history::COMMANDS.iter()) {
             text.push_str("  mrk "); text.push_str(command.command);
@@ -771,6 +782,8 @@ mod tests {
         assert_eq!(value["protocolVersion"], p::VERSION);
         assert_eq!(value["scope"], "compiled-interface");
         assert_eq!(value["runtimeChecked"], false);
+        assert_eq!(value["localBuildPlatforms"],
+                   serde_json::json!(crate::capabilities::LocalBuildPlatforms::current()));
         let credentials = &value["credentials"];
         assert_eq!(credentials["actions"], serde_json::json!(["credential-import-prepared", "credential-assess-existing", "credential-assign-reviewed"]));
         assert_eq!(credentials["commands"], serde_json::json!(upload_key::CREDENTIAL_COMMANDS));

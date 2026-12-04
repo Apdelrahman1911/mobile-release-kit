@@ -347,6 +347,9 @@ pub(crate) fn prepare(value: &Value) -> Result<Prepare, BridgeError> {
     bounded(value, IPC_LIMIT - 1).map_err(|_| invalid())?;
     Ok(input)
 }
+impl Start {
+    pub(crate) fn requires_signing(&self) -> bool { matches!(self.consent_version.as_str(), SIGNED_CONSENT | CANDIDATE_CONSENT) }
+}
 pub(crate) fn start(value: &Value) -> Result<Start, BridgeError> {
     if !structure(value) || !keys(value, &["operationId", "ownerGeneration", "consentVersion"]) { return Err(invalid()); }
     let input = Start::deserialize(value).map_err(|_| invalid())?;

@@ -1,3 +1,7 @@
+import { showsLocalBuild } from './capabilities.ts';
+import { capabilityRefusalEvent } from './permissionsFeedback.ts';
+import { PermissionSettings } from './permissionsSettings.tsx';
+import { GitHubAccount } from './githubAccount.tsx';
 import { AgentLocalHistoryController } from './agentLocalHistoryController.ts';
 import { StorePreparationController } from './agentStorePreparationController.ts';
 import { storePreparationInput, storePreparationPeerReason, storePreparationNativeOperation, storePreparationRelease } from './agentStorePreparation.ts';
@@ -260,6 +264,12 @@ function savedIdentityInput(session: ProjectSession | null, input?: IdentityInpu
 }
 
 export function App() {
+  const [capabilityRefused, setCapabilityRefused] = useState(false);
+  useEffect(() => {
+    const refused = () => setCapabilityRefused(true);
+    window.addEventListener(capabilityRefusalEvent, refused);
+    return () => window.removeEventListener(capabilityRefusalEvent, refused);
+  }, []);
   const showTechnicalDetails = useShowTechnicalDetails();
   const [api, setApi] = useState<DesktopApi | null>(null);
   const [installationPreparation] = useState(() => new InstallationPreparationConnection());
@@ -1669,6 +1679,9 @@ export function App() {
   }, [page, releaseCheckFocus]);
   const mode = api?.mode ?? 'unavailable';
   const preview = mode === 'preview';
+  const showIOS = showsLocalBuild('ios', info, preview, iosArchiveState.status);
+  const showAndroid = showsLocalBuild('android', info, preview, androidBuildState.status);
+  const showAndroidSigning = showAndroid && (preview || (info?.localBuildPlatforms?.androidSigning ?? info?.capabilities?.hostPlatform === 'macos'));
   const session = workspace.selectedId ? workspace.projects[workspace.selectedId] ?? null : null;
   const currentNavigation = workspacePages[page];
   const nativeSaveAvailable = mode === 'native' && saveState.status?.capability.available === true &&
@@ -1684,7 +1697,8 @@ export function App() {
     metadataImagesState.selectionStatus?.capability.available === true && metadataImagesState.editStatus?.capability.available === true &&
     !metadataImagesState.reading && !metadataImagesState.integrityFailed && !metadataImagesState.generationLost && !metadataImagesState.nativeBlocked &&
     !metadataImagesState.selectionIssue && !metadataImagesState.editIssue;
-  const localEditingLabel = nativeWorkflowAvailable || nativeMetadataAvailable || nativeVersionAvailable || nativeImagesAvailable ? 'Local file editing' : nativeSaveAvailable ? 'Configuration-only editing' : 'Editing is not available on this platform in this release';
+  const localEditingLabel = nativeWorkflowAvailable || nativeMetadataAvailable || nativeVersionAvailable || nativeImagesAvailable ? 'Local file editing' : nativeSaveAvailable ? 'Configuration-only editing' : loading ? 'Checking local editing availability' :
+    preview ? 'Browser preview · local files disconnected' : info?.runtime.state !== 'available' ? 'Connect the desktop runtime to edit local files' : 'Local editing is unavailable in the current session';
 
   const bootstrap = useCallback(async () => {
     const preparationError = installationPreparation.reconnectionError();
@@ -2510,6 +2524,11 @@ export function App() {
         </div>
       </header>
       <main id="main-content" tabIndex={-1} ref={main} className="shell-main">
+        {capabilityRefused && <div role="alert" className="notice">
+          This action is restricted on this computer.
+          <button type="button" onClick={() => { setCapabilityRefused(false); navigate('settings'); }}>Review allowed capabilities</button>
+          <button type="button" onClick={() => setCapabilityRefused(false)}>Dismiss</button>
+        </div>}
         <section className="activity-region" aria-label="Activity and alerts">
         {page !== 'automation' && automationAttention && <div className="notice notice-warning" role="status">
           <Icon name="terminal" /><div><strong>A command-line request needs your attention</strong>
@@ -2645,7 +2664,7 @@ export function App() {
           setupReadinessReason={(loading ? 'Capabilities are loading.' : refreshReason) ?? configurationOwnerReason(saveState, session?.project.id ?? '') ??
             workflowEdit.ownerReason(session?.project.id ?? '') ?? metadataOwnerReason(metadataState, session?.project.id ?? '') ??
             (passivePending.current > 0 ? 'An original project read is still pending.' : null)}
-          appleProvisioningPanel={<AppleBundleRegistration controller={appleProvisioning} state={appleProvisioningState}
+          appleProvisioningPanel={showIOS && <AppleBundleRegistration controller={appleProvisioning} state={appleProvisioningState}
             cliPanel={<><AgentApplePreparationAccess controller={agentApplePreparation}/><AgentAppleProvisioningAccess controller={agentAppleProvisioning} /></>}
             p12Fingerprint={appleP12FingerprintView(p12FingerprintContext())} onUseP12Fingerprint={useP12Fingerprint}
             savedBundleId={textValue(getValue(session?.snapshot?.config.data ?? null, 'ios.bundleId'))}
@@ -2665,6 +2684,7 @@ export function App() {
           onChoose={() => void chooseProject()} onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} onNavigate={navigate} onHelp={setHelp} />}
         {page === 'settings' && <div className="shell-settings-page">
           <PageHeading eyebrow="PROJECT SETTINGS" title="Set up your project" description="Change your app settings one group at a time. Review the proposed file changes before saving." />
+          <PermissionSettings />
           <div className="shell-settings-layout">
             <div className="shell-settings-form">
               {editor()}
@@ -2729,7 +2749,7 @@ export function App() {
         </div>}
         {page === 'environment' && <Environment info={info} api={api} preparationController={installationPreparation.current(api)} preview={preview} session={session} state={environmentState} controller={environment}
           diagnosticsState={diagnosticsState} diagnosticsController={diagnostics} toolDelegation={<ProgressiveDisclosure title="Let a command-line tool do this" description="Optional. Give a command-line tool on this computer one-time permission for this step." needsAttention={!!agentToolSetup.ownerReason()}><AgentToolSetup controller={agentToolSetup}/></ProgressiveDisclosure>} toolPreparation={toolPreparationView} toolSetup={{ state: androidBuildState, controller: androidBuild, onHelp: setHelp, sectionRef: androidToolSetupSection }} onRetry={() => void bootstrap()} onSettings={() => navigate('settings')} onHelp={setHelp} loading={loading} />}
-        {page === 'credentials' && <Credentials catalog={catalog} state={assetState} controller={assetSession} project={session} inputState={releaseInputState} inputController={releaseInputs} onSettings={() => navigate('settings')} onHelp={setHelp}
+        {page === 'credentials' && <Credentials showAndroidSigning={showAndroidSigning} catalog={catalog} state={assetState} controller={assetSession} project={session} inputState={releaseInputState} inputController={releaseInputs} onSettings={() => navigate('settings')} onHelp={setHelp}
           onOfflineChecks={() => reviewCredentialChecks('offline')} onAndroidSigning={() => reviewCredentialChecks('android-signing')}
           onStoreAccess={() => reviewCredentialChecks('store-access')}
           nativeBusyReason={savedCommandBusy() ?? diagnosticsOwnerReason(diagnosticsState) ?? agentUploadKey.ownerReason()}
@@ -2739,6 +2759,7 @@ export function App() {
         {page === 'github' && <GitHub info={info} session={session} state={githubState} controller={githubSetup} loading={loading} onReload={() => void bootstrap()} onNavigate={navigate} credentialHelp={catalog?.credentials ?? null} onHelp={setHelp} nativeReview={workflowPanel(true)}
           applicationRepository={applicationRepository}
           connectionView={<>
+            <GitHubAccount projectId={session?.project.id} repository={applicationRepository} canConnect={githubConnection.canConnect()} refresh={() => githubConnection.checkStatus()} />
             <GitHubConnection state={connectionState} controller={githubConnection} onHelp={setHelp} nativeBusyReason={savedCommandBusy()}
             repositoryInput={applicationRepository} onRepository={changeApplicationRepository} projectSelected={session !== null && !choosing}
             handoff={connectionHandoffRef.current}
@@ -2822,7 +2843,7 @@ export function App() {
           ]} />}
         {page === 'releases' && <Releases onOpenGitHub={() => navigate('github')}
           running={{ check: !!preflightBusy(), android: !!androidBusy(), ios: !!iosBusy(), store: !!(localHistoryBusy() ?? storeBusy()) }}
-          rehearsal={<ReleaseRehearsal context={rehearsalContext()} onAction={rehearsalAction} />}
+          rehearsal={<ReleaseRehearsal showIOS={showIOS} showAndroid={showAndroid} context={rehearsalContext()} onAction={rehearsalAction} />}
           historyNeedsAttention={!!localHistoryBusy() || localHistoryState.error !== null || localHistoryState.status?.operation?.phase === 'terminal' && localHistoryState.status.operation.outcome !== 'complete'}
           storeNeedsAttention={!!storeBusy() || [localStoreState, localStorePrepareState, localStoreExecuteState, localStoreReconcileState].some((state) => state.error !== null || state.status?.operation?.phase === 'terminal' && state.status.operation.outcome !== 'complete')}
           workflowNeedsAttention={githubReleaseOwnerReason(githubReleaseState) !== null || githubReleaseState.error !== null || githubRelease.currentPrepared() !== null}
@@ -2838,13 +2859,15 @@ export function App() {
           </>} offlineChecks={<div id="release-local-checks" ref={offlineCheckSection} tabIndex={-1} aria-label="Saved offline checks review"><OfflinePreflight state={offlinePreflightState} controller={offlinePreflight}
           projectName={session?.project.name ?? null} operationProjectName={offlinePreflightState.status?.operation ? workspace.projects[offlinePreflightState.status.operation.context.projectId]?.project.name ?? null : null}
           onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} refreshReason={loading ? 'Capabilities are loading.' : refreshReason} /></div>}
-          androidBuild={<div id="release-android-build" ref={androidSigningSection} tabIndex={-1} aria-label="Android build and signing review"><AndroidBuild state={androidBuildState} controller={androidBuild}
+          androidBuild={showAndroid && <div id="release-android-build" ref={androidSigningSection} tabIndex={-1} aria-label="Android build and signing review"><AndroidBuild showSigning={showAndroidSigning} state={androidBuildState} controller={androidBuild}
             projectName={session?.project.name ?? null} operationProjectName={androidBuildState.status?.operation ? workspace.projects[androidBuildState.status.operation.context.projectId]?.project.name ?? null : null}
             onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} refreshReason={loading ? 'Capabilities are loading.' : refreshReason}
             onReadVersion={() => { externalObserver.beforeWorkspaceAction(); toolAcquisition.versionIntent(); appleProvisioning.versionIntent(); githubPublication.versionIntent(); void releaseVersion.read(); }} versionReason={releaseVersion.startReason()} onHelp={setHelp}
             onCredentials={() => navigate('credentials')} onSettings={() => navigate('settings')} onRecovery={() => navigate('recovery')} />
             <AgentAndroidBuildAccess controller={agentAndroidBuild} /></div>}
-          iosArchive={<section id="release-ios-build" tabIndex={-1} aria-label="IOS archive controls"><IOSArchive state={iosArchiveState} controller={iosArchive}
+          iosArchive={showIOS && <section id="release-ios-build" tabIndex={-1} aria-label="IOS archive controls">
+            {info?.xcodeSetup && <p className="save-note">{info.xcodeSetup.guidance}</p>}
+            <IOSArchive xcodeReason={info?.xcodeSetup && !['detected', 'check-installation'].includes(info.xcodeSetup.state) ? info.xcodeSetup.guidance : null} state={iosArchiveState} controller={iosArchive}
             projectName={session?.project.name ?? null} operationProjectName={iosArchiveState.status?.operation ? workspace.projects[iosArchiveState.status.operation.context.projectId]?.project.name ?? null : null}
             onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} refreshReason={loading ? 'Capabilities are loading.' : refreshReason}
             onReadVersion={() => { externalObserver.beforeWorkspaceAction(); toolAcquisition.versionIntent(); appleProvisioning.versionIntent(); githubPublication.versionIntent(); void releaseVersion.read(); }} versionReason={releaseVersion.startReason()} onHelp={setHelp}
@@ -2865,9 +2888,9 @@ export function App() {
           onHelp={setHelp} />}
           attention={retainedEditAttention(workspace.projects, saveState.recoveryProjects, workflowState.recoveryProjects, metadataState.edit.recoveryProjects, versionEditState.edit.recoveryProjects, initializationState.recoveryProjects)}
           choosingProject={choosing} onOpenProject={showRetainedEditProject} onHelp={setHelp} />
-          <IOSRecovery state={iosArchiveState} controller={iosArchive} projectName={session?.project.name ?? null}
+          {showIOS && <><IOSRecovery state={iosArchiveState} controller={iosArchive} projectName={session?.project.name ?? null}
             operationProjectName={iosArchiveState.status?.operation ? workspace.projects[iosArchiveState.status.operation.context.projectId]?.project.name ?? null : null} onHelp={setHelp} />
-          <AgentIOSRecoveryAccess state={iosArchiveState} controller={iosArchive} permission={agentIOSArchive} /></>}
+          <AgentIOSRecoveryAccess state={iosArchiveState} controller={iosArchive} permission={agentIOSArchive} /></>}</>}
         <footer className="workspace-footer technical-only"><span><Icon name="shield" size={14} />Configuration is not verification.</span><span>{preview ? 'Illustration only · no engine connected' : `Mobile Release Kit ${info?.appVersion ?? ''}`.trim()}</span></footer>
       </main>
     </div>

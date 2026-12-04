@@ -81,17 +81,17 @@ export function IOSArchiveResultView({ state, operationProjectName = null }: { s
 }
 
 export function IOSArchive({ state, controller, projectName, operationProjectName, compact = false, onShow, onRefresh, onReadVersion, onCredentials, onSettings, onRecovery,
-  refreshReason = null, versionReason = null, onHelp }: {
+  refreshReason = null, versionReason = null, xcodeReason = null, onHelp }: {
   state: IOSArchiveState; controller: IOSArchiveController; projectName: string | null; operationProjectName: string | null;
   compact?: boolean; onShow?: () => void; onRefresh?: () => void; onReadVersion?: () => void;
   onCredentials?: () => void; onSettings?: () => void; onRecovery?: () => void;
-  refreshReason?: string | null; versionReason?: string | null; onHelp?: (help: HelpContent) => void;
+  xcodeReason?: string | null; refreshReason?: string | null; versionReason?: string | null; onHelp?: (help: HelpContent) => void;
 }) {
   const label = useId(), op = state.status?.operation, consent = state.consent, project = state.project;
   const signed = state.archiveMode === 'signed', checking = state.archiveMode === 'signing-check';
   const owned = iosArchiveOwnerReason(state);
   if (compact && !owned) return null;
-  const prepareReason = controller.prepareReason(), startReason = controller.startReason();
+  const prepareReason = controller.prepareReason() ?? xcodeReason, startReason = controller.startReason() ?? xcodeReason;
   const cancelRequested = !!op && state.cancelClaimed?.operationId === op.operationId && state.cancelClaimed.ownerGeneration === op.ownerGeneration;
   const controls = <div className="button-row">
     <button type="button" className="button secondary small" disabled={!controller.canCheckStatus()} onClick={() => void controller.checkStatus()}><Icon name="refresh" size={15} />{state.readPending ? checking ? 'Reading status…' : 'Reading archive status…' : checking ? 'Check signing-input status' : 'Check archive status'}</button>

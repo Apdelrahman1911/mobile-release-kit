@@ -405,6 +405,16 @@ class IOSWireTests(unittest.TestCase):
 
 
 class IOSOwnershipDataTests(unittest.TestCase):
+    def test_wrong_xcode_build_refuses_before_sdk_or_project_command(self):
+        with original() as operation, patch.object(operation, "require"), patch.object(
+            operation, "_run", return_value=SimpleNamespace(stdout="Xcode 26.3\nBuild version 17C000\n")
+        ) as run:
+            operation.inputs = SimpleNamespace(config=None)
+            with self.assertRaises(operation_module.IOSArchiveError):
+                operation.check_xcode()
+            self.assertEqual(operation.failure, "toolchain-mismatch")
+            self.assertEqual([call.args[0] for call in run.call_args_list], ["xcode-version"])
+
     def test_xcode_reverse_sdk_alias_requires_held_parent_and_exact_bound_object(self):
         from types import SimpleNamespace
 
