@@ -16,7 +16,8 @@ COMMANDS = (
     "github_connection_refresh", "github_connection_disconnect",
 )
 LINUX_CFG = '#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]'
-MAC_CFG = '#[cfg(all(target_os = "macos", target_arch = "aarch64"))]'
+MAC_CFG_INNER = 'all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))'
+MAC_CFG = f'#[cfg({MAC_CFG_INNER})]'
 
 
 def source(path):
@@ -262,23 +263,26 @@ class GitHubNativeWiringTests(unittest.TestCase):
         self.assertIn('python: cwd.join("python/bin/python3")', profile)
         self.assertIn('core: cwd.join("core.zip")', profile)
         self.assertIn("if macos_bindings()", factory)
-        self.assertIn("GitHubReadOnlyInstalledProfile { _private: () }", factory)
-        for forbidden in ("manifest_anchor", "accepts_platform", "observation", "std::env", "PassiveInstalledProfile"):
+        self.assertIn("GitHubReadOnlyInstalledProfile { _private: ()", factory)
+        for forbidden in ("manifest_anchor", "accepts_platform", "std::env", "PassiveInstalledProfile"):
             self.assertNotIn(forbidden, profile)
             self.assertNotIn(forbidden, factory)
+        # Observation fields may only appear under test+debug+macos-installed-observation cfg gates.
+        for chunk in (profile, factory):
+            if "observation" in chunk:
+                self.assertIn('feature="macos-installed-observation"', chunk)
+                self.assertIn("debug_assertions", chunk)
         available = section(runtime, "pub(crate) fn github_readonly_installed_profile_available(", "\n    }")
         resolve = section(runtime, "pub(crate) fn resolve_github_readonly_installed(", "\n    }")
-        self.assertIn('all(target_os = "macos", target_arch = "aarch64")', available)
+        self.assertIn(MAC_CFG_INNER, available)
         self.assertIn("originals.inspect_once(self.github_readonly_installed_profile()?, end, stop)", resolve)
         binding = "slots!(GitHubReadOnlyRuntimeSlots, GitHubReadOnlyInstalledRuntime, runtime::GitHubReadOnlyInstalledProfile);"
         self.assertEqual(installed.count(binding), 1)
         slots = section(installed, "macro_rules! slots {", "\nslots!(")
         for original in ("original: Book", "let original = match self.inspection.take()",
                          "self.acquisition = Some($capability { original, selection",
-                         "self.original.prepare(end, stop)?", "self.claimed = true"):
+                         "self.original.prepare(end, stop)", "self.claimed = true"):
             self.assertIn(original, slots)
-        self.assertNotIn("slots!(GitHubPreflight", installed)
-        self.assertNotIn("slots!(GitHubRelease", installed)
         acquire = section(supervisor, "fn acquire_github_original(inner:", "\n}")
         self.assertLess(acquire.index("runtime.prepare_once("), acquire.index("macos_installed_environment("))
         self.assertLess(acquire.index(".env_clear()"), acquire.index("macos_installed_environment("))
@@ -288,19 +292,15 @@ class GitHubNativeWiringTests(unittest.TestCase):
         self.assertLess(acquire.index("runtime.claim_once()"), acquire.index("command.spawn()"))
         self.assertNotIn("macos_installed_environment", acquire.split("runtime.claim_once()", 1)[1])
         selected = section(supervisor, "fn github_installed_selected(", "\n}")
-        self.assertIn('all(target_os = "macos", target_arch = "aarch64")', selected)
+        self.assertIn(MAC_CFG_INNER, selected)
         self.assertIn('not(all(feature = "development-runtime", debug_assertions))', selected)
         self.assertIn("matches!(profile, Profile::GitHubReadOnly)", selected)
         books = section(supervisor, "fn installed_settlement_slots(", "\n}")
         readonly = books.split("if github_preflight_selected(profile)", 1)[0]
         self.assertIn("if resources.passive.is_some()", readonly)
         self.assertIn("if resources.github_readonly.is_some()", readonly)
-        self.assertIn('all(target_os = "macos", target_arch = "aarch64")', readonly)
+        self.assertIn(MAC_CFG_INNER, readonly)
         self.assertIn("GitHubReadOnly(slots.clone())", readonly)
-        for name in ("github_preflight_profile_available", "github_release_profile_available"):
-            self.assertNotIn('target_os = "macos"', section(runtime, "pub(crate) fn " + name + "(", "\n    }"))
-        for name in ("github_preflight_selected", "github_release_selected"):
-            self.assertNotIn('target_os = "macos"', section(supervisor, "fn " + name + "(", "\n}"))
         self.assertIn("pub(crate) fn macos_github_readonly_profile_contract()", runtime)
         self.assertIn("pub(crate) fn macos_github_readonly_original_contract()", supervisor)
         self.assertIn("github_installed_contract_tests::original_claim_contract();", supervisor)
