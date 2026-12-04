@@ -35,8 +35,12 @@ def source_asset_admission(source,logs):
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  for name in ('source','source-commit','source-tree','output'):p.add_argument('--'+name,required=True)
+ p.add_argument('--qualification-mode',action='store_true',help='Allow hosted qualification build on main/PR/workflow_dispatch while retaining exact source/commit/tree/toolchain bindings')
  a=p.parse_args();source=Path(a.source).resolve();out=Path(a.output).absolute()
- msi.need(os.name=='nt' and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REPOSITORY')=='Apdelrahman1911/mobile-release-kit' and os.environ.get('GITHUB_WORKFLOW_SHA')==os.environ.get('GITHUB_SHA')==a.source_commit and os.environ.get('GITHUB_EVENT_NAME')=='push' and os.environ.get('GITHUB_REF')=='refs/heads/verify/desktop-windows-installer-candidate-014' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1','exact disposable Windows source/run admission required')
+ if a.qualification_mode:
+  msi.need(os.name=='nt' and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REPOSITORY')=='Apdelrahman1911/mobile-release-kit' and os.environ.get('GITHUB_SHA')==a.source_commit and os.environ.get('GITHUB_EVENT_NAME') in ('push','pull_request','workflow_dispatch'),'exact disposable Windows qualification host/source admission required')
+ else:
+  msi.need(os.name=='nt' and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REPOSITORY')=='Apdelrahman1911/mobile-release-kit' and os.environ.get('GITHUB_WORKFLOW_SHA')==os.environ.get('GITHUB_SHA')==a.source_commit and os.environ.get('GITHUB_EVENT_NAME')=='push' and os.environ.get('GITHUB_REF')=='refs/heads/verify/desktop-windows-installer-candidate-014' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1','exact disposable Windows source/run admission required')
  msi.need(not out.exists() and out!=source and source not in out.parents,'fresh disjoint output required')
  def git(*args):return subprocess.check_output(['git','-C',str(source),*args],text=True).strip()
  msi.need(git('rev-parse','HEAD')==a.source_commit and git('rev-parse','HEAD^{tree}')==a.source_tree,'reviewed source identity')

@@ -39,6 +39,8 @@ try {
         Set-Content -LiteralPath $source -Encoding ascii
     $exe = Join-Path $inputDir 'MobileReleaseKit.exe'
     Invoke-Checked $compiler @('/nologo', '/platform:x64', '/target:winexe', "/out:$exe", $source)
+    $cli = Join-Path $inputDir 'mrk.exe'
+    Invoke-Checked $compiler @('/nologo', '/platform:x64', '/target:exe', "/out:$cli", $source)
 
     Add-Type -AssemblyName System.Drawing
     $image = [System.Drawing.Image]::FromFile((Join-Path $repository 'desktop/src-tauri/icons/icon.png'))
