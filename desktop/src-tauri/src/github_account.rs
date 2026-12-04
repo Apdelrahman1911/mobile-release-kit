@@ -6,7 +6,14 @@ use reqwest::blocking::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+/// Public OAuth client ID of the registered `Mobile Release Kit Desktop`
+/// GitHub App (App ID 6042980). Public identifier only (no client secret).
+pub(crate) const DEFAULT_GITHUB_APP_CLIENT_ID: &str = "Iv23liExIXzfVH1BpayU";
 pub(crate) const CLIENT_ID: Option<&str> = option_env!("MRK_GITHUB_APP_CLIENT_ID");
+
+pub(crate) fn effective_client_id() -> &'static str {
+    CLIENT_ID.filter(|v| !v.is_empty()).unwrap_or(DEFAULT_GITHUB_APP_CLIENT_ID)
+}
 const REFUSED: &str = "GitHub returned an invalid response.";
 const REAUTH: &str = "GitHub refused this credential. Sign in again.";
 const VAULT: &str = "The OS credential vault is unavailable.";
@@ -149,11 +156,11 @@ struct Github;
 impl Provider for Github {
     fn identify(&self, token: &str) -> Result<View> { identify(token) }
     fn begin(&self, now: Instant) -> Result<Device> {
-        begin(CLIENT_ID.filter(|v| !v.is_empty()).ok_or("The publisher has not configured the GitHub App client ID.")?, now)
+        begin(effective_client_id(), now)
     }
     fn poll(&self, code: &str) -> Result<Poll> {
         let (reply, _, ok): (Poll, _, _) = request(client()?.post("https://github.com/login/oauth/access_token").form(&[
-            ("client_id", CLIENT_ID.ok_or(REFUSED)?), ("device_code", code), ("grant_type", GRANT)]), true)?;
+            ("client_id", effective_client_id()), ("device_code", code), ("grant_type", GRANT)]), true)?;
         if (!ok && reply.error.is_none()) || (reply.error.is_some() && reply.access_token.is_some()) { return Err(REFUSED); }
         Ok(reply)
     }
@@ -168,6 +175,7 @@ fn update(active: &mut Option<Device>, vault: &impl CredentialVault, provider: &
     input: Option<&str>, disconnect: impl FnOnce() -> Result<()>) -> Result<View> {
     match action {
         "status" => vault.load()?.map_or(Ok(View::SignedOut), |token| provider.identify(&token)),
+        "cancel" => { *active = None; Ok(View::SignedOut) }
         "signOut" => { disconnect()?; vault.remove()?; *active = None; Ok(View::SignedOut) }
         "pat" => {
             let view = sign_in(vault, input.ok_or(REAUTH)?, |token| provider.identify(token))?;
@@ -278,5 +286,35 @@ mod tests {
             if outcome == Some("slow_down") { assert_eq!(device.as_ref().unwrap().interval, Duration::from_secs(10)); }
             assert_eq!(vault.load().unwrap().is_some(), outcome.is_none());
         }
+    }
+    #[test]
+    fn default_registered_client_id_cancel_expiry_and_restart_recovery() {
+        assert_eq!(effective_client_id(), "Iv23liExIXzfVH1BpayU");
+        let vault = Vault::default();
+        let mock = Mock { polls: Cell::new(0), outcome: None };
+        let mut device = None;
+        // Start then cancel: clears pending device without mutating vault
+        let pending = update(&mut device, &vault, &mock, "begin", None, || Ok(())).unwrap();
+        assert!(matches!(pending, View::Pending { .. }));
+        let cancelled = update(&mut device, &vault, &mock, "cancel", None, || Ok(())).unwrap();
+        assert!(matches!(cancelled, View::SignedOut));
+        assert!(device.is_none() && vault.load().unwrap().is_none());
+        assert!(update(&mut device, &vault, &mock, "check", Some("ABCD-1234"), || Ok(())).is_err());
+
+        // Expired device code fails closed and clears active state without polling
+        let _ = update(&mut device, &vault, &mock, "begin", None, || Ok(())).unwrap();
+        device.as_mut().unwrap().expires = Instant::now() - Duration::from_secs(1);
+        let expired = update(&mut device, &vault, &mock, "check", Some("ABCD-1234"), || Ok(()));
+        assert_eq!(expired.err(), Some("The code expired. Request a new GitHub code."));
+        assert!(device.is_none() && mock.polls.get() == 0);
+
+        // Complete sign-in, simulate app restart (fresh device=None, persistent vault), then verify reconnect
+        let _ = update(&mut device, &vault, &mock, "begin", None, || Ok(())).unwrap();
+        device.as_mut().unwrap().next = Instant::now();
+        let signed_in = update(&mut device, &vault, &mock, "check", Some("ABCD-1234"), || Ok(())).unwrap();
+        assert!(matches!(signed_in, View::SignedIn { .. }));
+        let mut restarted_device = None;
+        let restored = update(&mut restarted_device, &vault, &mock, "status", None, || Ok(())).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::json!({"state":"signedIn","login":"fixture","scopes":[]}));
     }
 }
