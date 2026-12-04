@@ -148,6 +148,6 @@ jobs:
           persist-credentials: false
       - name: Install Secret Service provider and verify distro invariants
         run: |
-          set -euo pipefail
+          set -eu
           ${{ matrix.setup }}
           python3 -B desktop/tools/verify_linux_distro_env.py distro

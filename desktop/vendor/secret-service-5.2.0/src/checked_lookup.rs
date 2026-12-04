@@ -912,9 +912,9 @@ mod tests {
 
         // Portable Secret Service provider verification (#89):
         // GNOME Keyring, oo7-daemon (Fedora 45+), and KWallet6 (KDE).
-        let command = |path: &str, args: Vec<&str>, ignore: bool| {
+        fn command<'a>(path: &'a str, args: Vec<&'a str>, ignore: bool) -> Vec<(&'a str, Vec<&'a str>, bool, u64, u64, u64, u64, u32, i32, i32)> {
             vec![(path, args, ignore, 0u64, 0u64, 0u64, 0u64, 123u32, 0i32, 0i32)]
-        };
+        }
         // 1. GNOME Keyring across Ubuntu/Fedora/Debian/Arch argument layouts
         check_provider_unit_property(&reply(&AsVariant(&"gnome-keyring-daemon.service")).body(), &owner, SecretServiceProvider::GnomeKeyring, UnitProperty::Id, 123, control).unwrap();
         check_provider_unit_property(&reply(&AsVariant(&"/usr/lib/systemd/user/gnome-keyring-daemon.service")).body(), &owner, SecretServiceProvider::GnomeKeyring, UnitProperty::FragmentPath, 123, control).unwrap();
