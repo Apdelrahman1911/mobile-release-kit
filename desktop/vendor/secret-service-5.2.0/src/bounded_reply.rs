@@ -611,6 +611,90 @@ impl<'de> Deserialize<'de> for EmptyStrings {
 }
 impl ReplySignature for Variant<'_, EmptyStrings> { const WIRE_SIGNATURE: &'static str = "v"; }
 
+const MAX_EXEC_ARGUMENTS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretServiceProvider {
+    GnomeKeyring,
+    Oo7Daemon,
+    KWallet6,
+}
+
+struct BoundedArguments<'a> {
+    items: [Option<PropertyText<'a>>; MAX_EXEC_ARGUMENTS],
+    len: usize,
+}
+impl Type for BoundedArguments<'_> {
+    const SIGNATURE: &'static Signature = &Signature::static_array(&Signature::Str);
+}
+impl<'de> Deserialize<'de> for BoundedArguments<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BoundedArgumentsVisitor;
+        impl<'de> Visitor<'de> for BoundedArgumentsVisitor {
+            type Value = BoundedArguments<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("between one and eight bounded arguments")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut items = [None; MAX_EXEC_ARGUMENTS];
+                let mut len = 0usize;
+                while len < MAX_EXEC_ARGUMENTS {
+                    match seq.next_element()? {
+                        Some(item) => {
+                            items[len] = Some(item);
+                            len += 1;
+                        }
+                        None => break,
+                    }
+                }
+                if len == 0 {
+                    return Err(A::Error::custom(INVALID_VALUE));
+                }
+                let _ = seq.next_element::<RejectExtra>()?;
+                Ok(BoundedArguments { items, len })
+            }
+        }
+        deserializer.deserialize_seq(BoundedArgumentsVisitor)
+    }
+}
+impl<'a> BoundedArguments<'a> {
+    fn slice(&self) -> [&'a str; MAX_EXEC_ARGUMENTS] {
+        let mut out = [""; MAX_EXEC_ARGUMENTS];
+        for (i, slot) in self.items.iter().enumerate() {
+            if let Some(value) = slot {
+                out[i] = value.0;
+            }
+        }
+        out
+    }
+}
+
+type ProviderExecCommand<'a> = (PropertyText<'a>, BoundedArguments<'a>, bool, u64, u64, u64, u64, u32, i32, i32);
+struct OneProviderExecCommand<'a>(ProviderExecCommand<'a>);
+impl Type for OneProviderExecCommand<'_> {
+    const SIGNATURE: &'static Signature = &Signature::static_array(ProviderExecCommand::SIGNATURE);
+}
+impl<'de> Deserialize<'de> for OneProviderExecCommand<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ProviderExecVisitor;
+        impl<'de> Visitor<'de> for ProviderExecVisitor {
+            type Value = OneProviderExecCommand<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("one bounded provider ExecStart command")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let command = seq.next_element()?.ok_or_else(|| A::Error::custom(INVALID_VALUE))?;
+                let _ = seq.next_element::<RejectExtra>()?;
+                Ok(OneProviderExecCommand(command))
+            }
+        }
+        deserializer.deserialize_seq(ProviderExecVisitor)
+    }
+}
+impl<'a> ReplySignature for Variant<'a, OneProviderExecCommand<'a>> {
+    const WIRE_SIGNATURE: &'static str = "v";
+}
+
 struct FourArguments<'a>([PropertyText<'a>; 4]);
 impl Type for FourArguments<'_> { const SIGNATURE: &'static Signature = &Signature::static_array(&Signature::Str); }
 impl<'de> Deserialize<'de> for FourArguments<'de> {
@@ -670,6 +754,72 @@ pub(crate) fn check_gnome_exec_start(body: &Body, owner: &UniqueName<'_>, contro
         ]
     { return Err(Error::InvalidReply); }
     Ok(())
+}
+
+fn valid_gnome_components(value: &str) -> bool {
+    let mut has_secrets = false;
+    let mut count = 0usize;
+    for part in value.split(',') {
+        count += 1;
+        match part {
+            "secrets" => has_secrets = true,
+            "pkcs11" | "ssh" => {}
+            _ => return false,
+        }
+    }
+    count > 0 && has_secrets
+}
+
+pub(crate) fn check_provider_exec_start(
+    body: &Body,
+    owner: &UniqueName<'_>,
+    provider: SecretServiceProvider,
+    control_argument: &str,
+) -> Result<(), Error> {
+    if body.len() > MAX_PROPERTY_BYTES || control_argument.len() > 128 {
+        return Err(Error::InvalidReply);
+    }
+    let (path, arguments, ignore_failure, _, _, _, _, _, _, _) =
+        checked_body::<Variant<'_, OneProviderExecCommand<'_>>>(body, owner)?.0.0;
+    if ignore_failure {
+        return Err(Error::InvalidReply);
+    }
+    let raw = arguments.slice();
+    let argv = &raw[..arguments.len];
+    if argv.is_empty() || argv[0] != path.0 {
+        return Err(Error::InvalidReply);
+    }
+    let ok = match provider {
+        SecretServiceProvider::GnomeKeyring => {
+            path.0 == "/usr/bin/gnome-keyring-daemon"
+                && argv[1..].iter().all(|arg| match *arg {
+                    "--foreground" | "--start" | "--daemonize" | "--login" | "--replace" => true,
+                    other if other.starts_with("--components=") => {
+                        valid_gnome_components(&other["--components=".len()..])
+                    }
+                    other if other.starts_with("--control-directory=") => other == control_argument,
+                    _ => false,
+                })
+        }
+        SecretServiceProvider::Oo7Daemon => {
+            matches!(
+                path.0,
+                "/usr/bin/oo7-daemon" | "/usr/libexec/oo7-daemon" | "/usr/lib/oo7-daemon"
+            ) && argv[1..].iter().all(|arg| {
+                matches!(*arg, "--replace" | "--login" | "--verbose" | "-v")
+            })
+        }
+        SecretServiceProvider::KWallet6 => {
+            matches!(path.0, "/usr/bin/kwalletd6" | "/usr/libexec/kwalletd6")
+                && argv[1..].iter().all(|arg| {
+                    matches!(*arg, "--pam-login" | "--no-systemd")
+                        || (!arg.is_empty()
+                            && arg.len() <= 8
+                            && arg.bytes().all(|b| b.is_ascii_digit()))
+                })
+        }
+    };
+    if ok { Ok(()) } else { Err(Error::InvalidReply) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

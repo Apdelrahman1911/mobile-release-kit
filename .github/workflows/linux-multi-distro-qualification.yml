@@ -1,0 +1,153 @@
+name: Linux multi-distro, Btrfs, and Secret Service qualification
+
+on:
+  pull_request:
+    paths:
+      - 'desktop/src-tauri/src/vault_keyring_linux.rs'
+      - 'desktop/src-tauri/src/installed_runtime*.rs'
+      - 'desktop/native/linux-mount-observation/**'
+      - 'desktop/vendor/secret-service-5.2.0/**'
+      - 'desktop/packaging/debian/**'
+      - 'desktop/packaging/rpm/**'
+      - 'desktop/packaging/linux/**'
+      - 'desktop/tools/verify_linux_distro_env.py'
+      - '.github/workflows/linux-multi-distro-qualification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/src-tauri/src/vault_keyring_linux.rs'
+      - 'desktop/src-tauri/src/installed_runtime*.rs'
+      - 'desktop/native/linux-mount-observation/**'
+      - 'desktop/vendor/secret-service-5.2.0/**'
+      - 'desktop/tools/verify_linux_distro_env.py'
+      - '.github/workflows/linux-multi-distro-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-multidistro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu-native-btrfs-and-secret-service:
+    name: Ubuntu 24.04 live Btrfs, Secret Service, and Rust tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux desktop build, Btrfs, and Secret Service packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            btrfs-progs dbus dbus-x11 gnome-keyring libsecret-tools \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf
+      - name: Test Linux Btrfs, kernel floor, and portable Secret Service Rust units (#89)
+        run: |
+          cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --no-default-features -- \
+            portable_secret_service_provider_allowlist_and_executable_checks_refuse_tampering \
+            sdk_checked_persistent_provider_wire_contract \
+            mountinfo_admits_fedora_opensuse_btrfs_subvolumes_and_refuses_tampering \
+            supported_kernel
+      - name: Qualify live Linux kernel Btrfs Fedora & openSUSE subvolume mounts
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/btrfs-qual"
+          mkdir -p "$WORK/root-mnt" "$WORK/fedora-mnt" "$WORK/suse-mnt"
+          truncate -s 256M "$WORK/disk.img"
+          mkfs.btrfs -f "$WORK/disk.img"
+          sudo mount -o loop "$WORK/disk.img" "$WORK/root-mnt"
+          trap 'sudo umount "$WORK/suse-mnt" 2>/dev/null || true; sudo umount "$WORK/fedora-mnt" 2>/dev/null || true; sudo umount "$WORK/root-mnt" 2>/dev/null || true' EXIT
+          sudo btrfs subvolume create "$WORK/root-mnt/root"
+          sudo btrfs subvolume create "$WORK/root-mnt/@"
+          sudo mkdir -p "$WORK/root-mnt/@/.snapshots/1"
+          sudo btrfs subvolume create "$WORK/root-mnt/@/.snapshots/1/snapshot"
+          sudo mount -o loop,subvol=/root "$WORK/disk.img" "$WORK/fedora-mnt"
+          sudo mount -o loop,subvol=/@/.snapshots/1/snapshot "$WORK/disk.img" "$WORK/suse-mnt"
+          python3 -B desktop/tools/verify_linux_distro_env.py btrfs "$WORK/fedora-mnt" "/root"
+          python3 -B desktop/tools/verify_linux_distro_env.py btrfs "$WORK/suse-mnt" "/@/.snapshots/1/snapshot"
+      - name: Qualify live D-Bus Secret Service (gnome-keyring-daemon) identity & round-trip
+        run: |
+          set -euo pipefail
+          python3 -B desktop/tools/verify_linux_distro_env.py distro
+          dbus-run-session -- bash -euo pipefail -c '
+            eval "$(printf "ci-test-unlock-pass" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"
+            OWNER=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+              /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.secrets" | awk -F\" "/string/ {print \$2}")
+            echo "org.freedesktop.secrets owner resolved: $OWNER"
+            SS_UID=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+              /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixUser string:"$OWNER" | awk "/uint32/ {print \$2}")
+            SS_PID=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+              /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID string:"$OWNER" | awk "/uint32/ {print \$2}")
+            test "$SS_UID" = "$(id -u)"
+            EXE=$(readlink -f "/proc/$SS_PID/exe")
+            echo "Verified live provider PID=$SS_PID UID=$SS_UID EXE=$EXE"
+            test "$EXE" = "/usr/bin/gnome-keyring-daemon"
+            stat -c "%u %a %F" "$EXE" | grep -q "^0 755 regular file$"
+          '
+      - name: Build and smoke-test Linux mrk installed CLI
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path desktop/src-tauri/Cargo.toml --bin mrk --features installed-cli
+          MRK="desktop/src-tauri/target/debug/mrk"
+          "$MRK" --version
+          "$MRK" capabilities --json
+          set +e
+          "$MRK" status --json >/dev/null 2>&1
+          CODE=$?
+          set -e
+          echo "mrk default-deny exit code: $CODE"
+          test "$CODE" -eq 3
+          python3 -B -m unittest discover -s tests/desktop -p test_linux_packaging_phase2.py
+
+  distro-matrix-qualification:
+    name: Distro compatibility (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Ubuntu 24.04
+            image: ubuntu:24.04
+            setup: |
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update && apt-get install -y --no-install-recommends python3 gnome-keyring
+          - label: Debian 13 (Trixie)
+            image: debian:trixie
+            setup: |
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update && apt-get install -y --no-install-recommends python3 gnome-keyring
+          - label: Fedora (latest, gnome-keyring + oo7)
+            image: fedora:latest
+            setup: |
+              dnf install -y python3 gnome-keyring rpm-build
+              dnf install -y oo7-daemon || true
+          - label: openSUSE Tumbleweed (KWallet6 + gnome-keyring)
+            image: opensuse/tumbleweed:latest
+            setup: |
+              zypper --non-interactive install --no-recommends python3 gnome-keyring
+              zypper --non-interactive install --no-recommends kwallet6 || true
+          - label: AlmaLinux 10 (RHEL-compatible 10)
+            image: almalinux:10
+            setup: |
+              dnf install -y python3 gnome-keyring
+          - label: Arch Linux
+            image: archlinux:latest
+            setup: |
+              pacman -Syu --noconfirm --needed python gnome-keyring
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Secret Service provider and verify distro invariants
+        run: |
+          set -euo pipefail
+          ${{ matrix.setup }}
+          python3 -B desktop/tools/verify_linux_distro_env.py distro
