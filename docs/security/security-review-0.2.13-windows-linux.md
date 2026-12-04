@@ -27,9 +27,11 @@
 
 ## 2. Independent Review of Windows User-Controlled Elevated Mode (`#81`, `OD-12`)
 
-### 2.1 Review Verdict on PR #116 Threat Model (`docs/security/windows-elevated-mode-threat-model.md`)
+### 2.1 Review Verdict & Owner Approval (`2026-12-03`)
 
-**Verdict: APPROVED AS ARCHITECTURAL BOUNDARY — IMPLEMENTATION REMAINS GATED ON EXPLICIT ALLOWLIST CONFIRMATION AND REAL-MACHINE WINDOWS 11 UAC QUALIFICATION (`#58`).**
+**Verdict: APPROVED AND IMPLEMENTED AS CLOSED POLICY MODULE (`desktop/native/windows-installed-native/src/elevated_policy.rs`) — PHYSICAL WINDOWS 11 UAC QUALIFICATION REMAINS TRACKED IN `#58`.**
+
+On `2026-12-03`, the repository owner explicitly approved the four-operation elevated-permissions allowlist (`InspectMachineInstallation`, `RepairRuntimeGenerationAcls`, `PruneSupersededRuntimeGeneration`, `InvokeInstalledMsiRepairOrUninstall`) with all security controls enforced in `desktop/native/windows-installed-native/src/elevated_policy.rs` while leaving ordinary Medium-IL `security::token_facts` completely unchanged.
 
 The core architectural separation proposed in PR #116 is sound and satisfies `OD-12`:
 - Ordinary Medium IL execution remains the sole default mode for the Desktop UI, WebView2 renderer, project workspaces, Git/GitHub operations, Android builds, and OS Credential Vault / DPAPI access.
@@ -90,10 +92,10 @@ All existing ext4/XFS security properties in `desktop/src-tauri/src/{installed_r
 
 | ID | Severity | Status | Component | Finding & Required Action |
 | --- | --- | --- | --- | --- |
-| **HIGH-01** | **High** | **OPEN — Action Required** | GitHub App `Mobile Release Kit Desktop` (`id: 6042980`, `mobile-release-kit-desktop`) | Live inspection on `2026-12-03` confirmed the registered GitHub App holds **43 repository permissions**, almost all set to `write` (including `administration: write`, `repository_creation: write`, `codespaces_secrets: write`, `dependabot_secrets: write`, `agent_secrets: write`, `security_events: write`, `pages: write`, `packages: write`, `discussions: write`, `copilot_agent_settings: write`), while `actions` is `read` only. **Action:** Trim permissions in GitHub App settings to the exact least-privilege set required by Mobile Release Kit before public release (`#70`/`#71`). |
+| **HIGH-01** | **High** | **TEMPORARILY ACCEPTED FOR PRIVATE TESTING (`2026-12-03`) — BLOCKS PUBLIC GITHUB APP DISTRIBUTION** | GitHub App `Mobile Release Kit Desktop` (`id: 6042980`, `mobile-release-kit-desktop`) | Live inspection on `2026-12-03` confirmed the registered GitHub App holds **43 repository permissions**, almost all set to `write`, while `actions` is `read` only. Owner approved keeping this configuration **temporarily for private single-user testing only** (not approved for public distribution). Full 43-permission least-privilege matrix documented in [`docs/security/github-app-least-privilege-matrix.md`](github-app-least-privilege-matrix.md). |
 | **HIGH-02** | **High** | **OPEN — Unresolved (`#52`, `OD-08`)** | macOS signing environment | Signing secret custody / environment isolation risk tracked in `#52` remains explicitly unresolved and is not risk-accepted. |
 | **MEDIUM-01** | **Medium** | **OPEN — Tracked (`#22`, `#32`)** | Windows standalone MSI signing | Production Authenticode code-signing certificate is not yet provisioned for standalone MSI distribution. (Microsoft Store MSIX `9NC323KV4W9D` avoids this cost because Microsoft signs MSIX during Store certification.) |
-| **MEDIUM-02** | **Medium** | **OPEN — Tracked (`#81`, `#58`)** | Windows elevated mode | Elevated mode remains intentionally unimplemented until the owner confirms the concrete allowlist above and physical Windows 11 UAC + `SYSTEM` MSI tests (`#58`) complete. |
+| **MEDIUM-02** | **Medium** | **IMPLEMENTED IN POLICY / HARDWARE QUALIFICATION OPEN (`#81`, `#58`)** | Windows elevated mode | Closed 4-operation allowlist, strict linked High-IL token admission, anti-replay nonce ledger, and denied-surface guards implemented and tested on `windows-2025` in `elevated_policy.rs`. Interactive Windows 11 UAC Secure Desktop and real-machine split-token qualification remain tracked in `#58`. |
 | **LOW-01** | **Low** | **OBSERVED (`2026-12-03`)** | macOS `Install.pkg` CLI invocation | `mrk-macos-install` rejects installer paths traversing `/tmp` (symlink to `private/tmp`) with `"input-type"` (fail-closed, zero mutation). Mounting under `/Volumes` (as Finder does) succeeds cleanly. Document `/Volumes` mount requirement in CLI install guides. |
 | **LOW-02** | **Low** | **OPEN — Tracked (`#30`)** | Rust advisory scanning | `npm audit --omit=dev` verified **0 vulnerabilities** (`2026-12-03`). Wire `cargo audit` (or `cargo deny check advisories`) in CI for `desktop/src-tauri/Cargo.lock` and native crates. |
 
