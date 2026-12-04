@@ -1533,8 +1533,9 @@ impl LookupBook {
                 let profile = self.profile.as_mut().ok_or(Problem::CleanupUnknown)?;
                 let bit = 1u16 << property as u32;
                 if profile.policy & bit != 0 { return Err(Problem::CleanupUnknown); }
-                checked_lookup::check_gnome_unit_property(&body, profile.manager.as_ref().ok_or(Problem::CleanupUnknown)?.as_ref(),
-                    property, profile.pid.ok_or(Problem::CleanupUnknown)?, &profile.control_argument).map_err(|_| Problem::UnsupportedProvider)?;
+                let provider = profile.native.provider().ok_or(Problem::UnsupportedProvider)?;
+                checked_lookup::check_provider_unit_property(&body, profile.manager.as_ref().ok_or(Problem::CleanupUnknown)?.as_ref(),
+                    provider, property, profile.pid.ok_or(Problem::CleanupUnknown)?, &profile.control_argument).map_err(|_| Problem::UnsupportedProvider)?;
                 profile.policy |= bit;
             }
             Step::LoginAlias | Step::SessionAlias => {
@@ -1731,25 +1732,47 @@ fn observe_message(profile: Option<&mut Profile>, owner: Option<&UniqueName<'_>>
 // Fixed data/handle cells inside LookupBook, not a second owner or task. Only
 // its registered OriginalWork native child may call these synchronous methods.
 mod provider_files {
-    use super::Problem;
+    use super::{checked_lookup::SecretServiceProvider, Problem};
     use std::{mem::ManuallyDrop, os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd}};
     use rustix::{fs::{self, AtFlags, FileType, Mode, OFlags, Stat}, io, process};
-    use sha2::{Digest, Sha256};
 
-    const SLOTS: usize = 16;
-    const BLOCK: usize = 4096;
+    const SLOTS: usize = 14;
+    const ROOT: usize = 0;
+    const USR: usize = 1;
+    const DAEMON_DIR: usize = 2;
     const DAEMON: usize = 3;
-    const PROC: usize = 12;
-    const PROCESS: usize = 13;
-    const PIDFD: usize = 14;
-    const EXE: usize = 15;
+    const USR_LIB: usize = 4;
+    const SYSTEMD: usize = 5;
+    const SYSTEMD_USER: usize = 6;
+    const RUN: usize = 7;
+    const RUN_USER: usize = 8;
+    const RUN_UID: usize = 9;
+    const PROC: usize = 10;
+    const PROCESS: usize = 11;
+    const PIDFD: usize = 12;
+    const EXE: usize = 13;
+
+    /// Closed allowlist of root-installed OS Secret Service provider binaries
+    /// under `/usr` (#89). Replaces the single Ubuntu 24.04 file-hash pin so
+    /// GNOME Keyring, oo7-daemon (Fedora 45+), and KWallet6 work across routine
+    /// distro security updates without weakening root-ownership, non-writability,
+    /// `O_NOFOLLOW`, or live `/proc/<pid>/exe` verification.
+    pub(super) const PROVIDER_ALLOWLIST: &[(&str, &str, SecretServiceProvider)] = &[
+        ("bin", "gnome-keyring-daemon", SecretServiceProvider::GnomeKeyring),
+        ("bin", "oo7-daemon", SecretServiceProvider::Oo7Daemon),
+        ("libexec", "oo7-daemon", SecretServiceProvider::Oo7Daemon),
+        ("lib", "oo7-daemon", SecretServiceProvider::Oo7Daemon),
+        ("bin", "kwalletd6", SecretServiceProvider::KWallet6),
+        ("libexec", "kwalletd6", SecretServiceProvider::KWallet6),
+    ];
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum State { Vacant, Reserved, Entered, Held, NoHandle, Closing, Closed, Unknown }
     #[derive(Clone, Copy, PartialEq, Eq)]
-    struct Fingerprint {
-        dev: u64, ino: u64, mode: u32, uid: u32, gid: u32, links: u64, bytes: i64,
-        modified: (i64, i64), changed: (i64, i64),
+    pub(super) struct Fingerprint {
+        pub(super) dev: u64, pub(super) ino: u64, pub(super) mode: u32, pub(super) uid: u32,
+        pub(super) gid: u32, pub(super) links: u64, pub(super) bytes: i64,
+        pub(super) modified: (i64, i64), pub(super) changed: (i64, i64),
     }
     impl Fingerprint {
         fn of(stat: &Stat) -> Result<Self, Problem> {
@@ -1769,9 +1792,13 @@ mod provider_files {
             FileType::from_raw_mode(self.mode) == FileType::Directory && self.uid == uid
                 && if private { self.mode & 0o7777 == 0o700 } else { self.mode & 0o022 == 0 }
         }
-        fn packaged_file(self, bytes: u64) -> bool {
-            FileType::from_raw_mode(self.mode) == FileType::RegularFile && self.uid == 0
-                && self.mode & 0o022 == 0 && self.bytes >= 0 && self.bytes as u64 == bytes && self.links != 0
+        pub(super) fn root_executable(self) -> bool {
+            FileType::from_raw_mode(self.mode) == FileType::RegularFile
+                && self.uid == 0
+                && self.mode & 0o022 == 0
+                && self.mode & 0o111 != 0
+                && self.bytes > 0
+                && self.links != 0
         }
     }
     struct Slot {
@@ -1779,8 +1806,8 @@ mod provider_files {
         fingerprint: Option<Fingerprint>,
     }
     pub(super) struct Originals {
-        slots: [Slot; SLOTS], bus: Option<Fingerprint>, acquired: bool, bound: bool,
-        rechecked: bool, release_entered: bool,
+        slots: [Slot; SLOTS], bus: Option<Fingerprint>, provider: Option<SecretServiceProvider>,
+        acquired: bool, bound: bool, rechecked: bool, release_entered: bool,
     }
     fn checkpoint(stop: &mut dyn FnMut() -> bool) -> Result<(), Problem> {
         if stop() { Err(Problem::Interrupted) } else { Ok(()) }
@@ -1792,11 +1819,14 @@ mod provider_files {
     impl Originals {
         pub(super) fn new() -> Self {
             Self { slots: std::array::from_fn(|_| Slot { fd: None, state: State::Vacant,
-                parent: None, name: "".into(), fingerprint: None }), bus: None,
+                parent: None, name: "".into(), fingerprint: None }), bus: None, provider: None,
                 acquired: false, bound: false, rechecked: false, release_entered: false }
         }
+        pub(super) fn provider(&self) -> Option<SecretServiceProvider> {
+            self.provider
+        }
         pub(super) fn acquired_and_bound(&self) -> bool {
-            self.acquired && self.bound && !self.release_entered
+            self.acquired && self.bound && !self.release_entered && self.provider.is_some()
                 && self.slots.iter().all(|slot| slot.state == State::Held && slot.fd.is_some())
                 && self.slots.iter().enumerate().all(|(index, slot)| matches!(index, PIDFD | EXE) || slot.fingerprint.is_some())
         }
@@ -1870,34 +1900,47 @@ mod provider_files {
             self.slots[index].fingerprint = Some(held);
             Ok(())
         }
-        fn file(&mut self, index: usize, parent: usize, name: &str, bytes: u64, digest: [u8; 32],
-            scratch: &mut [u8; BLOCK], stop: &mut dyn FnMut() -> bool) -> Result<(), Problem> {
+        fn installed_daemon(&mut self, index: usize, parent: usize, name: &str, expected: Fingerprint,
+            stop: &mut dyn FnMut() -> bool) -> Result<(), Problem> {
             checkpoint(stop)?;
             self.arm(index, Some(parent), name)?;
             let before = self.named(index, stop)?;
-            require(before.packaged_file(bytes))?;
+            require(before.root_executable() && before == expected)?;
             self.open_armed(index, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK, stop)?;
-            require(self.held(index, stop)? == before)?;
-            let mut hash = Sha256::new(); let mut remaining = bytes;
-            while remaining != 0 {
-                checkpoint(stop)?;
-                let count = io::read(self.fd(index)?, &mut scratch[..remaining.min(BLOCK as u64) as usize]).map_err(native);
-                checkpoint(stop)?;
-                let count = count?;
-                require(count != 0 && count as u64 <= remaining)?;
-                hash.update(&scratch[..count]); remaining -= count as u64;
-            }
-            checkpoint(stop)?;
-            let eof = io::read(self.fd(index)?, &mut scratch[..1]).map_err(native);
-            checkpoint(stop)?;
-            require(eof? == 0 && <[u8; 32]>::from(hash.finalize()) == digest)?;
             require(self.held(index, stop)? == before && self.named(index, stop)? == before)?;
             self.slots[index].fingerprint = Some(before);
             Ok(())
         }
+        fn probe_allowlisted_daemon(&self, exe_fp: Fingerprint, stop: &mut dyn FnMut() -> bool)
+            -> Result<(&'static str, &'static str, SecretServiceProvider), Problem> {
+            let usr_fd = self.fd(USR)?;
+            for &(dir_name, bin_name, provider) in PROVIDER_ALLOWLIST {
+                checkpoint(stop)?;
+                let Ok(dir_stat) = fs::statat(usr_fd, dir_name, AtFlags::SYMLINK_NOFOLLOW) else { continue; };
+                let Ok(dir_fp) = Fingerprint::of(&dir_stat) else { continue; };
+                if !dir_fp.directory(0, false) { continue; }
+                let Ok(dir_fd) = fs::openat(
+                    usr_fd,
+                    dir_name,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                    Mode::empty(),
+                ) else { continue; };
+                let bin_match = fs::fstat(&dir_fd).ok()
+                    .and_then(|held_dir| Fingerprint::of(&held_dir).ok())
+                    .filter(|held_dir| dir_fp.same_directory(*held_dir))
+                    .and_then(|_| fs::statat(&dir_fd, bin_name, AtFlags::SYMLINK_NOFOLLOW).ok())
+                    .and_then(|bin_stat| Fingerprint::of(&bin_stat).ok())
+                    .is_some_and(|bin_fp| bin_fp.root_executable() && bin_fp == exe_fp);
+                drop(dir_fd);
+                if bin_match {
+                    return Ok((dir_name, bin_name, provider));
+                }
+            }
+            Err(Problem::UnsupportedProvider)
+        }
         fn bus(&self, uid: u32, stop: &mut dyn FnMut() -> bool) -> Result<Fingerprint, Problem> {
             checkpoint(stop)?;
-            let stat = fs::statat(self.fd(11)?, "bus", AtFlags::SYMLINK_NOFOLLOW).map_err(native);
+            let stat = fs::statat(self.fd(RUN_UID)?, "bus", AtFlags::SYMLINK_NOFOLLOW).map_err(native);
             checkpoint(stop)?;
             let value = Fingerprint::of(&stat?)?;
             require(value.uid == uid && FileType::from_raw_mode(value.mode) == FileType::Socket)?;
@@ -1912,26 +1955,14 @@ mod provider_files {
             let real_gid = process::getgid().as_raw(); let effective_gid = process::getegid().as_raw();
             checkpoint(stop)?;
             require(uid != 0 && uid == real_uid && uid == effective_uid && real_gid == effective_gid)?;
-            self.directory(0, None, "/", 0, false, stop)?;
-            self.directory(1, Some(0), "usr", 0, false, stop)?;
-            self.directory(2, Some(1), "bin", 0, false, stop)?;
-            // The only hash scratch: no SDK/wire attempt exists in Acquire.
-            let mut scratch = [0u8; BLOCK];
-            self.file(3, 2, "gnome-keyring-daemon", 988488,
-                [0xb7,0xb2,0x84,0x30,0x5f,0x8a,0x4c,0x4f,0x5c,0x5a,0x10,0x00,0xee,0x93,0xe2,0x2f,0x3d,0x7d,0xf4,0x92,0x5d,0xbf,0x2a,0x8f,0x3f,0x76,0x8a,0x66,0xb1,0x62,0x88,0x4d],
-                &mut scratch, stop)?;
-            self.directory(4, Some(1), "lib", 0, false, stop)?;
-            self.directory(5, Some(4), "systemd", 0, false, stop)?;
-            self.directory(6, Some(5), "user", 0, false, stop)?;
-            self.file(7, 6, "gnome-keyring-daemon.service", 338,
-                [0x00,0xfd,0x9d,0xc4,0x12,0xbe,0xf3,0xf3,0x1e,0x4c,0x45,0xd5,0x1e,0x5b,0x85,0xed,0x2b,0xc3,0x86,0x10,0x56,0xf3,0xd1,0x81,0xac,0x18,0xf2,0x66,0xf0,0x0d,0xa3,0x5d],
-                &mut scratch, stop)?;
-            self.file(8, 6, "gnome-keyring-daemon.socket", 157,
-                [0xdc,0x52,0x50,0x51,0xed,0x16,0x13,0xed,0xb1,0x3f,0xd8,0x4c,0x63,0xdd,0x9d,0xb6,0x01,0x69,0x0e,0xa9,0xbc,0x3e,0x54,0x7f,0x0d,0x13,0xfb,0x2f,0x93,0xbd,0x44,0xfb],
-                &mut scratch, stop)?;
-            self.directory(9, Some(0), "run", 0, false, stop)?;
-            self.directory(10, Some(9), "user", 0, false, stop)?;
-            self.directory(11, Some(10), &uid.to_string(), uid, true, stop)?;
+            self.directory(ROOT, None, "/", 0, false, stop)?;
+            self.directory(USR, Some(ROOT), "usr", 0, false, stop)?;
+            self.directory(USR_LIB, Some(USR), "lib", 0, false, stop)?;
+            self.directory(SYSTEMD, Some(USR_LIB), "systemd", 0, false, stop)?;
+            self.directory(SYSTEMD_USER, Some(SYSTEMD), "user", 0, false, stop)?;
+            self.directory(RUN, Some(ROOT), "run", 0, false, stop)?;
+            self.directory(RUN_USER, Some(RUN), "user", 0, false, stop)?;
+            self.directory(RUN_UID, Some(RUN_USER), &uid.to_string(), uid, true, stop)?;
             self.bus = Some(self.bus(uid, stop)?);
             self.recheck_package(uid, stop)?;
             self.acquired = true;
@@ -1949,7 +1980,13 @@ mod provider_files {
             } else { held == expected && named == expected })
         }
         fn recheck_package(&self, uid: u32, stop: &mut dyn FnMut() -> bool) -> Result<(), Problem> {
-            for index in 0..12 { self.recheck_named(index, stop)?; }
+            for index in [ROOT, USR, USR_LIB, SYSTEMD, SYSTEMD_USER, RUN, RUN_USER, RUN_UID] {
+                self.recheck_named(index, stop)?;
+            }
+            if self.provider.is_some() {
+                self.recheck_named(DAEMON_DIR, stop)?;
+                self.recheck_named(DAEMON, stop)?;
+            }
             require(self.bus == Some(self.bus(uid, stop)?))
         }
         fn procfs(&self, stop: &mut dyn FnMut() -> bool) -> Result<(), Problem> {
@@ -2006,6 +2043,12 @@ mod provider_files {
             self.directory(PROCESS, Some(PROC), &pid.to_string(), uid, false, stop)?;
             self.arm(EXE, Some(PROCESS), "exe")?;
             self.open_armed(EXE, OFlags::PATH | OFlags::CLOEXEC, stop)?;
+            let exe_fp = self.held(EXE, stop)?;
+            require(exe_fp.root_executable())?;
+            let (dir_name, bin_name, provider) = self.probe_allowlisted_daemon(exe_fp, stop)?;
+            self.directory(DAEMON_DIR, Some(USR), dir_name, 0, false, stop)?;
+            self.installed_daemon(DAEMON, DAEMON_DIR, bin_name, exe_fp, stop)?;
+            self.provider = Some(provider);
             require(self.held(EXE, stop)? == self.original(DAEMON)?)?;
             self.recheck_package(uid, stop)?;
             self.recheck_image(uid, stop)?;
@@ -3180,6 +3223,35 @@ mod tests {
             let _: Result<(), Problem> = book.consume_charged_candidate(|_| panic!("synthetic authentication panic"));
         }));
         assert!(unwind.is_err() && book.key_candidate.is_none() && book.memory_held() && !book.resources_settled());
+    }
+
+    #[test]
+    fn portable_secret_service_provider_allowlist_and_executable_checks_refuse_tampering() {
+        use checked_lookup::SecretServiceProvider;
+        let base = provider_files::Fingerprint {
+            dev: 1, ino: 42, mode: 0o100755, uid: 0, gid: 0, links: 1, bytes: 256_000,
+            modified: (1_700_000_000, 0), changed: (1_700_000_000, 0),
+        };
+        assert!(base.root_executable());
+        assert!(provider_files::Fingerprint { mode: 0o100555, ..base }.root_executable());
+        // Adversarial rejections: non-root, group/world writable, non-executable, empty, unlinked, symlink, directory
+        for bad in [
+            provider_files::Fingerprint { uid: 1000, ..base },
+            provider_files::Fingerprint { mode: 0o100775, ..base },
+            provider_files::Fingerprint { mode: 0o100757, ..base },
+            provider_files::Fingerprint { mode: 0o100777, ..base },
+            provider_files::Fingerprint { mode: 0o100644, ..base },
+            provider_files::Fingerprint { bytes: 0, ..base },
+            provider_files::Fingerprint { links: 0, ..base },
+            provider_files::Fingerprint { mode: 0o120777, ..base }, // symlink
+            provider_files::Fingerprint { mode: 0o040755, ..base }, // directory
+        ] {
+            assert!(!bad.root_executable(), "must refuse unsafe executable mode={:#o} uid={} bytes={} links={}", bad.mode, bad.uid, bad.bytes, bad.links);
+        }
+        assert!(provider_files::PROVIDER_ALLOWLIST.iter().any(|&(d, b, p)| d == "bin" && b == "gnome-keyring-daemon" && p == SecretServiceProvider::GnomeKeyring));
+        assert!(provider_files::PROVIDER_ALLOWLIST.iter().any(|&(d, b, p)| d == "libexec" && b == "oo7-daemon" && p == SecretServiceProvider::Oo7Daemon));
+        assert!(provider_files::PROVIDER_ALLOWLIST.iter().any(|&(d, b, p)| d == "bin" && b == "kwalletd6" && p == SecretServiceProvider::KWallet6));
+        assert!(provider_files::PROVIDER_ALLOWLIST.iter().all(|&(d, b, _)| matches!(d, "bin" | "libexec" | "lib") && !b.contains('/') && !b.contains("..")));
     }
 
 }

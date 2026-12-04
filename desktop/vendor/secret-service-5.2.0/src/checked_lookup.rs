@@ -469,6 +469,8 @@ pub fn decode_unit_path<'a>(body: &'a Body, manager: &UniqueName<'_>) -> Result<
     Ok(path)
 }
 
+pub use crate::bounded_reply::SecretServiceProvider;
+
 /// Check one fixed known property, not GetAll or a generic Value/cache. These
 /// are exact GNOME user-unit policy predicates only, NOT live-image authority.
 pub fn check_gnome_unit_property(body: &Body, manager: &UniqueName<'_>, property: UnitProperty,
@@ -483,6 +485,79 @@ pub fn check_gnome_unit_property(body: &Body, manager: &UniqueName<'_>, property
         UnitProperty::SubState => bounded_reply::decode_property_text(body, manager)? == "running",
         UnitProperty::MainPid => pid != 0 && bounded_reply::decode_property_u32(body, manager)? == pid,
         UnitProperty::ExecStart => { bounded_reply::check_gnome_exec_start(body, manager, control_argument)?; true },
+    };
+    if accepted { Ok(()) } else { Err(Error::InvalidReply) }
+}
+
+fn valid_provider_unit_id(provider: SecretServiceProvider, id: &str) -> bool {
+    match provider {
+        SecretServiceProvider::GnomeKeyring => id == "gnome-keyring-daemon.service",
+        SecretServiceProvider::Oo7Daemon => id == "oo7-daemon.service",
+        SecretServiceProvider::KWallet6 => matches!(
+            id,
+            "plasma-kwallet-pam.service"
+                | "app-org.kde.kwalletd6.service"
+                | "org.kde.kwalletd6.service"
+                | "dbus-org.freedesktop.secrets.service"
+        ),
+    }
+}
+
+fn valid_provider_fragment_path(provider: SecretServiceProvider, path: &str) -> bool {
+    let unit = path
+        .strip_prefix("/usr/lib/systemd/user/")
+        .or_else(|| path.strip_prefix("/lib/systemd/user/"));
+    match unit {
+        Some(name) if !name.contains('/') && !name.contains("..") => {
+            valid_provider_unit_id(provider, name)
+        }
+        _ => false,
+    }
+}
+
+/// Portable Secret Service unit-property policy across the closed allowlist
+/// (`gnome-keyring-daemon`, `oo7-daemon`, `kwalletd6`), preserving strict
+/// root-owned unit location, empty drop-ins, non-transient state, exact PID,
+/// and strict per-provider executable validation (#89).
+pub fn check_provider_unit_property(
+    body: &Body,
+    manager: &UniqueName<'_>,
+    provider: SecretServiceProvider,
+    property: UnitProperty,
+    pid: u32,
+    control_argument: &str,
+) -> Result<(), Error> {
+    let accepted = match property {
+        UnitProperty::Id => {
+            valid_provider_unit_id(provider, bounded_reply::decode_property_text(body, manager)?)
+        }
+        UnitProperty::FragmentPath => valid_provider_fragment_path(
+            provider,
+            bounded_reply::decode_property_text(body, manager)?,
+        ),
+        UnitProperty::DropInPaths => {
+            bounded_reply::check_empty_strings(body, manager)?;
+            true
+        }
+        UnitProperty::Transient | UnitProperty::NeedDaemonReload => {
+            !bounded_reply::decode_locked(body, manager)?
+        }
+        UnitProperty::LoadState => {
+            bounded_reply::decode_property_text(body, manager)? == "loaded"
+        }
+        UnitProperty::ActiveState => {
+            bounded_reply::decode_property_text(body, manager)? == "active"
+        }
+        UnitProperty::SubState => {
+            bounded_reply::decode_property_text(body, manager)? == "running"
+        }
+        UnitProperty::MainPid => {
+            pid != 0 && bounded_reply::decode_property_u32(body, manager)? == pid
+        }
+        UnitProperty::ExecStart => {
+            bounded_reply::check_provider_exec_start(body, manager, provider, control_argument)?;
+            true
+        }
     };
     if accepted { Ok(()) } else { Err(Error::InvalidReply) }
 }
@@ -834,6 +909,35 @@ mod tests {
         assert_eq!(decode_unit_path(&alias.body(), &owner).unwrap(), "/login");
         assert!(decode_unit_path(&reply(&ObjectPath::try_from("/").unwrap()).body(), &owner).is_err());
         assert!(decode_read_alias(&reply(&"/login").body(), &owner).is_err());
+
+        // Portable Secret Service provider verification (#89):
+        // GNOME Keyring, oo7-daemon (Fedora 45+), and KWallet6 (KDE).
+        fn command<'a>(path: &'a str, args: Vec<&'a str>, ignore: bool) -> Vec<(&'a str, Vec<&'a str>, bool, u64, u64, u64, u64, u32, i32, i32)> {
+            vec![(path, args, ignore, 0u64, 0u64, 0u64, 0u64, 123u32, 0i32, 0i32)]
+        }
+        // 1. GNOME Keyring across Ubuntu/Fedora/Debian/Arch argument layouts
+        check_provider_unit_property(&reply(&AsVariant(&"gnome-keyring-daemon.service")).body(), &owner, SecretServiceProvider::GnomeKeyring, UnitProperty::Id, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&"/usr/lib/systemd/user/gnome-keyring-daemon.service")).body(), &owner, SecretServiceProvider::GnomeKeyring, UnitProperty::FragmentPath, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&command("/usr/bin/gnome-keyring-daemon", vec!["/usr/bin/gnome-keyring-daemon", "--foreground", "--components=pkcs11,secrets", control], false))).body(), &owner, SecretServiceProvider::GnomeKeyring, UnitProperty::ExecStart, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&command("/usr/bin/gnome-keyring-daemon", vec!["/usr/bin/gnome-keyring-daemon", "--foreground", "--components=pkcs11,secrets"], false))).body(), &owner, SecretServiceProvider::GnomeKeyring, UnitProperty::ExecStart, 123, control).unwrap();
+        // 2. oo7-daemon (Fedora 45+)
+        check_provider_unit_property(&reply(&AsVariant(&"oo7-daemon.service")).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::Id, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&"/usr/lib/systemd/user/oo7-daemon.service")).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::FragmentPath, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&command("/usr/libexec/oo7-daemon", vec!["/usr/libexec/oo7-daemon"], false))).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::ExecStart, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&command("/usr/bin/oo7-daemon", vec!["/usr/bin/oo7-daemon", "--replace"], false))).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::ExecStart, 123, control).unwrap();
+        // 3. KWallet6 (KDE / openSUSE / Arch)
+        check_provider_unit_property(&reply(&AsVariant(&"plasma-kwallet-pam.service")).body(), &owner, SecretServiceProvider::KWallet6, UnitProperty::Id, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&"/usr/lib/systemd/user/plasma-kwallet-pam.service")).body(), &owner, SecretServiceProvider::KWallet6, UnitProperty::FragmentPath, 123, control).unwrap();
+        check_provider_unit_property(&reply(&AsVariant(&command("/usr/bin/kwalletd6", vec!["/usr/bin/kwalletd6"], false))).body(), &owner, SecretServiceProvider::KWallet6, UnitProperty::ExecStart, 123, control).unwrap();
+        // 4. Adversarial refusals: user-writable fragment path, drop-ins, cross-provider mismatch, shell wrappers, untrusted binaries
+        assert!(check_provider_unit_property(&reply(&AsVariant(&"/home/user/.config/systemd/user/oo7-daemon.service")).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::FragmentPath, 123, control).is_err());
+        assert!(check_provider_unit_property(&reply(&AsVariant(&"/etc/systemd/user/oo7-daemon.service")).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::FragmentPath, 123, control).is_err());
+        assert!(check_provider_unit_property(&reply(&AsVariant(&vec!["/home/user/.config/systemd/user/oo7-daemon.service.d/override.conf"])).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::DropInPaths, 123, control).is_err());
+        assert!(check_provider_unit_property(&reply(&AsVariant(&"oo7-daemon.service")).body(), &owner, SecretServiceProvider::GnomeKeyring, UnitProperty::Id, 123, control).is_err());
+        assert!(check_provider_unit_property(&reply(&AsVariant(&command("/bin/sh", vec!["/bin/sh", "-c", "oo7-daemon"], false))).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::ExecStart, 123, control).is_err());
+        assert!(check_provider_unit_property(&reply(&AsVariant(&command("/tmp/oo7-daemon", vec!["/tmp/oo7-daemon"], false))).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::ExecStart, 123, control).is_err());
+        assert!(check_provider_unit_property(&reply(&AsVariant(&command("/usr/bin/oo7-daemon", vec!["/usr/bin/oo7-daemon", "--evil"], false))).body(), &owner, SecretServiceProvider::Oo7Daemon, UnitProperty::ExecStart, 123, control).is_err());
+        assert!(check_provider_unit_property(&reply(&AsVariant(&command("/usr/bin/kwalletd6", vec!["/usr/bin/kwalletd6"], true))).body(), &owner, SecretServiceProvider::KWallet6, UnitProperty::ExecStart, 123, control).is_err());
     }
 
 }
