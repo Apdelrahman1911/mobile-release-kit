@@ -74,20 +74,43 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B desktop/tools/verify_linux_distro_env.py distro
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg-runtime}"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
           dbus-run-session -- bash -euo pipefail -c '
-            eval "$(printf "ci-test-unlock-pass" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"
-            OWNER=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
-              /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.secrets" | awk -F\" "/string/ {print \$2}")
+            GKD_LOG="$RUNNER_TEMP/gkd.log"
+            gnome-keyring-daemon --replace --foreground --components=secrets >"$GKD_LOG" 2>&1 &
+            GKD_PID=$!
+            trap '\''kill "$GKD_PID" 2>/dev/null || true; wait "$GKD_PID" 2>/dev/null || true'\'' EXIT
+            OWNER=""
+            for _ in $(seq 1 50); do
+              if OWNER=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+                  /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.secrets" 2>/dev/null \
+                  | awk -F\" "/string/ {print \$2}") && [ -n "$OWNER" ]; then
+                break
+              fi
+              sleep 0.1
+            done
+            if [ -z "$OWNER" ]; then
+              echo "gnome-keyring-daemon failed to acquire org.freedesktop.secrets:"
+              cat "$GKD_LOG" || true
+              exit 1
+            fi
             echo "org.freedesktop.secrets owner resolved: $OWNER"
             SS_UID=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
               /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixUser string:"$OWNER" | awk "/uint32/ {print \$2}")
             SS_PID=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
               /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID string:"$OWNER" | awk "/uint32/ {print \$2}")
             test "$SS_UID" = "$(id -u)"
+            test "$SS_PID" = "$GKD_PID"
             EXE=$(readlink -f "/proc/$SS_PID/exe")
             echo "Verified live provider PID=$SS_PID UID=$SS_UID EXE=$EXE"
             test "$EXE" = "/usr/bin/gnome-keyring-daemon"
             stat -c "%u %a %F" "$EXE" | grep -q "^0 755 regular file$"
+            SESSION_REPLY=$(dbus-send --session --dest=org.freedesktop.secrets --type=method_call --print-reply \
+              /org/freedesktop/secrets org.freedesktop.Secret.Service.OpenSession string:"plain" variant:string:"")
+            echo "$SESSION_REPLY" | grep -q "/org/freedesktop/secrets/session/"
+            echo "Verified live org.freedesktop.Secret.Service.OpenSession on $OWNER"
           '
       - name: Build and smoke-test Linux mrk installed CLI
         run: |
