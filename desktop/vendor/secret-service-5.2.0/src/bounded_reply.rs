@@ -636,7 +636,7 @@ impl<'de> Deserialize<'de> for BoundedArguments<'de> {
                 f.write_str("between one and eight bounded arguments")
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                let mut items = [None; MAX_EXEC_ARGUMENTS];
+                let mut items = std::array::from_fn(|_| None);
                 let mut len = 0usize;
                 while len < MAX_EXEC_ARGUMENTS {
                     match seq.next_element()? {
