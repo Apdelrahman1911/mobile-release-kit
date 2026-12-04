@@ -1,0 +1,158 @@
+name: Windows production MSI, MSIX, and UI qualification
+
+on:
+  pull_request:
+    paths:
+      - 'packaging/microsoft-store/**'
+      - 'desktop/packaging/windows/**'
+      - 'desktop/native/windows-installed-native/**'
+      - 'desktop/tools/prepare_windows_*.py'
+      - 'desktop/tools/build_windows_transaction.py'
+      - 'desktop/tools/windows_security_ui_check.py'
+      - '.github/workflows/windows-production-qualification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/microsoft-store/**'
+      - 'desktop/packaging/windows/**'
+      - 'desktop/native/windows-installed-native/**'
+      - 'desktop/tools/prepare_windows_*.py'
+      - 'desktop/tools/build_windows_transaction.py'
+      - '.github/workflows/windows-production-qualification.yml'
+  workflow_dispatch:
+    inputs:
+      run_full_msi:
+        description: Build and run full real MSI install, repair, upgrade, and standard-user UI smoke
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-production-qual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-msix-build-and-sideload:
+    name: Build, validate, and sideload-test real Windows MSIX
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-msix-target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Run Microsoft Store identity and listing offline tests
+        run: python -B -m unittest discover -s packaging/microsoft-store
+      - name: Build production desktop frontend
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Build Windows Desktop and mrk CLI release binaries
+        working-directory: desktop/src-tauri
+        run: |
+          cargo build --locked --release --bin mobile-release-kit-desktop
+          cargo build --locked --release --bin mrk --features installed-cli
+      - name: Pack, verify, sideload-test, and remove real MSIX package (Store submission disabled)
+        shell: pwsh
+        run: |
+          ./packaging/microsoft-store/Build-And-Validate-Msix.ps1 `
+            -DesktopExe "$env:CARGO_TARGET_DIR\release\mobile-release-kit-desktop.exe" `
+            -CliExe "$env:CARGO_TARGET_DIR\release\mrk.exe" `
+            -OutputDir "$env:RUNNER_TEMP\mrk-real-msix" `
+            -SideloadTest
+      - name: Upload Store-ready unsigned MSIX and qualification report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-real-msix-${{ github.run_id }}
+          path: ${{ runner.temp }}/mrk-real-msix
+          retention-days: 14
+
+  real-msi-build-and-lifecycle:
+    name: Build and qualify real Windows MSI (install, repair, upgrade, UI smoke)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+      - name: Provision pinned CMake, Rust, and WiX toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($key in 'HKLM:\SOFTWARE\Policies\Microsoft\VisualStudio\SQM','HKLM:\SOFTWARE\WOW6432Node\Microsoft\VSCommon\17.0\SQM','HKLM:\SOFTWARE\WOW6432Node\Microsoft\VSCommon\18.0\SQM') {
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name OptIn -Value 0 -Type DWord
+          }
+          Get-Process vctip -ErrorAction SilentlyContinue | Stop-Process -Force
+          python -m pip install --disable-pip-version-check cmake==4.3.4
+          if ($LASTEXITCODE) { throw 'Pinned CMake unavailable' }
+          rustup toolchain install 1.98.0 --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Pinned Rust unavailable' }
+          rustup default 1.98.0
+          dotnet tool install --tool-path "$env:RUNNER_TEMP\mrk-wix" wix --version 4.0.6
+          if ($LASTEXITCODE) { throw 'Pinned WiX unavailable' }
+          "$env:RUNNER_TEMP\mrk-wix" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build real installable Windows MSI
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (git rev-parse HEAD).Trim()
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          python desktop/tools/prepare_windows_transaction_run.py `
+            --qualification-mode `
+            --source "$env:GITHUB_WORKSPACE" `
+            --source-commit $commit `
+            --source-tree $tree `
+            --output "$env:RUNNER_TEMP\mrk-msi-build"
+          if ($LASTEXITCODE) { throw 'Real MSI build failed' }
+      - name: Run full MSI lifecycle, ACL, CLI, repair, upgrade, and standard-user UI smoke
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./desktop/packaging/windows/Invoke-ProductionMsiQualification.ps1 `
+            -Stage "$env:RUNNER_TEMP\mrk-msi-build\msi" `
+            -Evidence "$env:RUNNER_TEMP\mrk-msi-qualification"
+      - name: Upload real MSI and qualification evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-real-msi-qualification-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/mrk-msi-build/msi/*.msi
+            ${{ runner.temp }}/mrk-msi-build/msi/binding.json
+            ${{ runner.temp }}/mrk-msi-qualification
+          retention-days: 14

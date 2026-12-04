@@ -38,6 +38,8 @@ class ManifestTests(unittest.TestCase):
             for before, after in [
                 (verify.IDENTITY["publisher"], "CN=Unexpected"),
                 ('Version="1.0.0.0"', 'Version="1.0.0.1"'),
+                ('Alias="mrk.exe"', 'Alias="powershell.exe"'),
+                ('Category="windows.appExecutionAlias"', 'Category="windows.startupTask"'),
             ]:
                 with self.subTest(after=after):
                     path.write_text(manifest.replace(before, after), encoding="utf-8")

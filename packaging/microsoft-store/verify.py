@@ -17,6 +17,7 @@ IDENTITY = json.loads((ROOT / "identity.json").read_text(encoding="utf-8"))
 STORE = "https://manage.devcenter.microsoft.com"
 AUDIENCE = "api://AzureADTokenExchange"
 FOUNDATION = "http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+UAP5 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
 RESCAP = FOUNDATION + "/restrictedcapabilities"
 
 
@@ -97,7 +98,17 @@ def check_manifest(path):
         (item.tag, item.get("Name")) for item in capabilities
     ]
     require_equal(declarations, [(f"{{{RESCAP}}}Capability", "runFullTrust")], "capabilities")
-    require_equal(manifest.findall(".//m:Extensions", ns), [], "desktop extensions")
+    ext_groups = manifest.findall(".//m:Extensions", ns)
+    if ext_groups:
+        if len(ext_groups) != 1 or len(list(ext_groups[0])) != 1:
+            raise SystemExit("Microsoft Store desktop extensions must contain only the mrk.exe execution alias.")
+        ext = list(ext_groups[0])[0]
+        require_equal(ext.tag, f"{{{UAP5}}}Extension", "desktop extension tag")
+        require_equal(ext.get("Category"), "windows.appExecutionAlias", "desktop extension category")
+        require_equal(ext.get("Executable"), "mrk.exe", "CLI alias executable")
+        require_equal(ext.get("EntryPoint"), "Windows.FullTrustApplication", "CLI alias entry point")
+        aliases = ext.findall(f"{{{UAP5}}}AppExecutionAlias/{{{UAP5}}}ExecutionAlias")
+        require_equal([a.get("Alias") for a in aliases], ["mrk.exe"], "CLI execution alias")
     print("Microsoft Store manifest identity verified.")
 
 
