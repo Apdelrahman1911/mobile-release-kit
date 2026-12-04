@@ -38,6 +38,7 @@ export function GitHubAccount({ projectId, repository, canConnect, refresh }: Pr
       {view?.state === 'pending' && <div role="status">
         <p>Visit <code>https://github.com/login/device</code> and enter <strong>{view.code}</strong>.</p>
         <button type="button" onClick={() => void act('check', view.code)}>Check authorization</button>
+        <button type="button" onClick={() => void act('cancel')}>Cancel sign-in</button>
       </div>}
       <details><summary>Use a personal access token</summary>
         <form onSubmit={e => { e.preventDefault(); if (!token.current) return; const value = token.current.value; token.current.value = ''; void act('pat', value); }}>
