@@ -1533,7 +1533,7 @@ impl LookupBook {
                 let profile = self.profile.as_mut().ok_or(Problem::CleanupUnknown)?;
                 let bit = 1u16 << property as u32;
                 if profile.policy & bit != 0 { return Err(Problem::CleanupUnknown); }
-                let provider = profile.files.provider().ok_or(Problem::UnsupportedProvider)?;
+                let provider = profile.native.provider().ok_or(Problem::UnsupportedProvider)?;
                 checked_lookup::check_provider_unit_property(&body, profile.manager.as_ref().ok_or(Problem::CleanupUnknown)?.as_ref(),
                     provider, property, profile.pid.ok_or(Problem::CleanupUnknown)?, &profile.control_argument).map_err(|_| Problem::UnsupportedProvider)?;
                 profile.policy |= bit;
