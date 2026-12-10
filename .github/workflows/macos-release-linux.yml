@@ -177,7 +177,7 @@ jobs:
           cd "$OUT"; ls -la
           for f in *; do python3 "$GITHUB_WORKSPACE/.ios-on-linux/scripts/verify-macho.py" "$f" || echo "verify-macho could not check $f"; done
           for f in *; do echo "== $f"; llvm-objdump-18 --macho --dylibs-used "$f" | tail -n +2 | sed 's/ (compat.*//' ; done
-          sha256sum * | tee SHA256SUMS
+          sha256sum -- * | tee SHA256SUMS
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
@@ -233,7 +233,7 @@ jobs:
           s="$RUNNER_TEMP/suppliers"; mkdir -p "$s"
           python3 -I desktop/tools/macos_linux_suppliers.py download-android-support --output "$s/android-originals"
           python3 -I desktop/tools/macos_linux_suppliers.py android-support --originals "$s/android-originals" \
-            --output "$s/android-support" --source-tree "$(git rev-parse HEAD^{tree})" --team "$MRK_TEAM" --leaf-sha1 "$MRK_LEAF_SHA1"
+            --output "$s/android-support" --source-tree "$(git rev-parse "HEAD^{tree}")" --team "$MRK_TEAM" --leaf-sha1 "$MRK_LEAF_SHA1"
           ls -la "$s/android-support"; sha256sum "$s/android-support"/*
 
       - name: Wipe key material
