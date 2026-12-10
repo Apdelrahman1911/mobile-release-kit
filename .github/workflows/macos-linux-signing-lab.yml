@@ -1,0 +1,220 @@
+name: macOS signing lab on Linux
+
+# Proves, on ubuntu-24.04 only, the release mechanics the Linux-hosted macOS
+# pipeline needs before the full chain is ported: Developer ID Application
+# signing (hardened runtime + secure timestamp) with the pinned identity,
+# notarization and stapling of the .app, a real UDIF .dmg and a signed product
+# .pkg. Lab bundle ID only; nothing here is a release or is installed.
+
+on:
+  push:
+    branches: [release/macos-on-linux]
+    paths:
+      - .github/workflows/macos-linux-signing-lab.yml
+      - desktop/tools/macos_linux_pkg.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-linux-signing-lab
+  cancel-in-progress: false
+
+jobs:
+  lab:
+    name: Developer ID sign, notarize, staple (.app, UDIF .dmg, .pkg) on ubuntu-24.04
+    runs-on: ubuntu-24.04
+    environment: macos-developer-id
+    timeout-minutes: 75
+    env:
+      IOL_SHA: df4a6240008fe62e82d3a442b0e4f875ba3037ae
+      LIBDMG_SHA: fa1f1561cad074f5bd75811d3914a4d6191679e1   # mozilla/libdmg-hfsplus (Firefox's Linux DMG builder)
+      BOMUTILS_SHA: c247002e2f49878bab32dd0fcf805810ae0992cb # hogliux/bomutils
+      LAB_NAME: MRK Linux Signing Lab
+      LAB_ID: dev.mobile-release-kit.desktop.signinglab
+      LAB_VERSION: 0.2.15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '15.0'
+
+      - name: Build pinned DMG (libdmg-hfsplus) and BOM (bomutils) tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq hfsprogs cmake zlib1g-dev libbz2-dev liblzma-dev libssl-dev cpio >/dev/null
+          t="$RUNNER_TEMP/tools"; mkdir -p "$t/bin"
+          git init -q "$t/libdmg" && git -C "$t/libdmg" fetch -q --depth 1 https://github.com/mozilla/libdmg-hfsplus "$LIBDMG_SHA" && git -C "$t/libdmg" checkout -q FETCH_HEAD
+          cmake -S "$t/libdmg" -B "$t/libdmg/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build "$t/libdmg/build" -j4 --target dmg-bin hfsplus >/dev/null 2>&1 || cmake --build "$t/libdmg/build" -j4 >/dev/null
+          find "$t/libdmg/build" -type f -perm -u+x \( -name dmg -o -name hfsplus \) -exec cp {} "$t/bin/" \;
+          git init -q "$t/bom" && git -C "$t/bom" fetch -q --depth 1 https://github.com/hogliux/bomutils "$BOMUTILS_SHA" && git -C "$t/bom" checkout -q FETCH_HEAD
+          make -C "$t/bom" -j4 >/dev/null && cp "$t/bom/build/bin/mkbom" "$t/bin/"
+          ls -l "$t/bin"
+          echo "$t/bin" >> "$GITHUB_PATH"
+
+      - name: Compile a two-binary lab app for arm64 (main + nested helper)
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/src"; mkdir -p "$src"
+          printf '#include <stdio.h>\nint main(void){puts("mrk signing lab 0.2.15");return 0;}\n' > "$src/main.c"
+          printf '#include <stdio.h>\nint main(void){puts("mrk helper");return 0;}\n' > "$src/helper.c"
+          cc() { clang-18 --target=arm64-apple-macos15.0 -isysroot "$SDKROOT" -fuse-ld=lld -O2 "$@"; }
+          app="$RUNNER_TEMP/out/$LAB_NAME.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cc -o "$app/Contents/MacOS/$LAB_NAME" "$src/main.c"
+          cc -o "$app/Contents/Resources/mrk" "$src/helper.c"
+          cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>$LAB_NAME</string>
+          <key>CFBundleIdentifier</key><string>$LAB_ID</string>
+          <key>CFBundleName</key><string>$LAB_NAME</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>$LAB_VERSION</string>
+          <key>CFBundleVersion</key><string>$LAB_VERSION</string>
+          <key>LSMinimumSystemVersion</key><string>15.0</string>
+          </dict></plist>
+          EOF
+          sed -i 's/^          //' "$app/Contents/Info.plist"
+          printf 'APPL????' > "$app/Contents/PkgInfo"
+          chmod -R u=rwX,go=rX "$app"
+          echo "LAB_APP=$app" >> "$GITHUB_ENV"
+          python3 .ios-on-linux/scripts/verify-macho.py "$app/Contents/MacOS/$LAB_NAME"
+
+      - name: Admit the pinned Developer ID identities and notary key (never printed)
+        shell: bash
+        env:
+          APP_P12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          APP_P12_PASSWORD: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          INST_P12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          INST_P12_PASSWORD: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          NOTARY_P8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+        run: |
+          set +x; set -euo pipefail; umask 077
+          k="$RUNNER_TEMP/keys"; mkdir -m 700 "$k"
+          printf '%s' "$APP_P12" | base64 -d > "$k/app.p12"; printf '%s' "$APP_P12_PASSWORD" > "$k/app.pw"
+          printf '%s' "$INST_P12" | base64 -d > "$k/inst.p12"; printf '%s' "$INST_P12_PASSWORD" > "$k/inst.pw"
+          leaf() { openssl pkcs12 -in "$1" -passin "file:$2" -nokeys -clcerts 2>/dev/null | openssl x509 -outform DER 2>/dev/null \
+                   || openssl pkcs12 -legacy -in "$1" -passin "file:$2" -nokeys -clcerts | openssl x509 -outform DER; }
+          app_sha=$(leaf "$k/app.p12" "$k/app.pw" | sha256sum | cut -d' ' -f1)
+          inst_sha=$(leaf "$k/inst.p12" "$k/inst.pw" | sha256sum | cut -d' ' -f1)
+          want_app=$(sed -n 's/^leaf-certificate-sha256=//p' desktop/packaging/macos-install-producer-signing.profile)
+          want_inst=$(python3 -c 'import json;print(json.load(open("desktop/packaging/macos-installer-signing.json"))["leafSha256"])')
+          echo "Developer ID Application leaf sha256: $app_sha (pinned $want_app)"
+          echo "Developer ID Installer   leaf sha256: $inst_sha (pinned $want_inst)"
+          [ "$app_sha" = "$want_app" ] && [ "$inst_sha" = "$want_inst" ]
+          read -r team key issuer < <(python3 -c 'import json;d=json.load(open("desktop/packaging/macos-notary-service.json"));print(d["teamId"],d["keyId"],d["issuerId"])')
+          printf '%s' "$NOTARY_P8" | base64 -d > "$k/AuthKey_$key.p8"
+          rcodesign encode-app-store-connect-api-key -o "$k/notary.json" "$issuer" "$key" "$k/AuthKey_$key.p8" >/dev/null
+          rm -f "$k/AuthKey_$key.p8"
+          echo "MRK_KEYS=$k" >> "$GITHUB_ENV"
+
+      - name: Sign the .app (Developer ID Application, hardened runtime, secure timestamp)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" \
+            --code-signature-flags runtime --entitlements-xml-path desktop/packaging/macos-empty-entitlements.plist \
+            --for-notarization "$LAB_APP" 2>&1 | tail -20
+          rcodesign verify "$LAB_APP" && echo "rcodesign verify: OK"
+          rcodesign print-signature-info "$LAB_APP/Contents/MacOS/$LAB_NAME" | grep -E 'team_name|identifier|flags|signed_with|time_stamp|subject|digest' | head -20
+
+      - name: Notarize and staple the .app
+        shell: bash
+        run: |
+          set -euo pipefail
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$LAB_APP" 2>&1 | grep -v -i 'key' | tail -25
+          test -f "$LAB_APP/Contents/CodeResources" && echo "ticket stapled (Contents/CodeResources present)"
+
+      - name: Build a real UDIF .dmg (HFS+, no FinderInfo), sign, notarize, staple
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"; stage="$RUNNER_TEMP/dmg-stage"; mkdir -p "$stage"
+          cp -a "$LAB_APP" "$stage/"
+          mb=$(( $(du -sm "$stage" | cut -f1) + 16 ))
+          img="$RUNNER_TEMP/lab.hfs"; truncate -s "${mb}M" "$img"
+          mkfs.hfsplus -v "MRK Signing Lab" "$img" >/dev/null
+          hfsplus "$img" addall "$stage"
+          hfsplus "$img" symlink /Applications /Applications
+          dmg="$out/MRK-Linux-Signing-Lab.dmg"
+          dmg build "$img" "$dmg" >/dev/null
+          test "$(tail -c 512 "$dmg" | head -c 4)" = koly && echo "UDIF koly trailer: present"
+          rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" "$dmg" 2>&1 | tail -5
+          rcodesign verify "$dmg" && echo "dmg rcodesign verify: OK"
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$dmg" 2>&1 | grep -v -i 'key' | tail -15
+
+      - name: Build a product .pkg, sign (Developer ID Installer), notarize, staple
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/pkg-root"; scripts="$RUNNER_TEMP/pkg-scripts"
+          mkdir -p "$root/Applications" "$scripts"
+          cp -a "$LAB_APP" "$root/Applications/"
+          printf '#!/bin/sh\nexit 0\n' > "$scripts/postinstall"
+          pkg="$RUNNER_TEMP/out/MRK-Linux-Signing-Lab.pkg"
+          python3 -I desktop/tools/macos_linux_pkg.py --root "$root" --identifier "$LAB_ID" --version "$LAB_VERSION" \
+            --title "$LAB_NAME" --scripts "$scripts" --bundle "Applications/$LAB_NAME.app" --out "$pkg"
+          rcodesign sign --p12-file "$MRK_KEYS/inst.p12" --p12-password-file "$MRK_KEYS/inst.pw" "$pkg" 2>&1 | tail -8
+          rcodesign verify "$pkg" && echo "pkg rcodesign verify: OK" || echo "pkg rcodesign verify: not supported/failed"
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$pkg" 2>&1 | grep -v -i 'key' | tail -15
+
+      - name: Zip the stapled .app and record SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          python3 - "$LAB_NAME.app" <<'PY'
+          import os, sys, zipfile, stat
+          app = sys.argv[1]
+          with zipfile.ZipFile("MRK-Linux-Signing-Lab.app.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for dp, dn, fn in os.walk(app):
+                  for n in sorted(dn + fn):
+                      p = os.path.join(dp, n); st = os.lstat(p)
+                      zi = zipfile.ZipInfo(p); zi.external_attr = (st.st_mode & 0xFFFF) << 16
+                      if stat.S_ISLNK(st.st_mode): z.writestr(zi, os.readlink(p))
+                      elif stat.S_ISREG(st.st_mode): zi.compress_type = zipfile.ZIP_DEFLATED; z.writestr(zi, open(p, "rb").read())
+          PY
+          sha256sum MRK-Linux-Signing-Lab.dmg MRK-Linux-Signing-Lab.pkg MRK-Linux-Signing-Lab.app.zip | tee SHA256SUMS
+
+      - name: Scrub keys
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-linux-signing-lab
+          path: |
+            ${{ runner.temp }}/out/MRK-Linux-Signing-Lab.dmg
+            ${{ runner.temp }}/out/MRK-Linux-Signing-Lab.pkg
+            ${{ runner.temp }}/out/MRK-Linux-Signing-Lab.app.zip
+            ${{ runner.temp }}/out/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
