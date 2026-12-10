@@ -1162,7 +1162,7 @@ jobs:
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
       && contains(github.event.head_commit.message, '[notarize]')
-      && (needs.build.result == 'success' || (needs.build.result == 'skipped' && env.MRK_LINUX_BUILD_RUN != ''))
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: macos-developer-id
