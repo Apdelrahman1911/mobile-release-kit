@@ -139,15 +139,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/out"; stage="$RUNNER_TEMP/dmg-stage"; mkdir -p "$stage"
-          cp -a "$LAB_APP" "$stage/"
-          mb=$(( $(du -sm "$stage" | cut -f1) + 16 ))
-          img="$RUNNER_TEMP/lab.hfs"; truncate -s "${mb}M" "$img"
-          mkfs.hfsplus -v "MRK Signing Lab" "$img" >/dev/null
-          hfsplus "$img" addall "$stage"
-          hfsplus "$img" symlink /Applications /Applications
+          out="$RUNNER_TEMP/out"
           dmg="$out/MRK-Linux-Signing-Lab.dmg"
-          dmg build "$img" "$dmg" >/dev/null
+          # ios-on-linux build_dmg: HFS+ with per-file modes, no FinderInfo, /Applications link, UDZO UDIF.
+          python3 - "$LAB_APP" "$dmg" <<'PY'
+          import importlib.util, sys
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("pmb", ".ios-on-linux/scripts/package-macos-bundle.py")
+          m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          m.build_dmg(Path(sys.argv[1]), Path(sys.argv[2]), "MRK Signing Lab")
+          PY
           test "$(tail -c 512 "$dmg" | head -c 4)" = koly && echo "UDIF koly trailer: present"
           rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" "$dmg" 2>&1 | tail -5
           python3 .ios-on-linux/scripts/verify-macos-artifacts.py verify-dmg "$dmg" --app-name "$LAB_NAME" --expect-signed
