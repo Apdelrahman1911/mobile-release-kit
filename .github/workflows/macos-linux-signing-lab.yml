@@ -28,9 +28,7 @@ jobs:
     environment: macos-developer-id
     timeout-minutes: 75
     env:
-      IOL_SHA: df4a6240008fe62e82d3a442b0e4f875ba3037ae
-      LIBDMG_SHA: fa1f1561cad074f5bd75811d3914a4d6191679e1   # mozilla/libdmg-hfsplus (Firefox's Linux DMG builder)
-      BOMUTILS_SHA: c247002e2f49878bab32dd0fcf805810ae0992cb # hogliux/bomutils
+      IOL_SHA: 5bd7ed7decc7ccd4fa8dd592c44df76a78f32d41
       LAB_NAME: MRK Linux Signing Lab
       LAB_ID: dev.mobile-release-kit.desktop.signinglab
       LAB_VERSION: 0.2.15
@@ -60,22 +58,6 @@ jobs:
           sdk_mode: apple-clt
           accept_apple_clt_license: 'true'
           macos_deployment_target: '15.0'
-
-      - name: Build pinned DMG (libdmg-hfsplus) and BOM (bomutils) tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq hfsprogs cmake zlib1g-dev libbz2-dev liblzma-dev libssl-dev cpio >/dev/null
-          t="$RUNNER_TEMP/tools"; mkdir -p "$t/bin"
-          git init -q "$t/libdmg" && git -C "$t/libdmg" fetch -q --depth 1 https://github.com/mozilla/libdmg-hfsplus "$LIBDMG_SHA" && git -C "$t/libdmg" checkout -q FETCH_HEAD
-          cmake -S "$t/libdmg" -B "$t/libdmg/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-          cmake --build "$t/libdmg/build" -j4 --target dmg-bin hfsplus >/dev/null 2>&1 || cmake --build "$t/libdmg/build" -j4 >/dev/null
-          find "$t/libdmg/build" -type f -perm -u+x \( -name dmg -o -name hfsplus \) -exec cp {} "$t/bin/" \;
-          git init -q "$t/bom" && git -C "$t/bom" fetch -q --depth 1 https://github.com/hogliux/bomutils "$BOMUTILS_SHA" && git -C "$t/bom" checkout -q FETCH_HEAD
-          make -C "$t/bom" -j4 >/dev/null && cp "$t/bom/build/bin/mkbom" "$t/bin/"
-          ls -l "$t/bin"
-          echo "$t/bin" >> "$GITHUB_PATH"
 
       - name: Compile a two-binary lab app for arm64 (main + nested helper)
         shell: bash
@@ -142,14 +124,15 @@ jobs:
           rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" \
             --code-signature-flags runtime --entitlements-xml-path desktop/packaging/macos-empty-entitlements.plist \
             --for-notarization "$LAB_APP" 2>&1 | tail -20
-          rcodesign verify "$LAB_APP" && echo "rcodesign verify: OK"
+          for b in "$LAB_APP/Contents/MacOS/$LAB_NAME" "$LAB_APP/Contents/Resources/mrk"; do rcodesign verify "$b"; done
+          echo "rcodesign verify (main executable + nested helper): OK"
           rcodesign print-signature-info "$LAB_APP/Contents/MacOS/$LAB_NAME" | grep -E 'team_name|identifier|flags|signed_with|time_stamp|subject|digest' | head -20
 
       - name: Notarize and staple the .app
         shell: bash
         run: |
           set -euo pipefail
-          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$LAB_APP" 2>&1 | grep -v -i 'key' | tail -25
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$LAB_APP" 2>&1 | grep -E -i 'status|accepted|invalid|stapl' | tail -15
           test -f "$LAB_APP/Contents/CodeResources" && echo "ticket stapled (Contents/CodeResources present)"
 
       - name: Build a real UDIF .dmg (HFS+, no FinderInfo), sign, notarize, staple
@@ -167,8 +150,8 @@ jobs:
           dmg build "$img" "$dmg" >/dev/null
           test "$(tail -c 512 "$dmg" | head -c 4)" = koly && echo "UDIF koly trailer: present"
           rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" "$dmg" 2>&1 | tail -5
-          rcodesign verify "$dmg" && echo "dmg rcodesign verify: OK"
-          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$dmg" 2>&1 | grep -v -i 'key' | tail -15
+          python3 .ios-on-linux/scripts/verify-macos-artifacts.py verify-dmg "$dmg" --app-name "$LAB_NAME" --expect-signed
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$dmg" 2>&1 | grep -E -i 'status|accepted|invalid|stapl' | tail -15
 
       - name: Build a product .pkg, sign (Developer ID Installer), notarize, staple
         shell: bash
@@ -181,9 +164,20 @@ jobs:
           pkg="$RUNNER_TEMP/out/MRK-Linux-Signing-Lab.pkg"
           python3 -I desktop/tools/macos_linux_pkg.py --root "$root" --identifier "$LAB_ID" --version "$LAB_VERSION" \
             --title "$LAB_NAME" --scripts "$scripts" --bundle "Applications/$LAB_NAME.app" --out "$pkg"
-          rcodesign sign --p12-file "$MRK_KEYS/inst.p12" --p12-password-file "$MRK_KEYS/inst.pw" "$pkg" 2>&1 | tail -8
-          rcodesign verify "$pkg" && echo "pkg rcodesign verify: OK" || echo "pkg rcodesign verify: not supported/failed"
-          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --max-wait-seconds 1800 --wait --staple "$pkg" 2>&1 | grep -v -i 'key' | tail -15
+          rcodesign sign --p12-file "$MRK_KEYS/inst.p12" --p12-password-file "$MRK_KEYS/inst.pw" "$pkg" 2>&1 | tail -6
+          python3 .ios-on-linux/scripts/verify-macos-artifacts.py verify-pkg "$pkg" --expect-kind product --expect-scripts postinstall --expect-signed
+          echo "LAB_PKG=$pkg" >> "$GITHUB_ENV"
+          read -r key issuer < <(python3 -c 'import json;d=json.load(open("desktop/packaging/macos-notary-service.json"));print(d["keyId"],d["issuerId"])')
+          printf 'NOTARY_KEY_ID=%s\nNOTARY_ISSUER=%s\n' "$key" "$issuer" >> "$GITHUB_ENV"
+
+      - name: Notarize and staple the .pkg with ios-on-linux notarize-macos
+        uses: ./.ios-on-linux/actions/notarize-macos
+        with:
+          path: ${{ env.LAB_PKG }}
+          api_key_p8_base64: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+          api_key_id: ${{ env.NOTARY_KEY_ID }}
+          api_issuer_id: ${{ env.NOTARY_ISSUER }}
+          staple: 'true'
 
       - name: Zip the stapled .app and record SHA-256
         shell: bash
