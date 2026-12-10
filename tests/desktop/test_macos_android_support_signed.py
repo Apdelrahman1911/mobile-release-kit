@@ -221,7 +221,7 @@ class SignedSupportDataTests(unittest.TestCase):
             ("tree", lambda r: r.update(sourceTree="c" * 40)),
             ("run", lambda r: r.update(runId="124")),
             ("attempt", lambda r: r.update(runAttempt="2")),
-            ("workflow", lambda r: r.update(workflow=r["workflow"].replace("verify/", "other/"))),
+            ("workflow", lambda r: r.update(workflow=r["workflow"].replace("@refs/heads/main", "@refs/heads/mainline"))),
             ("original manifest", lambda r: r.update(sourceNominationSha256="f" * 64)),
             ("wrong schema", lambda r: r.update(schemaVersion=True)),
             ("old certificate", lambda r: r["signer"].update(certificateSha1="a" * 40)),
@@ -264,6 +264,15 @@ class SignedSupportDataTests(unittest.TestCase):
             ("verification ref", lambda r: r.update(workflow=M.REPOSITORY + "/" + M.WORKFLOW + "@refs/heads/verify/x")),
             ("pull request ref", lambda r: r.update(workflow=M.REPOSITORY + "/" + M.WORKFLOW + "@refs/pull/1/merge")),
             ("other workflow", lambda r: r.update(workflow=M.REPOSITORY + "/.github/workflows/other.yml@refs/heads/main")),
+            ("other release branch", lambda r: r.update(workflow=M.REPOSITORY + "/" + M.WORKFLOW + "@refs/heads/release/other")),
+            ("release tag ref", lambda r: r.update(workflow=M.REPOSITORY + "/" + M.WORKFLOW + "@refs/tags/desktop-v0.2.13")),
+            ("fork repository", lambda r: r.update(workflow="someone/mobile-release-kit/" + M.WORKFLOW + "@refs/heads/main")),
+            ("no native signing records", lambda r: r.update(nativeOriginals=[])),
+            ("unsigned Linux receipt", lambda r: [s.update(cmsPresent=False, codeDirectoryFlags=[0])
+                                                  for m in r["nativeMembers"] for s in m["slices"]]),
+            ("ad-hoc Linux receipt", lambda r: [s.update(codeDirectoryFlags=[0x10002])
+                                                for m in r["nativeMembers"] for s in m["slices"]]),
+            ("macOS credential fields smuggled in", lambda r: r.update(credentialContexts=[], originalsClosed=True)),
             ("unknown", lambda r: r.update(accepted=True)),
             ("missing", lambda r: r.pop("signingTool")),
         ]
@@ -295,6 +304,40 @@ class SignedSupportDataTests(unittest.TestCase):
             nominated["receipt"] = dict(pin(changed), fileName=M.RECEIPT_NAME)
             with self.assertRaisesRegex(M.Refused, "^fixed-signer-profile$"):
                 M.admit_capsule(M.nomination(encoded(nominated), upstream), changed, bodies, **candidate_profiles)
+
+    def test_tampered_or_unsigned_linux_receipt_is_refused(self):
+        value, upstream, receipt, bodies = fixture()
+        relation = M.nomination(encoded(value), upstream)
+        self.assertIsNotNone(admit(relation, receipt, bodies))
+        # Any in-place edit of the committed Linux receipt fails its SOURCE size+sha256 pin.
+        tampered = [receipt.replace(b'"apple-codesign 0.29.0"', b'"apple-codesign 0.29.1"'),
+                    receipt.replace(b'"cmsPresent":true', b'"cmsPresent":false', 1),
+                    receipt.replace(b'"returncode":0', b'"returncode":1', 1)]
+        for index, changed in enumerate(tampered):
+            with self.subTest(tampered=index):
+                self.assertNotEqual(changed, receipt)
+                with self.assertRaisesRegex(M.Refused, "^receipt-original$"):
+                    admit(relation, changed, bodies)
+        # A nomination whose "signed" member is byte-identical to the unsigned upstream
+        # original is refused before any receipt is read.
+        for index in range(len(value["members"])):
+            with self.subTest(unsigned_member=index):
+                nominated = copy.deepcopy(value)
+                nominated["members"][index]["derived"] = dict(nominated["members"][index]["upstream"])
+                with self.assertRaisesRegex(M.Refused, "^member-derivation$"):
+                    M.nomination(encoded(nominated), upstream)
+        # The macOS-keychain receipt shape is not a fallback: a legacy-kind receipt
+        # carrying the old credential/finality fields is refused even if renominated.
+        legacy = json.loads(receipt)
+        legacy.update(kind="macos-android-support-signed-v1", outerExitRequired=True, sourcePost=True,
+                      inputPost=True, nonDeliveryScratchRetired=True, originalsClosed=True,
+                      credentialOriginalsSha256="e" * 64, credentialOriginalCount=57, credentialContexts=[])
+        legacy.pop("signingTool")
+        changed = encoded(legacy)
+        nominated = copy.deepcopy(value)
+        nominated["receipt"] = dict(pin(changed), fileName=M.RECEIPT_NAME)
+        with self.assertRaises(M.Refused):
+            admit(M.nomination(encoded(nominated), upstream), changed, bodies)
 
 
 if __name__ == "__main__":

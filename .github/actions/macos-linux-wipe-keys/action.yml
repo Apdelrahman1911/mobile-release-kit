@@ -1,0 +1,20 @@
+name: Wipe the macOS signing key material on Linux
+description: >-
+  Overwrite and remove every file the identities action (and ios-on-linux notarize-macos) wrote under
+  RUNNER_TEMP, then prove nothing is left. Run with `if: always()` as the step after the last signing
+  or notarization step and before any upload.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set +x; set -euo pipefail
+        shopt -s nullglob
+        for d in "$RUNNER_TEMP/keys" "$RUNNER_TEMP"/notarize-macos.*; do
+          [ -d "$d" ] || continue
+          find "$d" -type f -exec shred --zero --iterations=1 --remove=wipesync {} +
+          rm -rf -- "$d"
+        done
+        left=("$RUNNER_TEMP/keys" "$RUNNER_TEMP"/notarize-macos.*)
+        for d in "${left[@]}"; do [ ! -e "$d" ] || { echo "::error::signing key material remains"; exit 1; }; done
+        echo "Signing key material wiped."

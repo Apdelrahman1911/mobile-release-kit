@@ -96,7 +96,7 @@ ANDROID_SERVICE_LABEL = "dev.mobile-release-kit.desktop.android-register"
 ANDROID_SUPPORT_PREFIX = "Contents/Resources/android-support/"
 ANDROID_SUPPORT_MANIFEST = DESKTOP / "macos-installed-inputs/android-support.json"
 ANDROID_SIGNED_MANIFEST_SHA = "b5bb74ef6413b5ef47c4564c0373badfb078d971637ff7b2d0a8accfc7101e43"
-ANDROID_SIGNED_REDUCER_SHA = "5ed1f56ba98d01d1ac3d8a43325ad515a7d935f9a1cb6ce8e7b20a484cb4f28b"
+ANDROID_SIGNED_REDUCER_SHA = "f79288ea6713d45256c6c0d7afbfe9100d007a01cfccd2fd8f5ca155913593a3"
 ANDROID_SUPPORT_LAYOUT = (
   ("bundletool", "bundletool-all-1.18.3.jar",
    "https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar",

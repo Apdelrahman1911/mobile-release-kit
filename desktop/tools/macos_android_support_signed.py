@@ -23,7 +23,8 @@ REPOSITORY = "Apdelrahman1911/mobile-release-kit"
 # Produced on ubuntu-24.04 with rcodesign (Developer ID Application) since the
 # macOS pipeline moved to Linux; macos-* runners only run live runtime tests.
 WORKFLOW = ".github/workflows/macos-release-linux.yml"
-WORKFLOW_REF = re.compile(r"refs/heads/(?:main|release/[a-z0-9][a-z0-9._-]{0,63})")
+# Exactly the two refs that run this workflow; PR, tag, verify/* and other release/* refs are refused.
+WORKFLOW_REF = re.compile(r"refs/heads/(?:main|release/macos-on-linux)")
 ARTIFACT_NAME = "macos-signed-android-support"
 RECEIPT_KIND = "macos-android-support-signed-linux-v1"
 SIGNING_TOOL = re.compile(r"apple-codesign 0\.(?:29|[3-9][0-9])\.[0-9]{1,3}")
