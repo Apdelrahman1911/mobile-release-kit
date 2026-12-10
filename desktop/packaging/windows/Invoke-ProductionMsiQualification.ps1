@@ -36,6 +36,94 @@ function Record($name, $data) {
     $report.steps += [ordered]@{ name = $name; utc = [DateTime]::UtcNow.ToString('o'); data = $data }
 }
 
+# Non-admin principals by well-known SID (locale independent): Users, Authenticated
+# Users, Everyone, INTERACTIVE, Guests, Anonymous. CREATOR OWNER (S-1-3-0) is a
+# placeholder, inherit-only ACE that Windows replaces with the creating principal's
+# SID when a child is created (Program Files inherits CO:(OI)(CI)(IO)(F) by default).
+# It grants a non-admin nothing unless that non-admin can create a child, and the
+# check below rejects exactly that (WriteData/AppendData). So CREATOR OWNER ACEs are
+# recorded, not failed, and the owner of every item must not be a non-admin SID
+# (an owner implicitly holds WRITE_DAC).
+$NonAdminSids = @('S-1-5-32-545', 'S-1-5-11', 'S-1-1-0', 'S-1-5-4', 'S-1-5-32-546', 'S-1-5-7')
+$CreatorOwnerSid = 'S-1-3-0'
+# Every right that lets a principal tamper with the tree: WriteData/CreateFiles 0x2,
+# AppendData/CreateDirectories 0x4, WriteExtendedAttributes 0x10,
+# DeleteSubdirectoriesAndFiles 0x40, WriteAttributes 0x100, Delete 0x10000,
+# ChangePermissions/WRITE_DAC 0x40000, TakeOwnership/WRITE_OWNER 0x80000,
+# GENERIC_ALL 0x10000000, GENERIC_WRITE 0x40000000. (FullControl and Modify contain
+# these bits; they also contain read/execute bits, so they are never used as a mask.)
+$TamperMask = [int64](0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000)
+
+function Get-NonAdminTamperAces([string] $Path) {
+    # Explicit AND inherited ACEs, including inherit-only (OI/CI/IO) ones that
+    # only apply to children, read raw from the DACL by SID.
+    $acl = Get-Acl -LiteralPath $Path
+    $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+    @($rules | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and $NonAdminSids -contains $_.IdentityReference.Value -and
+        (([int64][int32]$_.FileSystemRights -band 0xFFFFFFFFL -band $TamperMask) -ne 0)
+    } | ForEach-Object {
+        [ordered]@{ path = $Path; sid = $_.IdentityReference.Value; rights = ('0x{0:X8}' -f ([int64][int32]$_.FileSystemRights -band 0xFFFFFFFFL));
+                    inherited = $_.IsInherited; inheritance = "$($_.InheritanceFlags)"; propagation = "$($_.PropagationFlags)" }
+    })
+}
+
+function Assert-ProtectedTree([string] $Root) {
+    if (!(Test-Path -LiteralPath $Root -PathType Container)) { throw "Protected install dir missing: $Root" }
+    $items = @((Get-Item -LiteralPath $Root -Force)) + @(Get-ChildItem -LiteralPath $Root -Recurse -Force -ErrorAction Stop)
+    $bad = @($items | ForEach-Object { Get-NonAdminTamperAces $_.FullName })
+    $owners = @{}; $creatorOwner = @()
+    foreach ($item in $items) {
+        $acl = Get-Acl -LiteralPath $item.FullName
+        $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        $owners[$owner] = 1 + [int]$owners[$owner]
+        if ($NonAdminSids -contains $owner) { $bad += [ordered]@{ path = $item.FullName; sid = $owner; rights = 'OWNER (implicit WRITE_DAC)' } }
+        $creatorOwner += @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.IdentityReference.Value -eq $CreatorOwnerSid } |
+            ForEach-Object { "$($item.FullName) CO=0x{0:X8} {1} {2}" -f ([int64][int32]$_.FileSystemRights -band 0xFFFFFFFFL), $_.InheritanceFlags, $_.PropagationFlags })
+    }
+    Record "acl:$Root" @{ itemsChecked = $items.Count; nonAdminTamperAces = $bad; ownerSids = $owners; creatorOwnerAces = @($creatorOwner | Select-Object -First 20) }
+    if ($bad.Count -gt 0) { throw "Protected tree grants a non-admin tamper right: $(@($bad | ForEach-Object { "$($_.path) $($_.sid)=$($_.rights)" }) -join '; ')" }
+}
+
+function Test-AclCheckerRejectsTamperRights {
+    # Negative tests: the checker must flag each tamper right granted to Users,
+    # explicitly and through container/object inheritance, and must pass plain
+    # read/execute. Uses SDDL with raw hex masks so generic rights are exact.
+    $base = Join-Path $env:RUNNER_TEMP ("mrk-acl-selftest-" + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $base
+    $admin = '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    $cases = @()
+    try {
+        foreach ($mask in @(0x2, 0x4, 0x10, 0x40, 0x100, 0x10000, 0x40000, 0x80000, 0x10000000, 0x40000000)) {
+            $hex = '0x{0:x}' -f $mask
+            foreach ($mode in @('explicit', 'inherited')) {
+                $parent = Join-Path $base "$mode-$hex"
+                $null = New-Item -ItemType Directory -Path $parent
+                $acl = Get-Acl -LiteralPath $parent
+                $flags = if ($mode -eq 'inherited') { 'OICI' } else { '' }
+                $acl.SetSecurityDescriptorSddlForm("D:PAI$admin(A;$flags;$hex;;;BU)", [System.Security.AccessControl.AccessControlSections]::Access)
+                Set-Acl -LiteralPath $parent -AclObject $acl
+                $target = $parent
+                if ($mode -eq 'inherited') { $target = Join-Path $parent 'child'; $null = New-Item -ItemType Directory -Path $target }
+                $hits = @(Get-NonAdminTamperAces $target)
+                if ($hits.Count -lt 1) { throw "ACL self-test: Users $hex ($mode) was NOT flagged on $target" }
+                if ($mode -eq 'inherited' -and -not ($hits | Where-Object { $_.inherited })) { throw "ACL self-test: inherited Users $hex not seen as inherited" }
+                $cases += "$mode-$hex"
+            }
+        }
+        $ok = Join-Path $base 'read-execute-only'
+        $null = New-Item -ItemType Directory -Path $ok
+        $acl = Get-Acl -LiteralPath $ok
+        $acl.SetSecurityDescriptorSddlForm("D:PAI$admin(A;OICI;0x1200a9;;;BU)(A;OICIIO;GXGR;;;BU)", [System.Security.AccessControl.AccessControlSections]::Access)
+        Set-Acl -LiteralPath $ok -AclObject $acl
+        if (@(Get-NonAdminTamperAces $ok).Count -ne 0) { throw 'ACL self-test: read/execute-only Users ACE was wrongly flagged.' }
+        Record 'acl-checker-self-test' @{ rejected = $cases; readExecuteAccepted = $true }
+    } finally {
+        Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Disposable preservation marker in the app's real data folder (Tauri app_local_data_dir).
 $userDataDir = Join-Path $env:LOCALAPPDATA 'dev.mobile-release-kit.desktop'
 $createdUserDataDir = !(Test-Path -LiteralPath $userDataDir)
@@ -64,29 +152,13 @@ try {
     if ($p.ExitCode -ne 0) { throw "MSI install failed ($($p.ExitCode))." }
     Record 'install' @{ exitCode = $p.ExitCode }
 
-    # 2. Verify protected runtime ACLs (no Users write access)
+    # 2. Verify protected runtime ACLs: no non-admin tamper right anywhere in either
+    # tree (explicit, inherited or inherit-only), after proving the checker rejects
+    # every such right.
+    Test-AclCheckerRejectsTamperRights
     $progDir = Join-Path ${env:ProgramFiles} 'Mobile Release Kit'
     $progDataDir = Join-Path $env:ProgramData 'Mobile Release Kit'
-    foreach ($dir in @($progDir, $progDataDir)) {
-        if (!(Test-Path -LiteralPath $dir -PathType Container)) { throw "Protected install dir missing: $dir" }
-        $acl = Get-Acl -LiteralPath $dir
-        # Only rights that let a non-admin change the tree count. FullControl/Modify
-        # masks also contain the read/execute bits, so they must not be used as a
-        # -band filter (the default BUILTIN\Users ReadAndExecute ACE would match).
-        # WriteData|AppendData|WriteExtendedAttributes|DeleteSubdirectoriesAndFiles|
-        # WriteAttributes|Delete|ChangePermissions|TakeOwnership|GENERIC_ALL|GENERIC_WRITE
-        $writeMask = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
-        $aces = @($acl.Access | ForEach-Object {
-            [ordered]@{ identity = $_.IdentityReference.Value; type = "$($_.AccessControlType)"; rights = [int64]$_.FileSystemRights;
-                        rightsName = "$($_.FileSystemRights)"; inherited = $_.IsInherited; inheritOnly = [bool]($_.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) }
-        })
-        $nonAdminWrite = @($aces | Where-Object {
-            $_.identity -match '(\\Users|\\Authenticated Users|^Everyone|\\INTERACTIVE)$' -and
-            $_.type -eq 'Allow' -and (([int64]$_.rights -band $writeMask) -ne 0)
-        })
-        Record "acl:$dir" @{ aces = $aces; nonAdminWriteAces = $nonAdminWrite.Count }
-        if ($nonAdminWrite.Count -gt 0) { throw "Protected directory grants write to a non-admin group: $dir ($(@($nonAdminWrite | ForEach-Object { "$($_.identity)=$($_.rightsName)" }) -join '; '))" }
-    }
+    foreach ($dir in @($progDir, $progDataDir)) { Assert-ProtectedTree $dir }
     Record 'protected-runtime-acls' @{ programFilesNonWritableByUsers = $true; programDataNonWritableByUsers = $true }
 
     # 3. Verify mrk.exe on PATH and default-deny status exit 3
