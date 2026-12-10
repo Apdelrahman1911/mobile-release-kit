@@ -1,0 +1,232 @@
+name: ios-on-linux Apple targets (ubuntu-24.04)
+
+# Isolated integration lane: builds the next Desktop version (0.2.14) and every
+# Apple/iOS target that ios-linux/ios-on-linux can serve on free ubuntu-24.04
+# runners, with zero secrets and zero macOS runners. It never signs, notarizes
+# or publishes anything, and it never touches desktop-v0.2.13 or its bce159f6
+# provenance. Developer ID signing and notarization stay in the protected
+# macos-developer-id environment.
+#
+# Each step writes one JSON line to $RUNNER_TEMP/iol/results.jsonl, so gaps show
+# up as data. A step that hits a known toolchain gap records it and the job
+# continues. Every gap is described in docs/release/ios-on-linux-migration.md.
+
+on:
+  push:
+    branches: ['integration/ios-on-linux-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-on-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IOL_REPO: https://github.com/ios-linux/ios-on-linux.git
+  IOL_SHA: b7ccfaf25aca877266545f978450154569652add
+  X86SIM_RELEASE_URL: https://github.com/ios-linux/ios-on-linux/releases/download/v0.11.0-wave-l
+  X86SIM_APPIMAGE_NAME: x86sim-0.11.0-276-g93913fca-x86_64.AppImage
+  X86SIM_APPIMAGE_SHA256: e7bc21983cd8e620111783a127e3305f01bf9de1f24326ff3973526c17cf885e
+  XTOOL_IMAGE: ghcr.io/ios-linux/qualification-xtool-ci@sha256:f4ea07662d0179453a23ffae018bba1fbe478012990da68b97773c0499a5c5ca
+  XTOOL_SOURCE_REPO: https://github.com/ios-linux/xtool.git
+  XTOOL_SOURCE_SHA: 280c93a8c2d8258a190359c17171e059df085c2b
+  RUSTUP_TOOLCHAIN: 1.98.0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  toolchain:
+    name: ios-on-linux toolchain (x86sim AppImage, xtool pin, OCI access)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned ios-on-linux source
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/iol"
+          git init -q "$RUNNER_TEMP/ios-on-linux"
+          git -C "$RUNNER_TEMP/ios-on-linux" fetch -q --depth=1 "$IOL_REPO" "$IOL_SHA"
+          git -C "$RUNNER_TEMP/ios-on-linux" checkout -q FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/ios-on-linux" rev-parse HEAD)" = "$IOL_SHA"
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends clang-18 squashfs-tools zstd
+      - name: Download, verify and unpack the x86sim AppImage (public release mirror)
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          pkg="$RUNNER_TEMP/x86sim-pkg"; mkdir -p "$pkg"
+          curl -fsSL --retry 3 -o "$pkg/$X86SIM_APPIMAGE_NAME" "$X86SIM_RELEASE_URL/$X86SIM_APPIMAGE_NAME"
+          curl -fsSL --retry 3 -o "$pkg/SHA256SUMS" "$X86SIM_RELEASE_URL/SHA256SUMS"
+          (cd "$pkg" && sha256sum --check SHA256SUMS && printf '%s  %s\n' "$X86SIM_APPIMAGE_SHA256" "$X86SIM_APPIMAGE_NAME" | sha256sum -c -)
+          off=$(python3 "$RUNNER_TEMP/ios-on-linux/scripts/appimage-offset.py" "$pkg/$X86SIM_APPIMAGE_NAME")
+          unsquashfs -offset "$off" -d "$RUNNER_TEMP/x86sim" "$pkg/$X86SIM_APPIMAGE_NAME" >/dev/null
+          rm -rf "$pkg"
+          version=$("$RUNNER_TEMP/x86sim/AppRun" version 2>&1 | head -n 5 | tr '\n' ' ')
+          root="$RUNNER_TEMP/x86sim/usr/share/x86sim"
+          test -x "$root/payload/linux/mtlvk/target/release/mtlvk"
+          test -x "$root/payload/tools/launcher/target/release/x86sim"
+          test -d "$root/payload/linux/mtlvk/target/lavapipe"
+          test -x "$root/darling/bin/darlingserver"
+          test -f "$root/darling/libexec/darling/usr/libexec/darling/libarm64jit.so"
+          python3 - "$version" "$(( $(date +%s) - start ))" >> "$RUNNER_TEMP/iol/results.jsonl" <<'PY'
+          import json, sys
+          print(json.dumps({"step": "x86sim-appimage", "result": "pass", "version": sys.argv[1].strip(), "seconds": int(sys.argv[2])}))
+          PY
+      - name: Verify the pinned ios-linux/xtool source commit
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/xtool-src"
+          git -C "$RUNNER_TEMP/xtool-src" fetch -q --depth=1 "$XTOOL_SOURCE_REPO" "$XTOOL_SOURCE_SHA"
+          test "$(git -C "$RUNNER_TEMP/xtool-src" rev-parse FETCH_HEAD)" = "$XTOOL_SOURCE_SHA"
+          echo '{"step":"xtool-source-pin","result":"pass"}' >> "$RUNNER_TEMP/iol/results.jsonl"
+      - name: Try to pull the pinned xtool OCI image with this repository's token (known gap probe)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/oras.tgz" https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz
+          tar -xzf "$RUNNER_TEMP/oras.tgz" -C "$RUNNER_TEMP" oras
+          printf '%s' "$GH_TOKEN" | "$RUNNER_TEMP/oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1
+          if "$RUNNER_TEMP/oras" manifest fetch "$XTOOL_IMAGE" > "$RUNNER_TEMP/xtool-manifest.json" 2> "$RUNNER_TEMP/xtool-pull.err"; then
+            echo '{"step":"xtool-oci-pull","result":"pass"}' >> "$RUNNER_TEMP/iol/results.jsonl"
+          else
+            err=$(tr '\n' ' ' < "$RUNNER_TEMP/xtool-pull.err" | cut -c1-400)
+            echo "::warning::xtool OCI image is not pullable from this repository: $err"
+            python3 -c 'import json,sys; print(json.dumps({"step":"xtool-oci-pull","result":"gap","gap":"IOL-1","error":sys.argv[1]}))' "$err" >> "$RUNNER_TEMP/iol/results.jsonl"
+          fi
+          "$RUNNER_TEMP/oras" logout ghcr.io >/dev/null 2>&1 || true
+      - name: SDK-free ARM64 Apple Mach-O codegen with the ios-on-linux recipe
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/macho"; mkdir -p "$out"
+          src="$RUNNER_TEMP/ios-on-linux/examples/HelloIOSLinux/Sources/HelloBridge/HelloBridge.m"
+          for t in arm64-apple-ios17.0-simulator arm64-apple-ios17.0 arm64-apple-macos15.0 x86_64-apple-macos15.0; do
+            clang-18 -target "$t" -nostdinc -c "$src" -o "$out/probe-$t.o"
+          done
+          python3 "$RUNNER_TEMP/ios-on-linux/scripts/verify-macho.py" "$out/probe-arm64-apple-ios17.0-simulator.o" "$out/probe-arm64-apple-ios17.0.o" "$out/probe-arm64-apple-macos15.0.o"
+          echo '{"step":"sdk-free-macho-codegen","result":"pass","targets":4}' >> "$RUNNER_TEMP/iol/results.jsonl"
+      - name: x86sim iOS 27.2 simulator boot (needs Apple-licensed XcodeSystemResources.pkg)
+        run: |
+          echo "::notice::Skipped: x86sim device boot needs XcodeSystemResources.pkg (Apple-licensed, owner-supplied secret XCODE_SYSTEM_RESOURCES_PKG_URL). This repository has none; see gap IOL-3."
+          echo '{"step":"x86sim-boot","result":"gap","gap":"IOL-3"}' >> "$RUNNER_TEMP/iol/results.jsonl"
+      - name: Summary
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/iol/results.jsonl" || true
+          { echo '### ios-on-linux toolchain'; echo '```'; cat "$RUNNER_TEMP/iol/results.jsonl" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ios-on-linux-toolchain-results
+          path: ${{ runner.temp }}/iol/results.jsonl
+          retention-days: 14
+
+  apple-rust-targets:
+    name: MRK Rust for Apple targets on Linux (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust target and clang-18
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends clang-18 lld-18
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target ${{ matrix.target }} --no-self-update
+          mkdir -p "$RUNNER_TEMP/iol"
+      - name: Type-check the mrk CLI and the core library for ${{ matrix.target }} (no SDK, no link)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -uo pipefail
+          export CC_aarch64_apple_darwin=clang-18 CC_x86_64_apple_darwin=clang-18
+          for unit in "--bin mrk --features installed-cli" "--lib --no-default-features"; do
+            start=$(date +%s)
+            if cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" $unit > "$RUNNER_TEMP/check.log" 2>&1; then
+              result=pass; err=""
+            else
+              result=fail; err=$(grep -E '^(error|warning: build failed)' -m 3 "$RUNNER_TEMP/check.log" | tr '\n' ' ' | cut -c1-400)
+              tail -n 60 "$RUNNER_TEMP/check.log"
+            fi
+            python3 -c 'import json,sys; print(json.dumps({"step":"cargo-check","target":sys.argv[1],"unit":sys.argv[2],"result":sys.argv[3],"seconds":int(sys.argv[4]),"error":sys.argv[5]}))' \
+              "$TARGET" "$unit" "$result" "$(( $(date +%s) - start ))" "$err" | tee -a "$RUNNER_TEMP/iol/results.jsonl"
+          done
+          grep -q '"result": "fail"' "$RUNNER_TEMP/iol/results.jsonl" && exit 1 || exit 0
+      - name: Link a macOS mrk binary (needs an Apple SDK; known gap probe)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -uo pipefail
+          if cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mrk --features installed-cli > "$RUNNER_TEMP/link.log" 2>&1; then
+            echo '{"step":"macos-link","result":"pass"}' >> "$RUNNER_TEMP/iol/results.jsonl"
+          else
+            err=$(grep -E '^error' -m 2 "$RUNNER_TEMP/link.log" | tr '\n' ' ' | cut -c1-300)
+            tail -n 25 "$RUNNER_TEMP/link.log"
+            echo "::warning::macOS link needs an Apple SDK (libSystem/ld64), which is gap IOL-2: $err"
+            python3 -c 'import json,sys; print(json.dumps({"step":"macos-link","target":sys.argv[1],"result":"gap","gap":"IOL-2","error":sys.argv[2]}))' "$TARGET" "$err" >> "$RUNNER_TEMP/iol/results.jsonl"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ios-on-linux-rust-${{ matrix.target }}
+          path: ${{ runner.temp }}/iol/results.jsonl
+          retention-days: 14
+
+  linux-desktop-0214:
+    name: Desktop 0.2.14 Linux build (CLI + shell) with checksums and provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the 0.2.14 version projection
+        run: python3 -I -B desktop/tools/desktop_version.py check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Build frontend, mrk CLI and desktop shell
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --bin mrk --features installed-cli
+          cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          cp desktop/src-tauri/target/release/mrk desktop/src-tauri/target/release/mobile-release-kit-desktop "$out/"
+          "$out/mrk" --version
+          set +e; "$out/mrk" status --json >/dev/null 2>&1; code=$?; set -e
+          test "$code" -eq 3
+          (cd "$out" && sha256sum mrk mobile-release-kit-desktop > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            ${{ runner.temp }}/out/mrk
+            ${{ runner.temp }}/out/mobile-release-kit-desktop
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-0.2.14-linux-x86_64-unsigned
+          path: ${{ runner.temp }}/out
+          retention-days: 14

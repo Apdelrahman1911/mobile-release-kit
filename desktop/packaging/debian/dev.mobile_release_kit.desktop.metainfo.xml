@@ -9,6 +9,6 @@
   <launchable type="desktop-id">mobile-release-kit.desktop</launchable>
   <url type="homepage">https://github.com/Apdelrahman1911/mobile-release-kit</url>
   <releases>
-    <release version="0.2.13" type="development" date="2026-11-26"/>
+    <release version="0.2.14" type="development" date="2026-11-26"/>
   </releases>
 </component>
