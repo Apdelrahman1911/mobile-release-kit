@@ -275,6 +275,12 @@ def source_binding():
     names += ["desktop/cpython-source-inputs/" + name + "-source-inventory.json" for name in ("libffi", "zlib")]
     names += ["desktop/src-tauri/tests/fixtures/github_tls/" + name for name in
               ("api-valid.pem", "root-ca.pem", "other-root-ca.pem", "server-key.pem")]
+    # Same roster as the Mac producer's source_snapshot: the probes import the
+    # mobile_release owner and check each imported file against this binding.
+    names += ["desktop/tools/macos_cpython_orchestrator.py", "desktop/tools/macos_aqua_qualification.py",
+              "desktop/cpython-source-inputs/cpython-source-inventory.json",
+              "desktop/cpython-source-inputs/openssl-source-inventory.json"]
+    names += [path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "src/mobile_release").rglob("*.py"))]
     result = {}
     for name in sorted(names):
         body = (ROOT / name).read_bytes()
