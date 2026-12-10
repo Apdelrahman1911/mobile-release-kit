@@ -51,7 +51,7 @@ pub(crate) fn native_catalog_supports(profile: Profile) -> bool {
     crate::android_native_macos_profile::authority(profile).is_some()
 }
 const BUNDLETOOL_SHA: &str = "bbe9936b8ad373757e12ea34614e3ebbf3c4d9e71d6b5f64721d04019edc246d";
-const BUNDLETOOL_BYTES: u64 = 32_494_771;
+const BUNDLETOOL_BYTES: u64 = 32_510_380;
 
 pub(crate) fn digest(raw: &[u8]) -> String { Sha256::digest(raw).iter().map(|b| format!("{b:02x}")).collect() }
 /// Borrowed exact digest comparison for structural checks BEFORE a work charge.
@@ -661,8 +661,8 @@ pub(crate) fn bundletool_jna_slice(profile: Profile,
     prefix: &[u8]) -> Option<MachSlice> {
     const TABLE: [u8; 48] = [
         202,254,186,190,0,0,0,2,0,0,0,7,0,0,0,3,
-        0,0,64,0,0,1,162,96,0,0,0,14,1,0,0,7,
-        0,0,0,3,0,2,0,0,0,1,160,96,0,0,0,14,
+        0,0,64,0,0,1,156,208,0,0,0,14,1,0,0,7,
+        0,0,0,3,0,2,0,0,0,1,154,208,0,0,0,14,
     ];
     if profile != Profile::MacX64
         || (archive.component, archive.bytes, archive.sha256) != ("bundletool", BUNDLETOOL_BYTES, BUNDLETOOL_SHA)
