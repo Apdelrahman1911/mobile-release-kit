@@ -161,7 +161,7 @@ def gnome(report, removed, added):
     kw = json_format(raw)
     data = json.loads(raw)
     rows, names = data["cargoPackages"], data["registryPackages"]
-    need([r["package"] for r in rows] == sorted(r["package"] for r in rows), "cargoPackages not sorted")
+    need([r["package"] + "@" + r["version"] for r in rows] == sorted(r["package"] + "@" + r["version"] for r in rows), "cargoPackages not sorted")
     need(names == sorted(names), "registryPackages not sorted")
     checksums = lock_checksums()
     for name, version in removed:
@@ -174,7 +174,7 @@ def gnome(report, removed, added):
         body = crate_archive(name, version, checksums[(name, version)])
         rows.append({"bytes": len(body), "package": name, "sha256": sha(body), "version": version})
         names.append(f"{name}@{version}")
-    rows.sort(key=lambda r: (r["package"], r["version"]))
+    rows.sort(key=lambda r: r["package"] + "@" + r["version"])
     names.sort()
     need(len(rows) == len(names) == 102, "archived supplier count is no longer 102")
     for r in rows:
