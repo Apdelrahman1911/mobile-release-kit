@@ -129,67 +129,149 @@ jobs:
           retention-days: 14
 
   apple-rust-targets:
-    name: MRK Rust for Apple targets on Linux (${{ matrix.target }})
+    name: MRK Apple targets with ios-on-linux SDK provisioning (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+        include:
+          - target: aarch64-apple-darwin
+            clang_triple: arm64-apple-macosx15.0
+          - target: x86_64-apple-darwin
+            clang_triple: x86_64-apple-macosx15.0
     env:
       # macos-installed-native/build.rs admits only the reviewed 1.98.1 compiler
       # for both Apple targets (CLOCK_UPTIME_RAW source proof), as desktop-ci does.
       RUSTUP_TOOLCHAIN: 1.98.1
+      TARGET: ${{ matrix.target }}
+      CLANG_TRIPLE: ${{ matrix.clang_triple }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust target and clang-18
+      - name: Install clang-18, lld-18, squashfs-tools and the Rust target
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends clang-18 lld-18
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target ${{ matrix.target }} --no-self-update
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends clang-18 lld-18 squashfs-tools zstd
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
           mkdir -p "$RUNNER_TEMP/iol"
-      - name: Type-check the mrk CLI and the core library for ${{ matrix.target }} (no SDK, no link)
+      - name: Provision a MacOSX SDK through every ios-on-linux route
         env:
-          TARGET: ${{ matrix.target }}
+          # ios-on-linux documents exactly one SDK route (README section 2.B and
+          # build-ios-linux.yml): an owner-supplied, Apple-licensed Xcode archive.
+          XCODE_SDK_TAR_ZST_URL: ${{ secrets.XCODE_SDK_TAR_ZST_URL }}
         run: |
-          set -uo pipefail
-          export CC_aarch64_apple_darwin=clang-18 CC_x86_64_apple_darwin=clang-18
-          for unit in "--bin mrk --features installed-cli" "--lib --no-default-features"; do
-            start=$(date +%s)
-            if cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" $unit > "$RUNNER_TEMP/check.log" 2>&1; then
-              result=pass; err=""
-            elif grep -q 'error occurred in cc-rs' "$RUNNER_TEMP/check.log" && grep -q "fatal error: '.*' file not found" "$RUNNER_TEMP/check.log"; then
-              # Native C/ObjC build scripts need Apple SDK headers (gap IOL-2).
-              result=gap; err=$(grep -m1 -E "fatal error: '.*' file not found" "$RUNNER_TEMP/check.log" | sed 's/^ *cargo:warning=//' | cut -c1-300)
-            else
-              result=fail; err=$(grep -E '^(error|warning: build failed)' -m 3 "$RUNNER_TEMP/check.log" | tr '\n' ' ' | cut -c1-400)
-              tail -n 60 "$RUNNER_TEMP/check.log"
-            fi
-            python3 -c 'import json,sys; print(json.dumps({"step":"cargo-check","target":sys.argv[1],"unit":sys.argv[2],"result":sys.argv[3],"seconds":int(sys.argv[4]),"error":sys.argv[5]}))' \
-              "$TARGET" "$unit" "$result" "$(( $(date +%s) - start ))" "$err" | tee -a "$RUNNER_TEMP/iol/results.jsonl"
-          done
-          grep -q '"result": "fail"' "$RUNNER_TEMP/iol/results.jsonl" && exit 1 || exit 0
-      - name: Link a macOS mrk binary (needs an Apple SDK; known gap probe)
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -uo pipefail
-          if cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mrk --features installed-cli > "$RUNNER_TEMP/link.log" 2>&1; then
-            echo '{"step":"macos-link","result":"pass"}' >> "$RUNNER_TEMP/iol/results.jsonl"
+          set -euo pipefail
+          sdk=""; source=""
+          # Route 1: owner-supplied Xcode archive, laid out as build-ios-linux.yml does.
+          if [ -n "${XCODE_SDK_TAR_ZST_URL:-}" ]; then
+            mkdir -p "$RUNNER_TEMP/xcode/Xcode.app"
+            curl -fsSL --retry 2 "$XCODE_SDK_TAR_ZST_URL" | tar --zstd -xf - -C "$RUNNER_TEMP/xcode/Xcode.app"
+            sdk=$(find "$RUNNER_TEMP/xcode" -maxdepth 9 -type d -path '*/MacOSX.platform/Developer/SDKs/MacOSX*.sdk' | sort | head -n 1)
+            [ -n "$sdk" ] && source="xcode-sdk-archive"
+            python3 -I .github/scripts/iol_sdk_survey.py "$RUNNER_TEMP/xcode" "$RUNNER_TEMP/iol/xcode-archive-sdk-survey.json" >/dev/null
           else
-            err=$(grep -E '^error' -m 2 "$RUNNER_TEMP/link.log" | tr '\n' ' ' | cut -c1-300)
-            tail -n 25 "$RUNNER_TEMP/link.log"
-            echo "::warning::macOS link needs an Apple SDK (libSystem/ld64), which is gap IOL-2: $err"
-            python3 -c 'import json,sys; print(json.dumps({"step":"macos-link","target":sys.argv[1],"result":"gap","gap":"IOL-2","error":sys.argv[2]}))' "$TARGET" "$err" >> "$RUNNER_TEMP/iol/results.jsonl"
+            echo '{"step":"sdk-route","route":"xcode-sdk-archive","result":"absent","detail":"secret XCODE_SDK_TAR_ZST_URL is not set in this repository or its environments"}' >> "$RUNNER_TEMP/iol/results.jsonl"
           fi
+          # Route 2: the pinned x86sim AppImage (Darling prefix, mtlvk, launcher).
+          git init -q "$RUNNER_TEMP/ios-on-linux"
+          git -C "$RUNNER_TEMP/ios-on-linux" fetch -q --depth=1 "$IOL_REPO" "$IOL_SHA"
+          git -C "$RUNNER_TEMP/ios-on-linux" checkout -q FETCH_HEAD
+          pkg="$RUNNER_TEMP/x86sim-pkg"; mkdir -p "$pkg"
+          curl -fsSL --retry 3 -o "$pkg/$X86SIM_APPIMAGE_NAME" "$X86SIM_RELEASE_URL/$X86SIM_APPIMAGE_NAME"
+          printf '%s  %s\n' "$X86SIM_APPIMAGE_SHA256" "$pkg/$X86SIM_APPIMAGE_NAME" | sha256sum -c -
+          off=$(python3 "$RUNNER_TEMP/ios-on-linux/scripts/appimage-offset.py" "$pkg/$X86SIM_APPIMAGE_NAME")
+          unsquashfs -offset "$off" -d "$RUNNER_TEMP/x86sim" "$pkg/$X86SIM_APPIMAGE_NAME" >/dev/null
+          rm -rf "$pkg"
+          x86sim_root=$(python3 -I .github/scripts/iol_sdk_survey.py "$RUNNER_TEMP/x86sim" "$RUNNER_TEMP/iol/x86sim-sdk-survey.json")
+          echo "x86sim AppImage: $(find "$RUNNER_TEMP/x86sim" -type f | wc -l) files; any *.sdk:"
+          find "$RUNNER_TEMP/x86sim" -type d -name '*.sdk' | sed "s|$RUNNER_TEMP/||" | head -n 20
+          echo "Darwin headers present in the AppImage (first 20):"
+          find "$RUNNER_TEMP/x86sim" -type f \( -name TargetConditionals.h -o -name libbsm.h -o -name AppKit.h -o -name Foundation.h -o -name Security.h -o -name ServiceManagement.h -o -name 'libSystem*.tbd' \) | sed "s|$RUNNER_TEMP/||" | head -n 20
+          if [ -z "$sdk" ] && [ -n "$x86sim_root" ]; then sdk="$x86sim_root"; source="x86sim-appimage"; fi
+          # Route 3: xtool. Its SDKBuilder only accepts Xcode.xip/Xcode.app (no bundled SDK);
+          # the pinned source tree is checked for any shipped SDK content.
+          git init -q "$RUNNER_TEMP/xtool-src"
+          git -C "$RUNNER_TEMP/xtool-src" fetch -q --depth=1 "$XTOOL_SOURCE_REPO" "$XTOOL_SOURCE_SHA"
+          xtool_sdk_files=$(git -C "$RUNNER_TEMP/xtool-src" ls-tree -r --name-only FETCH_HEAD | grep -c -i -E '\.sdk/|\.tbd$|\.framework/Headers/' || true)
+          iol_sdk_files=$(git -C "$RUNNER_TEMP/ios-on-linux" ls-tree -r --name-only HEAD | grep -c -i -E '\.sdk/|\.tbd$|\.framework/Headers/' || true)
+          xtool_inputs=$(git -C "$RUNNER_TEMP/xtool-src" show FETCH_HEAD:Sources/XToolSupport/SDKBuilder.swift | grep -c -E 'case \(\.(xip|app)\(' || true)
+          python3 - "$source" "$sdk" "$x86sim_root" "$xtool_sdk_files" "$iol_sdk_files" "$xtool_inputs" >> "$RUNNER_TEMP/iol/results.jsonl" <<'PY'
+          import json, sys
+          src, sdk, x86, xt, iol, inputs = sys.argv[1:7]
+          print(json.dumps({"step": "sdk-provisioning", "chosen_source": src or None, "sdkroot": sdk or None,
+                            "x86sim_darwin_root": x86 or None, "xtool_source_sdk_files": int(xt),
+                            "ios_on_linux_source_sdk_files": int(iol), "xtool_sdkbuilder_xcode_input_cases": int(inputs)}))
+          PY
+          echo "IOL_SDKROOT=$sdk" >> "$GITHUB_ENV"
+          echo "IOL_SDK_SOURCE=$source" >> "$GITHUB_ENV"
+          tail -n 1 "$RUNNER_TEMP/iol/results.jsonl"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: env.IOL_SDKROOT != ''
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Case A - real ${{ matrix.target }} compile with SDKROOT and sysroot wired
+        if: env.IOL_SDKROOT != ''
+        run: |
+          set -uo pipefail
+          export SDKROOT="$IOL_SDKROOT"
+          t=${TARGET//-/_}; T=$(echo "$t" | tr '[:lower:]' '[:upper:]')
+          sys="--target=$CLANG_TRIPLE -isysroot $SDKROOT --sysroot=$SDKROOT -mmacosx-version-min=15.0"
+          export "CC_$t=clang-18" "CFLAGS_$t=$sys" "OBJCFLAGS_$t=$sys" "BINDGEN_EXTRA_CLANG_ARGS_$t=$sys"
+          export "CARGO_TARGET_${T}_LINKER=clang-18"
+          export "CARGO_TARGET_${T}_RUSTFLAGS=-C link-arg=--target=$CLANG_TRIPLE -C link-arg=-isysroot -C link-arg=$SDKROOT -C link-arg=-fuse-ld=lld -C link-arg=-mmacosx-version-min=15.0"
+          env | grep -E '^(SDKROOT|CC_|CFLAGS_|OBJCFLAGS_|BINDGEN_EXTRA|CARGO_TARGET_)' | sort
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund && npm run build) > "$RUNNER_TEMP/frontend.log" 2>&1 || { tail -n 30 "$RUNNER_TEMP/frontend.log"; exit 1; }
+          rc=0
+          run() {
+            local name=$1; shift
+            local start=$(date +%s)
+            if "$@" > "$RUNNER_TEMP/$name.log" 2>&1; then result=pass; err=""; else
+              result=fail; rc=1
+              err=$(grep -E "fatal error:|^error(\[|:)|ld64.lld: error" -m 3 "$RUNNER_TEMP/$name.log" | sed 's/^ *cargo:warning=//' | tr '\n' ' ' | cut -c1-500)
+              tail -n 40 "$RUNNER_TEMP/$name.log"
+            fi
+            python3 -c 'import json,sys; print(json.dumps({"step":"case-a-compile","unit":sys.argv[1],"target":sys.argv[2],"sdk_source":sys.argv[3],"result":sys.argv[4],"seconds":int(sys.argv[5]),"error":sys.argv[6]}))' \
+              "$name" "$TARGET" "$IOL_SDK_SOURCE" "$result" "$(( $(date +%s) - start ))" "$err" | tee -a "$RUNNER_TEMP/iol/results.jsonl"
+          }
+          run macos-installed-native cargo build --locked --release --manifest-path desktop/native/macos-installed-native/Cargo.toml --target "$TARGET"
+          run desktop-check cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol,macos-installed-observation
+          run mrk-link cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mrk --features installed-cli
+          run desktop-link cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol,macos-installed-observation
+          exit $rc
+      - name: Case B - no MacOSX SDK from ios-on-linux; record the exact missing SDK surface
+        if: env.IOL_SDKROOT == ''
+        run: |
+          set -euo pipefail
+          python3 -I - "$RUNNER_TEMP/iol/x86sim-sdk-survey.json" "$TARGET" >> "$RUNNER_TEMP/iol/results.jsonl" <<'PY'
+          import json, sys
+          survey = json.load(open(sys.argv[1]))
+          best = survey["candidates"][0] if survey["candidates"] else None
+          if best:
+              missing = best["missing"]
+          else:
+              missing = survey["required_headers"] + [f"{f}.framework" for f in survey["required_frameworks"]] + ["usr/lib/libSystem.tbd"]
+          print(json.dumps({"step": "case-b", "target": sys.argv[2], "result": "gap", "gap": "IOL-2",
+                            "sdk_dirs_in_x86sim": survey["sdk_dirs"], "best_candidate": best["root"] if best else None,
+                            "best_candidate_is_darwin": bool(best and best["darwin"]), "missing": missing}))
+          PY
+          tail -n 1 "$RUNNER_TEMP/iol/results.jsonl" | python3 -m json.tool
+          echo "::warning::IOL-2: no MacOSX SDK is available through ios-on-linux without an owner-supplied Apple Xcode archive; the ${TARGET} compile of macos-installed-native and mobile-release-kit-desktop was not attempted against Linux glibc headers."
+      - name: Summary
+        if: always()
+        run: |
+          { echo "### Apple target ${TARGET}"; echo '```'; cat "$RUNNER_TEMP/iol/results.jsonl" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
           name: ios-on-linux-rust-${{ matrix.target }}
-          path: ${{ runner.temp }}/iol/results.jsonl
+          path: |
+            ${{ runner.temp }}/iol/*.jsonl
+            ${{ runner.temp }}/iol/*.json
           retention-days: 14
 
   linux-desktop-0214:
