@@ -11,6 +11,7 @@ name: macOS release on Linux
 #               and the Developer ID Application identity (environment macos-developer-id).
 #   [cpython]   cross-build the static CPython supplier on ubuntu; a macos-26 job only executes
 #               its native probes (live runtime); the receipt and supplier.tar are written on ubuntu.
+#   [prepare]   SOURCE selections, Python projection, signed tools, Store and runtime composition.
 #   [pysign]    sign that python3 with Developer ID Application (rcodesign); macos-26 only verifies and
 #               probes it; the capsule receipt is written and admitted on ubuntu.
 
@@ -26,6 +27,8 @@ on:
       - desktop/tools/macos_linux_suppliers.py
       - desktop/tools/macos_linux_release.py
       - desktop/tools/macos_linux_cpython_supplier.py
+      - desktop/tools/macos_linux_prepare.py
+      - desktop/macos-installed-inputs/**
       - desktop/tools/macos_cpython_source_*
       - desktop/tools/stage_macos_installed.py
       - desktop/tools/macos_android_helper_package.py
@@ -594,6 +597,250 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+
+  prepare:
+    name: Prepare the release inputs on ubuntu-24.04 (runtime selection, Python, signed tools, Store, runtime composition)
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(github.event.head_commit.message, '[prepare]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MRK_MACOS_TARGET: aarch64-apple-darwin
+      MRK_MACOS_NATIVE_SCOPE: disabled
+      MRK_MACOS_PACKAGE_ROLE: ordinary-image
+      MRK_MACOS_STORE_RUNTIME: signed-component
+      MRK_MACOS_RUNTIME_SUPPLIER: fresh-public-source
+      MRK_BUNDLED_RUNTIME_SOURCE_SHA256: 10d3f2cf13155335444c8376a346d89581c03a43f0ae642e67401e379745dca2
+      MRK_BUNDLED_PROTOCOL_SHA256: 083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5
+      MRK_GITHUB_PREFLIGHT_TOOLING_SHA: d4a639b396eaa60385b223a154710e99a2862e67
+      MRK_GITHUB_RELEASE_TOOLING_SHA: d4a639b396eaa60385b223a154710e99a2862e67
+      MRK_MACOS_PYTHON_SUPPLIER_SHA256: 8560f8b2c269532649e112e606ed358a9549b50a0a5203ab69e63dba55f3283e
+      MRK_MACOS_PYTHON_SUPPLIER_TAR_SHA256: 4e2d96210af9693b13d29d32f46332673162a37e08498ec22e000d7330829935
+      MRK_MACOS_PYTHON_SUPPLIER_SOURCE_COMMIT: 9150d995eb3e2d789830c9e84fe4fbf8e1838e7e
+      MRK_MACOS_PYTHON_SUPPLIER_RUN_ID: '48659438823'
+      MRK_MACOS_PYTHON_SUPPLIER_RUN_ATTEMPT: '1'
+      MRK_MACOS_PYTHON_SUPPLIER_ARTIFACT_ID: '16462243991'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        id: python
+        with:
+          python-version: '3.14.10'
+      - name: Select the configured signed runtime and Store component (SOURCE data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          selection=$(python3 -I -S -B desktop/tools/stage_macos_installed.py runtime-signing-selection --target "$MRK_MACOS_TARGET")
+          python3 -I -S -B - "$selection" <<'PY'
+          import json, os, sys
+          value = json.loads(sys.argv[1])
+          fields = {"runtimeManifestSha256": "MRK_BUNDLED_RUNTIME_MANIFEST_SHA256", "signedPythonSha256": "MRK_MACOS_SIGNED_PYTHON_SHA256",
+                    "signingReceiptSha256": "MRK_MACOS_SIGNING_RECEIPT_SHA256", "signingSourceCommit": "MRK_MACOS_SIGNING_SOURCE_COMMIT",
+                    "signingRunId": "MRK_MACOS_SIGNING_RUN_ID", "signingRunAttempt": "MRK_MACOS_SIGNING_RUN_ATTEMPT",
+                    "signingArtifactId": "MRK_MACOS_SIGNING_ARTIFACT_ID", "producerProfileSha256": "MRK_MACOS_SIGNING_PRODUCER_PROFILE_SHA256",
+                    "serviceProfileSha256": "MRK_MACOS_SIGNING_SERVICE_PROFILE_SHA256", "nominationSha256": "MRK_MACOS_SIGNING_BINDING_SHA256"}
+          if (value.get("kind") != "configured-signed-runtime-selection-data" or value.get("state") != "configured"
+                  or value.get("nativeAuthority") is not False or value.get("target") != os.environ["MRK_MACOS_TARGET"]
+                  or value.get("sourceInputsSha256") != os.environ["MRK_BUNDLED_RUNTIME_SOURCE_SHA256"]):
+              raise SystemExit("configured runtime selection refused")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="ascii") as out:
+              for key, name in fields.items():
+                  out.write(name + "=" + value[key] + "\n")
+          print(json.dumps(value, indent=1))
+          PY
+          python3 -I -S -B desktop/tools/stage_macos_installed.py store-signing-selection --target "$MRK_MACOS_TARGET"
+      - name: Reserve the work directory and record the source and Linux tool bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d "$RUNNER_TEMP/mrk-macos-installed.XXXXXXXX")
+          printf 'MRK_MACOS_WORK=%s\n' "$root" >> "$GITHUB_ENV"
+          python3 -I -S -B - "$root/source-admission.json" <<'PY'
+          import json, os, subprocess, sys
+          tools = {}
+          for name, command in (("compiler", ["clang-18", "--version"]), ("python", [sys.executable, "-I", "-S", "-B", "--version"])):
+              out = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True, timeout=15).stdout
+              tools[name] = {"command": command, "output": out.decode().strip()}
+          work = os.stat(os.path.dirname(sys.argv[1]), follow_symlinks=False)
+          tree = subprocess.run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD^{tree}"], check=True,
+                                stdout=subprocess.PIPE).stdout.decode().strip()
+          e = os.environ
+          value = {"schemaVersion": 1, "source": e["GITHUB_SHA"], "workflowSource": e["GITHUB_WORKFLOW_SHA"], "tree": tree,
+                   "workDirectory": [work.st_dev, work.st_ino, work.st_uid], "packageRole": e["MRK_MACOS_PACKAGE_ROLE"],
+                   "target": e["MRK_MACOS_TARGET"], "frontendAbsentAtAdmission": True, "runId": e["GITHUB_RUN_ID"],
+                   "runAttempt": e["GITHUB_RUN_ATTEMPT"], "protocolSha256": e["MRK_BUNDLED_PROTOCOL_SHA256"],
+                   "githubPreflightToolingSha": e["MRK_GITHUB_PREFLIGHT_TOOLING_SHA"],
+                   "githubReleaseToolingSha": e["MRK_GITHUB_RELEASE_TOOLING_SHA"],
+                   "signedPythonDerivation": {"nominationSha256": e["MRK_MACOS_SIGNING_BINDING_SHA256"],
+                       "signingSourceCommit": e["MRK_MACOS_SIGNING_SOURCE_COMMIT"], "runId": e["MRK_MACOS_SIGNING_RUN_ID"],
+                       "runAttempt": e["MRK_MACOS_SIGNING_RUN_ATTEMPT"], "artifactId": e["MRK_MACOS_SIGNING_ARTIFACT_ID"],
+                       "signedPythonSha256": e["MRK_MACOS_SIGNED_PYTHON_SHA256"], "signingReceiptSha256": e["MRK_MACOS_SIGNING_RECEIPT_SHA256"],
+                       "producerProfileSha256": e["MRK_MACOS_SIGNING_PRODUCER_PROFILE_SHA256"],
+                       "serviceProfileSha256": e["MRK_MACOS_SIGNING_SERVICE_PROFILE_SHA256"]},
+                   "freshPythonSupplier": {"origin": e["MRK_MACOS_RUNTIME_SUPPLIER"], "repository": e["GITHUB_REPOSITORY"],
+                       "workflow": ".github/workflows/macos-release-linux.yml", "ref": "refs/heads/release/macos-on-linux",
+                       "source": e["MRK_MACOS_PYTHON_SUPPLIER_SOURCE_COMMIT"], "runId": e["MRK_MACOS_PYTHON_SUPPLIER_RUN_ID"],
+                       "runAttempt": e["MRK_MACOS_PYTHON_SUPPLIER_RUN_ATTEMPT"], "artifactId": e["MRK_MACOS_PYTHON_SUPPLIER_ARTIFACT_ID"],
+                       "receiptSha256": e["MRK_MACOS_PYTHON_SUPPLIER_SHA256"], "tarSha256": e["MRK_MACOS_PYTHON_SUPPLIER_TAR_SHA256"]},
+                   "scope": "linux-built-macos-release", "host": "ubuntu-24.04 (ios-on-linux cross toolchain)", "tools": tools,
+                   "instrumented": False, "applicationLaunched": False, "fullUIQualified": False, "distributionQualified": False,
+                   "runtimeCompositionPending": True}
+          fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+          with os.fdopen(fd, "wb") as stream:
+              stream.write(json.dumps(value, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+          PY
+          mkdir -m 700 "$root/fresh-python-transport" "$root/signed-python-transport" "$root/retained-tools" \
+            "$root/signed-android-transport"
+      - name: Download the pinned Linux-built fresh Python supplier
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '48659438823'
+          artifact-ids: '16462243991'
+          path: ${{ env.MRK_MACOS_WORK }}/fresh-python-transport
+          merge-multiple: 'false'
+          digest-mismatch: error
+      - name: Project the pinned fresh Python transport without executing it
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          env -i PATH=/usr/bin:/bin HOME="$MRK_MACOS_WORK" TMPDIR="$MRK_MACOS_WORK" LANG=C LC_ALL=C TZ=UTC \
+            "$(command -v python3)" -I -S -B desktop/tools/macos_python_supplier_transport.py --target "$MRK_MACOS_TARGET" \
+            --transport-root "$MRK_MACOS_WORK/fresh-python-transport" --expected-supplier "$MRK_MACOS_PYTHON_SUPPLIER_SHA256" \
+            --expected-tar "$MRK_MACOS_PYTHON_SUPPLIER_TAR_SHA256" --python-output "$MRK_MACOS_WORK/fresh-python-supplier" \
+            --receipt-root "$MRK_MACOS_WORK/fresh-python-receipt" | tee "$MRK_MACOS_WORK/fresh-python-transport-result.json"
+      - name: Download only the configured signed Python capsule
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '48660555838'
+          artifact-ids: '16462032640'
+          path: ${{ env.MRK_MACOS_WORK }}/signed-python-transport
+          merge-multiple: 'false'
+          digest-mismatch: error
+      - name: Project the configured signed Python capsule as DATA
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          env -i PATH=/usr/bin:/bin HOME="$MRK_MACOS_WORK" TMPDIR="$MRK_MACOS_WORK" LANG=C LC_ALL=C TZ=UTC \
+            "$(command -v python3)" -I -S -B desktop/tools/stage_macos_installed.py project-signed-python --target "$MRK_MACOS_TARGET" \
+            --transport-root "$MRK_MACOS_WORK/signed-python-transport" --output "$MRK_MACOS_WORK/signed-python-capsule" \
+            | tee "$MRK_MACOS_WORK/signed-python-transport-result.json"
+      - name: Download the preserved signed tool capsules (unchanged bytes)
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '48490560837'
+          artifact-ids: '16374209362'
+          path: ${{ env.MRK_MACOS_WORK }}/retained-tools
+          merge-multiple: 'false'
+          digest-mismatch: error
+      - name: Download the Linux-signed Android support capsule
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '48490279911'
+          artifact-ids: '16374199233'
+          path: ${{ env.MRK_MACOS_WORK }}/signed-android-transport
+          merge-multiple: 'false'
+          digest-mismatch: error
+      - name: Select and project the signed GitHub tools from their preserved unchanged bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          W="$MRK_MACOS_WORK"
+          python3 -I -S -B desktop/tools/macos_linux_prepare.py select-github-tools-signed > "$W/github-tools-selection.json"
+          cat "$W/github-tools-selection.json"
+          read -r seal_sha seal_bytes < <(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["tools"]["github-seal"]["signed"]; print(s["signedSha256"], s["signedBytes"])' "$W/github-tools-selection.json")
+          { echo "MRK_MACOS_GITHUB_SEAL_SHA256=$seal_sha"; echo "MRK_MACOS_GITHUB_SEAL_BYTES=$seal_bytes"; } >> "$GITHUB_ENV"
+          find "$W/retained-tools" -maxdepth 3 | sort
+          for purpose in history-provider github-seal; do
+            src=$(find "$W/retained-tools" -type d -name "tool-signed-$purpose-aarch64-apple-darwin" | head -1)
+            [ -n "$src" ] && [ -d "$src" ]
+            mkdir -m 700 "$W/$purpose-transport"
+            cp -p "$src"/* "$W/$purpose-transport/"
+            chmod 600 "$W/$purpose-transport"/*
+            python3 -I -S -B desktop/tools/macos_linux_prepare.py project-tool "$purpose" > "$W/$purpose-result.json"
+            cat "$W/$purpose-result.json"
+          done
+      - name: Restore exactly the SOURCE-selected signed Store component without executing it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I -S -B desktop/tools/macos_store_component.py restore-selected "$MRK_MACOS_WORK/signed-store-component" \
+            --target "$MRK_MACOS_TARGET"
+      - name: Compose the runtime from the fresh supplier, the signed python3 and the Store component
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          W="$MRK_MACOS_WORK"
+          env -i PATH=/usr/bin:/bin HOME="$W" TMPDIR="$W" LANG=C LC_ALL=C TZ=UTC \
+            "$(command -v python3)" -I -S -B desktop/tools/stage_macos_installed.py compose-store-runtime \
+            --target "$MRK_MACOS_TARGET" --history-provider "$W/history-provider-capsule/gh" \
+            --python-root "$W/fresh-python-supplier" --supplier-receipt "$W/fresh-python-receipt/supplier-receipt.json" \
+            --expected-supplier "$MRK_MACOS_PYTHON_SUPPLIER_SHA256" --signed-store-root "$W/signed-store-component" \
+            --binding-output "$W/runtime-binding.json" --signed-python "$W/signed-python-capsule/python3" \
+            --signing-receipt "$W/signed-python-capsule/python-signed-receipt.json" \
+            --expected-signed-python "$MRK_MACOS_SIGNED_PYTHON_SHA256" --expected-signing-receipt "$MRK_MACOS_SIGNING_RECEIPT_SHA256" \
+            --expected-signing-source "$MRK_MACOS_SIGNING_SOURCE_COMMIT" --expected-signing-run "$MRK_MACOS_SIGNING_RUN_ID" \
+            --expected-signing-attempt "$MRK_MACOS_SIGNING_RUN_ATTEMPT" --work "$W/current-runtime-preparation" \
+            --output "$W/runtime" > "$W/runtime-result.json"
+          cat "$W/runtime-result.json"
+          env -i PATH=/usr/bin:/bin HOME="$W" TMPDIR="$W" LANG=C LC_ALL=C TZ=UTC \
+            "$(command -v python3)" -I -S -B desktop/tools/stage_macos_installed.py finalize-runtime-binding \
+            --target "$MRK_MACOS_TARGET" --work-root "$W" | tee "$W/runtime-binding-result.json"
+      - name: Packaging selection and the Linux-signed Android support capsule
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          W="$MRK_MACOS_WORK"
+          python3 -I -S -B desktop/tools/stage_macos_installed.py packaging-selection --target "$MRK_MACOS_TARGET" \
+            | tee "$W/packaging-selection.json"
+          ls -la "$W/signed-android-transport"
+          env -i PATH=/usr/bin:/bin HOME="$W" TMPDIR="$W" LANG=C LC_ALL=C TZ=UTC \
+            "$(command -v python3)" -I -S -B desktop/tools/stage_macos_installed.py android-support --target "$MRK_MACOS_TARGET" \
+            --bundletool-archive "$W/signed-android-transport/bundletool-all-1.18.3.jar" \
+            --aapt2-archive "$W/signed-android-transport/aapt2-8.9.2-12782657-osx.jar" \
+            --android-support-signed-receipt "$W/signed-android-transport/android-support-signed-receipt.json" \
+            | tee "$W/android-support-result.json"
+      - name: Keep the prepared work tree (no transports, no credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"
+          rm -rf "$W/fresh-python-transport" "$W/signed-python-transport" "$W/retained-tools" "$W/history-provider-transport" \
+            "$W/github-seal-transport"
+          mkdir -p "$RUNNER_TEMP/prepared-out"
+          tar -C "$(dirname "$W")" -cpf "$RUNNER_TEMP/prepared-out/prepared-work.tar" "$(basename "$W")"
+          printf '%s\n' "$(basename "$W")" > "$RUNNER_TEMP/prepared-out/work-name.txt"
+          du -sh "$W"; sha256sum -- "$RUNNER_TEMP/prepared-out/"*
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-prepared-work
+          path: ${{ runner.temp }}/prepared-out/
+          retention-days: 7
+          if-no-files-found: error
 
   suppliers:
     name: Signed supplier inputs on ubuntu-24.04 (rcodesign, Developer ID Application)
