@@ -92,11 +92,7 @@ def exec_start_admitted(provider: str, path: str, argv: list[str], control_argum
         return path in PROVIDERS["oo7-daemon"]["binaries"] and all(
             a in ("--replace", "--login", "--verbose", "-v") for a in rest
         )
-    if provider == "kwalletd6":
-        return path in PROVIDERS["kwalletd6"]["binaries"] and all(
-            a in ("--pam-login", "--no-systemd") or (0 < len(a) <= 8 and a.isdigit()) for a in rest
-        )
-    return False  # includes ksecretd: not in the app's allowlist
+    return False  # kwalletd6/ksecretd: not admitted by the app (#89)
 
 
 def root_executable(path: str) -> dict:
