@@ -55,6 +55,13 @@ jobs:
             sdk_checked_persistent_provider_wire_contract \
             mountinfo_admits_fedora_opensuse_btrfs_subvolumes_and_refuses_tampering \
             supported_kernel
+      - name: Test the vendored secret-service provider policy (checked_lookup / bounded_reply)
+        working-directory: desktop/vendor/secret-service-5.2.0
+        run: |
+          # The vendored SDK is its own Cargo root for its tests; its dev-only
+          # dependencies are not in the app lockfile, so this resolves them fresh.
+          # Nothing from this step ships.
+          cargo test --lib --no-default-features --features rt-tokio-crypto-rust -- checked_lookup bounded_reply
       - name: Qualify live Linux kernel Btrfs Fedora & openSUSE subvolume mounts
         run: |
           set -euo pipefail
