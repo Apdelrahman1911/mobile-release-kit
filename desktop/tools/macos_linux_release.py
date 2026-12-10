@@ -138,9 +138,28 @@ def regular(path):
     return path.read_bytes(), stat.S_IMODE(info.st_mode)
 
 
+def unlink_cargo_hardlink(path: Path):
+    """Cargo hard-links release/<bin> to deps/<bin>-<hash>; codesign writes a new
+    file, so give the signer the same single-link original with the same bytes and mode."""
+    info = os.lstat(path)
+    need(stat.S_ISREG(info.st_mode), "regular-file")
+    if info.st_nlink == 1:
+        return
+    body = path.read_bytes()
+    temporary = path.with_name("." + path.name + ".single-link")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, stat.S_IMODE(info.st_mode))
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(body)
+    os.chmod(temporary, stat.S_IMODE(info.st_mode))
+    os.replace(temporary, path)
+    need(path.read_bytes() == body and os.lstat(path).st_nlink == 1, "single-link-copy")
+    sys.stderr.write("replaced the cargo hard link %s with a single-link copy of the same bytes\n" % path.name)
+
+
 def sign_file(path: Path, identifier: str, role: str) -> int:
     stager = load_stager()
     matcher = load("_mrk_linux_signing_matcher", TOOLS / "macos_cpython_orchestrator.py")
+    unlink_cargo_hardlink(path)
     before, mode = regular(path)
     validator(stager, role)(before)
     rcodesign(stager, ["--binary-identifier", identifier], path)
