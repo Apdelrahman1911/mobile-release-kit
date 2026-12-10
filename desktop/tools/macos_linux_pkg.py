@@ -26,12 +26,13 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zlib
+from datetime import datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 
 def cpio_gz(root: Path) -> tuple[bytes, int, int]:
-    """Return gzip(odc cpio) of root with root:wheel ownership, plus file count and KiB."""
+    """Return gzip(odc cpio) of root with root:wheel (0:0) ownership, plus file count and KiB."""
     names = ["."]
     kbytes = 0
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -44,7 +45,7 @@ def cpio_gz(root: Path) -> tuple[bytes, int, int]:
             if not os.path.isdir(root / rel) or os.path.islink(root / rel):
                 kbytes += (st.st_size + 1023) // 1024
     listing = ("\n".join(names) + "\n").encode()
-    raw = subprocess.run(["cpio", "--quiet", "-o", "--format", "odc", "-R", "0:80"], cwd=root,
+    raw = subprocess.run(["cpio", "--quiet", "-o", "--format", "odc", "-R", "0:0"], cwd=root,
                          input=listing, stdout=subprocess.PIPE, check=True).stdout
     return gzip.compress(raw, compresslevel=9, mtime=0), len(names), max(kbytes, 1)
 
@@ -53,11 +54,22 @@ class Xar:
     """Minimal xar v1 writer with directories, sha1 TOC and data checksums."""
 
     def __init__(self) -> None:
+        epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or int(datetime.now(timezone.utc).timestamp())
+        self.stamp = datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.root = ET.Element("xar")
         self.toc = ET.SubElement(self.root, "toc")
+        ET.SubElement(self.toc, "creation-time").text = self.stamp
         self.heap = bytearray()
         self.next_id = 1
         self.dirs: dict[str, ET.Element] = {}
+
+    def _meta(self, el: ET.Element, kind: str, mode: str, name: str) -> None:
+        # rcodesign's XAR reader requires creation-time plus POSIX metadata.
+        for tag in ("ctime", "mtime", "atime"):
+            ET.SubElement(el, tag).text = self.stamp
+        for tag, value in (("group", "wheel"), ("gid", "0"), ("user", "root"), ("uid", "0"), ("mode", mode),
+                           ("deviceno", "0"), ("inode", el.get("id")), ("type", kind), ("name", name)):
+            ET.SubElement(el, tag).text = value
 
     def _parent(self, path: str) -> ET.Element:
         parts = path.split("/")[:-1]
@@ -67,9 +79,7 @@ class Xar:
             acc = f"{acc}/{part}" if acc else part
             if acc not in self.dirs:
                 el = ET.SubElement(parent, "file", id=str(self.next_id)); self.next_id += 1
-                ET.SubElement(el, "name").text = part
-                ET.SubElement(el, "type").text = "directory"
-                ET.SubElement(el, "mode").text = "0755"
+                self._meta(el, "directory", "0755", part)
                 self.dirs[acc] = el
             parent = self.dirs[acc]
         return parent
@@ -77,9 +87,7 @@ class Xar:
     def add(self, path: str, data: bytes, mode: str = "0644") -> None:
         parent = self._parent(path)
         el = ET.SubElement(parent, "file", id=str(self.next_id)); self.next_id += 1
-        ET.SubElement(el, "name").text = path.split("/")[-1]
-        ET.SubElement(el, "type").text = "file"
-        ET.SubElement(el, "mode").text = mode
+        self._meta(el, "file", mode, path.split("/")[-1])
         d = ET.SubElement(el, "data")
         ET.SubElement(d, "offset").text = str(len(self.heap))
         ET.SubElement(d, "size").text = str(len(data))
@@ -94,7 +102,7 @@ class Xar:
         checksum = ET.Element("checksum", style="sha1")
         ET.SubElement(checksum, "offset").text = "0"
         ET.SubElement(checksum, "size").text = "20"
-        self.toc.insert(0, checksum)
+        self.toc.insert(1, checksum)
         for off in self.toc.iter("offset"):
             if off is not checksum.find("offset"):
                 off.text = str(int(off.text) + 20)
@@ -126,7 +134,7 @@ def main() -> int:
     payload, nfiles, kbytes = cpio_gz(a.root)
     with tempfile.TemporaryDirectory() as t:
         bom = Path(t) / "Bom"
-        subprocess.run([a.mkbom, "-u", "0", "-g", "80", str(a.root), str(bom)], check=True)
+        subprocess.run([a.mkbom, "-u", "0", "-g", "0", str(a.root), str(bom)], check=True)
         bom_bytes = bom.read_bytes()
 
     bundles = "".join(
