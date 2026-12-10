@@ -136,6 +136,10 @@ jobs:
       fail-fast: false
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      # macos-installed-native/build.rs admits only the reviewed 1.98.1 compiler
+      # for both Apple targets (CLOCK_UPTIME_RAW source proof), as desktop-ci does.
+      RUSTUP_TOOLCHAIN: 1.98.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
