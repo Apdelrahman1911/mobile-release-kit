@@ -416,12 +416,6 @@
       "version": "1.1.5"
     },
     {
-      "bytes": 52823,
-      "package": "ryu",
-      "sha256": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f",
-      "version": "1.0.23"
-    },
-    {
       "bytes": 83652,
       "package": "serde",
       "sha256": "9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e",
@@ -440,10 +434,10 @@
       "version": "1.0.228"
     },
     {
-      "bytes": 155748,
+      "bytes": 160492,
       "package": "serde_json",
-      "sha256": "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c",
-      "version": "1.0.145"
+      "sha256": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+      "version": "1.0.157"
     },
     {
       "bytes": 12412,
@@ -594,6 +588,12 @@
       "package": "zeroize",
       "sha256": "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e",
       "version": "1.9.0"
+    },
+    {
+      "bytes": 28612,
+      "package": "zmij",
+      "sha256": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+      "version": "1.0.23"
     },
     {
       "bytes": 99873,
@@ -29808,11 +29808,10 @@
     "proc-macro2@1.0.107",
     "quote@1.0.47",
     "rustix@1.1.5",
-    "ryu@1.0.23",
     "serde@1.0.228",
     "serde_core@1.0.228",
     "serde_derive@1.0.228",
-    "serde_json@1.0.145",
+    "serde_json@1.0.157",
     "serde_repr@0.1.21",
     "sha2@0.10.9",
     "sha2@0.11.0",
@@ -29838,6 +29837,7 @@
     "zbus_names@4.3.4",
     "zcheapstr@1.1.0",
     "zeroize@1.9.0",
+    "zmij@1.0.23",
     "zvariant@5.15.0",
     "zvariant_derive@5.15.0",
     "zvariant_utils@4.2.0"

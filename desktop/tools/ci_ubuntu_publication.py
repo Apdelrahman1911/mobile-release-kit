@@ -415,7 +415,7 @@ MAX_DEB = 512 << 20
 KERNEL_SELECTOR = "installed_runtime::pure_tests::kernel_scope_is_reviewed_ubuntu"
 F1_MANIFEST_SHA256 = "2e6ca2cac4939019e2ab720eb782ba4ae4e0a61d528e68bbbdc38fa0a53e0e80"
 FIXTURE_SOURCE = b"fn main() { std::process::exit(78); }\n"
-NOTICE_INPUTS_SHA256 = "55e71ce46b385534c6f605fd867cfe7a99400f61ac4899593be8c839d9278268"
+NOTICE_INPUTS_SHA256 = "172478f5ad96cd536dd5cd869547efd545571358761ef8bdf948321a0d9197fa"
 SONAME_PACKAGES = {name: "libc6:amd64" for name in (
     "libc.so.6", "ld-linux-x86-64.so.2", "libm.so.6", "libmvec.so.1", "libdl.so.2",
     "libpthread.so.0", "librt.so.1", "libutil.so.1")}

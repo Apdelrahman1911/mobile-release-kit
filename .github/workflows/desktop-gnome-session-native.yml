@@ -71,7 +71,7 @@ jobs:
           f2ddbeb70dc2c786f59a38126177290c64ed046f107f3abe9333dad8bb767628  desktop/tools/gnome_session_native/prepare.py
           b437620191f91d819bfc7a52becafceaca8b8ac4de56a80f84e91a235c5f55ea  desktop/tools/gnome_session_native/check-compile.py
           b009148067794c9f4cedf6a284ac1dc0892e0efe718a30580cb5e382978463a4  desktop/tools/gnome_session_native/runtime-layout.json
-          773b0f17fcad61744a9e1c0f632fbbc0da21bcafc638a7e4ff277cca43d6b819  desktop/tools/gnome_session_native/runtime-suppliers.json
+          2ebb2986ea5ae929c0429c8dee150c29d34ad0ea5f1d6a6c2faa73fc431a218c  desktop/tools/gnome_session_native/runtime-suppliers.json
           3abe061799a23f75d763fe8c78ec2d363fabbbbfd1dc254b83cb6aa68c5e3a30  tests/desktop/test_gnome_session_hosted_contract.py
           SOURCE_PINS
           # SOURCE-PINS-END

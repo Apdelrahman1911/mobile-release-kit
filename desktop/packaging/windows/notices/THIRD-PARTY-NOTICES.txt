@@ -5,7 +5,7 @@ component's own licence, notice and copyright files are reproduced verbatim
 from its locked source. For the bundled Python runtime and its native
 libraries, see MRK-EMBEDDED-NOTICES.txt and LICENSE.txt in runtime-input.
 
-Components: 308
+Components: 309
 
 ==============================================================================
 adler2 2.0.1 (Rust crate)
@@ -11084,10 +11084,9 @@ Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmai
 --- LICENSE-MIT: identical to adler2 2.0.1 LICENSE-MIT ---
 
 ==============================================================================
-serde_json 1.0.145 (Rust crate)
+serde_json 1.0.157 (Rust crate)
 License: MIT OR Apache-2.0
 Source: https://github.com/serde-rs/json
-Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>
 --- LICENSE-APACHE: identical to anyhow 1.0.104 LICENSE-APACHE ---
 --- LICENSE-MIT: identical to adler2 2.0.1 LICENSE-MIT ---
 
@@ -13728,6 +13727,13 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 
 3. This notice may not be removed or altered from any source distribution.
+
+==============================================================================
+zmij 1.0.23 (Rust crate)
+License: MIT
+Source: https://github.com/dtolnay/zmij
+Authors: David Tolnay <dtolnay@gmail.com>
+--- LICENSE-MIT: identical to adler2 2.0.1 LICENSE-MIT ---
 
 ==============================================================================
 @tauri-apps/api 2.11.1 (npm package)
