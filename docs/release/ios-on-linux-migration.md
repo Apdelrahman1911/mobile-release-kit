@@ -1,8 +1,13 @@
 # ios-on-linux migration: Apple targets on ubuntu-24.04
 
-Status: **partial.** The toolchain lane runs and is green. Nothing that needs
-an Apple SDK, Apple-licensed simulator resources, or Developer ID signing can
-move off macOS runners yet. Each blocker is listed below with evidence.
+Status: **macOS app compiles, links, signs (ad-hoc) and packages on ubuntu-24.04;
+it cannot replace the Developer ID release.** ios-on-linux `df4a624` closed #1–#3
+(public toolchain assets, `setup-apple-sdk` `apple-clt` MacOSX.sdk, `package-macos`).
+With the owner's acceptance of Apple's Xcode and Apple SDKs Agreement, a full
+0.2.15 macOS test app was built on Linux and installed side-by-side on the owner's
+Mac. Its shell refuses to start outside the Developer ID installed-entry chain, by
+design. Developer ID signing, notarization and the installed-entry/pkg chain stay
+on macOS. Details and remaining gaps are below.
 
 - Integration branch: `integration/ios-on-linux-0.2.14` (isolated, Desktop
   version 0.2.14). `desktop-v0.2.13` and its `bce159f6` provenance are untouched.
@@ -60,6 +65,53 @@ The Linux lane is much faster and has no macOS queue. It only covers the parts
 listed as PASS above, though, so it **does not replace** the macOS build,
 signing, notarization, or acceptance runs.
 
+
+## macOS 0.2.15 test app built entirely on ubuntu-24.04 (after ios-on-linux `df4a624`)
+
+- **Workflow:** `.github/workflows/macos-app-on-linux.yml`. Run
+  [48469509057](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/48469509057),
+  commit `0497d4f5`, ubuntu-24.04, ios-on-linux `df4a6240`
+  (`setup-toolchain`, `setup-apple-sdk` `sdk_mode: apple-clt` with
+  `accept_apple_clt_license: true` accepted by the repository owner, `package-macos`).
+- **SDK:** Apple MacOSX.sdk 27.2 (CLT). Security.h, AuthSession.h, AppKit.h,
+  ServiceManagement.h and bsm/libbsm.h are present. IOL-2 is resolved upstream (ios-linux/ios-on-linux#3).
+- **Real compile and link for `aarch64-apple-darwin`:** `macos-installed-native`
+  (C/ObjC through cc-rs), `mrk` (`installed-cli`) and `mobile-release-kit-desktop`
+  (`desktop-shell,custom-protocol`, frontend embedded) in 17.2 min. Both outputs are
+  ARM64 `MH_EXECUTE`, macOS minos 15.0, sdk 27.2.
+- **Bundle:** "Mobile Release Kit Linux Test.app", `CFBundleIdentifier`
+  `dev.mobile-release-kit.desktop.linuxtest` (side-by-side, never the 0.2.13 data
+  folder), version 0.2.15, rcodesign **ad-hoc** signature (no Team ID, not
+  notarized), `.dmg` and flat `.pkg`, SHA256SUMS, build provenance
+  [79048967](https://github.com/Apdelrahman1911/mobile-release-kit/attestations/79048967).
+  - `.dmg` `8e8bee1f0c7586d69277dc11121be415a7508fbfde6ec76ba20e83e49820d56f`
+  - `.pkg` `11663fd7132e75c837346202f9491ddb38c30f790f2d53f4d2510785365b5602`
+  - main executable `0ddceab43319c23265d7b05cb30e3c8b33bcb57084b1a7d932da916cd21e615a`
+  - `Contents/Resources/mrk` `9ff244bb121a839cc3b06dd8301b108b5caa7a1b8574dd2b6c5f66b46f479a08`
+- **Installed on the owner's Mac (macOS 27.0, arm64), with the owner's approval, side-by-side:**
+  - The downloaded `.dmg` SHA-256 equals CI, and the installed executable and `mrk` hashes equal CI.
+  - `codesign --verify --deep` reports valid with the designated requirement satisfied.
+    `--strict` fails only on `com.apple.FinderInfo` xattrs that the hybrid DMG adds
+    (ios-linux/ios-on-linux#5).
+  - `spctl` rejects the app (ad-hoc, not notarized). No quarantine attribute was present
+    and nothing was stripped.
+  - `/Applications/Mobile Release Kit.app` (0.2.13), its user data folder and
+    `/Library/Application Support/MobileReleaseKit` were snapshotted before and after
+    the launch attempts: **unchanged**.
+- **Launch result:** `open` and a direct exec both exit **1 with no window or output**.
+  `shell::run()` on macOS admits the ordinary GUI only through
+  `mrk_macos_installed_native::installed_entry::admit_once()`, the C/exec handoff
+  from the Developer ID installed entry, and the shipping image is the separate
+  `macos-installed-desktop-image` cdylib, never this bin. There is no runtime bypass,
+  and none was added. A launchable Linux-built GUI would need the installed-entry,
+  desktop-image and pkg chain, plus Developer ID signing so its
+  `anchor apple generic … certificate leaf[subject.OU]` requirements can be
+  satisfied. That stays a macOS-runner, `macos-developer-id` job.
+- **`mrk --version`** prints the CLI protocol line (`mrk application-observation
+  protocol 1`), not the app version. The 0.2.15 version is in `Info.plist`.
+- **Upstream defects filed:** ios-linux/ios-on-linux#4 (`make_dmg` fails when
+  `app_name` is longer than 32 characters, the xorriso volume id limit) and #5 (FinderInfo xattrs in the DMG).
+
 ## Defect and gap reports
 
 ### IOL-1: pinned xtool OCI image cannot be pulled outside the `ios-linux` org (toolchain distribution defect)
@@ -84,7 +136,7 @@ signing, notarization, or acceptance runs.
   `qualification-xtool-ci` package public. Then point `build-ios-linux.yml` at it.
 - Filed upstream: see the final report (only in `ios-linux/ios-on-linux`).
 
-### IOL-2: no MacOSX SDK available through ios-on-linux (filed: ios-linux/ios-on-linux#3)
+### IOL-2: no MacOSX SDK available through ios-on-linux (filed ios-linux/ios-on-linux#3; RESOLVED upstream in `df4a624`, see the 0.2.15 section)
 
 - **Issue:** https://github.com/ios-linux/ios-on-linux/issues/3
 - **Run:** [48456789671](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/48456789671),
