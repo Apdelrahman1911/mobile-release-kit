@@ -617,7 +617,9 @@ const MAX_EXEC_ARGUMENTS: usize = 8;
 pub enum SecretServiceProvider {
     GnomeKeyring,
     Oo7Daemon,
-    KWallet6,
+    // KWallet is deliberately absent. On current KDE Frameworks the Secret
+    // Service API is served by D-Bus-activated ksecretd, which has no systemd
+    // user unit/MainPID. Admitting it needs a separately reviewed design (#89).
 }
 
 struct BoundedArguments<'a> {
@@ -808,15 +810,6 @@ pub(crate) fn check_provider_exec_start(
             ) && argv[1..].iter().all(|arg| {
                 matches!(*arg, "--replace" | "--login" | "--verbose" | "-v")
             })
-        }
-        SecretServiceProvider::KWallet6 => {
-            matches!(path.0, "/usr/bin/kwalletd6" | "/usr/libexec/kwalletd6")
-                && argv[1..].iter().all(|arg| {
-                    matches!(*arg, "--pam-login" | "--no-systemd")
-                        || (!arg.is_empty()
-                            && arg.len() <= 8
-                            && arg.bytes().all(|b| b.is_ascii_digit()))
-                })
         }
     };
     if ok { Ok(()) } else { Err(Error::InvalidReply) }

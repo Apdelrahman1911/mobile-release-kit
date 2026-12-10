@@ -1754,7 +1754,7 @@ mod provider_files {
 
     /// Closed allowlist of root-installed OS Secret Service provider binaries
     /// under `/usr` (#89). Replaces the single Ubuntu 24.04 file-hash pin so
-    /// GNOME Keyring, oo7-daemon (Fedora 45+), and KWallet6 work across routine
+    /// GNOME Keyring and oo7-daemon (Fedora 45+) work across routine
     /// distro security updates without weakening root-ownership, non-writability,
     /// `O_NOFOLLOW`, or live `/proc/<pid>/exe` verification.
     pub(super) const PROVIDER_ALLOWLIST: &[(&str, &str, SecretServiceProvider)] = &[
@@ -1762,8 +1762,6 @@ mod provider_files {
         ("bin", "oo7-daemon", SecretServiceProvider::Oo7Daemon),
         ("libexec", "oo7-daemon", SecretServiceProvider::Oo7Daemon),
         ("lib", "oo7-daemon", SecretServiceProvider::Oo7Daemon),
-        ("bin", "kwalletd6", SecretServiceProvider::KWallet6),
-        ("libexec", "kwalletd6", SecretServiceProvider::KWallet6),
     ];
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3250,7 +3248,8 @@ mod tests {
         }
         assert!(provider_files::PROVIDER_ALLOWLIST.iter().any(|&(d, b, p)| d == "bin" && b == "gnome-keyring-daemon" && p == SecretServiceProvider::GnomeKeyring));
         assert!(provider_files::PROVIDER_ALLOWLIST.iter().any(|&(d, b, p)| d == "libexec" && b == "oo7-daemon" && p == SecretServiceProvider::Oo7Daemon));
-        assert!(provider_files::PROVIDER_ALLOWLIST.iter().any(|&(d, b, p)| d == "bin" && b == "kwalletd6" && p == SecretServiceProvider::KWallet6));
+        // KWallet (kwalletd6/ksecretd) is not admitted until a reviewed design exists (#89).
+        assert!(provider_files::PROVIDER_ALLOWLIST.iter().all(|&(_, b, _)| b != "kwalletd6" && b != "ksecretd"));
         assert!(provider_files::PROVIDER_ALLOWLIST.iter().all(|&(d, b, _)| matches!(d, "bin" | "libexec" | "lib") && !b.contains('/') && !b.contains("..")));
     }
 
