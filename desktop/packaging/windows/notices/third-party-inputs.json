@@ -3378,7 +3378,7 @@
    "version": "0.29.1"
   },
   {
-   "checksum": "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c",
+   "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
    "files": [
     {
      "bytes": 9723,
@@ -3394,7 +3394,7 @@
    "kind": "crate",
    "license": "MIT OR Apache-2.0",
    "name": "serde_json",
-   "version": "1.0.145"
+   "version": "1.0.157"
   },
   {
    "checksum": "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906",
@@ -5341,6 +5341,20 @@
    "version": "0.6.8"
   },
   {
+   "checksum": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+   "files": [
+    {
+     "bytes": 1023,
+     "name": "LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ],
+   "kind": "crate",
+   "license": "MIT",
+   "name": "zmij",
+   "version": "1.0.23"
+  },
+  {
    "files": [
     {
      "bytes": 10174,
@@ -5418,10 +5432,10 @@
  ],
  "lockfiles": {
   "desktop/package-lock.json": "cff755a78025dafe5f002aca8f59211d9a061a61f2bf0c0e50e286378394093c",
-  "desktop/src-tauri/Cargo.lock": "90e36566aee1ffcefe3b48624c2ba9639df987dc93a6e540be8a58956fbdaff3"
+  "desktop/src-tauri/Cargo.lock": "99de9353675ff64e7927f836a4c0d7eef29530423c6a7a7cceb8ccdb453a5ba0"
  },
- "noticeBytes": 794397,
- "noticeSha256": "9ccdc1f3d62b0e4a095c4772132ab38e5df473be17471783a90eae3f5b0d59d3",
+ "noticeBytes": 794569,
+ "noticeSha256": "5c4af01c035aae9af4ea7bc0e62341788da530234fdb5dc36d24db07b298df51",
  "schemaVersion": 1,
  "targets": [
   "x86_64-pc-windows-msvc"

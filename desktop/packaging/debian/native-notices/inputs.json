@@ -1429,12 +1429,6 @@
       "version": "1.1.5"
     },
     {
-      "archiveSha256": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f",
-      "license": "Apache-2.0 OR BSL-1.0",
-      "name": "ryu",
-      "version": "1.0.23"
-    },
-    {
       "archiveSha256": "9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e",
       "license": "MIT OR Apache-2.0",
       "name": "serde",
@@ -1453,10 +1447,24 @@
       "version": "1.0.228"
     },
     {
-      "archiveSha256": "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c",
+      "archiveSha256": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
       "license": "MIT OR Apache-2.0",
       "name": "serde_json",
-      "version": "1.0.145"
+      "noticeMembers": [
+        {
+          "member": "serde_json-1.0.157/LICENSE-APACHE",
+          "noticePath": "notices/crates/serde_json-1.0.157/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "size": 9723
+        },
+        {
+          "member": "serde_json-1.0.157/LICENSE-MIT",
+          "noticePath": "notices/crates/serde_json-1.0.157/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "size": 1023
+        }
+      ],
+      "version": "1.0.157"
     },
     {
       "archiveSha256": "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906",
@@ -1941,6 +1949,20 @@
       "version": "1.9.0"
     },
     {
+      "archiveSha256": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+      "license": "MIT",
+      "name": "zmij",
+      "noticeMembers": [
+        {
+          "member": "zmij-1.0.23/LICENSE-MIT",
+          "noticePath": "notices/crates/zmij-1.0.23/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "size": 1023
+        }
+      ],
+      "version": "1.0.23"
+    },
+    {
       "archiveSha256": "c1d34c27cc6cdd1f458427519dd6b8612f7b7e3f7b9a0b2355d041dda9869147",
       "license": "MIT",
       "name": "zvariant",
@@ -1986,8 +2008,8 @@
   "files": [
     {
       "path": "NOTICE.txt",
-      "sha256": "e89e488ac2041586d7b765e0489f91aea7dc5d33f00689156f5ab473129d0cc4",
-      "size": 11130
+      "sha256": "f1418730eb36c072bccca4ebfc05d52767cf53ffeda059517aba40fa0536f1af",
+      "size": 11114
     },
     {
       "path": "notices/crates/aead-0.6.1/LICENSE-APACHE",
@@ -2845,16 +2867,6 @@
       "size": 1023
     },
     {
-      "path": "notices/crates/ryu-1.0.23/LICENSE-APACHE",
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-      "size": 9723
-    },
-    {
-      "path": "notices/crates/ryu-1.0.23/LICENSE-BOOST",
-      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
-      "size": 1338
-    },
-    {
       "path": "notices/crates/serde-1.0.228/LICENSE-APACHE",
       "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
       "size": 9723
@@ -2885,12 +2897,12 @@
       "size": 1023
     },
     {
-      "path": "notices/crates/serde_json-1.0.145/LICENSE-APACHE",
+      "path": "notices/crates/serde_json-1.0.157/LICENSE-APACHE",
       "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
       "size": 9723
     },
     {
-      "path": "notices/crates/serde_json-1.0.145/LICENSE-MIT",
+      "path": "notices/crates/serde_json-1.0.157/LICENSE-MIT",
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
       "size": 1023
     },
@@ -3168,6 +3180,11 @@
       "path": "notices/crates/zeroize-1.9.0/LICENSE-MIT",
       "sha256": "8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b",
       "size": 1082
+    },
+    {
+      "path": "notices/crates/zmij-1.0.23/LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "size": 1023
     },
     {
       "path": "notices/crates/zvariant-5.15.0/LICENSE",

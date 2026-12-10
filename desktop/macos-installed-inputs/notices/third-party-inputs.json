@@ -3821,7 +3821,7 @@
    "version": "0.29.1"
   },
   {
-   "checksum": "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c",
+   "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
    "files": [
     {
      "bytes": 9723,
@@ -3837,7 +3837,7 @@
    "kind": "crate",
    "license": "MIT OR Apache-2.0",
    "name": "serde_json",
-   "version": "1.0.145"
+   "version": "1.0.157"
   },
   {
    "checksum": "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906",
@@ -5437,6 +5437,20 @@
    "version": "0.6.8"
   },
   {
+   "checksum": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+   "files": [
+    {
+     "bytes": 1023,
+     "name": "LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ],
+   "kind": "crate",
+   "license": "MIT",
+   "name": "zmij",
+   "version": "1.0.23"
+  },
+  {
    "files": [
     {
      "bytes": 10174,
@@ -5513,16 +5527,16 @@
   }
  ],
  "lockfiles": {
-  "desktop/helpers/macos-android-register/Cargo.lock": "b6a71df2106e986755768b594ec2f6e523ef1b0a254d7dcc060bcdda5d19d222",
-  "desktop/helpers/macos-desktop-image/Cargo.lock": "7bcf2087251367e7d7a0d3d662e2ba14917597e7a8adcc7f980a2a68834de4b2",
+  "desktop/helpers/macos-android-register/Cargo.lock": "776bea168206da56f4f5eace1981d85eb7835e37e04ca3d947a3bc725c78806c",
+  "desktop/helpers/macos-desktop-image/Cargo.lock": "5114fc7cfc6360f02085af3c603c7905277bb46f059f5728324bb2f78de09634",
   "desktop/helpers/macos-github-seal/Cargo.lock": "bed5621628fafce21707d508559b97d4563a3b464af0e1a8054877a0b75ff0a3",
   "desktop/helpers/macos-vault-helper/Cargo.lock": "9bcfd7b513f22676f813218b7b9f4b502fe2fbf0b89326fca0615325afe306f9",
-  "desktop/native/macos-installed-native/Cargo.lock": "7af492c0d710ce3ccc1776369d9807bd82aade3d97c9e0bdafb01ec704343117",
+  "desktop/native/macos-installed-native/Cargo.lock": "cbca1202e9e38ce50f850baddc91043ec7be8b681203e64532fc91c9f4e091fa",
   "desktop/package-lock.json": "cff755a78025dafe5f002aca8f59211d9a061a61f2bf0c0e50e286378394093c",
-  "desktop/src-tauri/Cargo.lock": "90e36566aee1ffcefe3b48624c2ba9639df987dc93a6e540be8a58956fbdaff3"
+  "desktop/src-tauri/Cargo.lock": "99de9353675ff64e7927f836a4c0d7eef29530423c6a7a7cceb8ccdb453a5ba0"
  },
- "noticeBytes": 840164,
- "noticeSha256": "084eeb9a253c9f703bcd7c7389fc5cb583dd627ba798855460f1112f514cc9f7",
+ "noticeBytes": 840336,
+ "noticeSha256": "fedd0e54a5ec7b34bef89ded6d6b192e7989205d648770b3dc858738003e87c9",
  "schemaVersion": 1,
  "targets": [
   "aarch64-apple-darwin",
