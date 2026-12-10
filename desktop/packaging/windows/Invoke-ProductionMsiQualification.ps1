@@ -190,15 +190,32 @@ try {
     Assert-Preserved 'MSI reinstall'
     Record 'same-version-reinstall' @{ exitCode = $u.ExitCode; userDataPreserved = $true; vaultCredentialPreserved = $true; crossVersionUpgrade = 'not-tested-no-earlier-production-msi' }
 
-    # 6. Clean uninstall before running full Invoke-InstalledAppSmoke.ps1 fresh lifecycle
+    # 6. Clean uninstall before running full Invoke-InstalledAppSmoke.ps1 fresh lifecycle.
+    # Every MSI-owned item must go. The only thing allowed to stay is the runtime
+    # generation the native transaction published under versions\ (README: "Runtime
+    # retention remains mandatory"; no action ever deletes a published version or its
+    # completion record), and that retained tree must still be protected.
+    $msiOwnedBefore = @(Get-ChildItem -LiteralPath $progDir -Force | Where-Object { $_.Name -ne 'versions' } | ForEach-Object { $_.Name })
+    $shortcut = Join-Path ${env:ProgramData} 'Microsoft\Windows\Start Menu\Programs\Mobile Release Kit.lnk'
+    if (!(Test-Path -LiteralPath $shortcut)) { throw "Start Menu shortcut missing before uninstall: $shortcut" }
     $preUnLog = Join-Path $Evidence 'qual-pre-smoke-uninstall.log'
     $x = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$preUnLog`"") -Wait -PassThru
     if ($x.ExitCode -ne 0) { throw "MSI pre-smoke uninstall failed ($($x.ExitCode))." }
     Assert-Preserved 'MSI uninstall'
-    foreach ($gone in @($progDir, (Join-Path $progDir 'mrk.exe'))) {
-        if (Test-Path -LiteralPath $gone) { throw "Uninstall left installed content behind: $gone" }
-    }
-    Record 'uninstall-cleanup-preserves-userdata' @{ exitCode = $x.ExitCode; programFilesRemoved = $true; userDataPreserved = $true; vaultCredentialPreserved = $true }
+    $left = @()
+    if (Test-Path -LiteralPath $progDir) { $left = @(Get-ChildItem -LiteralPath $progDir -Force | ForEach-Object { $_.Name }) }
+    $unexpected = @($left | Where-Object { $_ -ne 'versions' })
+    if ($unexpected.Count -gt 0) { throw "Uninstall left MSI-owned content behind in ${progDir}: $($unexpected -join ', ')" }
+    foreach ($name in $msiOwnedBefore) { if (Test-Path -LiteralPath (Join-Path $progDir $name)) { throw "Uninstall left $name behind" } }
+    if (Test-Path -LiteralPath $shortcut) { throw 'Uninstall left the Start Menu shortcut behind.' }
+    if (Test-Path -LiteralPath 'HKLM:\Software\Mobile Release Kit') { throw 'Uninstall left HKLM\Software\Mobile Release Kit behind.' }
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | ForEach-Object { $_.TrimEnd('\') }
+    if ($machinePath -contains $progDir.TrimEnd('\')) { throw 'Uninstall left the program folder on the machine PATH.' }
+    $retained = @()
+    if ($left -contains 'versions') { Assert-ProtectedTree (Join-Path $progDir 'versions'); $retained += (Join-Path $progDir 'versions') }
+    if (Test-Path -LiteralPath $progDataDir) { Assert-ProtectedTree $progDataDir; $retained += $progDataDir }
+    Record 'uninstall-cleanup-preserves-userdata' @{ exitCode = $x.ExitCode; msiOwnedRemoved = $msiOwnedBefore; startMenuShortcutRemoved = $true;
+        hklmKeyRemoved = $true; machinePathEntryRemoved = $true; retainedByDesignAndProtected = $retained; userDataPreserved = $true; vaultCredentialPreserved = $true }
 
     # 7. Run full installed-app smoke (elevated refusal dialog + standard-user launch + quit + reopen + uninstall)
     $smokeEvidence = Join-Path $Evidence 'installed-app-smoke'
