@@ -102,11 +102,11 @@ jobs:
           set -euo pipefail
           cc=(clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -x c -std=c11 -Wall -Wextra -Werror -O2 -DMRK_ENTRY_METADATA_ONLY=1)
           e=desktop/native/macos-installed-entry
-          "${cc[@]}" "$e/entry.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m desktop/src-tauri/src/macos_install_fixed_paths.rs -o "$OUT/mrk-macos-entry"
+          "${cc[@]}" "$e/entry.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/mrk-macos-entry"
           for role in desktop resident; do
             name=$([ $role = desktop ] && echo mobile-release-kit-desktop || echo mrk-android-register)
             "${cc[@]}" -DMRK_IMAGE_SOURCE_COMMIT="\"$MRK_MACOS_INSTALL_SOURCE_COMMIT\"" -DMRK_IMAGE_RELEASE_ID="\"$MRK_IMAGE_RELEASE_ID\"" \
-              "$e/${role}_facade.c" "$e/gate.c" desktop/src-tauri/src/macos_install_fixed_paths.rs -o "$OUT/$name"
+              "$e/${role}_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/$name"
           done
 
       - name: Objective-C Applications launcher and Remove-image uninstaller
