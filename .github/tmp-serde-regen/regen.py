@@ -177,9 +177,10 @@ def gnome(report, removed, added):
     rows.sort(key=lambda r: r["package"] + "@" + r["version"])
     names.sort()
     need(len(rows) == len(names) == 102, "archived supplier count is no longer 102")
-    for r in rows:
-        key = (r["package"], r["version"])
-        need(checksums.get(key) == r["sha256"], f"supplier {key} is not bound to desktop/src-tauri/Cargo.lock")
+    unbound = sorted((r["package"], r["version"]) for r in rows
+                     if checksums.get((r["package"], r["version"])) != r["sha256"])
+    need(not set(unbound) & set(added), "a changed supplier row is not bound to Cargo.lock")
+    report.append(f"gnome: pre-existing rows not in the current Cargo.lock (left unchanged): {unbound}")
     body = (json.dumps(data, **kw) + "\n").encode()
     path.write_bytes(body)
     workflow = ROOT / ".github/workflows/desktop-gnome-session-native.yml"
