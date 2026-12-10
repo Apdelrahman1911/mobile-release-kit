@@ -1,0 +1,47 @@
+name: Admit the pinned macOS Developer ID identities on Linux
+description: >-
+  Decode the Developer ID Application and Installer PKCS#12 identities and the App Store Connect
+  notary key into a private RUNNER_TEMP directory, refuse unless both leaf certificates match the
+  committed signing profiles, and export MRK_KEYS. Nothing secret is printed.
+inputs:
+  app-p12: {required: true, description: Developer ID Application PKCS#12, base64}
+  app-p12-password: {required: true, description: Its password}
+  installer-p12: {required: true, description: Developer ID Installer PKCS#12, base64}
+  installer-p12-password: {required: true, description: Its password}
+  notary-p8: {required: true, description: App Store Connect API key (.p8), base64}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        APP_P12: ${{ inputs.app-p12 }}
+        APP_P12_PASSWORD: ${{ inputs.app-p12-password }}
+        INST_P12: ${{ inputs.installer-p12 }}
+        INST_P12_PASSWORD: ${{ inputs.installer-p12-password }}
+        NOTARY_P8: ${{ inputs.notary-p8 }}
+      run: |
+        set +x; set -euo pipefail; umask 077
+        k="$RUNNER_TEMP/keys"; mkdir -m 700 "$k"
+        printf '%s' "$APP_P12" | base64 -d > "$k/app.p12"; printf '%s' "$APP_P12_PASSWORD" > "$k/app.pw"
+        printf '%s' "$INST_P12" | base64 -d > "$k/inst.p12"; printf '%s' "$INST_P12_PASSWORD" > "$k/inst.pw"
+        leaf() { openssl pkcs12 -in "$1" -passin "file:$2" -nokeys -clcerts 2>/dev/null | openssl x509 -outform DER 2>/dev/null \
+                 || openssl pkcs12 -legacy -in "$1" -passin "file:$2" -nokeys -clcerts | openssl x509 -outform DER; }
+        app_sha=$(leaf "$k/app.p12" "$k/app.pw" | sha256sum | cut -d' ' -f1)
+        app_sha1=$(leaf "$k/app.p12" "$k/app.pw" | sha1sum | cut -d' ' -f1)
+        inst_sha=$(leaf "$k/inst.p12" "$k/inst.pw" | sha256sum | cut -d' ' -f1)
+        profile=desktop/packaging/macos-install-producer-signing.profile
+        [ "$app_sha" = "$(sed -n 's/^leaf-certificate-sha256=//p' $profile)" ]
+        [ "$app_sha1" = "$(sed -n 's/^leaf-certificate-sha1=//p' $profile)" ]
+        [ "$inst_sha" = "$(python3 -c 'import json;print(json.load(open("desktop/packaging/macos-installer-signing.json"))["leafSha256"])')" ]
+        echo "Developer ID Application and Installer leaf certificates match the committed profiles."
+        read -r team key issuer < <(python3 -c 'import json;d=json.load(open("desktop/packaging/macos-notary-service.json"));print(d["teamId"],d["keyId"],d["issuerId"])')
+        printf '%s' "$NOTARY_P8" | base64 -d > "$k/AuthKey_$key.p8"
+        rcodesign encode-app-store-connect-api-key -o "$k/notary.json" "$issuer" "$key" "$k/AuthKey_$key.p8" >/dev/null
+        rm -f "$k/AuthKey_$key.p8"
+        {
+          echo "MRK_KEYS=$k"
+          echo "MRK_P12_FILE=$k/app.p12"
+          echo "MRK_P12_PASSWORD_FILE=$k/app.pw"
+          echo "MRK_TEAM=$team"
+          echo "MRK_LEAF_SHA1=$app_sha1"
+        } >> "$GITHUB_ENV"
