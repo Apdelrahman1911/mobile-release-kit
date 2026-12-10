@@ -315,6 +315,29 @@ jobs:
           path: ${{ runner.temp }}/out
           retention-days: 7
 
+  lint:
+    name: actionlint 1.7.12 (the CI gate's pinned binary) on every workflow, with and without shellcheck
+    if: contains(github.event.head_commit.message, '[lint]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the pinned actionlint exactly as the CI gate does
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="$RUNNER_TEMP/al"; mkdir -p "$t"
+          curl -fsSL -o "$t/al.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $t/al.tgz" | sha256sum -c -
+          tar -xzf "$t/al.tgz" -C "$t" actionlint
+          ignore='property "workflow_(repository|sha|ref)" is not defined in object type'
+          echo "== without shellcheck/pyflakes"
+          "$t/actionlint" -no-color -shellcheck= -pyflakes= -ignore "$ignore" -config-file .github/actionlint.yaml .github/workflows/*.yml templates/workflows/*.yml; echo "exit=$?"
+          echo "== with the runner's shellcheck ($(command -v shellcheck || echo none))"
+          "$t/actionlint" -no-color -ignore "$ignore" -config-file .github/actionlint.yaml .github/workflows/*.yml templates/workflows/*.yml; echo "exit=$?"
+
   custody-selftest:
     name: Key custody self-test (dummy material only, no environment, no secrets)
     if: contains(github.event.head_commit.message, '[custody]')
