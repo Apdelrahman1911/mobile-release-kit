@@ -80,6 +80,12 @@ jobs:
             -CliExe "$env:CARGO_TARGET_DIR\release\mrk.exe" `
             -OutputDir "$env:RUNNER_TEMP\mrk-real-msix" `
             -SideloadTest
+          # The script throws on every failed check, so reaching this line is the
+          # pass condition. A leftover native exit code (the fail-closed `mrk status`
+          # exit 3 or the shell's exit-1 refusal) must not decide the step.
+          Write-Output "Last native exit code before report: $LASTEXITCODE"
+          Get-Content -Raw "$env:RUNNER_TEMP\mrk-real-msix\msix-qualification-report.json"
+          exit 0
       - name: Upload Store-ready unsigned MSIX and qualification report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
