@@ -14,7 +14,8 @@ on:
   push:
     branches: [release/macos-on-linux]
     paths:
-      - .github/workflows/macos-release-linux.yml
+      - .github/workflows/**
+      - .github/actionlint.yaml
       - desktop/native/**
       - desktop/helpers/**
       - desktop/src-tauri/**
