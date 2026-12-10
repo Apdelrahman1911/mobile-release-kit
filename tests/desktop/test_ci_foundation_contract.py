@@ -7939,7 +7939,7 @@ class WindowsReaderGateTests(unittest.TestCase):
             context["qualificationProfile"] = helper.WINDOWS_RUNTIME_PUBLICATION_PROFILE
         source, root = Path(context["source"]), Path(context["root"])
         registry = "registry+https://github.com/rust-lang/crates.io-index"
-        versions = {"getrandom": "0.3.4", "serde": "1.0.228", "serde_json": "1.0.145", "sha2": "0.10.9",
+        versions = {"getrandom": "0.3.4", "serde": "1.0.228", "serde_json": "1.0.157", "sha2": "0.10.9",
                     "tokio": "1.48.0", "windows-sys": "0.61.2", "windows-link": "0.2.1",
                     **{name: row["version"] for name, row in WINDOWS_COMMON_PARSERS.items()}}
         packages, locked, ids = [], [], {}
@@ -8582,7 +8582,7 @@ class WindowsReaderGateTests(unittest.TestCase):
             diagnostic = json.loads(marker[len(prefix):])
             self.assertEqual((diagnostic["role"], diagnostic["unitKind"], diagnostic["first"]), ("helper", "lib", first))
             self.assertEqual(diagnostic["checks"], dict(zip(labels, checks, strict=True)))
-            self.assertEqual(diagnostic["package"], {"state": "admitted", "name": "serde_json", "version": "1.0.145"})
+            self.assertEqual(diagnostic["package"], {"state": "admitted", "name": "serde_json", "version": "1.0.157"})
             self.assertEqual(diagnostic["expectedFeatures"], {"state": "admitted", "values": ["default", "std"]})
             self.assertEqual(diagnostic["actualFeatures"]["state"], feature_state)
             self.assertNotIn("PRIVATE-COMPILER-TEXT", marker)
@@ -15281,7 +15281,7 @@ class WindowsNormalUiGuiTests(unittest.TestCase):
         source, root = Path("/reviewed-ui-source"), Path("/private-ui-compiler")
         lock = helper.tomllib.loads((SOURCE / helper.WINDOWS_INSTALLED_APP / "Cargo.lock").read_text(encoding="utf-8"))
         registry = "registry+https://github.com/rust-lang/crates.io-index"
-        direct = {"getrandom": "0.3.4", "serde": "1.0.228", "serde_json": "1.0.145", "sha2": "0.10.9", "tokio": "1.48.0",
+        direct = {"getrandom": "0.3.4", "serde": "1.0.228", "serde_json": "1.0.157", "sha2": "0.10.9", "tokio": "1.48.0",
             "mrk-windows-installed-native": "0.1.0", "rfd": "0.15.4", "tauri": "2.11.5", "tauri-build": "2.6.3",
             **{name: row["version"] for name, row in WINDOWS_COMMON_PARSERS.items()}}
         selected = {"mobile-release-kit-desktop": "0.1.2", **direct, **helper.WINDOWS_NORMAL_UI_MATERIAL_PACKAGES}

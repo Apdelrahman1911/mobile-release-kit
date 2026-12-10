@@ -244,7 +244,7 @@ pub(super) fn allow_bytes()->Option<usize> {
 }
 pub(super) fn decode_bytes()->Option<usize> {
     use std::mem::size_of;
-    // The prepass allocates nothing. serde_json1.0.145's SliceRead scratch holds
+    // The prepass allocates nothing. serde_json1.0.157's SliceRead scratch holds
     // one <=4096-byte decoded string; reserve(4) for Unicode may round capacity
     // to8192. Charge old+new12288 at growth, plus already-held decoded strings.
     // At owned conversion/normalization the final scratch8192 and old strings
@@ -254,7 +254,7 @@ pub(super) fn decode_bytes()->Option<usize> {
         2*size_of::<Allow>(),2048])?;
     // <=48 tokens count keys too.128/token covers tagged Content/map/sequence
     // cells, their capacity/growth frontier and bounded numeric scratch. The
-    // actual locked serde228/serde_json145 sources were inspected; the locked
+    // actual locked serde228/serde_json157 sources were inspected; the locked
     // regression still must run. Fixed errors never format the supplied text;
     // the existing2048 also covers the small adapter/constant-error frontier.
     // After main_decode returns, Content and Deserializer scratch are gone.

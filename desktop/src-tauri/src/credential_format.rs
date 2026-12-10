@@ -5,7 +5,7 @@
 //! a search for a matching client. The native owner supplies STOP/deadline and
 //! must independently establish capture/close custody. No result grants use.
 //!
-//! R5 requires serde_json 1.0.145 from_slice with its default recursion guard,
+//! R5 requires serde_json 1.0.157 from_slice with its default recursion guard,
 //! without arbitrary_precision/float_roundtrip. Native enablement still requires
 //! the separately reviewed effective feature/stdlib/native evidence. The lexical
 //! pass bounds serde's otherwise-private string scratch before decoding. Parser
