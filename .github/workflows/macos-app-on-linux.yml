@@ -1,0 +1,181 @@
+name: macOS Desktop app built on Linux (ubuntu-24.04, ios-on-linux)
+
+# Builds a side-by-side TEST version of the Mobile Release Kit macOS Desktop app
+# (0.2.15) entirely on a free ubuntu-24.04 runner with ios-linux/ios-on-linux:
+# frontend, mrk CLI, macos-installed-native (C/ObjC through cc-rs) and the Tauri
+# desktop shell are compiled and linked for aarch64-apple-darwin against Apple's
+# MacOSX.sdk (apple-clt mode, licence accepted by the repository owner), then
+# assembled into a .app, ad-hoc signed with rcodesign and packaged as .dmg/.pkg.
+#
+# This is NOT a release: it is ad-hoc signed (no Developer ID, no notarization),
+# uses its own bundle identifier (dev.mobile-release-kit.desktop.linuxtest) so it
+# can never share the installed 0.2.13 app's data folder, and it never touches
+# desktop-v0.2.13, its bce159f6 provenance, or the macos-developer-id environment.
+
+on:
+  push:
+    branches: ['integration/ios-on-linux-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-app-on-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IOL_SHA: df4a6240008fe62e82d3a442b0e4f875ba3037ae
+  TEST_VERSION: 0.2.15
+  TEST_BUNDLE_ID: dev.mobile-release-kit.desktop.linuxtest
+  TEST_APP_NAME: Mobile Release Kit 0.2.15 Linux Test
+  RUSTUP_TOOLCHAIN: 1.98.1
+  CARGO_INCREMENTAL: 0
+  TARGET: aarch64-apple-darwin
+
+jobs:
+  macos-app:
+    name: Build, sign and package macOS 0.2.15 test app on ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout ios-linux/ios-on-linux at the pinned fix commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - name: Verify ios-on-linux pin
+        run: test "$(git -C .ios-on-linux rev-parse HEAD)" = "$IOL_SHA"
+      - name: Setup public ios-on-linux toolchain (LLVM 18, rcodesign, xorriso)
+        uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+      - name: Setup Apple MacOSX.sdk (apple-clt, licence accepted by the owner)
+        id: sdk
+        uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '15.0'
+      - name: Record SDK wiring
+        run: |
+          echo "sdk_mode=${{ steps.sdk.outputs.sdk_mode }} sdkroot=${{ steps.sdk.outputs.macosx_sdkroot }}"
+          env | grep -E '^(SDKROOT|MACOSX_DEPLOYMENT_TARGET|CC_aarch64|CFLAGS_aarch64|OBJCFLAGS|BINDGEN_EXTRA_CLANG_ARGS_aarch64|CARGO_TARGET_AARCH64)' | sed -E 's#/home/runner/work/_temp#$RUNNER_TEMP#g' | sort
+          for h in Security/Security.h Security/AuthSession.h AppKit/AppKit.h ServiceManagement/ServiceManagement.h; do
+            fw=${h%%/*}; test -f "$SDKROOT/System/Library/Frameworks/$fw.framework/Headers/${h#*/}" && echo "present: $h"
+          done
+          test -f "$SDKROOT/usr/include/bsm/libbsm.h" && echo "present: bsm/libbsm.h"
+      - name: Set the test version (0.2.15) and the side-by-side bundle identifier
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path('desktop/macos-installed-inputs/build-release.json')
+          d = json.loads(p.read_text()); d['packageVersion'] = os.environ['TEST_VERSION']
+          p.write_text(json.dumps(d, indent=2) + '\n')
+          PY
+          python3 -I -B desktop/tools/desktop_version.py sync
+          python3 -I -B desktop/tools/desktop_version.py check
+          python3 -I - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path('desktop/src-tauri/tauri.conf.json')
+          d = json.loads(p.read_text())
+          assert d['version'] == os.environ['TEST_VERSION'], d['version']
+          d['identifier'] = os.environ['TEST_BUNDLE_ID']
+          p.write_text(json.dumps(d, indent=2) + '\n')
+          PY
+          grep -E '"(version|identifier)"' desktop/src-tauri/tauri.conf.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Build frontend assets
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Compile and link macOS binaries for aarch64-apple-darwin on Linux
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          start=$(date +%s)
+          cargo build --locked --release --manifest-path desktop/native/macos-installed-native/Cargo.toml --target "$TARGET"
+          cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mrk --features installed-cli
+          cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
+          echo "compile+link seconds: $(( $(date +%s) - start ))"
+          out="$RUNNER_TEMP/bin"; mkdir -p "$out/resources"
+          cp "desktop/src-tauri/target/$TARGET/release/mobile-release-kit-desktop" "$out/"
+          cp "desktop/src-tauri/target/$TARGET/release/mrk" "$out/resources/mrk"
+          for b in "$out/mobile-release-kit-desktop" "$out/resources/mrk"; do
+            python3 .ios-on-linux/scripts/verify-macho.py "$b"
+            llvm-objdump-18 --macho --private-headers "$b" | grep -A4 -E 'LC_BUILD_VERSION' | head -6
+            llvm-objdump-18 --macho --dylibs-used "$b" | head -20
+          done
+      - name: Assemble .app, ad-hoc sign with rcodesign, package .dmg and .pkg
+        id: package
+        uses: ./.ios-on-linux/actions/package-macos
+        with:
+          app_name: ${{ env.TEST_APP_NAME }}
+          bundle_id: ${{ env.TEST_BUNDLE_ID }}
+          version: ${{ env.TEST_VERSION }}
+          min_macos: '15.0'
+          arm64_binary: ${{ runner.temp }}/bin/mobile-release-kit-desktop
+          resources: ${{ runner.temp }}/bin/resources
+          out_dir: ${{ runner.temp }}/macos-dist
+          sign_mode: adhoc
+          make_dmg: 'true'
+          make_pkg: 'true'
+      - name: Verify bundle and write SHA256SUMS
+        env:
+          APP: ${{ steps.package.outputs.app_bundle }}
+          DMG: ${{ steps.package.outputs.dmg_path }}
+          PKG: ${{ steps.package.outputs.pkg_path }}
+        run: |
+          set -euo pipefail
+          ls -la "$RUNNER_TEMP/macos-dist"
+          find "$APP" -maxdepth 3 | sed "s|$RUNNER_TEMP/||"
+          rcodesign verify "$APP/Contents/MacOS/$TEST_APP_NAME" || rcodesign print-signature-info "$APP" | head -40
+          python3 -I -c 'import plistlib,sys; d=plistlib.load(open(sys.argv[1],"rb")); print({k:d.get(k) for k in ("CFBundleIdentifier","CFBundleShortVersionString","CFBundleVersion","CFBundleExecutable","LSMinimumSystemVersion")})' "$APP/Contents/Info.plist"
+          cd "$RUNNER_TEMP/macos-dist"
+          sha256sum "$(basename "$DMG")" "$(basename "$PKG")" > SHA256SUMS
+          (cd "$(basename "$APP")" && sha256sum "Contents/MacOS/$TEST_APP_NAME" Contents/Resources/mrk) | sed "s|  Contents|  $(basename "$APP")/Contents|" >> SHA256SUMS
+          cat SHA256SUMS
+          { echo '### macOS 0.2.15 test app built on ubuntu-24.04'; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            ${{ steps.package.outputs.dmg_path }}
+            ${{ steps.package.outputs.pkg_path }}
+      - name: Clean temporary SDK staging
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ios-on-linux-sdks"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: macos-0.2.15-linux-test-dmg
+          path: |
+            ${{ steps.package.outputs.dmg_path }}
+            ${{ runner.temp }}/macos-dist/SHA256SUMS
+          retention-days: 14
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: macos-0.2.15-linux-test-pkg
+          path: |
+            ${{ steps.package.outputs.pkg_path }}
+            ${{ runner.temp }}/macos-dist/SHA256SUMS
+          retention-days: 14
