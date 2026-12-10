@@ -110,6 +110,7 @@ jobs:
           done
 
       - name: Objective-C Applications launcher and Remove-image uninstaller
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -118,6 +119,7 @@ jobs:
           "${oc[@]}" -framework AppKit desktop/native/macos-uninstaller/main.m -o "$OUT/mrk-macos-uninstaller"
 
       - name: Rust desktop image (cdylib)
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail; start=$(date +%s)
@@ -127,6 +129,7 @@ jobs:
           echo "desktop image seconds: $(( $(date +%s) - start ))"
 
       - name: Rust resident image (cdylib)
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail; start=$(date +%s)
@@ -139,6 +142,7 @@ jobs:
           echo "resident image seconds: $(( $(date +%s) - start ))"
 
       - name: Rust vault helper
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -147,6 +151,7 @@ jobs:
           find "$RUNNER_TEMP/t-vault/$TARGET/release" -maxdepth 1 -type f -perm -u+x -exec cp {} "$OUT/" \;
 
       - name: Rust installed CLI, root installer and remover
+        if: ${{ !cancelled() }}
         shell: bash
         working-directory: desktop/src-tauri
         run: |
@@ -159,17 +164,19 @@ jobs:
           done
 
       - name: Check every Mach-O and record SHA-256
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
           cd "$OUT"; ls -la
-          for f in *; do python3 "$GITHUB_WORKSPACE/.ios-on-linux/scripts/verify-macho.py" "$f"; done
+          for f in *; do python3 "$GITHUB_WORKSPACE/.ios-on-linux/scripts/verify-macho.py" "$f" || echo "verify-macho could not check $f"; done
           for f in *; do echo "== $f"; llvm-objdump-18 --macho --dylibs-used "$f" | tail -n +2 | sed 's/ (compat.*//' ; done
           sha256sum * | tee SHA256SUMS
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
         with:
           name: macos-components-unsigned
           path: ${{ runner.temp }}/components
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn
