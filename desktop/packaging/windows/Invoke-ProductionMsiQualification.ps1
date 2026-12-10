@@ -70,12 +70,22 @@ try {
     foreach ($dir in @($progDir, $progDataDir)) {
         if (!(Test-Path -LiteralPath $dir -PathType Container)) { throw "Protected install dir missing: $dir" }
         $acl = Get-Acl -LiteralPath $dir
-        $usersWrite = @($acl.Access | Where-Object {
-            $_.IdentityReference.Value -match 'Users$' -and
-            $_.AccessControlType -eq 'Allow' -and
-            ($_.FileSystemRights -band ([System.Security.AccessControl.FileSystemRights]::Write -bor [System.Security.AccessControl.FileSystemRights]::Modify -bor [System.Security.AccessControl.FileSystemRights]::FullControl))
+        # Only rights that let a non-admin change the tree count. FullControl/Modify
+        # masks also contain the read/execute bits, so they must not be used as a
+        # -band filter (the default BUILTIN\Users ReadAndExecute ACE would match).
+        # WriteData|AppendData|WriteExtendedAttributes|DeleteSubdirectoriesAndFiles|
+        # WriteAttributes|Delete|ChangePermissions|TakeOwnership|GENERIC_ALL|GENERIC_WRITE
+        $writeMask = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
+        $aces = @($acl.Access | ForEach-Object {
+            [ordered]@{ identity = $_.IdentityReference.Value; type = "$($_.AccessControlType)"; rights = [int64]$_.FileSystemRights;
+                        rightsName = "$($_.FileSystemRights)"; inherited = $_.IsInherited; inheritOnly = [bool]($_.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) }
         })
-        if ($usersWrite.Count -gt 0) { throw "Protected directory grants write to Users: $dir" }
+        $nonAdminWrite = @($aces | Where-Object {
+            $_.identity -match '(\\Users|\\Authenticated Users|^Everyone|\\INTERACTIVE)$' -and
+            $_.type -eq 'Allow' -and (([int64]$_.rights -band $writeMask) -ne 0)
+        })
+        Record "acl:$dir" @{ aces = $aces; nonAdminWriteAces = $nonAdminWrite.Count }
+        if ($nonAdminWrite.Count -gt 0) { throw "Protected directory grants write to a non-admin group: $dir ($(@($nonAdminWrite | ForEach-Object { "$($_.identity)=$($_.rightsName)" }) -join '; '))" }
     }
     Record 'protected-runtime-acls' @{ programFilesNonWritableByUsers = $true; programDataNonWritableByUsers = $true }
 
