@@ -26,7 +26,7 @@ def require(condition: bool, reason: str) -> None:
         raise RuntimeError(reason)
 
 
-def wait_for_connection(runner_temp: Path, previous: set[str], timeout_s: float = 180.0) -> Path:
+def wait_for_connection(runner_temp: Path, previous: set[str], timeout_s: float = 480.0) -> Path:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         found = [

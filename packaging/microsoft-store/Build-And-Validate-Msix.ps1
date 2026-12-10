@@ -148,7 +148,25 @@ try {
         if ($LASTEXITCODE -ne 3) { throw "MSIX mrk status --json expected fail-closed exit 3, got $LASTEXITCODE" }
         $report.sideload.steps += [ordered]@{ step = 'installed-cli'; version = $cliVer; protocolVersion = $cliCaps.protocolVersion; defaultDenyExit = 3; status = 'PASS' }
 
-        # 3. Verify installed Desktop binary preserves ordinary-user security boundary inside MSIX
+        # 2b. The registered uap5 AppExecutionAlias must resolve and run the packaged CLI.
+        $aliasPath = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\mrk.exe'
+        $aliasReady = $false
+        for ($i = 0; $i -lt 30 -and -not $aliasReady; $i++) {
+            if (Test-Path -LiteralPath $aliasPath) { $aliasReady = $true } else { Start-Sleep -Milliseconds 500 }
+        }
+        if (!$aliasReady) { throw "MSIX AppExecutionAlias mrk.exe not registered at $aliasPath" }
+        $aliasVer = & $aliasPath --version
+        if ($LASTEXITCODE -ne 0 -or $aliasVer -cne $cliVer) { throw "MSIX alias mrk --version failed ($LASTEXITCODE): $aliasVer" }
+        $null = & $aliasPath status --json 2>$null
+        if ($LASTEXITCODE -ne 3) { throw "MSIX alias mrk status --json expected fail-closed exit 3, got $LASTEXITCODE" }
+        $report.sideload.steps += [ordered]@{ step = 'app-execution-alias'; alias = 'mrk.exe'; version = $aliasVer; defaultDenyExit = 3; status = 'PASS' }
+
+        # 3. Desktop shell inside MSIX. The Windows shell only starts from the
+        # MSI's protected runtime profile (published by the elevated MSI custom
+        # actions, which MSIX cannot run). Inside MSIX it must refuse before any
+        # WebView with the exact pre-WebView diagnostic and exit 1. That is a
+        # recorded KNOWN GAP (no working GUI in the MSIX yet), not a pass; any
+        # other outcome (start, crash, hang, different refusal) fails the job.
         $installedApp = Join-Path $pkg.InstallLocation 'MobileReleaseKit.exe'
         if (!(Test-Path -LiteralPath $installedApp -PathType Leaf)) { throw 'Installed MSIX MobileReleaseKit.exe missing.' }
         $psi = [System.Diagnostics.ProcessStartInfo]::new($installedApp)
@@ -156,12 +174,14 @@ try {
         $psi.RedirectStandardError = $true
         $psi.Environment['MRK_NONINTERACTIVE'] = '1'
         $proc = [System.Diagnostics.Process]::Start($psi)
-        if (!$proc.WaitForExit(30000)) { $proc.Kill(); throw 'MSIX elevated-refusal check timed out.' }
+        if (!$proc.WaitForExit(30000)) { $proc.Kill(); throw 'MSIX desktop shell did not exit within 30 s (expected pre-WebView refusal).' }
         $stderr = $proc.StandardError.ReadToEnd().Trim()
-        if ($proc.ExitCode -ne 1 -or $stderr -notmatch 'non-elevated') {
-            throw "MSIX elevated refusal failed (exit=$($proc.ExitCode)): $stderr"
+        $knownRefusal = 'The Windows shell requires its packaged normal profile and explicit pre-WebView admission.'
+        if ($proc.ExitCode -ne 1 -or $stderr -cne $knownRefusal) {
+            throw "MSIX desktop shell behaved unexpectedly (exit=$($proc.ExitCode)): $stderr"
         }
-        $report.sideload.steps += [ordered]@{ step = 'elevated-refusal-boundary'; exitCode = $proc.ExitCode; diagnostic = $stderr; status = 'PASS' }
+        $report.sideload.steps += [ordered]@{ step = 'desktop-shell-launch'; exitCode = $proc.ExitCode; diagnostic = $stderr; status = 'KNOWN-GAP'; note = 'Desktop GUI does not run inside MSIX: the Windows shell requires the MSI protected runtime profile. Needs an MSIX-compatible runtime design before Store submission.' }
+        $report.knownGaps = @('desktop-shell-not-runnable-inside-msix')
 
         # 4. Reinstall / update in-place
         Add-AppxPackage -Path $sideloadMsix -ForceApplicationShutdown
