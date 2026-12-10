@@ -53,6 +53,14 @@ PROVIDERS = {
         ),
         "fallback_args": (),
     },
+    # KDE Frameworks >= 6.11 split the Secret Service API out of kwalletd6
+    # into ksecretd. The app does NOT admit it yet; probed report-only so the
+    # gap shows up as evidence.
+    "ksecretd": {
+        "binaries": ("/usr/bin/ksecretd", "/usr/libexec/ksecretd"),
+        "units": ("plasma-ksecretd.service", "app-org.kde.ksecretd.service", "org.kde.ksecretd.service"),
+        "fallback_args": (),
+    },
 }
 
 UNIT_DIRS = (Path("/usr/lib/systemd/user"), Path("/lib/systemd/user"))
@@ -88,7 +96,7 @@ def exec_start_admitted(provider: str, path: str, argv: list[str], control_argum
         return path in PROVIDERS["kwalletd6"]["binaries"] and all(
             a in ("--pam-login", "--no-systemd") or (0 < len(a) <= 8 and a.isdigit()) for a in rest
         )
-    return False
+    return False  # includes ksecretd: not in the app's allowlist
 
 
 def root_executable(path: str) -> dict:

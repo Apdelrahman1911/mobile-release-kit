@@ -143,27 +143,27 @@ jobs:
             optional: ''
             setup: |
               export DEBIAN_FRONTEND=noninteractive
-              apt-get update && apt-get install -y --no-install-recommends python3 gnome-keyring dbus dbus-bin
+              apt-get update && apt-get install -y --no-install-recommends python3 gnome-keyring dbus dbus-bin util-linux passwd
           - label: Debian 13 (Trixie)
             image: debian:trixie
             required: gnome-keyring-daemon
             optional: ''
             setup: |
               export DEBIAN_FRONTEND=noninteractive
-              apt-get update && apt-get install -y --no-install-recommends python3 gnome-keyring dbus dbus-bin
+              apt-get update && apt-get install -y --no-install-recommends python3 gnome-keyring dbus dbus-bin util-linux passwd
           - label: Fedora (latest, gnome-keyring + oo7)
             image: fedora:latest
             required: gnome-keyring-daemon oo7-daemon
             optional: kwalletd6
             setup: |
-              dnf install -y python3 gnome-keyring oo7-daemon dbus-daemon dbus-tools
+              dnf install -y python3 gnome-keyring oo7-daemon dbus-daemon dbus-tools util-linux shadow-utils
               dnf install -y kf6-kwallet || echo "kf6-kwallet not installable"
           - label: openSUSE Tumbleweed (KWallet6 + gnome-keyring)
             image: opensuse/tumbleweed:latest
             required: gnome-keyring-daemon
-            optional: kwalletd6
+            optional: kwalletd6 ksecretd
             setup: |
-              zypper --non-interactive install --no-recommends python3 gnome-keyring dbus-1 dbus-1-tools
+              zypper --non-interactive install --no-recommends python3 gnome-keyring dbus-1 dbus-1-daemon dbus-1-tools util-linux shadow
               for pkg in kf6-kwallet kwalletd6 kwallet6; do
                 zypper --non-interactive install --no-recommends "$pkg" && break || echo "$pkg not installable"
               done
@@ -172,13 +172,13 @@ jobs:
             required: gnome-keyring-daemon
             optional: ''
             setup: |
-              dnf install -y python3 gnome-keyring dbus-daemon dbus-tools
+              dnf install -y python3 gnome-keyring dbus-daemon dbus-tools util-linux shadow-utils
           - label: Arch Linux
             image: archlinux:latest
             required: gnome-keyring-daemon
-            optional: kwalletd6
+            optional: kwalletd6 ksecretd
             setup: |
-              pacman -Syu --noconfirm --needed python gnome-keyring dbus kwallet
+              pacman -Syu --noconfirm --needed python gnome-keyring dbus kwallet util-linux shadow
     container:
       image: ${{ matrix.image }}
     steps:
@@ -196,16 +196,22 @@ jobs:
             done
           done
           ls -l /usr/lib/systemd/user/ 2>/dev/null | grep -iE 'keyring|oo7|kwallet|ksecret|secrets' || true
+      - name: Create the unprivileged probe user (the app refuses uid 0 providers)
+        run: |
+          set -eu
+          useradd -m -U mrkprobe
+          install -d -o mrkprobe -g mrkprobe -m 700 /tmp/xdg-mrkprobe
+          install -o mrkprobe -g mrkprobe -m 755 desktop/tools/live_secret_service_probe.py /tmp/live_secret_service_probe.py
+          command -v dbus-run-session dbus-send runuser
       - name: Live D-Bus Secret Service probe (required providers)
         env:
           REQUIRED: ${{ matrix.required }}
         run: |
           set -eu
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
-          mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
           for provider in $REQUIRED; do
             echo "::group::live probe $provider"
-            dbus-run-session -- python3 -B desktop/tools/live_secret_service_probe.py "$provider" --expect-unit
+            runuser -u mrkprobe -- env -i PATH="$PATH" HOME=/home/mrkprobe XDG_RUNTIME_DIR=/tmp/xdg-mrkprobe RUNNER_TEMP=/tmp/xdg-mrkprobe \
+              dbus-run-session -- python3 -B /tmp/live_secret_service_probe.py "$provider" --expect-unit
             echo "::endgroup::"
           done
       - name: Live D-Bus Secret Service probe (report-only providers)
@@ -214,11 +220,10 @@ jobs:
           OPTIONAL: ${{ matrix.optional }}
         run: |
           set -u
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
-          mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
           for provider in $OPTIONAL; do
             echo "::group::live probe $provider (report-only)"
-            if dbus-run-session -- python3 -B desktop/tools/live_secret_service_probe.py "$provider" --expect-unit; then
+            if runuser -u mrkprobe -- env -i PATH="$PATH" HOME=/home/mrkprobe XDG_RUNTIME_DIR=/tmp/xdg-mrkprobe RUNNER_TEMP=/tmp/xdg-mrkprobe \
+                dbus-run-session -- python3 -B /tmp/live_secret_service_probe.py "$provider" --expect-unit; then
               echo "REPORT-ONLY RESULT $provider: pass"
             else
               echo "::warning::REPORT-ONLY RESULT $provider: fail (see JSON report)"

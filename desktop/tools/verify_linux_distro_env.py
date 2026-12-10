@@ -104,7 +104,18 @@ def verify_secret_service_install() -> dict:
                     up = base / uname
                     if up.exists():
                         ust = up.lstat()
-                        if ust.st_uid != 0 or (ust.st_mode & 0o022):
+                        if stat.S_ISLNK(ust.st_mode):
+                            # systemd alias (e.g. Fedora's dbus-org.freedesktop.secrets.service
+                            # -> oo7-daemon.service): the link must be root-owned and resolve to a
+                            # root-owned, non-writable regular unit file in the same directory.
+                            target = Path(os.path.realpath(up))
+                            tst = target.lstat()
+                            if (ust.st_uid != 0 or target.parent != Path(os.path.realpath(base))
+                                    or not stat.S_ISREG(tst.st_mode) or tst.st_uid != 0 or (tst.st_mode & 0o022)):
+                                raise AssertionError(f"{up}: unsafe unit alias -> {target}")
+                            units.append(f"{up} -> {target.name}")
+                            continue
+                        if not stat.S_ISREG(ust.st_mode) or ust.st_uid != 0 or (ust.st_mode & 0o022):
                             raise AssertionError(f"{up}: unsafe unit ownership/mode uid={ust.st_uid} mode={oct(ust.st_mode)}")
                         units.append(str(up))
             found[provider] = {
