@@ -78,10 +78,29 @@ def emit(module, value):
     sys.stdout.flush()
 
 
+def stager_main(argv):
+    """Run the unchanged stager command; on refusal also print its fixed refusal code."""
+    stager = load("_mrk_linux_route_stager_cli", "stage_macos_installed.py")
+    try:
+        return stager.main(argv) or 0
+    except stager.Refused as error:
+        print("MRK_LINUX_STAGER_REFUSED=" + "/".join(str(item) for item in error.args), file=sys.stderr)
+        return 1
+    except SystemExit as exit_:
+        cause = exit_.__context__
+        if isinstance(cause, stager.Refused):
+            print("MRK_LINUX_STAGER_REFUSED=" + "/".join(str(item) for item in cause.args), file=sys.stderr)
+        return exit_.code if isinstance(exit_.code, int) else 1
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["stager"]:
+        return stager_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("select-github-tools-signed")
+    sub.add_parser("stager", help="unchanged stage_macos_installed.py command, printing its refusal code on refusal")
     p = sub.add_parser("project-tool")
     p.add_argument("purpose", choices=("history-provider", "github-seal"))
     args = parser.parse_args(argv)

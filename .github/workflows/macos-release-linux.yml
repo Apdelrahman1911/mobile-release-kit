@@ -825,7 +825,7 @@ jobs:
             | tee "$W/packaging-selection.json"
           ls -la "$W/signed-android-transport"
           env -i PATH=/usr/bin:/bin HOME="$W" TMPDIR="$W" LANG=C LC_ALL=C TZ=UTC \
-            "$(command -v python3)" -I -S -B desktop/tools/stage_macos_installed.py android-support --target "$MRK_MACOS_TARGET" \
+            "$(command -v python3)" -I -S -B desktop/tools/macos_linux_prepare.py stager android-support --target "$MRK_MACOS_TARGET" \
             --bundletool-archive "$W/signed-android-transport/bundletool-all-1.18.3.jar" \
             --aapt2-archive "$W/signed-android-transport/aapt2-8.9.2-12782657-osx.jar" \
             --android-support-signed-receipt "$W/signed-android-transport/android-support-signed-receipt.json" \
