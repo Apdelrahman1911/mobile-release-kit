@@ -17,6 +17,9 @@ name: macOS release on Linux
 #   [build]     (with [prepare]) cross-build every component, sign each with rcodesign in the Mac
 #               route's order, stage the app with the stager and seal it inside-out; macos-26 only
 #               runs Apple codesign --verify on the result.
+#   [notarize]  the stager's preflight input, a ditto-style zip, rcodesign notary-submit, staple the
+#               launcher, payload and app, and the final ticket-bound input (install inventory digest);
+#               macos-26 only runs stapler validate and spctl.
 
 on:
   push:
@@ -52,6 +55,9 @@ env:
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
   MACOS_MIN: '26.0'
+  # A completed build run whose prepared work and signed app the [notarize] job may reuse
+  # when that commit does not also run [build] (empty: only this run's build).
+  MRK_LINUX_BUILD_RUN: ''
 
 jobs:
   compile:
@@ -1095,7 +1101,8 @@ jobs:
           for r in "$image" "$payload_r" "$root_r"; do [[ "$r" =~ ^sha256=[0-9a-f]{64}$ ]]; done
           { echo "MRK_MACOS_SIGNED_DESKTOP_IMAGE_SHA256=${image#sha256=}"; echo "MRK_MACOS_SIGNED_PAYLOAD_SHA256=${payload_r#sha256=}"
             echo "MRK_MACOS_SIGNED_ENTRY_SHA256=${root_r#sha256=}"; } >> "$GITHUB_ENV"
-          rcodesign print-signature-info "$root" | head -40
+          rcodesign print-signature-info "$root/Contents/MacOS/mrk-macos-entry" > "$W/entry-signature-info.yml"
+          sed -n '1,60p' "$W/entry-signature-info.yml"
       - name: Wipe the signing key material
         if: always()
         uses: ./.github/actions/macos-linux-wipe-keys
@@ -1105,7 +1112,7 @@ jobs:
           set -euo pipefail
           W="$MRK_MACOS_WORK"; out="$RUNNER_TEMP/signed-out"; mkdir -p "$out"
           tar -C "$W/app" -cpf "$out/signed-app.tar" "Mobile Release Kit.app"
-          cp "$W"/app-result.json "$W"/*-build.jsonl "$out/"
+          cp "$W"/app-result.json "$W"/*-build.jsonl "$W/entry-signature-info.yml" "$out/"
           env | grep -E '^MRK_(MACOS|BUNDLED|IMAGE)_[A-Z0-9_]*=' | grep -v -E 'P12|PASSWORD|NOTARY|KEY' | sort > "$out/build-env.txt"
           (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
       - uses: ./.github/actions/macos-linux-artifact-guard
@@ -1145,6 +1152,135 @@ jobs:
             /usr/bin/codesign -d --verbose=2 -r- "$p" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Authority|TeamIdentifier|Timestamp|designated)' || true
           done
           /usr/bin/codesign --verify --strict --deep --verbose=2 "$root"
+
+
+  notarize:
+    name: Notarize and staple the signed payload on ubuntu-24.04 (stager input, rcodesign notary-submit and staple)
+    needs: build
+    if: >-
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(github.event.head_commit.message, '[notarize]')
+      && (needs.build.result == 'success' || (needs.build.result == 'skipped' && env.MRK_LINUX_BUILD_RUN != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - name: Download the prepared work and the signed app from this run
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: macos-{prepared-work,signed-app-linux}
+          path: ${{ runner.temp }}/in
+      - name: Download the prepared work and the signed app from the pinned build run
+        if: needs.build.result != 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_BUILD_RUN }}
+          pattern: macos-{prepared-work,signed-app-linux}
+          path: ${{ runner.temp }}/in
+      - name: Restore the work tree, the signed app and the build bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          in="$RUNNER_TEMP/in"; ls -R "$in" | head -20
+          (cd "$in/macos-signed-app-linux" && sha256sum -c SHA256SUMS)
+          name=$(cat "$in/macos-prepared-work/work-name.txt")
+          [[ "$name" =~ ^mrk-macos-installed\.[A-Za-z0-9]{8}$ ]]
+          tar -C "$RUNNER_TEMP" -xpf "$in/macos-prepared-work/prepared-work.tar"
+          W="$RUNNER_TEMP/$name"
+          mkdir -m 700 "$W/app"
+          tar -C "$W/app" -xpf "$in/macos-signed-app-linux/signed-app.tar"
+          grep -E '^MRK_(MACOS|BUNDLED|IMAGE)_[A-Z0-9_]*=[A-Za-z0-9._-]*$' "$in/macos-signed-app-linux/build-env.txt" \
+            | grep -v '^MRK_MACOS_WORK=' >> "$GITHUB_ENV"
+          echo "MRK_MACOS_WORK=$W" >> "$GITHUB_ENV"
+          rm -rf "$in/macos-prepared-work"
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Preflight input, notarize, staple the three tickets, then the final ticket-bound input
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_release.py notarize-payload --work "$MRK_MACOS_WORK" > "$RUNNER_TEMP/notarization.json"
+          python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d, indent=1))' "$RUNNER_TEMP/notarization.json"
+      - name: Wipe the signing key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - name: Keep the stapled app and the inventory binding
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$RUNNER_TEMP/notarized-out"; mkdir -p "$out"
+          tar -C "$W/app" -cpf "$out/stapled-app.tar" "Mobile Release Kit.app"
+          cp "$W/payload-notarization.json" "$W/input-result.json" "$out/"
+          inventory=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["inventorySha256"])' "$W/input-result.json")
+          { cat "$RUNNER_TEMP/in/macos-signed-app-linux/build-env.txt"; echo "MRK_MACOS_INSTALL_INVENTORY_SHA256=$inventory"; } > "$out/notarize-env.txt"
+          (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/notarized-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/notarized-out/
+          retention-days: 30
+          if-no-files-found: error
+
+  notarize-verify:
+    name: Gatekeeper and stapler validation of the Linux-notarized app on macos-26 (verification only)
+    needs: notarize
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/notarized
+      - name: codesign, stapler validate and spctl assess
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/notarized"; shasum -a 256 -c SHA256SUMS
+          mkdir app && tar -C app -xpf stapled-app.tar
+          root="$PWD/app/Mobile Release Kit.app"
+          /usr/bin/codesign --verify --strict --deep --verbose=2 "$root"
+          for p in "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app" "$root"; do
+            /usr/bin/xcrun stapler validate "$p"
+          done
+          /usr/sbin/spctl --assess --type execute --verbose=4 "$root"
 
   suppliers:
     name: Signed supplier inputs on ubuntu-24.04 (rcodesign, Developer ID Application)

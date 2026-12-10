@@ -18,7 +18,11 @@ Subcommands:
                without --deep (rcodesign --shallow, every nested path excluded), then
                prove no other file changed, nested code is not re-signed, and the
                only new file is Contents/_CodeSignature/CodeResources.
-Both print sha256=<hex> of the signed main Mach-O, and need MRK_P12_FILE and
+  notarize-payload  The Mac notarize-payload phase on Linux: the stager's own preflight
+               input copy, a ditto-style zip of it, rcodesign notary-submit --wait,
+               staple the launcher, payload and outer app, then the stager's final
+               ticket-bound input, whose inventorySha256 the installer embeds.
+sign-file and sign-bundle print sha256=<hex> of the signed main Mach-O, and need MRK_P12_FILE and
 MRK_P12_PASSWORD_FILE from the macos-linux-identities action.
 """
 from __future__ import annotations
@@ -216,6 +220,81 @@ def sign_bundle(bundle: Path, role: str) -> int:
     return 0
 
 
+def zip_keep_parent(source: Path, archive: Path):
+    import zipfile
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as out:
+        for directory, names, leaves in os.walk(source):
+            names.sort()
+            for name in names + sorted(leaves):
+                full = Path(directory) / name
+                info = os.lstat(full)
+                need(stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode), "zip-entry-type")
+                arcname = (source.name / full.relative_to(source)).as_posix() + ("/" if stat.S_ISDIR(info.st_mode) else "")
+                entry = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
+                entry.external_attr = (info.st_mode & 0xFFFF) << 16
+                entry.create_system = 3
+                if stat.S_ISDIR(info.st_mode):
+                    out.writestr(entry, b"")
+                else:
+                    entry.compress_type = zipfile.ZIP_DEFLATED
+                    out.writestr(entry, full.read_bytes())
+
+
+def notary_tool(arguments, timeout):
+    result = subprocess.run(["rcodesign", *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, timeout=timeout)
+    text = result.stdout.decode("utf-8", "replace")
+    sys.stderr.write(text[-20000:])
+    need(result.returncode == 0, "rcodesign-%s-status-%d" % (arguments[0], result.returncode))
+    return text
+
+
+def notarize_payload(work: Path) -> int:
+    import argparse as _argparse
+    stager = load_stager()
+    env = os.environ
+    app = work / "app" / stager.APP_NAME
+    launcher = app / stager.LAUNCHER_BUNDLE
+    common = dict(target=TARGET, package_role=env["MRK_MACOS_PACKAGE_ROLE"], current_runtime=True,
+                  expected_entry=env["MRK_MACOS_SIGNED_ENTRY_SHA256"], expected_app_binary=env["MRK_MACOS_SIGNED_PAYLOAD_SHA256"],
+                  expected_vault_helper=env["MRK_MACOS_VAULT_HELPER_SHA256"], expected_installed_cli=env["MRK_MACOS_INSTALLED_CLI_SHA256"],
+                  expected_github_seal=env["MRK_MACOS_GITHUB_SEAL_SHA256"], expected_github_seal_bytes=int(env["MRK_MACOS_GITHUB_SEAL_BYTES"]),
+                  expected_remover=env["MRK_MACOS_REMOVER_SHA256"], expected_android_helper=env["MRK_MACOS_ANDROID_HELPER_SHA256"],
+                  expected_resident_image=env["MRK_MACOS_RESIDENT_IMAGE_SHA256"],
+                  expected_desktop_image=env["MRK_MACOS_SIGNED_DESKTOP_IMAGE_SHA256"],
+                  expected_manifest=env["MRK_BUNDLED_RUNTIME_MANIFEST_SHA256"], app=app, runtime=work / "runtime",
+                  applications_launcher=launcher, expected_applications_launcher=env["MRK_MACOS_APPLICATIONS_LAUNCHER_SHA256"])
+    target_dir = work / TARGET
+    target_dir.mkdir(mode=0o700)
+    preflight = stager.input_command(_argparse.Namespace(**common, output=target_dir / "payload-input"))
+    need(preflight.get("qualification") == "fresh-install-input-not-installed", "preflight-input")
+    sys.stderr.write("preflight input: %d files, inventory %s\n" % (preflight["fileCount"], preflight["inventorySha256"]))
+    archive = target_dir / "MobileReleaseKit-notary-payload.zip"
+    zip_keep_parent(target_dir / "payload-input", archive)
+    archive_sha = digest(archive.read_bytes())
+    sys.stderr.write("notary submission zip: %d bytes, sha256 %s\n" % (archive.stat().st_size, archive_sha))
+    log = notary_tool(["notary-submit", "--api-key-file", str(Path(env["MRK_KEYS"]) / "notary.json"),
+                       "--wait", "--max-wait-seconds", "3600", str(archive)], 4000)
+    need("Accepted" in log and "Invalid" not in log, "notary-not-accepted")
+    for path in (launcher, app / stager.PAYLOAD_RELATIVE, app):
+        notary_tool(["staple", str(path)], 600)
+    tickets = []
+    for relative in ("Contents/CodeResources", stager.PAYLOAD_CONTENTS + "CodeResources", stager.LAUNCHER_BUNDLE + "/Contents/CodeResources"):
+        body, mode = regular(app / relative)
+        need(mode & 0o7133 == 0, "ticket-mode")
+        tickets.append({"path": relative, "bytes": len(body), "sha256": digest(body)})
+    final_args = _argparse.Namespace(**common, output=work / "input",
+                                     expected_applications_launcher_ticket=tickets[2]["sha256"])
+    result = stager.input_command(final_args, ticket_expectations=tickets)
+    need(result.get("qualification") == "fresh-install-input-not-installed" and stager.sha(result.get("inventorySha256")), "final-input")
+    record = {"schemaVersion": 1, "archiveSha256": archive_sha, "archiveBytes": archive.stat().st_size,
+              "tickets": tickets, "input": result}
+    (work / "input-result.json").write_text(json.dumps(result, sort_keys=True) + "\n")
+    (work / "payload-notarization.json").write_text(json.dumps(record, sort_keys=True, indent=1) + "\n")
+    print(json.dumps(record, sort_keys=True))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -231,7 +310,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("sign-bundle")
     p.add_argument("--path", required=True, type=Path)
     p.add_argument("--role", required=True, choices=("launcher", "payload", "root"))
+    p = sub.add_parser("notarize-payload")
+    p.add_argument("--work", required=True, type=Path)
     args = parser.parse_args(argv)
+    if args.command == "notarize-payload":
+        return notarize_payload(args.work.absolute())
     if args.command == "sign-file":
         return sign_file(args.path.absolute(), args.identifier, args.role)
     if args.command == "single-link":
