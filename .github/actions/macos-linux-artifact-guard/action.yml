@@ -1,0 +1,23 @@
+name: Refuse signing key material in an artifact
+description: >-
+  Fail unless the given directory holds no PKCS#12, .p8, password, notary JSON or PEM private-key
+  material and no symlink. Run after the wipe step and before upload-artifact.
+inputs:
+  path: {required: true, description: Directory about to be uploaded}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GUARD_PATH: ${{ inputs.path }}
+      run: |
+        set +x; set -euo pipefail
+        [ -d "$GUARD_PATH" ] && [ ! -L "$GUARD_PATH" ]
+        case "$(realpath "$GUARD_PATH")/" in "$(realpath "$RUNNER_TEMP")/keys/"*) echo "::error::upload path is inside the key directory"; exit 1;; esac
+        bad=$(find "$GUARD_PATH" \( -type l -o -iname '*.p12' -o -iname '*.pfx' -o -iname '*.p8' -o -iname '*.pw' \
+                -o -iname 'notary.json' -o -iname 'AuthKey_*' -o -iname '*.pem' -o -iname '*.key' \) -print | wc -l)
+        [ "$bad" -eq 0 ] || { echo "::error::$bad key-like file(s) or symlink(s) in the artifact"; exit 1; }
+        if grep -r -l -a -E -- '-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|"private_key"' "$GUARD_PATH" >/dev/null; then
+          echo "::error::private-key material found in the artifact"; exit 1
+        fi
+        echo "Artifact holds no signing key material: $(find "$GUARD_PATH" -type f | wc -l) file(s)."

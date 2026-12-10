@@ -2,7 +2,9 @@ name: Admit the pinned macOS Developer ID identities on Linux
 description: >-
   Decode the Developer ID Application and Installer PKCS#12 identities and the App Store Connect
   notary key into a private RUNNER_TEMP directory, refuse unless both leaf certificates match the
-  committed signing profiles, and export MRK_KEYS. Nothing secret is printed.
+  committed signing profiles, and export MRK_KEYS (paths only). Directory 0700, files 0600, owned by the
+  runner user; nothing secret is printed. Pair with macos-linux-wipe-keys (if: always()) and
+  macos-linux-artifact-guard before any upload.
 inputs:
   app-p12: {required: true, description: Developer ID Application PKCS#12, base64}
   app-p12-password: {required: true, description: Its password}
@@ -37,7 +39,9 @@ runs:
         read -r team key issuer < <(python3 -c 'import json;d=json.load(open("desktop/packaging/macos-notary-service.json"));print(d["teamId"],d["keyId"],d["issuerId"])')
         printf '%s' "$NOTARY_P8" | base64 -d > "$k/AuthKey_$key.p8"
         rcodesign encode-app-store-connect-api-key -o "$k/notary.json" "$issuer" "$key" "$k/AuthKey_$key.p8" >/dev/null
-        rm -f "$k/AuthKey_$key.p8"
+        shred --zero --iterations=1 --remove=wipesync "$k/AuthKey_$key.p8"
+        chmod 600 "$k"/*
+        [ "$(stat -c %a "$k")" = 700 ] && [ -z "$(find "$k" -type f ! -perm 600)" ] && [ -z "$(find "$k" ! -user "$(id -u)")" ]
         {
           echo "MRK_KEYS=$k"
           echo "MRK_P12_FILE=$k/app.p12"

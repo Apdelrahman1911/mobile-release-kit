@@ -19,7 +19,7 @@ on:
       - desktop/helpers/**
       - desktop/src-tauri/**
       - desktop/tools/macos_linux_suppliers.py
-      - .github/actions/macos-linux-identities/**
+      - .github/actions/macos-linux-*/**
   workflow_dispatch:
 
 permissions:
@@ -188,7 +188,12 @@ jobs:
 
   suppliers:
     name: Signed supplier inputs on ubuntu-24.04 (rcodesign, Developer ID Application)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[suppliers]')
+    # Secrets exist only in this job (environment macos-developer-id: owner review, main/release/*/desktop-v* only).
+    # No pull_request trigger exists; this guard also refuses forks and every other ref.
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[suppliers]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: macos-developer-id
@@ -230,10 +235,13 @@ jobs:
             --output "$s/android-support" --source-tree "$(git rev-parse HEAD^{tree})" --team "$MRK_TEAM" --leaf-sha1 "$MRK_LEAF_SHA1"
           ls -la "$s/android-support"; sha256sum "$s/android-support"/*
 
-      - name: Scrub keys
+      - name: Wipe key material
         if: always()
-        shell: bash
-        run: rm -rf "$RUNNER_TEMP/keys"
+        uses: ./.github/actions/macos-linux-wipe-keys
+
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/suppliers/android-support
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -241,6 +249,63 @@ jobs:
           path: ${{ runner.temp }}/suppliers/android-support
           retention-days: 90
           if-no-files-found: error
+
+  custody-selftest:
+    name: Key custody self-test (dummy material only, no environment, no secrets)
+    if: contains(github.event.head_commit.message, '[custody]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Plant dummy key material exactly where the identities action and notarize-macos write it
+        shell: bash
+        run: |
+          set -euo pipefail; umask 077
+          mkdir -m 700 "$RUNNER_TEMP/keys" "$RUNNER_TEMP/notarize-macos.selftest"
+          for f in app.p12 app.pw inst.p12 inst.pw notary.json; do head -c 4096 /dev/urandom > "$RUNNER_TEMP/keys/$f"; done
+          head -c 512 /dev/urandom > "$RUNNER_TEMP/notarize-macos.selftest/key.json"
+          ln "$RUNNER_TEMP/keys/app.p12" "$RUNNER_TEMP/app-p12-hardlink"
+          sha256sum "$RUNNER_TEMP/app-p12-hardlink" | cut -d' ' -f1 > "$RUNNER_TEMP/before"
+          mkdir -p "$RUNNER_TEMP/clean" "$RUNNER_TEMP/planted-pem" "$RUNNER_TEMP/planted-name" "$RUNNER_TEMP/planted-link"
+          echo ok > "$RUNNER_TEMP/clean/receipt.json"
+          printf -- '-----BEGIN PRIVATE KEY-----\nAAAA\n' > "$RUNNER_TEMP/planted-pem/receipt.json"
+          echo x > "$RUNNER_TEMP/planted-name/app.p12"
+          ln -s /etc/hostname "$RUNNER_TEMP/planted-link/receipt.json"
+      - uses: ./.github/actions/macos-linux-wipe-keys
+      - name: The wipe overwrote the bytes (seen through a hard link) and removed both directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ ! -e "$RUNNER_TEMP/keys" ] && ! compgen -G "$RUNNER_TEMP/notarize-macos.*" >/dev/null
+          after=$(sha256sum "$RUNNER_TEMP/app-p12-hardlink" | cut -d' ' -f1)
+          [ "$after" != "$(cat "$RUNNER_TEMP/before")" ] && [ -z "$(tr -d '\0' < "$RUNNER_TEMP/app-p12-hardlink")" ]
+          echo "wipe: removed, and the inode now holds zeros only"
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/clean
+      - id: pem
+        continue-on-error: true
+        uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/planted-pem
+      - id: name
+        continue-on-error: true
+        uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/planted-name
+      - id: link
+        continue-on-error: true
+        uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/planted-link
+      - name: The guard refused all three planted artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "pem=${{ steps.pem.outcome }} name=${{ steps.name.outcome }} link=${{ steps.link.outcome }}"
+          [ "${{ steps.pem.outcome }}" = failure ] && [ "${{ steps.name.outcome }}" = failure ] && [ "${{ steps.link.outcome }}" = failure ]
 
   preserve:
     name: Preserve the retained signed macOS inputs (unchanged bytes, 90-day retention)
