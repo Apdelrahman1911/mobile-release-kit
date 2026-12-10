@@ -66,21 +66,17 @@ def receipt_fixture(value):
                             "runtimeRequired": runtime, "timestampRequested": True})
     roles = [row["role"] + suffix for row in value["members"] for suffix in ("-sign", "-verify")]
     roles += [row["role"] + "-final-verify" for row in value["members"]]
-    return {"schemaVersion": 1, "kind": "macos-android-support-signed-v1", "source": producer["sourceCommit"],
+    return {"schemaVersion": 1, "kind": M.RECEIPT_KIND, "source": producer["sourceCommit"],
             "sourceTree": producer["sourceTree"], "runId": producer["runId"], "runAttempt": producer["runAttempt"],
-            "workflow": M.REPOSITORY + "/" + M.WORKFLOW + "@refs/heads/verify/desktop-macos-android-support-signing",
+            "workflow": M.REPOSITORY + "/" + M.WORKFLOW + "@refs/heads/main",
             "sourceNominationSha256": M.UPSTREAM_SHA256,
             "signer": {"teamIdentifier": "7CGZ2343AA", "certificateSha1": "5effa7d19bbe005b19c1617833cbe22186c2af96",
                        "producerProfileSha256": pin(profiles()["producer_profile_raw"])["sha256"],
                        "serviceProfileSha256": pin(profiles()["service_profile_raw"])["sha256"]},
             "archives": archive_rows, "nativeMembers": native_rows,
-            "notarizationQualified": False, "productReady": False, "outerExitRequired": True,
-            "sourcePost": True, "inputPost": True, "nonDeliveryScratchRetired": True, "originalsClosed": True,
-            "nativeOriginals": [{"role": role, "entered": True, "returned": True, "capturesSettled": True,
-                                 "returncode": 0, "stdoutSha256": "e" * 64, "stderrSha256": "f" * 64} for role in roles],
-            "credentialOriginalsSha256": "d" * 64, "credentialOriginalCount": 57,
-            "credentialContexts": [{"purpose": row["role"], "searchRestored": True, "defaultUnchanged": True,
-                                    "retired": True, "closed": True} for row in value["members"]]}
+            "notarizationQualified": False, "productReady": False, "signingTool": "apple-codesign 0.29.0",
+            "nativeOriginals": [{"role": role, "returncode": 0, "stdoutSha256": "e" * 64, "stderrSha256": "f" * 64}
+                                for role in roles]}
 
 
 def fixture():
@@ -260,21 +256,17 @@ class SignedSupportDataTests(unittest.TestCase):
             ("native missing", lambda r: r["nativeOriginals"].pop()),
             ("native failure", lambda r: r["nativeOriginals"][0].update(returncode=1)),
             ("native bool status", lambda r: r["nativeOriginals"][0].update(returncode=False)),
-            ("capture unsettled", lambda r: r["nativeOriginals"][0].update(capturesSettled=False)),
             ("capture hash", lambda r: r["nativeOriginals"][0].update(stdoutSha256="unrecorded")),
-            ("credential count", lambda r: r.update(credentialOriginalCount=56)),
-            ("credential hash", lambda r: r.update(credentialOriginalsSha256="unrecorded")),
-            ("credential order", lambda r: r["credentialContexts"].reverse()),
-            ("credential context missing", lambda r: r["credentialContexts"].pop()),
-            ("search list changed", lambda r: r["credentialContexts"][0].update(searchRestored=False)),
-            ("default changed", lambda r: r["credentialContexts"][0].update(defaultUnchanged=False)),
-            ("credential unretired", lambda r: r["credentialContexts"][0].update(retired=False)),
-            ("credential unclosed", lambda r: r["credentialContexts"][0].update(closed=False)),
+            ("native extra field", lambda r: r["nativeOriginals"][0].update(entered=True)),
+            ("signing tool", lambda r: r.update(signingTool="codesign")),
+            ("old signing tool", lambda r: r.update(signingTool="apple-codesign 0.28.0")),
+            ("legacy kind", lambda r: r.update(kind="macos-android-support-signed-v1")),
+            ("verification ref", lambda r: r.update(workflow=M.REPOSITORY + "/" + M.WORKFLOW + "@refs/heads/verify/x")),
+            ("pull request ref", lambda r: r.update(workflow=M.REPOSITORY + "/" + M.WORKFLOW + "@refs/pull/1/merge")),
+            ("other workflow", lambda r: r.update(workflow=M.REPOSITORY + "/.github/workflows/other.yml@refs/heads/main")),
             ("unknown", lambda r: r.update(accepted=True)),
-            ("missing", lambda r: r.pop("sourcePost")),
+            ("missing", lambda r: r.pop("signingTool")),
         ]
-        mutations += [("finality " + key, lambda r, key=key: r.update({key: False}))
-                      for key in ("outerExitRequired", "sourcePost", "inputPost", "originalsClosed", "nonDeliveryScratchRetired")]
         mutations += [("overclaim " + key, lambda r, key=key: r.update({key: True}))
                       for key in ("notarizationQualified", "productReady")]
         for label, mutate in mutations:

@@ -21,8 +21,8 @@ PROFILE = "android-registered-macos-arm64-v1"
 INTEL_PROFILE = "android-registered-macos-x86_64-v1"
 # The Mac-only signed derivative is enrolled in android-support-signed.json.
 # Common CLI/Linux policy still requires the original upstream publication.
-BUNDLETOOL_SIGNED_SHA256 = "b87fef6d0b3c7a6c43debb7b069639136af549d8b0f0bb7bac452328f0eb5a18"
-BUNDLETOOL_SIGNED_BYTES = 32494771
+BUNDLETOOL_SIGNED_SHA256 = "bbe9936b8ad373757e12ea34614e3ebbf3c4d9e71d6b5f64721d04019edc246d"
+BUNDLETOOL_SIGNED_BYTES = 32510380
 PREFIX = "/Library/Application Support/MobileReleaseKit/android"
 OS_PROFILE = "macos26-arm64-sealed-system-v1"
 INTEL_OS_PROFILE = "macos26-x86_64-sealed-system-v1"

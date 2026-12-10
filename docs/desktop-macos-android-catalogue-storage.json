@@ -13,35 +13,35 @@
           {
             "bytes": 574528,
             "kind": "headers",
-            "path": "android_supplier_macos_catalogue_assets/arm64_05a9962e247aa65b647535a349cad6446820fd2fa876325e47d4ea4f6e8e7b18.bin",
-            "sha256": "05a9962e247aa65b647535a349cad6446820fd2fa876325e47d4ea4f6e8e7b18"
+            "path": "android_supplier_macos_catalogue_assets/arm64_78ea388e679ab5ceb58d7e95dccf6fd44c120b38fee92d6181547898c225ea8e.bin",
+            "sha256": "78ea388e679ab5ceb58d7e95dccf6fd44c120b38fee92d6181547898c225ea8e"
           },
           {
             "bytes": 2464464,
             "kind": "records",
-            "path": "android_supplier_macos_catalogue_assets/arm64_records_16a691ed63f9b8f455e05a9cd00800306ce57083baf6522f2ac171801a313982.bin",
-            "sha256": "16a691ed63f9b8f455e05a9cd00800306ce57083baf6522f2ac171801a313982"
+            "path": "android_supplier_macos_catalogue_assets/arm64_records_051bb1e229699b25cd92953044e87800a7c4fef027fd07e7c94637cf8be06883.bin",
+            "sha256": "051bb1e229699b25cd92953044e87800a7c4fef027fd07e7c94637cf8be06883"
           },
           {
             "bytes": 5520680,
             "kind": "strings",
-            "path": "android_supplier_macos_catalogue_assets/arm64_strings_7b298479dc1b213264c097b5958ee30c36fc03674036b920ec5bb6247c8d045f.bin",
-            "sha256": "7b298479dc1b213264c097b5958ee30c36fc03674036b920ec5bb6247c8d045f"
+            "path": "android_supplier_macos_catalogue_assets/arm64_strings_6f738cb611a1e1e5e468d395ecefe7afcf0845a1f063fd6f6afa2b4d9d64c06a.bin",
+            "sha256": "6f738cb611a1e1e5e468d395ecefe7afcf0845a1f063fd6f6afa2b4d9d64c06a"
           }
         ],
-        "bytes": 720044,
+        "bytes": 720045,
         "headers": [
           {
             "bytes": 4096,
             "name": "CAT_H0_PREFIX",
             "offset": 0,
-            "sha256": "3e426bf96704fdf2839b0dcc5abc6aa7312fc3984f601119a6697439dbfd219c"
+            "sha256": "3f13c96ee3e6e313099113728d5942dd4b67212a555e530513edd61138809593"
           },
           {
             "bytes": 2512,
             "name": "CAT_H0_COMMANDS",
             "offset": 4096,
-            "sha256": "4cfe26f5628db0ab4a64d8abf85d722286013cae978495442ca882e0227f37f4"
+            "sha256": "d5eed9c1932915976b2d0f6741f9d9e39ac162db00b350139ca3084bf6e1a3ff"
           },
           {
             "bytes": 4096,
@@ -95,13 +95,13 @@
             "bytes": 4096,
             "name": "CAT_H5_PREFIX",
             "offset": 30000,
-            "sha256": "660ebcb765bffb0a838cd74a921da15744fa8917da502314ae5c119bbc23458e"
+            "sha256": "7232b73ab04c567ecd8e3d2106f2df09a01c536d0179fab5db07ac6e77af74dd"
           },
           {
             "bytes": 2624,
             "name": "CAT_H5_COMMANDS",
             "offset": 34096,
-            "sha256": "8f8da2de3e72b448a26b1a216fdc3a9d1a3e87f5843ac718806b56526e14abd1"
+            "sha256": "57bf9a13c13e4b50f14b9ddf79151845c2fac6d7f80c74246d763e9c512c7f99"
           },
           {
             "bytes": 4096,
@@ -1148,20 +1148,20 @@
             "sha256": "00da9fad5cfd6b4734931e95b1e141b927d3578e156e981abc84242e935f5a0c"
           }
         ],
-        "sha256": "429d95bd08eafc48c9595068ee9f372c20fefb87e76710ebdeb96be2e9062a0c",
+        "sha256": "dea1d3b6d31513258c2bcad9d8a0aaccd4b0494d4106b79ca331e6cb3ef5a613",
         "typedTables": {
           "assets": [
             {
               "bytes": 2464464,
               "kind": "records",
-              "path": "android_supplier_macos_catalogue_assets/arm64_records_16a691ed63f9b8f455e05a9cd00800306ce57083baf6522f2ac171801a313982.bin",
-              "sha256": "16a691ed63f9b8f455e05a9cd00800306ce57083baf6522f2ac171801a313982"
+              "path": "android_supplier_macos_catalogue_assets/arm64_records_051bb1e229699b25cd92953044e87800a7c4fef027fd07e7c94637cf8be06883.bin",
+              "sha256": "051bb1e229699b25cd92953044e87800a7c4fef027fd07e7c94637cf8be06883"
             },
             {
               "bytes": 5520680,
               "kind": "strings",
-              "path": "android_supplier_macos_catalogue_assets/arm64_strings_7b298479dc1b213264c097b5958ee30c36fc03674036b920ec5bb6247c8d045f.bin",
-              "sha256": "7b298479dc1b213264c097b5958ee30c36fc03674036b920ec5bb6247c8d045f"
+              "path": "android_supplier_macos_catalogue_assets/arm64_strings_6f738cb611a1e1e5e468d395ecefe7afcf0845a1f063fd6f6afa2b4d9d64c06a.bin",
+              "sha256": "6f738cb611a1e1e5e468d395ecefe7afcf0845a1f063fd6f6afa2b4d9d64c06a"
             }
           ],
           "before": {
@@ -1706,8 +1706,8 @@
             }
           ],
           "source": {
-            "bytes": 720044,
-            "sha256": "429d95bd08eafc48c9595068ee9f372c20fefb87e76710ebdeb96be2e9062a0c"
+            "bytes": 720045,
+            "sha256": "dea1d3b6d31513258c2bcad9d8a0aaccd4b0494d4106b79ca331e6cb3ef5a613"
           },
           "strings": 84709,
           "supplierAuthority": false
@@ -1733,47 +1733,47 @@
           {
             "bytes": 582616,
             "kind": "headers",
-            "path": "android_supplier_macos_catalogue_assets/x86_64_7ea3b0fecccb9b3dcaaff6af0c59469d3976dd4422a02fecd81d23920b3c3a70.bin",
-            "sha256": "7ea3b0fecccb9b3dcaaff6af0c59469d3976dd4422a02fecd81d23920b3c3a70"
+            "path": "android_supplier_macos_catalogue_assets/x86_64_5af5ef2323e8712a83c14addf7f8cf45f622f56c9b873c1963ef31b1072dc18f.bin",
+            "sha256": "5af5ef2323e8712a83c14addf7f8cf45f622f56c9b873c1963ef31b1072dc18f"
           },
           {
             "bytes": 2464160,
             "kind": "records",
-            "path": "android_supplier_macos_catalogue_assets/x86_64_records_a67db67eb49769c97f28fa5f4234d146647a4c1b1c910532dc1c701a8c958e3b.bin",
-            "sha256": "a67db67eb49769c97f28fa5f4234d146647a4c1b1c910532dc1c701a8c958e3b"
+            "path": "android_supplier_macos_catalogue_assets/x86_64_records_08330bbc4362e95f73a84c5b9c9a7049385519916c334aab2cacbb517a3b3ea6.bin",
+            "sha256": "08330bbc4362e95f73a84c5b9c9a7049385519916c334aab2cacbb517a3b3ea6"
           },
           {
             "bytes": 5520210,
             "kind": "strings",
-            "path": "android_supplier_macos_catalogue_assets/x86_64_strings_2c20a82ec44dba34f764cf28811d8a6b7baacf6fcd85cf4bdc1ea866e1179124.bin",
-            "sha256": "2c20a82ec44dba34f764cf28811d8a6b7baacf6fcd85cf4bdc1ea866e1179124"
+            "path": "android_supplier_macos_catalogue_assets/x86_64_strings_248731b8e022d0f4b1cff9369c17ed394a693f4fd43124ffa0c95b8758917efb.bin",
+            "sha256": "248731b8e022d0f4b1cff9369c17ed394a693f4fd43124ffa0c95b8758917efb"
           }
         ],
-        "bytes": 720326,
+        "bytes": 720327,
         "headers": [
           {
             "bytes": 4096,
             "name": "CAT_H0_PREFIX",
             "offset": 0,
-            "sha256": "83e1b118811ef01b4228b5f56cd91aca73ce72d99e090b0051b8e3a040d13398"
+            "sha256": "c0d1a7fcad2fc91dc0052ea39bd74d6dff579ef5ea20abc39d2ab1cea3c2456a"
           },
           {
             "bytes": 1904,
             "name": "CAT_H0_COMMANDS",
             "offset": 4096,
-            "sha256": "6ac348ffebf22c44e30d69a6b7421db7dd201465cff1c589e6b8d10a671eb00c"
+            "sha256": "03ffaa8635d40d8698e5d8693b49a551df869dba283f751bb128dded45ee6efc"
           },
           {
             "bytes": 4096,
             "name": "CAT_H1_PREFIX",
             "offset": 6000,
-            "sha256": "3e426bf96704fdf2839b0dcc5abc6aa7312fc3984f601119a6697439dbfd219c"
+            "sha256": "3f13c96ee3e6e313099113728d5942dd4b67212a555e530513edd61138809593"
           },
           {
             "bytes": 2504,
             "name": "CAT_H1_COMMANDS",
             "offset": 10096,
-            "sha256": "ce703e58ae5f4b1c50ba7a31a5912674dd2703af356a13353470bf36d0ad75b9"
+            "sha256": "cb85d3c4ae199da00813020ac106e234bee7c284dd98564cddd3a13748d51618"
           },
           {
             "bytes": 4096,
@@ -1839,13 +1839,13 @@
             "bytes": 4096,
             "name": "CAT_H7_PREFIX",
             "offset": 41208,
-            "sha256": "660ebcb765bffb0a838cd74a921da15744fa8917da502314ae5c119bbc23458e"
+            "sha256": "7232b73ab04c567ecd8e3d2106f2df09a01c536d0179fab5db07ac6e77af74dd"
           },
           {
             "bytes": 2552,
             "name": "CAT_H7_COMMANDS",
             "offset": 45304,
-            "sha256": "67a2953a9b4896ee58dbbb27d30877dc165a3f4c3c21280b9818289b5f77ead3"
+            "sha256": "dfe6a84b0811fe758a5f7858409139d3e4533f6e7b8e4b82953ce955e40bfad6"
           },
           {
             "bytes": 4096,
@@ -2892,20 +2892,20 @@
             "sha256": "b3bdd358c6a2fa59da41831fd390284587a5f8ff4ac10e97e09e2e8aad972f96"
           }
         ],
-        "sha256": "b44569f94af28e8ce2c7a900bcefb223d23ddee919ac519abf43ccb01e438526",
+        "sha256": "b1ce34c3a432e72cb1c07bf9e092cd2580aa94a647b3bea86bbd6dedda6ab768",
         "typedTables": {
           "assets": [
             {
               "bytes": 2464160,
               "kind": "records",
-              "path": "android_supplier_macos_catalogue_assets/x86_64_records_a67db67eb49769c97f28fa5f4234d146647a4c1b1c910532dc1c701a8c958e3b.bin",
-              "sha256": "a67db67eb49769c97f28fa5f4234d146647a4c1b1c910532dc1c701a8c958e3b"
+              "path": "android_supplier_macos_catalogue_assets/x86_64_records_08330bbc4362e95f73a84c5b9c9a7049385519916c334aab2cacbb517a3b3ea6.bin",
+              "sha256": "08330bbc4362e95f73a84c5b9c9a7049385519916c334aab2cacbb517a3b3ea6"
             },
             {
               "bytes": 5520210,
               "kind": "strings",
-              "path": "android_supplier_macos_catalogue_assets/x86_64_strings_2c20a82ec44dba34f764cf28811d8a6b7baacf6fcd85cf4bdc1ea866e1179124.bin",
-              "sha256": "2c20a82ec44dba34f764cf28811d8a6b7baacf6fcd85cf4bdc1ea866e1179124"
+              "path": "android_supplier_macos_catalogue_assets/x86_64_strings_248731b8e022d0f4b1cff9369c17ed394a693f4fd43124ffa0c95b8758917efb.bin",
+              "sha256": "248731b8e022d0f4b1cff9369c17ed394a693f4fd43124ffa0c95b8758917efb"
             }
           ],
           "before": {
@@ -3450,8 +3450,8 @@
             }
           ],
           "source": {
-            "bytes": 720326,
-            "sha256": "b44569f94af28e8ce2c7a900bcefb223d23ddee919ac519abf43ccb01e438526"
+            "bytes": 720327,
+            "sha256": "b1ce34c3a432e72cb1c07bf9e092cd2580aa94a647b3bea86bbd6dedda6ab768"
           },
           "strings": 84701,
           "supplierAuthority": false

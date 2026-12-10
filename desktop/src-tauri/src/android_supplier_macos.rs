@@ -107,10 +107,10 @@ const NATIVE_ARCHIVES: &[NativeArchivePin] = &[
             NativeResourcePin { member: "org/jetbrains/kotlin/org/fusesource/jansi/internal/native/Windows/x86_64/jansi.dll", bytes: 127010,
                 sha256: "d23fc9293b68781d43314403048d6dc655fa4620b6b4db3dcd345c52c332a2f4", mode: 0o0, kind: NativeResourceKind::OtherPlatformPe },
         ] },
-    NativeArchivePin { path: "bundletool/bundletool.jar", bytes: 32494771,
-        sha256: "b87fef6d0b3c7a6c43debb7b069639136af549d8b0f0bb7bac452328f0eb5a18", members: &[
-            NativeResourcePin { member: "com/sun/jna/darwin/libjnidispatch.jnilib", bytes: 237664,
-                sha256: "287f2e19f62834b151a3bc36fbe8bf12e026e314dfa6e8ce5e40bf9f4461359f", mode: 0o0, kind: NativeResourceKind::BundletoolDarwinI386X64 },
+    NativeArchivePin { path: "bundletool/bundletool.jar", bytes: 32510380,
+        sha256: "bbe9936b8ad373757e12ea34614e3ebbf3c4d9e71d6b5f64721d04019edc246d", members: &[
+            NativeResourcePin { member: "com/sun/jna/darwin/libjnidispatch.jnilib", bytes: 236240,
+                sha256: "f31418e09bf324e167195c71cd8e5477dcd9feca4a7e0ff44dfa614ebe1b40fe", mode: 0o0, kind: NativeResourceKind::BundletoolDarwinI386X64 },
             NativeResourcePin { member: "com/sun/jna/freebsd-x86-64/libjnidispatch.so", bytes: 112729,
                 sha256: "38c4aa3bd608dd4c302dd0f264bb123c87d8772b4df0ad2414e4b0a0d1cba021", mode: 0o0, kind: NativeResourceKind::OtherPlatformElf },
             NativeResourcePin { member: "com/sun/jna/freebsd-x86/libjnidispatch.so", bytes: 105753,
@@ -151,8 +151,8 @@ const NATIVE_ARCHIVES: &[NativeArchivePin] = &[
                 sha256: "04c9a8ab43d1eb616b84d0686c8ae1d881ef03fe4f3aa26511e5b19d35ef16af", mode: 0o0, kind: NativeResourceKind::OtherPlatformPe },
             NativeResourcePin { member: "linux/aapt2", bytes: 6511488,
                 sha256: "f2652fdbfcec58657ab718b28abf6b6d7ac90d61a8298341d86c8d837a6d7e98", mode: 0o100755, kind: NativeResourceKind::OtherPlatformElf },
-            NativeResourcePin { member: "macos/aapt2", bytes: 11155600,
-                sha256: "f92ad6590ec0af754fa653a8adf0d81744ccaf2bc1cd8c57b235d4cd797e120a", mode: 0o100755, kind: NativeResourceKind::Arm64 },
+            NativeResourcePin { member: "macos/aapt2", bytes: 11184592,
+                sha256: "059b084918a80c299af9fcae7fec45dbaecbfa51d2cabfd853018dc8e1ed3584", mode: 0o100755, kind: NativeResourceKind::Arm64 },
             NativeResourcePin { member: "windows/aapt2.exe", bytes: 4106240,
                 sha256: "c8c138022012e577aa4d3d3808079e017c8746d876ceaf10decefdc0645508cb", mode: 0o100755, kind: NativeResourceKind::OtherPlatformPe },
         ] },
@@ -249,8 +249,8 @@ const NATIVE_ARCHIVES: &[NativeArchivePin] = &[
 // Its relative RPATHs are not admitted provider roots or native launch authority.
 const BUNDLETOOL_MANIFEST_NATIVE: native_profile::MachPin = native_profile::MachPin {
     prefix_bytes: 4096,
-    prefix_sha256: "3e426bf96704fdf2839b0dcc5abc6aa7312fc3984f601119a6697439dbfd219c",
-    commands_sha256: "4cfe26f5628db0ab4a64d8abf85d722286013cae978495442ca882e0227f37f4",
+    prefix_sha256: "3f13c96ee3e6e313099113728d5942dd4b67212a555e530513edd61138809593",
+    commands_sha256: "d5eed9c1932915976b2d0f6741f9d9e39ac162db00b350139ca3084bf6e1a3ff",
     file_type: 2, install_name: None, loads: &["/usr/lib/libSystem.B.dylib"],
     rpaths: &["@loader_path/../lib64", "@loader_path/lib64"],
 };
@@ -294,15 +294,15 @@ const INTEL_CURRENT_NATIVE: &[(&str, &str, native_profile::MachPin)] = &[
         rpaths: &[],
     }),
     ("bundletool/bundletool.jar", "com/sun/jna/darwin/libjnidispatch.jnilib", native_profile::MachPin {
-        prefix_bytes: 4096, prefix_sha256: "83e1b118811ef01b4228b5f56cd91aca73ce72d99e090b0051b8e3a040d13398",
-        commands_sha256: "6ac348ffebf22c44e30d69a6b7421db7dd201465cff1c589e6b8d10a671eb00c", file_type: 6,
+        prefix_bytes: 4096, prefix_sha256: "c0d1a7fcad2fc91dc0052ea39bd74d6dff579ef5ea20abc39d2ab1cea3c2456a",
+        commands_sha256: "03ffaa8635d40d8698e5d8693b49a551df869dba283f751bb128dded45ee6efc", file_type: 6,
         install_name: Some("libjnidispatch.jnilib"),
         loads: &["/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM", "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "/usr/lib/libSystem.B.dylib", "/usr/lib/libgcc_s.1.dylib"],
         rpaths: &[],
     }),
     ("bundletool/bundletool.jar", "macos/aapt2", native_profile::MachPin {
-        prefix_bytes: 4096, prefix_sha256: "3e426bf96704fdf2839b0dcc5abc6aa7312fc3984f601119a6697439dbfd219c",
-        commands_sha256: "ce703e58ae5f4b1c50ba7a31a5912674dd2703af356a13353470bf36d0ad75b9", file_type: 2,
+        prefix_bytes: 4096, prefix_sha256: "3f13c96ee3e6e313099113728d5942dd4b67212a555e530513edd61138809593",
+        commands_sha256: "cb85d3c4ae199da00813020ac106e234bee7c284dd98564cddd3a13748d51618", file_type: 2,
         install_name: None,
         loads: &["/usr/lib/libSystem.B.dylib"],
         rpaths: &["@loader_path/../lib64", "@loader_path/lib64"],
@@ -433,7 +433,7 @@ fn fixed_manifest() -> Option<FixedManifest<'static>> {
     if value.schema_version != 1 || value.platform != "macos" { return None; }
     Some(value)
 }
-const SIGNED_SUPPORT_SOURCE_SHA: &str = "64c77de1505c4d8a71b848349609d26c2bef49a1bc61f277ce5d5a0a31ad59a9";
+const SIGNED_SUPPORT_SOURCE_SHA: &str = "b5bb74ef6413b5ef47c4564c0373badfb078d971637ff7b2d0a8accfc7101e43";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SignedPin<'a> { size: u64, sha256: &'a str }
@@ -483,19 +483,19 @@ fn fixed_signed_manifest() -> Option<SignedManifest<'static>> {
     signed_manifest_data(SOURCE)
 }
 fn signed_manifest_data(source: &[u8]) -> Option<SignedManifest<'_>> {
-    if source.len() != 3942 || !policy::digest_matches(source, SIGNED_SUPPORT_SOURCE_SHA) { return None; }
+    if source.len() != 3920 || !policy::digest_matches(source, SIGNED_SUPPORT_SOURCE_SHA) { return None; }
     let value: SignedManifest<'_> = serde_json::from_slice(source).ok()?;
     let p = &value.producer;
     if value.schema_version != 1 || value.kind != "mrk-macos-signed-android-support-v1"
         || value.upstream_manifest_sha256 != "3450a83882cecdc9d8e402380ccf21e6dc5cec65382cbc7c18b4e6ff6a9aeb8f"
         || (p.repository, p.source_commit, p.source_tree, p.workflow, p.run_id, p.run_attempt,
             p.artifact_id, p.artifact_name, p.artifact_sha256) !=
-           ("Apdelrahman1911/mobile-release-kit", "8e4a942c5f23dd6bfd850ddd31b6addf347fc0b3",
-            "316dd3a8e5314b88382609745f55f85c6ac6ac84", ".github/workflows/macos-release-linux.yml",
-            "38109802320", "1", "11691308054", "macos-signed-android-support",
-            "7c921bd7a1b95c18a82b51c582999a2413996d1cfb8a931d69dae7db902254b2")
+           ("Apdelrahman1911/mobile-release-kit", "fe652fea701dcf575c6fbed90c87d769c9026356",
+            "908a48b9fe14f198c2cc845a9e2ec93f9c90d1fb", ".github/workflows/macos-release-linux.yml",
+            "48490279911", "1", "16374199233", "macos-signed-android-support",
+            "7ec589fed5ab406b5150d483e57619e0599083607da2d4ab71e3b8dd30632602")
         || (value.receipt.file_name, value.receipt.size, value.receipt.sha256) !=
-           ("android-support-signed-receipt.json", 7246, "e2173da3cfe294ea8dd8d1365c115973d5b20c9fb90eb2b315dbfb7a34234918") { return None; }
+           ("android-support-signed-receipt.json", 6192, "ee94d6cc7d05907836345f09db99004c9773032e62626d5a7392ef86203a1e3b") { return None; }
     let roles = [("bundletool-aapt2", "bundletool", "macos/aapt2"),
         ("bundletool-jna", "bundletool", "com/sun/jna/darwin/libjnidispatch.jnilib"), ("agp-aapt2", "aapt2", "aapt2")];
     for (index, (member, expected)) in value.members.iter().zip(roles).enumerate() {
@@ -3484,10 +3484,10 @@ mod tests {
         // signed-support relation may authorize these installed bytes.
         let signed_source = include_bytes!("../../macos-installed-inputs/android-support-signed.json");
         let signed = signed_manifest_data(signed_source).unwrap();
-        assert_eq!(signed.producer.run_id, "38109802320");
+        assert_eq!(signed.producer.run_id, "48490279911");
         assert!(2 * size_of::<SignedManifest<'static>>() + size_of::<FixedManifest<'static>>() < 16 * 1024,
             "borrowed fixed-recipe structs fit the retained 256KiB structural allowance");
-        assert_eq!(signed.receipt.sha256, "e2173da3cfe294ea8dd8d1365c115973d5b20c9fb90eb2b315dbfb7a34234918");
+        assert_eq!(signed.receipt.sha256, "ee94d6cc7d05907836345f09db99004c9773032e62626d5a7392ef86203a1e3b");
         let mut changed_source = signed_source.to_vec();
         changed_source[0] ^= 1;
         assert!(signed_manifest_data(&changed_source).is_none());
