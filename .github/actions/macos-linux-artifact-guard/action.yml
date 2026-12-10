@@ -3,7 +3,9 @@ description: >-
   Fail unless the given directory holds no PKCS#12, .p8, password, notary JSON or PEM private-key
   material and no symlink. Run after the wipe step and before upload-artifact.
 inputs:
-  path: {required: true, description: Directory about to be uploaded}
+  path:
+    required: true
+    description: 'Directory about to be uploaded'
 runs:
   using: composite
   steps:

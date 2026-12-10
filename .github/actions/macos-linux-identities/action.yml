@@ -6,11 +6,21 @@ description: >-
   runner user; nothing secret is printed. Pair with macos-linux-wipe-keys (if: always()) and
   macos-linux-artifact-guard before any upload.
 inputs:
-  app-p12: {required: true, description: Developer ID Application PKCS#12, base64}
-  app-p12-password: {required: true, description: Its password}
-  installer-p12: {required: true, description: Developer ID Installer PKCS#12, base64}
-  installer-p12-password: {required: true, description: Its password}
-  notary-p8: {required: true, description: App Store Connect API key (.p8), base64}
+  app-p12:
+    required: true
+    description: 'Developer ID Application PKCS#12 (base64)'
+  app-p12-password:
+    required: true
+    description: 'Its password'
+  installer-p12:
+    required: true
+    description: 'Developer ID Installer PKCS#12 (base64)'
+  installer-p12-password:
+    required: true
+    description: 'Its password'
+  notary-p8:
+    required: true
+    description: 'App Store Connect API key .p8 (base64)'
 runs:
   using: composite
   steps:
