@@ -20,6 +20,7 @@ on:
       - desktop/helpers/**
       - desktop/src-tauri/**
       - desktop/tools/macos_linux_suppliers.py
+      - desktop/tools/macos_linux_release.py
       - desktop/tools/macos_linux_enroll_fixtures.py
       - .github/actions/macos-linux-*/**
   workflow_dispatch:
@@ -83,9 +84,9 @@ jobs:
             echo "MRK_IMAGE_RELEASE_ID=$release"
             echo "MRK_VERSION=$version"
             echo "MACOSX_DEPLOYMENT_TARGET=$MACOS_MIN"
-            echo "OUT=$RUNNER_TEMP/components"
+            echo "W=$RUNNER_TEMP/work"
           } >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/components"
+          mkdir -p "$RUNNER_TEMP/work/components"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
           rustc +"$RUSTUP_TOOLCHAIN" -vV | sed -n '1,4p'
           echo "release=$release version=$version"
@@ -103,88 +104,94 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
 
-      - name: C entry and facades (clang, libSystem only)
+      - name: C entry and facades (clang, libSystem only; the Mac builder's exact sources and flags)
         shell: bash
         run: |
           set -euo pipefail
+          OUT="$W/components"
           cc=(clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -x c -std=c11 -Wall -Wextra -Werror -O2 -DMRK_ENTRY_METADATA_ONLY=1)
           e=desktop/native/macos-installed-entry
           "${cc[@]}" "$e/entry.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/mrk-macos-entry"
           for role in desktop resident; do
-            name=$([ $role = desktop ] && echo mobile-release-kit-desktop || echo mrk-android-register)
+            name=$([ "$role" = desktop ] && echo mobile-release-kit-desktop || echo mrk-android-register)
             "${cc[@]}" -DMRK_IMAGE_SOURCE_COMMIT="\"$MRK_MACOS_INSTALL_SOURCE_COMMIT\"" -DMRK_IMAGE_RELEASE_ID="\"$MRK_IMAGE_RELEASE_ID\"" \
-              "$e/${role}_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/$name"
+              "$e/${role}_facade.c" "$e/gate.c" desktop/src-tauri/src/macos_install_fixed_paths.rs -o "$OUT/$name"
           done
 
-      - name: Objective-C Applications launcher and Remove-image uninstaller
+      - name: Applications launcher bundle (Objective-C port) and Remove-image uninstaller
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
+          OUT="$W/components"; l=desktop/native/macos-applications-launcher
           oc=(clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -fobjc-arc -O2 -Wall -Werror)
-          "${oc[@]}" -framework AppKit -framework Security desktop/native/macos-applications-launcher/main.m -o "$OUT/mrk-macos-launcher"
+          app="$OUT/MobileReleaseKitLauncher.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          "${oc[@]}" -framework AppKit -framework Security "$l/main.m" -o "$app/Contents/MacOS/mrk-macos-launcher"
+          install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
+          install -m 0644 desktop/src-tauri/icons/icon.png "$app/Contents/Resources/icon.png"
           "${oc[@]}" -framework AppKit desktop/native/macos-uninstaller/main.m -o "$OUT/mrk-macos-uninstaller"
 
-      - name: Rust desktop image (cdylib)
+      - name: Resident image (cdylib; the Mac builder's opt-level overrides)
         if: ${{ !cancelled() }}
         shell: bash
+        working-directory: desktop/helpers/macos-android-register
         run: |
-          set -euo pipefail; start=$(date +%s)
-          CARGO_TARGET_DIR="$RUNNER_TEMP/t-desktop-image" cargo build --locked --release \
-            --manifest-path desktop/helpers/macos-desktop-image/Cargo.toml --lib --target "$TARGET"
-          find "$RUNNER_TEMP/t-desktop-image/$TARGET/release" -maxdepth 1 -name '*.dylib' -exec cp {} "$OUT/" \;
-          echo "desktop image seconds: $(( $(date +%s) - start ))"
-
-      - name: Rust resident image (cdylib)
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          set -euo pipefail; start=$(date +%s)
-          CARGO_TARGET_DIR="$RUNNER_TEMP/t-resident" cargo build --locked --release \
-            --manifest-path desktop/helpers/macos-android-register/Cargo.toml \
+          set -euo pipefail
+          CARGO_TARGET_DIR="$W/targets/resident" cargo build --manifest-path Cargo.toml --locked --release \
             --config profile.release.package.mobile-release-kit-desktop.opt-level=1 \
             --config profile.release.package.mrk-android-catalogue-schema.opt-level=1 \
-            --lib --target "$TARGET"
-          cp "$RUNNER_TEMP/t-resident/$TARGET/release/libmrk_resident_image.dylib" "$OUT/"
-          echo "resident image seconds: $(( $(date +%s) - start ))"
+            --target "$TARGET" --lib --message-format=json-render-diagnostics > "$W/resident-build.jsonl"
 
-      - name: Rust vault helper
+      - name: Vault helper
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
-          CARGO_TARGET_DIR="$RUNNER_TEMP/t-vault" cargo build --locked --release \
-            --manifest-path desktop/helpers/macos-vault-helper/Cargo.toml --target "$TARGET"
-          find "$RUNNER_TEMP/t-vault/$TARGET/release" -maxdepth 1 -type f -perm -u+x -exec cp {} "$OUT/" \;
+          CARGO_TARGET_DIR="$W/vault-helper-target" cargo build --manifest-path desktop/helpers/macos-vault-helper/Cargo.toml \
+            --locked --release --target "$TARGET" --message-format=json > "$W/vault-helper-build.jsonl"
+          h="$W/vault-helper-target/$TARGET/release/mrk-vault-keychain"
+          { echo "MRK_MACOS_VAULT_HELPER_SHA256=$(sha256sum "$h" | cut -d' ' -f1)"; echo "MRK_MACOS_VAULT_HELPER_BYTES=$(stat -c %s "$h")"; } >> "$GITHUB_ENV"
 
-      - name: Rust installed CLI, root installer and remover
+      - name: Desktop image (cdylib), remover, installed CLI and root installer
         if: ${{ !cancelled() }}
         shell: bash
         working-directory: desktop/src-tauri
         run: |
           set -euo pipefail
-          for spec in "installed-cli:mrk" "macos-installed-installer:mrk-macos-install" "macos-installed-remover:mrk-macos-remove"; do
-            feature=${spec%%:*}; bin=${spec#*:}; start=$(date +%s)
-            CARGO_TARGET_DIR="$RUNNER_TEMP/t-$bin" cargo build --locked --release --no-default-features --features "$feature" --bin "$bin" --target "$TARGET"
-            cp "$RUNNER_TEMP/t-$bin/$TARGET/release/$bin" "$OUT/"
-            echo "$bin seconds: $(( $(date +%s) - start ))"
-          done
+          CARGO_TARGET_DIR="$W/targets/desktop-image" cargo build --locked --release --manifest-path ../helpers/macos-desktop-image/Cargo.toml --lib \
+            --target "$TARGET" --message-format=json-render-diagnostics > "$W/normal-build.jsonl"
+          CARGO_TARGET_DIR="$W/remover-target" cargo build --locked --release --no-default-features --features macos-installed-remover \
+            --bin mrk-macos-remove --target "$TARGET" --message-format=json-render-diagnostics > "$W/remover-build.jsonl"
+          CARGO_TARGET_DIR="$W/installed-cli-target" cargo build --locked --release --no-default-features --features installed-cli \
+            --bin mrk --target "$TARGET" --message-format=json-render-diagnostics > "$W/installed-cli-build.jsonl"
+          CARGO_TARGET_DIR="$W/targets/installer" cargo build --locked --release --no-default-features --features macos-installed-installer \
+            --bin mrk-macos-install --target "$TARGET" --message-format=json-render-diagnostics > "$W/installer-build.jsonl"
 
-      - name: Check every Mach-O and record SHA-256
+      - name: The stager's own validators on every Linux-compiled component
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python3 -I desktop/tools/macos_linux_release.py probe --work "$W" --package-version "$MRK_VERSION"
+
+      - name: Collect the unsigned components and cargo records
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
-          cd "$OUT"; ls -la
-          for f in *; do python3 "$GITHUB_WORKSPACE/.ios-on-linux/scripts/verify-macho.py" "$f" || echo "verify-macho could not check $f"; done
-          for f in *; do echo "== $f"; llvm-objdump-18 --macho --dylibs-used "$f" | tail -n +2 | sed 's/ (compat.*//' ; done
-          sha256sum -- * | tee SHA256SUMS
+          c="$RUNNER_TEMP/collect"; mkdir -p "$c"
+          cp -a "$W/components/." "$c/"
+          cp "$W"/*-build.jsonl "$c/" 2>/dev/null || true
+          for f in targets/resident/$TARGET/release/libmrk_resident_image.dylib targets/desktop-image/$TARGET/release/libmrk_desktop_image.dylib \
+                   remover-target/$TARGET/release/mrk-macos-remove installed-cli-target/$TARGET/release/mrk \
+                   vault-helper-target/$TARGET/release/mrk-vault-keychain targets/installer/$TARGET/release/mrk-macos-install; do
+            [ -f "$W/$f" ] && cp "$W/$f" "$c/"
+          done
+          (cd "$c" && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: macos-components-unsigned
-          path: ${{ runner.temp }}/components
+          path: ${{ runner.temp }}/collect
           retention-days: 7
           if-no-files-found: warn
 
