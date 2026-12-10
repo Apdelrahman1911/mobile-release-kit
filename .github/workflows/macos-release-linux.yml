@@ -1005,7 +1005,11 @@ jobs:
           W="$MRK_MACOS_WORK"
           CARGO_TARGET_DIR="$W/cargo-target" cargo build --locked --release --manifest-path ../helpers/macos-desktop-image/Cargo.toml --lib \
             --target "$TARGET" --message-format=json-render-diagnostics > "$W/normal-build.jsonl"
-          echo "MRK_MACOS_DESKTOP_IMAGE_SHA256=$(sha256sum "$W/cargo-target/$TARGET/release/libmrk_desktop_image.dylib" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          # The Mac route restores this cargo output from a part artifact (a single-link file); keep it unsigned here.
+          cd "$GITHUB_WORKSPACE"
+          r=$(python3 -I desktop/tools/macos_linux_release.py single-link --path "$W/cargo-target/$TARGET/release/libmrk_desktop_image.dylib")
+          [[ "$r" =~ ^sha256=[0-9a-f]{64}$ ]]
+          echo "MRK_MACOS_DESKTOP_IMAGE_SHA256=${r#sha256=}" >> "$GITHUB_ENV"
       - name: Remover and installed CLI (no install inventory yet), then sign both
         shell: bash
         working-directory: desktop/src-tauri

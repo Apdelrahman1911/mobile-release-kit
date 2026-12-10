@@ -12,6 +12,8 @@ Subcommands:
   sign-file    Developer ID sign one Mach-O in place with rcodesign (hardened runtime,
                the fixed empty entitlements, Apple timestamp), then prove only the
                signature changed and re-admit it with the stager's validator.
+  single-link  Give one cargo output its own single-link file, as the Mac route's
+               part artifacts do, without changing a byte.
   sign-bundle  Sign one bundle's main executable and seal its resources like codesign
                without --deep (rcodesign --shallow, every nested path excluded), then
                prove no other file changed, nested code is not re-signed, and the
@@ -224,12 +226,18 @@ def main(argv=None) -> int:
     p.add_argument("--path", required=True, type=Path)
     p.add_argument("--identifier", required=True)
     p.add_argument("--role", required=True, choices=("macho", "entry", "resident-image", "desktop-image"))
+    p = sub.add_parser("single-link", help="replace a cargo hard link with a single-link copy of the same bytes (no signing)")
+    p.add_argument("--path", required=True, type=Path)
     p = sub.add_parser("sign-bundle")
     p.add_argument("--path", required=True, type=Path)
     p.add_argument("--role", required=True, choices=("launcher", "payload", "root"))
     args = parser.parse_args(argv)
     if args.command == "sign-file":
         return sign_file(args.path.absolute(), args.identifier, args.role)
+    if args.command == "single-link":
+        unlink_cargo_hardlink(args.path.absolute())
+        print("sha256=" + digest(regular(args.path.absolute())[0]))
+        return 0
     if args.command == "sign-bundle":
         return sign_bundle(args.path.absolute(), args.role)
     if args.command == "probe":
