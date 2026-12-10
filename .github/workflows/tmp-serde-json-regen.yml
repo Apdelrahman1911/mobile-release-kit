@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -38,7 +38,7 @@ jobs:
           REPORT_FILE: ${{ runner.temp }}/report.md
         run: |
           set -euo pipefail
-          git worktree add --detach "$RUNNER_TEMP/base" HEAD~1
+          git worktree add --detach "$RUNNER_TEMP/base" 4e856e758cbca6d37e88a7d975ffed03dc1a0b96
           cd "$RUNNER_TEMP/base"
           python3 -B desktop/tools/macos_third_party_notices.py generate --cache "$RUNNER_TEMP/npm-cache"
           python3 -B desktop/tools/macos_third_party_notices.py generate --platform Windows --cache "$RUNNER_TEMP/npm-cache"
