@@ -115,7 +115,7 @@ jobs:
           for role in desktop resident; do
             name=$([ "$role" = desktop ] && echo mobile-release-kit-desktop || echo mrk-android-register)
             "${cc[@]}" -DMRK_IMAGE_SOURCE_COMMIT="\"$MRK_MACOS_INSTALL_SOURCE_COMMIT\"" -DMRK_IMAGE_RELEASE_ID="\"$MRK_IMAGE_RELEASE_ID\"" \
-              "$e/${role}_facade.c" "$e/gate.c" desktop/src-tauri/src/macos_install_fixed_paths.rs -o "$OUT/$name"
+              "$e/${role}_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/$name"
           done
 
       - name: Applications launcher bundle (Objective-C port) and Remove-image uninstaller
