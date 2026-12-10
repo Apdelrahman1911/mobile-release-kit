@@ -138,7 +138,7 @@ mrk-android-catalogue-schema = { path = "../catalogues/macos-android-schema", ve
 mrk-android-catalogue-arm64 = { path = "../catalogues/macos-android-arm64", version = "=0.1.0", default-features = false }
 mrk-android-catalogue-x86_64 = { path = "../catalogues/macos-android-x86_64", version = "=0.1.0", default-features = false }
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = "=1.0.145"
+serde_json = "=1.0.157"
 plist = { version = "=1.10.1", default-features = false, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
 quick_xml = { package = "quick-xml", version = "=0.42.0", default-features = false }
 # Mechanical private-envelope observations only. No KDF, decryption, builder,
@@ -214,7 +214,7 @@ zbus = { path = "../vendor/zbus-5.19.0" }
 tauri-build = { version = "=2.6.3", optional = true, features = [] }
 sha2 = "=0.10.9"
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = "=1.0.145"
+serde_json = "=1.0.157"
 
 # The hosted Android compile input is opened through ordinary no-follow APIs.
 # These already-locked dependencies do not enable an Android runtime profile.

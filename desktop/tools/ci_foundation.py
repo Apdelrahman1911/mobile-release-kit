@@ -1809,7 +1809,7 @@ WINDOWS_INSTALLED_APP_LOCK_LOCALS = {
 # Fixed current Windows roles, not an allowlist derived from supplied metadata.
 # The common parsers do not enable any Apple native or signing operation.
 WINDOWS_INSTALLED_APP_DIRECT_ROLES = frozenset({
-    ("getrandom", "0.3.4"), ("serde", "1.0.228"), ("serde_json", "1.0.145"),
+    ("getrandom", "0.3.4"), ("serde", "1.0.228"), ("serde_json", "1.0.157"),
     ("sha2", "0.10.9"), ("tokio", "1.48.0"), ("mrk-windows-installed-native", "0.1.0"),
     ("plist", "1.10.1"), ("quick-xml", "0.42.0"), ("pkcs12", "0.1.0"),
     ("cms", "0.2.3"), ("der", "0.7.10"),
@@ -15632,15 +15632,15 @@ def windows_installed_fixed_normal_features(graph: dict) -> dict:
             "default": ["std"], "derive": ["serde_derive"],
             "serde_derive": ["dep:serde_derive"], "std": ["serde_core/std"],
         }, (("mobile-release-kit-desktop", "0.1.2", "=1.0.228", True, ["derive"]),)),
-        ("serde_json", "1.0.145", {
+        ("serde_json", "1.0.157", {
             "default": ["std"], "std": ["memchr/std", "serde_core/std"],
-        }, (("mobile-release-kit-desktop", "0.1.2", "=1.0.145", True, []),)),
+        }, (("mobile-release-kit-desktop", "0.1.2", "=1.0.157", True, []),)),
         # Parents precede core: metadata-only alloc/rc forwarding is not a
         # normal compiler grant. In this locked core manifest std does not
         # activate the alloc Cargo feature.
         ("serde_core", "1.0.228", {"result": [], "std": []}, (
             ("serde", "1.0.228", "=1.0.228", False, ["result"]),
-            ("serde_json", "1.0.145", "^1.0.220", False, []))),
+            ("serde_json", "1.0.157", "^1.0.220", False, []))),
     )
     corrected = {}
     for name, version, definitions, parents in contracts:
