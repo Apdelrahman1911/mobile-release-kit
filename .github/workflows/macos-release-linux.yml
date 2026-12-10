@@ -715,6 +715,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          # The Linux supplier artifact also carries its producer evidence; the transport is exactly the two originals.
+          mkdir -m 700 "$MRK_MACOS_WORK/fresh-python-evidence"
+          mv "$MRK_MACOS_WORK/fresh-python-transport/evidence" "$MRK_MACOS_WORK/fresh-python-transport/summary.json" \
+            "$MRK_MACOS_WORK/fresh-python-evidence/"
+          ls -la "$MRK_MACOS_WORK/fresh-python-transport"
           env -i PATH=/usr/bin:/bin HOME="$MRK_MACOS_WORK" TMPDIR="$MRK_MACOS_WORK" LANG=C LC_ALL=C TZ=UTC \
             "$(command -v python3)" -I -S -B desktop/tools/macos_python_supplier_transport.py --target "$MRK_MACOS_TARGET" \
             --transport-root "$MRK_MACOS_WORK/fresh-python-transport" --expected-supplier "$MRK_MACOS_PYTHON_SUPPLIER_SHA256" \
