@@ -3589,8 +3589,8 @@ def android_signed_source():
     """
   source = DESKTOP / "tools/macos_android_support_signed.py"
   module_name = "mrk_android_signed_support_data"
-  with github_tool_leaf(source, 17486) as body:
-    need(len(body) == 17486 and digest(body) == ANDROID_SIGNED_REDUCER_SHA,
+  with github_tool_leaf(source, 17029) as body:
+    need(len(body) == 17029 and digest(body) == ANDROID_SIGNED_REDUCER_SHA,
        "android-support-source-loader")
     need(module_name not in sys.modules, "android-support-loader-collision")
     spec = importlib.util.spec_from_file_location(module_name, source)
