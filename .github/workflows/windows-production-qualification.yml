@@ -80,11 +80,27 @@ jobs:
             -CliExe "$env:CARGO_TARGET_DIR\release\mrk.exe" `
             -OutputDir "$env:RUNNER_TEMP\mrk-real-msix" `
             -SideloadTest
-          # The script throws on every failed check, so reaching this line is the
-          # pass condition. A leftover native exit code (the fail-closed `mrk status`
-          # exit 3 or the shell's exit-1 refusal) must not decide the step.
-          Write-Output "Last native exit code before report: $LASTEXITCODE"
-          Get-Content -Raw "$env:RUNNER_TEMP\mrk-real-msix\msix-qualification-report.json"
+          # Every native call in the script (python, MakeAppx, SignTool, mrk.exe,
+          # the mrk.exe alias) checks $LASTEXITCODE explicitly and throws; cmdlets
+          # (Add-/Get-/Remove-AppxPackage, certificate cmdlets) run under
+          # $ErrorActionPreference = 'Stop'. The last native call is the deliberate
+          # fail-closed `mrk status --json` (exit 3), so the step's exit code is set
+          # only after this independent success assertion over the report and file.
+          Write-Output "Last native exit code before assertion (expected fail-closed 3): $LASTEXITCODE"
+          $out = "$env:RUNNER_TEMP\mrk-real-msix"
+          $r = Get-Content -Raw (Join-Path $out 'msix-qualification-report.json') | ConvertFrom-Json
+          $r | ConvertTo-Json -Depth 8
+          $msix = Join-Path $out $r.msixFilename
+          if (!(Test-Path -LiteralPath $msix -PathType Leaf)) { throw "MSIX missing: $msix" }
+          if ((Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash -cne $r.msixSha256) { throw 'MSIX SHA-256 does not match the report.' }
+          if ($r.submissionEnabled -ne $false) { throw 'Store submission must stay disabled.' }
+          if ($r.sideload.executed -ne $true) { throw 'Sideload test did not run.' }
+          $expect = [ordered]@{ 'install' = 'PASS'; 'installed-cli' = 'PASS'; 'app-execution-alias' = 'PASS'; 'desktop-shell-launch' = 'KNOWN-GAP'; 'reinstall-update' = 'PASS'; 'remove' = 'PASS' }
+          $got = @($r.sideload.steps | ForEach-Object { "$($_.step)=$($_.status)" })
+          $want = @($expect.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
+          if (($got -join ',') -cne ($want -join ',')) { throw "MSIX sideload steps differ. got: $($got -join ',') want: $($want -join ',')" }
+          if ((@($r.knownGaps) -join ',') -cne 'desktop-shell-not-runnable-inside-msix') { throw "Unexpected knownGaps: $(@($r.knownGaps) -join ',')" }
+          Write-Output 'MSIX qualification assertion passed (one recorded KNOWN-GAP: desktop shell inside MSIX).'
           exit 0
       - name: Upload Store-ready unsigned MSIX and qualification report
         if: always()
