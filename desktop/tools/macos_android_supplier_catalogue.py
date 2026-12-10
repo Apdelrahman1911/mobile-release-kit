@@ -2747,7 +2747,7 @@ SIGNED_CATALOGUES = {
     "arm64": (20409741, "1d1c1f0f49836180853285d49e114b12c44c9d72c41250b103c5dd34fa792203"),
     "x86_64": (20434427, "e88c50067e1b7f70b33d2d6f31abaa11e9f3c8f020b0b74294836984e1fa1b9a"),
 }
-SIGNED_NOMINATION = (3942, "64c77de1505c4d8a71b848349609d26c2bef49a1bc61f277ce5d5a0a31ad59a9")
+SIGNED_NOMINATION = (3920, "b5bb74ef6413b5ef47c4564c0373badfb078d971637ff7b2d0a8accfc7101e43")
 SIGNED_INPUT_NAMES = frozenset(("android-support.json", "android-support-signed.json",
     "android-support-signed-receipt.json", "producer-profile.json", "service-profile.json",
     "bundletool-all-1.18.3.jar", "aapt2-8.9.2-12782657-osx.jar"))
