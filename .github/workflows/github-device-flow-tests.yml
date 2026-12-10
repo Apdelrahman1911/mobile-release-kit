@@ -2,8 +2,11 @@ name: GitHub Device Flow unit tests
 
 # github_account.rs compiles only with the desktop-shell feature, which the
 # native --no-default-features suites leave out. This runs its tests (#70, #71).
-# development-runtime leaves out the installed-shell observation test modules,
-# which are only built by their own installed-shell lanes.
+# It runs on windows-2025 with desktop-shell,custom-protocol: on Linux every
+# desktop-shell test profile also compiles the Linux installed-shell observation
+# or hosted-supervisor test modules, which only their own lanes build. On Windows
+# those modules need windows-installed-observation or development-runtime, so the
+# lib test target holds github_account and the ordinary shell tests only.
 on:
   pull_request:
     paths:
@@ -30,17 +33,15 @@ concurrency:
 jobs:
   device-flow-units:
     name: GitHub Device Flow and account unit tests (desktop-shell)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    runs-on: windows-2025
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Linux desktop-shell build packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.20.0'
@@ -55,5 +56,5 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --no-default-features \
-            --features desktop-shell,development-runtime -- github_account github_device 2>&1 | tee "$RUNNER_TEMP/device-flow-tests.log"
+            --features desktop-shell,custom-protocol -- github_account github_device 2>&1 | tee "$RUNNER_TEMP/device-flow-tests.log"
           grep -q 'default_registered_client_id_cancel_expiry_and_restart_recovery ... ok' "$RUNNER_TEMP/device-flow-tests.log"
