@@ -2,6 +2,8 @@ name: GitHub Device Flow unit tests
 
 # github_account.rs compiles only with the desktop-shell feature, which the
 # native --no-default-features suites leave out. This runs its tests (#70, #71).
+# development-runtime leaves out the installed-shell observation test modules,
+# which are only built by their own installed-shell lanes.
 on:
   pull_request:
     paths:
@@ -53,5 +55,5 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --no-default-features \
-            --features desktop-shell,custom-protocol -- github_account github_device 2>&1 | tee "$RUNNER_TEMP/device-flow-tests.log"
+            --features desktop-shell,development-runtime -- github_account github_device 2>&1 | tee "$RUNNER_TEMP/device-flow-tests.log"
           grep -q 'default_registered_client_id_cancel_expiry_and_restart_recovery ... ok' "$RUNNER_TEMP/device-flow-tests.log"
