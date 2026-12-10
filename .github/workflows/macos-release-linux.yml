@@ -9,6 +9,8 @@ name: macOS release on Linux
 #   [compile]   cross-compile every shipping native component, unsigned, check each Mach-O.
 #   [suppliers] produce the signed supplier inputs (Android support today) with rcodesign
 #               and the Developer ID Application identity (environment macos-developer-id).
+#   [cpython]   cross-build the static CPython supplier on ubuntu; a macos-26 job only executes
+#               its native probes (live runtime); the receipt and supplier.tar are written on ubuntu.
 
 on:
   push:
@@ -21,6 +23,8 @@ on:
       - desktop/src-tauri/**
       - desktop/tools/macos_linux_suppliers.py
       - desktop/tools/macos_linux_release.py
+      - desktop/tools/macos_linux_cpython_supplier.py
+      - desktop/tools/macos_cpython_source_*
       - desktop/tools/macos_linux_enroll_fixtures.py
       - .github/actions/macos-linux-*/**
   workflow_dispatch:
@@ -196,7 +200,7 @@ jobs:
           if-no-files-found: warn
 
   cpython:
-    name: Cross-build the static CPython 3.14.10 supplier (zlib, OpenSSL static) for macOS 26 arm64 on ubuntu-24.04
+    name: Static CPython 3.14.10 supplier cross-built on ubuntu-24.04 (zlib, OpenSSL static; Mach-O arm64)
     if: contains(github.event.head_commit.message, '[cpython]')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -215,7 +219,7 @@ jobs:
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
-          install_rcodesign: 'false'
+          install_rcodesign: 'true'
           install_packaging_tools: 'false'
       - uses: ./.ios-on-linux/actions/setup-apple-sdk
         with:
@@ -226,64 +230,118 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.10'
-      - name: Fetch the three pinned public source archives and check their SHA-256
+      - name: Fetch the four pinned public source archives and check their bytes and SHA-256
         shell: bash
         run: |
           set -euo pipefail
-          s="$RUNNER_TEMP/cpy/src"; mkdir -p "$s"; echo "CPY=$RUNNER_TEMP/cpy" >> "$GITHUB_ENV"
-          python3 -I - "$s" <<'PY'
+          C="$RUNNER_TEMP/cpy"; mkdir -p "$C/archives" "$C/src" "$C/stage" "$C/out"
+          echo "CPY=$C" >> "$GITHUB_ENV"
+          python3 -I - "$C/archives" <<'PY'
           import hashlib, json, sys, urllib.request
           lock = json.load(open("desktop/macos-cpython-source-inputs/source-lock.json"))
           for row in lock["archiveSelections"]:
-              if row["id"] == "libffi":
-                  continue  # Apple's system libffi is used, as on the Mac builder.
-              body = urllib.request.urlopen(row["url"], timeout=120).read()
+              body = urllib.request.urlopen(row["url"], timeout=180).read()
               assert len(body) == row["bytes"] and hashlib.sha256(body).hexdigest() == row["sha256"], row["id"]
               open(sys.argv[1] + "/" + row["url"].rsplit("/", 1)[1], "wb").write(body)
-              print("verified", row["id"], row["version"])
+              print("verified", row["id"], row["version"], row["bytes"])
           PY
-          cd "$s"; for a in *.tar.*; do tar -xf "$a"; done; ls
-      - name: zlib and OpenSSL, static, for arm64-apple-macos26.0
+          for a in Python-3.14.10.tar.xz openssl-3.5.9.tar.gz zlib-1.3.2.tar.gz; do tar -C "$C/src" -xf "$C/archives/$a"; done
+      - name: Record the Linux toolchain
         shell: bash
         run: |
           set -euo pipefail
-          P="$CPY/prefix"; mkdir -p "$P/include" "$P/lib" "$CPY/build/zlib" "$CPY/build/openssl"
-          export CC="clang-18 --target=arm64-apple-macos$MACOS_MIN -isysroot $SDKROOT" AR=llvm-ar-18 RANLIB=llvm-ranlib-18
-          export CFLAGS="-mmacosx-version-min=$MACOS_MIN" LDFLAGS="-fuse-ld=lld"
-          (cd "$CPY/build/zlib" && "$CPY/src/zlib-1.3.2/configure" --static --prefix="$P" >/dev/null \
-            && make -j4 AR="$AR" ARFLAGS=rcs RANLIB="$RANLIB" libz.a >/dev/null \
-            && cp "$CPY/src/zlib-1.3.2/zlib.h" zconf.h "$P/include/" && cp libz.a "$P/lib/")
-          (cd "$CPY/build/openssl" && perl "$CPY/src/openssl-3.5.9/Configure" darwin64-arm64-cc no-shared no-module no-dso no-engine \
-              no-autoload-config no-apps no-tests no-docs no-legacy --prefix="$P" --openssldir=/mrk-openssl-no-system-config \
-            && make -j4 build_libs >/dev/null && cp libssl.a libcrypto.a "$P/lib/" && mkdir -p "$P/include/openssl" \
-            && cp "$CPY/src/openssl-3.5.9/include/openssl/"*.h include/openssl/*.h "$P/include/openssl/")
-          ls -la "$P/lib"; llvm-objdump-18 --macho --private-header "$P/lib/libcrypto.a" 2>/dev/null | head -5 || true
-      - name: CPython configure (cross, Darwin identity preset) and static build
+          python3 -I - "$CPY/toolchain.json" <<'PY'
+          import json, os, platform, subprocess, sys
+          def out(*argv):
+              return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+          sdk = os.environ["SDKROOT"]
+          settings = json.load(open(os.path.join(sdk, "SDKSettings.json")))
+          value = {"compilerVersion": out("clang-18", "--version"), "linkerVersion": out("ld64.lld-18", "--version"),
+                   "sdk": sdk, "sdkVersion": settings.get("Version"), "sdkMode": os.environ["APPLE_SDK_MODE"],
+                   "buildPython": sys.version, "rcodesign": out("rcodesign", "--version").strip(),
+                   "iosOnLinux": os.environ["IOL_SHA"], "runnerImage": os.environ.get("ImageOS", "") + " " + os.environ.get("ImageVersion", ""),
+                   "kernel": platform.release(), "architecture": platform.machine()}
+          json.dump(value, open(sys.argv[1], "w"), indent=1, sort_keys=True)
+          print(json.dumps(value, indent=1))
+          PY
+      - name: zlib 1.3.2 and OpenSSL 3.5.9, static, for arm64-apple-macos26.0
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          P="$CPY/prefix"; mkdir -p "$P/include/openssl" "$P/lib" "$CPY/build/zlib" "$CPY/build/openssl"
+          export CC=/usr/bin/clang-18 AR=llvm-ar-18 RANLIB=llvm-ranlib-18 CONFIG_SITE=/dev/null
+          export CFLAGS="-O2 -g0 -fPIC --target=arm64-apple-macos26.0 -isysroot $SDKROOT -mmacosx-version-min=26.0"
+          export LDFLAGS="--target=arm64-apple-macos26.0 -isysroot $SDKROOT -mmacosx-version-min=26.0 -fuse-ld=lld"
+          (cd "$CPY/build/zlib" && "$CPY/src/zlib-1.3.2/configure" --static --prefix="$P" > /dev/null \
+            && make -j4 AR="$AR" ARFLAGS=rcs RANLIB="$RANLIB" libz.a > /dev/null \
+            && cp "$CPY/src/zlib-1.3.2/zlib.h" zconf.h "$P/include/" && cp libz.a "$P/lib/")
+          (cd "$CPY/build/openssl" && perl "$CPY/src/openssl-3.5.9/Configure" darwin64-arm64-cc no-shared no-module no-dso \
+              no-engine no-autoload-config no-apps no-tests no-docs no-legacy --prefix="$P" --openssldir=/mrk-openssl-no-system-config \
+              > /dev/null \
+            && make -j4 build_libs > /dev/null && cp libssl.a libcrypto.a "$P/lib/" \
+            && cp "$CPY/src/openssl-3.5.9/include/openssl/"*.h include/openssl/*.h "$P/include/openssl/")
+          ls -la "$P/lib"
+      - name: CPython configure, the Mac producer's admission, and the interpreter build
+        shell: bash
+        run: |
+          set -euo pipefail
           P="$CPY/prefix"; B="$CPY/build/cpython"; mkdir -p "$B/Modules"
           sed "s|@MRK_PREFIX@|$P|g" desktop/tools/macos_cpython_source_setup.local > "$B/Modules/Setup.local"
-          export CC="clang-18 --target=arm64-apple-macos$MACOS_MIN -isysroot $SDKROOT" CPP="clang-18 --target=arm64-apple-macos$MACOS_MIN -isysroot $SDKROOT -E"
-          export AR=llvm-ar-18 RANLIB=llvm-ranlib-18 READELF=: STRIP=llvm-strip-18
-          export CFLAGS="-mmacosx-version-min=$MACOS_MIN" LDFLAGS="-fuse-ld=lld -mmacosx-version-min=$MACOS_MIN -L$P/lib"
-          export MACHDEP=darwin ac_sys_system=Darwin ac_sys_release=25.0.0 MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN"
+          chmod 0444 "$B/Modules/Setup.local"
+          PY="$(command -v python3.14)"; echo "BUILD_PY=$PY" >> "$GITHUB_ENV"
+          CFL="-O2 -g0 -fPIC --target=arm64-apple-macos26.0 -isysroot $SDKROOT -mmacosx-version-min=26.0"
+          LFL="--target=arm64-apple-macos26.0 -isysroot $SDKROOT -mmacosx-version-min=26.0 -fuse-ld=lld"
+          export CC=/usr/bin/clang-18 CPP="/usr/bin/clang-18 -E --target=arm64-apple-macos26.0 -isysroot $SDKROOT"
+          export AR=llvm-ar-18 RANLIB=llvm-ranlib-18 READELF=: CONFIG_SITE=/dev/null PYTHONDONTWRITEBYTECODE=1
+          export CFLAGS="$CFL" CPPFLAGS="" LDFLAGS="$LFL -L$P/lib" MACOSX_DEPLOYMENT_TARGET=26.0
+          export MACHDEP=darwin ac_sys_system=Darwin ac_sys_release=25.0.0
           export MODULE_BUILDTYPE=static ZLIB_CFLAGS="-I$P/include" ZLIB_LIBS="$P/lib/libz.a"
           export ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no ac_cv_buggy_getaddrinfo=no
           cd "$B"
-          "$CPY/src/Python-3.14.10/configure" --build=x86_64-pc-linux-gnu --host=aarch64-apple-darwin \
-            --with-build-python="$(command -v python3.14)" \
-            --prefix=/mrk-python-not-installed --with-platlibdir=lib --disable-shared --without-mimalloc --with-pymalloc \
-            --with-lto=no --disable-optimizations --disable-test-modules --with-ensurepip=no --with-pkg-config=no \
-            --with-openssl-rpath=no --with-openssl="$P" > configure.out 2>&1
-          status=$?; tail -40 configure.out; echo "configure status=$status"
-          [ $status = 0 ] || { tail -120 config.log; exit $status; }
-          grep -E "^(MACHDEP|EXE|BUILDEXE|PYTHON_FOR_BUILD|LDLIBRARY|LIBS|SYSLIBS|CC|LINKFORSHARED)\s*=" Makefile
-          make -j4 > make.out 2>&1; status=$?; tail -60 make.out; echo "make status=$status"
-          ls -la python* pybuilddir.txt build-details.json 2>/dev/null
-          exe=$(ls python.exe python 2>/dev/null | head -1)
-          [ -n "$exe" ] && llvm-objdump-18 --macho --dylibs-used "$exe" && python3 "$GITHUB_WORKSPACE/.ios-on-linux/scripts/verify-macho.py" "$exe" || true
-          exit $status
+          if ! "$CPY/src/Python-3.14.10/configure" --build=x86_64-pc-linux-gnu --host=aarch64-apple-darwin \
+              --with-build-python="$PY" --prefix=/mrk-python-not-installed --with-platlibdir=lib --disable-shared \
+              --without-mimalloc --with-pymalloc --with-lto=no --disable-optimizations --disable-test-modules \
+              --with-ensurepip=no --with-pkg-config=no --with-openssl-rpath=no --with-openssl="$P" > configure.out 2>&1; then
+            tail -60 configure.out; tail -120 config.log; exit 1
+          fi
+          python3 -I "$GITHUB_WORKSPACE/desktop/tools/macos_linux_cpython_supplier.py" admit --build "$B" --prefix "$P" \
+            --sdk "$SDKROOT" --cc /usr/bin/clang-18 --orchestrator "$PY" --output "$CPY/configuration.json"
+          exe=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["executable"])' "$CPY/configuration.json")
+          make -j4 "PYTHON_FOR_REGEN=$PY" Modules/_hacl/libHacl_Hash_MD5.a Modules/_hacl/libHacl_Hash_SHA1.a \
+            Modules/_hacl/libHacl_Hash_SHA2.a Modules/_hacl/libHacl_Hash_SHA3.a Modules/_hacl/libHacl_Hash_BLAKE2.a \
+            Modules/_hacl/libHacl_HMAC.a Modules/expat/libexpat.a > make-archives.out 2>&1 || { tail -80 make-archives.out; exit 1; }
+          make -j4 "PYTHON_FOR_REGEN=$PY" "LDFLAGS_NODIST=-Wl,-map,$B/python-link.map" "$exe" pybuilddir.txt build-details.json \
+            > make.out 2>&1 || { tail -80 make.out; exit 1; }
+          grep -v "^ld64.lld: warning: Option \`-stack_size' is not yet implemented" make.out | grep -i "warning: \|error: " | head -20 || true
+          llvm-objdump-18 --macho --dylibs-used "$exe"
+          echo "pybuilddir=$(cat pybuilddir.txt)"; ls "$(cat pybuilddir.txt)"
+      - name: Project the supplier tree from the verified sources (Mac producer projection)
+        shell: bash
+        run: |
+          set -euo pipefail
+          T=desktop/tools/macos_linux_cpython_supplier.py
+          python3 -I "$T" project --build "$CPY/build/cpython" --prefix "$CPY/prefix" --sdk "$SDKROOT" \
+            --archives "$CPY/archives" --config "$CPY/configuration.json" --link-map "$CPY/build/cpython/python-link.map" \
+            --out "$CPY/stage/supplier" --state "$CPY/state.json"
+          python3 -I "$T" sources --state "$CPY/state.json"
+      - name: Ad-hoc sign the interpreter with rcodesign (as the Mac producer's local signature) and seal the tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          x="$CPY/stage/supplier/python/bin/python3"; chmod 0700 "$x"
+          rcodesign sign --binary-identifier org.mobile-release-kit.python.source "$x" > "$CPY/rcodesign-adhoc.log" 2>&1 \
+            || { cat "$CPY/rcodesign-adhoc.log"; rcodesign sign --help | head -80; exit 1; }
+          rcodesign print-signature-info "$x" | head -40
+          python3 -I desktop/tools/macos_linux_cpython_supplier.py seal --payload "$CPY/stage/supplier" --state "$CPY/state.json"
+          tar -C "$CPY/stage" --numeric-owner --owner=0 --group=0 -cf "$CPY/out/supplier-unreceipted.tar" supplier
+          cp "$CPY/state.json" "$CPY/toolchain.json" "$CPY/out/"
+          sha256sum -- "$CPY/out/"*
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cpython-supplier-unreceipted
+          path: ${{ runner.temp }}/cpy/out/
+          retention-days: 7
+          if-no-files-found: error
       - name: Keep configure and build logs
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -292,11 +350,84 @@ jobs:
           path: |
             ${{ runner.temp }}/cpy/build/cpython/config.log
             ${{ runner.temp }}/cpy/build/cpython/configure.out
-            ${{ runner.temp }}/cpy/build/cpython/make.out
+            ${{ runner.temp }}/cpy/build/cpython/make*.out
             ${{ runner.temp }}/cpy/build/cpython/Makefile
             ${{ runner.temp }}/cpy/build/cpython/pyconfig.h
+            ${{ runner.temp }}/cpy/build/cpython/python-link.map
           retention-days: 7
           if-no-files-found: ignore
+
+  cpython-probe:
+    name: Live runtime only - execute the Linux-built interpreter's native probes on macos-26
+    needs: cpython
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: cpython-supplier-unreceipted
+          path: ${{ runner.temp }}/in
+      - name: Run modules, loader, TLS, cancellation and relocation probes with the shipped interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/probe-work"; mkdir -m 0700 "$W"
+          tar -C "$W" -xpf "$RUNNER_TEMP/in/supplier-unreceipted.tar"
+          sw_vers; uname -m
+          python3 -I desktop/tools/macos_linux_cpython_supplier.py probe --work "$W" --state "$RUNNER_TEMP/in/state.json" \
+            --evidence "$RUNNER_TEMP/native" --source-commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cpython-native-evidence
+          path: ${{ runner.temp }}/native/
+          retention-days: 7
+          if-no-files-found: error
+
+  cpython-receipt:
+    name: Supplier receipt and supplier.tar on ubuntu-24.04, checked with the stager's own receipt admission
+    needs: [cpython, cpython-probe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: cpython-supplier-unreceipted
+          path: ${{ runner.temp }}/in
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: cpython-native-evidence
+          path: ${{ runner.temp }}/native
+      - name: Write evidence, receipt and supplier.tar
+        shell: bash
+        run: |
+          set -euo pipefail
+          S="$RUNNER_TEMP/stage"; mkdir -m 0700 "$S"
+          tar -C "$S" -xpf "$RUNNER_TEMP/in/supplier-unreceipted.tar"
+          python3 -I desktop/tools/macos_linux_cpython_supplier.py receipt --payload "$S/supplier" \
+            --state "$RUNNER_TEMP/in/state.json" --native "$RUNNER_TEMP/native" --toolchain "$RUNNER_TEMP/in/toolchain.json" \
+            --out "$RUNNER_TEMP/export" --source-commit "$GITHUB_SHA"
+          {
+            echo "### Linux-built CPython supplier"
+            echo '```json'; cat "$RUNNER_TEMP/export/summary.json"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-cpython-supplier-linux
+          path: ${{ runner.temp }}/export/
+          retention-days: 90
+          if-no-files-found: error
 
   suppliers:
     name: Signed supplier inputs on ubuntu-24.04 (rcodesign, Developer ID Application)
