@@ -28,7 +28,7 @@ env:
   IOL_SHA: df4a6240008fe62e82d3a442b0e4f875ba3037ae
   TEST_VERSION: 0.2.15
   TEST_BUNDLE_ID: dev.mobile-release-kit.desktop.linuxtest
-  TEST_APP_NAME: Mobile Release Kit 0.2.15 Linux Test
+  TEST_APP_NAME: Mobile Release Kit Linux Test  # <=32 chars: package-macos uses it as the ISO volume id
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: 0
   TARGET: aarch64-apple-darwin
