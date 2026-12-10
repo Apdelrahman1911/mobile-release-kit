@@ -5,8 +5,10 @@ name: macOS release on Linux
 # runners are used only for live runtime tests, never for building, signing,
 # packaging or notarizing.
 #
-# Stage 1 (this job): cross-compile every shipping native component of the
-# installed product for aarch64-apple-darwin, unsigned, and check each Mach-O.
+# Jobs (push to release/macos-on-linux; a job runs when the commit message names it):
+#   [compile]   cross-compile every shipping native component, unsigned, check each Mach-O.
+#   [suppliers] produce the signed supplier inputs (Android support today) with rcodesign
+#               and the Developer ID Application identity (environment macos-developer-id).
 
 on:
   push:
@@ -16,6 +18,8 @@ on:
       - desktop/native/**
       - desktop/helpers/**
       - desktop/src-tauri/**
+      - desktop/tools/macos_linux_suppliers.py
+      - .github/actions/macos-linux-identities/**
   workflow_dispatch:
 
 permissions:
@@ -35,6 +39,7 @@ env:
 jobs:
   compile:
     name: Cross-compile all shipping macOS components (aarch64, unsigned) on ubuntu-24.04
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[compile]')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -180,3 +185,59 @@ jobs:
           path: ${{ runner.temp }}/components
           retention-days: 7
           if-no-files-found: warn
+
+  suppliers:
+    name: Signed supplier inputs on ubuntu-24.04 (rcodesign, Developer ID Application)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[suppliers]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: macos-developer-id
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+
+      - name: Android support - fetch the two pinned upstream JARs and sign their three native members
+        shell: bash
+        run: |
+          set -euo pipefail
+          s="$RUNNER_TEMP/suppliers"; mkdir -p "$s"
+          python3 -I desktop/tools/macos_linux_suppliers.py download-android-support --output "$s/android-originals"
+          python3 -I desktop/tools/macos_linux_suppliers.py android-support --originals "$s/android-originals" \
+            --output "$s/android-support" --source-tree "$(git rev-parse HEAD^{tree})" --team "$MRK_TEAM" --leaf-sha1 "$MRK_LEAF_SHA1"
+          ls -la "$s/android-support"; sha256sum "$s/android-support"/*
+
+      - name: Scrub keys
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-signed-android-support
+          path: ${{ runner.temp }}/suppliers/android-support
+          retention-days: 90
+          if-no-files-found: error
