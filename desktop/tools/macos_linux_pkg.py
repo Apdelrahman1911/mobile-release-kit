@@ -11,7 +11,7 @@ is an unsigned flat (xar v1) product archive:
     <name>.pkg/Scripts      (optional, gzip odc cpio of the scripts folder)
 
 Sign the result with `rcodesign sign` using the Developer ID Installer identity.
-Only the Python standard library, GNU cpio and mkbom are used.
+Only the Python standard library and mkbom are used.
 """
 from __future__ import annotations
 
@@ -32,22 +32,45 @@ from xml.sax.saxutils import escape, quoteattr
 
 
 def cpio_gz(root: Path) -> tuple[bytes, int, int]:
-    """Return gzip(odc cpio) of root with root:wheel (0:0) ownership, plus file count and KiB."""
-    names = ["."]
+    """Return gzip(odc cpio) of root, owned root:wheel (0:0), plus file count and KiB.
+
+    Entry names are "." and "./<path>", exactly as pkgbuild writes them, so the
+    Payload paths match the Bom that mkbom writes for the same root.
+    """
+    out = bytearray()
+    count = 0
     kbytes = 0
+    ino = 1
+
+    def emit(name: str, mode: int, data: bytes, nlink: int) -> None:
+        nonlocal ino
+        encoded = name.encode("utf-8") + b"\0"
+        out.extend(("070707" + "%06o" % 0 + "%06o" % (ino & 0o777777) + "%06o" % mode + "%06o" % 0 + "%06o" % 0
+                    + "%06o" % nlink + "%06o" % 0 + "%011o" % 0 + "%06o" % len(encoded) + "%011o" % len(data)).encode())
+        out.extend(encoded)
+        out.extend(data)
+        ino += 1
+
+    entries = [(".", root)]
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames.sort()
         rel_dir = os.path.relpath(dirpath, root)
-        for name in sorted(dirnames) + sorted(filenames):
-            rel = os.path.join(rel_dir, name) if rel_dir != "." else name
-            names.append("./" + rel)
-            st = os.lstat(root / rel)
-            if not os.path.isdir(root / rel) or os.path.islink(root / rel):
-                kbytes += (st.st_size + 1023) // 1024
-    listing = ("\n".join(names) + "\n").encode()
-    raw = subprocess.run(["cpio", "--quiet", "-o", "--format", "odc", "-R", "0:0"], cwd=root,
-                         input=listing, stdout=subprocess.PIPE, check=True).stdout
-    return gzip.compress(raw, compresslevel=9, mtime=0), len(names), max(kbytes, 1)
+        for name in sorted(dirnames + filenames):
+            rel = name if rel_dir == "." else os.path.join(rel_dir, name)
+            entries.append(("./" + rel, root / rel))
+    for name, path in entries:
+        st = os.lstat(path)
+        if os.path.islink(path):
+            data = os.readlink(path).encode()
+        elif os.path.isdir(path):
+            data = b""
+        else:
+            data = path.read_bytes()
+            kbytes += (len(data) + 1023) // 1024
+        emit(name, st.st_mode & 0o177777, data, 2 if os.path.isdir(path) and not os.path.islink(path) else 1)
+        count += 1
+    emit("TRAILER!!!", 0, b"", 1)
+    return gzip.compress(bytes(out), compresslevel=9, mtime=0), count, max(kbytes, 1)
 
 
 class Xar:
