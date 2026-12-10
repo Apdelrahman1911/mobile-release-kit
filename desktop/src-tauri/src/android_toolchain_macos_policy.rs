@@ -50,7 +50,7 @@ fn mac_fields(profile: Profile) -> Option<MacFields> {
 pub(crate) fn native_catalog_supports(profile: Profile) -> bool {
     crate::android_native_macos_profile::authority(profile).is_some()
 }
-const BUNDLETOOL_SHA: &str = "b87fef6d0b3c7a6c43debb7b069639136af549d8b0f0bb7bac452328f0eb5a18";
+const BUNDLETOOL_SHA: &str = "bbe9936b8ad373757e12ea34614e3ebbf3c4d9e71d6b5f64721d04019edc246d";
 const BUNDLETOOL_BYTES: u64 = 32_494_771;
 
 pub(crate) fn digest(raw: &[u8]) -> String { Sha256::digest(raw).iter().map(|b| format!("{b:02x}")).collect() }
@@ -668,16 +668,16 @@ pub(crate) fn bundletool_jna_slice(profile: Profile,
         || (archive.component, archive.bytes, archive.sha256) != ("bundletool", BUNDLETOOL_BYTES, BUNDLETOOL_SHA)
         || archive.containing_jar.is_some()
         || (member.name, member.bytes, member.sha256, member.mode)
-            != ("com/sun/jna/darwin/libjnidispatch.jnilib", 237664,
-                "287f2e19f62834b151a3bc36fbe8bf12e026e314dfa6e8ce5e40bf9f4461359f", 0)
+            != ("com/sun/jna/darwin/libjnidispatch.jnilib", 236240,
+                "f31418e09bf324e167195c71cd8e5477dcd9feca4a7e0ff44dfa614ebe1b40fe", 0)
         || prefix.len() != 4096 || prefix.get(..TABLE.len()) != Some(TABLE.as_slice())
-        || !digest_matches(prefix, "83e1b118811ef01b4228b5f56cd91aca73ce72d99e090b0051b8e3a040d13398") {
+        || !digest_matches(prefix, "c0d1a7fcad2fc91dc0052ea39bd74d6dff579ef5ea20abc39d2ab1cea3c2456a") {
         return None;
     }
     // The opaque i386 sibling is neither selected nor rewritten. All ordinary
     // range/alignment/duplicate checks still run on the original FAT table.
     let slice = native_slice_table(prefix, member.bytes, MachArchitecture::X86_64, true)?;
-    (slice == MachSlice { offset: 131072, size: 106592 }).then_some(slice)
+    (slice == MachSlice { offset: 131072, size: 105168 }).then_some(slice)
 }
 fn native_slice_table(prefix: &[u8], size: u64, architecture: MachArchitecture,
     exact_bundletool_jna: bool) -> Option<MachSlice> {
@@ -1056,21 +1056,21 @@ mod tests {
         let archive = ToolArchiveComparison { component: "bundletool", bytes: BUNDLETOOL_BYTES,
             sha256: BUNDLETOOL_SHA, containing_jar: None };
         let member = ToolMemberComparison { name: "com/sun/jna/darwin/libjnidispatch.jnilib",
-            bytes: 237664, sha256: "287f2e19f62834b151a3bc36fbe8bf12e026e314dfa6e8ce5e40bf9f4461359f", mode: 0 };
-        // Exact signed supplier38109802320: 48-byte table plus zero padding.
+            bytes: 236240, sha256: "f31418e09bf324e167195c71cd8e5477dcd9feca4a7e0ff44dfa614ebe1b40fe", mode: 0 };
+        // Exact signed supplier48490279911: 48-byte table plus zero padding.
         // This is a bounded DATA fixture, not a fabricated full member/hash.
         let mut jna = vec![0; 4096];
         word(&mut jna, 0, 0xcafebabe, true); word(&mut jna, 4, 2, true);
         for (at, cpu, subtype, offset, size, align) in [
-            (8, 7, 3, 16384, 107104, 14), (28, 0x01000007, 3, 131072, 106592, 14),
+            (8, 7, 3, 16384, 105680, 14), (28, 0x01000007, 3, 131072, 105168, 14),
         ] {
             for (relative, value) in [(0, cpu), (4, subtype), (8, offset), (12, size), (16, align)] {
                 word(&mut jna, at + relative, value, true);
             }
         }
-        assert_eq!(digest(&jna), "83e1b118811ef01b4228b5f56cd91aca73ce72d99e090b0051b8e3a040d13398");
+        assert_eq!(digest(&jna), "c0d1a7fcad2fc91dc0052ea39bd74d6dff579ef5ea20abc39d2ab1cea3c2456a");
         assert_eq!(bundletool_jna_slice(Profile::MacX64, &archive, &member, &jna),
-            Some(MachSlice { offset: 131072, size: 106592 }));
+            Some(MachSlice { offset: 131072, size: 105168 }));
         for architecture in [MachArchitecture::Arm64, MachArchitecture::X86_64] {
             assert!(native_slice(&jna, member.bytes, architecture).is_none());
         }

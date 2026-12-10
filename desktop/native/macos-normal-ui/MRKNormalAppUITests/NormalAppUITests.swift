@@ -2499,11 +2499,11 @@ final class NormalAppUITests: XCTestCase {
             #if arch(arm64)
             static let target = "aarch64-apple-darwin"
             private static let hostedJob = "github-hosted-macos26-arm64"
-            private static let catalogue = "429d95bd08eafc48c9595068ee9f372c20fefb87e76710ebdeb96be2e9062a0c"
+            private static let catalogue = "dea1d3b6d31513258c2bcad9d8a0aaccd4b0494d4106b79ca331e6cb3ef5a613"
             #elseif arch(x86_64)
             static let target = "x86_64-apple-darwin"
             private static let hostedJob = "github-hosted-macos26-x86_64"
-            private static let catalogue = "b44569f94af28e8ce2c7a900bcefb223d23ddee919ac519abf43ccb01e438526"
+            private static let catalogue = "b1ce34c3a432e72cb1c07bf9e092cd2580aa94a647b3bea86bbd6dedda6ab768"
             #endif
 
             private static func matches(_ value: String, _ pattern: String) -> Bool {

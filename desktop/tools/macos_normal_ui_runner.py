@@ -1092,7 +1092,7 @@ ANDROID_CURRENT_SCOPE = "current-candidate-android-candidate-only-v1"
 ANDROID_INPUT_ENV = "TEST_RUNNER_MRK_NORMAL_UI_ANDROID_INPUT_FIXTURE"
 ANDROID_RUN_ENV = "TEST_RUNNER_MRK_NORMAL_UI_ANDROID_RUN_ID"
 ANDROID_ATTEMPT_ENV = "TEST_RUNNER_MRK_NORMAL_UI_ANDROID_RUN_ATTEMPT"
-ANDROID_CATALOGUE = "429d95bd08eafc48c9595068ee9f372c20fefb87e76710ebdeb96be2e9062a0c"
+ANDROID_CATALOGUE = "dea1d3b6d31513258c2bcad9d8a0aaccd4b0494d4106b79ca331e6cb3ef5a613"
 ANDROID_ROOTS = {"jdk": "tools/jdk/temurin-17.jdk", "sdk": "tools/sdk", "gradle": "tools/gradle"}
 ANDROID_PRIVATE_FILES = ("upload.jks", "upload.der", "scalars.json")
 
@@ -1100,7 +1100,7 @@ ANDROID_PRIVATE_FILES = ("upload.jks", "upload.der", "scalars.json")
 def android_catalogue(target):
     normal_target_data(target)
     return (ANDROID_CATALOGUE if target == ARM_TARGET else
-            "b44569f94af28e8ce2c7a900bcefb223d23ddee919ac519abf43ccb01e438526")
+            "b1ce34c3a432e72cb1c07bf9e092cd2580aa94a647b3bea86bbd6dedda6ab768")
 
 
 def android_input_document(body, *, source, run, attempt, root, target=ARM_TARGET, expected_ref=ANDROID_REF):

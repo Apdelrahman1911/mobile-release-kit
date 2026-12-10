@@ -76,10 +76,10 @@ class MacAndroidPreparationSourceTests(unittest.TestCase):
         normal=fixture_module('desktop/tools/macos_normal_ui_runner.py','_mrk_two_target_ui_normal')
         original_archives=copy.deepcopy(helper.ARCHIVES)
         self.assertEqual(helper.RUN_SCOPE,'prepare-b')
-        fixed=(('aarch64-apple-darwin','arm64','ARM64',720044,
-                '429d95bd08eafc48c9595068ee9f372c20fefb87e76710ebdeb96be2e9062a0c',550,773497465,465051546),
-               ('x86_64-apple-darwin','x86_64','X64',720326,
-                'b44569f94af28e8ce2c7a900bcefb223d23ddee919ac519abf43ccb01e438526',548,750044172,459778775))
+        fixed=(('aarch64-apple-darwin','arm64','ARM64',720045,
+                'dea1d3b6d31513258c2bcad9d8a0aaccd4b0494d4106b79ca331e6cb3ef5a613',550,773497465,465051546),
+               ('x86_64-apple-darwin','x86_64','X64',720327,
+                'b1ce34c3a432e72cb1c07bf9e092cd2580aa94a647b3bea86bbd6dedda6ab768',548,750044172,459778775))
         env={'GITHUB_SHA':'a'*40,'GITHUB_RUN_ID':'42','GITHUB_RUN_ATTEMPT':'1','GITHUB_REF':helper.UI_REF}
         for target,machine,arch,size,sha,jdk_count,tool_bytes,archive_bytes in fixed:
             with self.subTest(target=target):

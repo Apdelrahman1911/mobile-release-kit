@@ -1,6 +1,6 @@
 // Generated proposed SOURCE from complete admitted official observation DATA.
 // No IO, mutable runtime registration, reference digest or native qualification.
-const CAT_HEADER_BYTES: &[u8] = include_bytes!("android_supplier_macos_catalogue_assets/arm64_05a9962e247aa65b647535a349cad6446820fd2fa876325e47d4ea4f6e8e7b18.bin");
+const CAT_HEADER_BYTES: &[u8] = include_bytes!("android_supplier_macos_catalogue_assets/arm64_78ea388e679ab5ceb58d7e95dccf6fd44c120b38fee92d6181547898c225ea8e.bin");
 const CAT_H0_PREFIX: &[u8] = CAT_HEADER_BYTES.split_at(0).1.split_at(4096).0;
 const CAT_H0_COMMANDS: &[u8] = CAT_HEADER_BYTES.split_at(4096).1.split_at(2512).0;
 const CAT_H1_PREFIX: &[u8] = CAT_HEADER_BYTES.split_at(6608).1.split_at(4096).0;
@@ -188,8 +188,8 @@ const CAT_H91_COMMANDS: &[u8] = CAT_HEADER_BYTES.split_at(565888).1.split_at(235
 const CAT_H92_PREFIX: &[u8] = CAT_HEADER_BYTES.split_at(568240).1.split_at(4096).0;
 const CAT_H92_COMMANDS: &[u8] = CAT_HEADER_BYTES.split_at(572336).1.split_at(2192).0;
 // MRK_CATALOGUE_CODEC_BEGIN arm64
-const CAT_RECORD_BYTES: &[u8] = include_bytes!("android_supplier_macos_catalogue_assets/arm64_records_16a691ed63f9b8f455e05a9cd00800306ce57083baf6522f2ac171801a313982.bin");
-const CAT_STRING_BYTES: &[u8] = include_bytes!("android_supplier_macos_catalogue_assets/arm64_strings_7b298479dc1b213264c097b5958ee30c36fc03674036b920ec5bb6247c8d045f.bin");
+const CAT_RECORD_BYTES: &[u8] = include_bytes!("android_supplier_macos_catalogue_assets/arm64_records_051bb1e229699b25cd92953044e87800a7c4fef027fd07e7c94637cf8be06883.bin");
+const CAT_STRING_BYTES: &[u8] = include_bytes!("android_supplier_macos_catalogue_assets/arm64_strings_6f738cb611a1e1e5e468d395ecefe7afcf0845a1f063fd6f6afa2b4d9d64c06a.bin");
 mod catalogue_binary {
 include!("android_supplier_macos_catalogue_binary.rs");
 mod checked_strings {
@@ -5020,10 +5020,10 @@ static CAT_BINDINGS_ROWS: [SourceBinding; 15069] = catalogue_binary::assemble_bi
 const CAT_BINDINGS: &[SourceBinding] = &CAT_BINDINGS_ROWS;
 // MRK_CATALOGUE_SECTION_END CAT_BINDINGS
 const CAT_SUPPORT: &[SupportOriginalSpec] = &[
-    SupportOriginalSpec { asset: SupportAsset::BundletoolJar, archive: ArchivePin { bytes: 32494771, sha256: "b87fef6d0b3c7a6c43debb7b069639136af549d8b0f0bb7bac452328f0eb5a18" }, modes: &[0o444] },
-    SupportOriginalSpec { asset: SupportAsset::Aapt2OsxJar, archive: ArchivePin { bytes: 4328126, sha256: "8326ffc2288059ba6af3357ea96f5db93220e4c65ffd1909f9330951302fde21" }, modes: &[0o444] },
+    SupportOriginalSpec { asset: SupportAsset::BundletoolJar, archive: ArchivePin { bytes: 32510380, sha256: "bbe9936b8ad373757e12ea34614e3ebbf3c4d9e71d6b5f64721d04019edc246d" }, modes: &[0o444] },
+    SupportOriginalSpec { asset: SupportAsset::Aapt2OsxJar, archive: ArchivePin { bytes: 4350573, sha256: "8798e384a75064bc99fe64c7f8179c6f366d76a045b10a87db5a5b30a9dcb352" }, modes: &[0o444] },
 ];
-const CAT_PROJECTED: ZipMemberSpec<'static> = ZipMemberSpec { name: "aapt2", method: ZipMethod::Deflate, flags: 2048, local_header_offset: 118, data_offset: 153, compressed_bytes: 4317157, bytes: 11163520, crc32: 741077440, sha256: "388f89156088e0b64416381af414e21604488c83df7f3aad2ae787f14347d820" };
+const CAT_PROJECTED: ZipMemberSpec<'static> = ZipMemberSpec { name: "aapt2", method: ZipMethod::Deflate, flags: 2048, local_header_offset: 118, data_offset: 153, compressed_bytes: 4339604, bytes: 11192560, crc32: 3816564526, sha256: "fdb39c001fee1b05793d6a563f474ec0e06dd61677c5e2fa2cae31c55d971dd1" };
 const CAT_SUPPORT_MEMBERS: &[SupportMemberSpec] = &[SupportMemberSpec { asset: SupportAsset::Aapt2OsxJar, member: CAT_PROJECTED }];
 // MRK_CATALOGUE_SECTION_BEGIN CAT_PAYLOAD 4 0 12111
 const CAT_PAYLOAD_SECTION: catalogue_binary::Section = CAT_TABLES.section(4, 0, 12111);

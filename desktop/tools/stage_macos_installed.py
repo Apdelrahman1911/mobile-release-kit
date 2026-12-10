@@ -95,8 +95,8 @@ ANDROID_SERVICE_PLIST = PAYLOAD_CONTENTS + "Library/LaunchDaemons/dev.mobile-rel
 ANDROID_SERVICE_LABEL = "dev.mobile-release-kit.desktop.android-register"
 ANDROID_SUPPORT_PREFIX = "Contents/Resources/android-support/"
 ANDROID_SUPPORT_MANIFEST = DESKTOP / "macos-installed-inputs/android-support.json"
-ANDROID_SIGNED_MANIFEST_SHA = "64c77de1505c4d8a71b848349609d26c2bef49a1bc61f277ce5d5a0a31ad59a9"
-ANDROID_SIGNED_REDUCER_SHA = "c944c670b3083909d8db2b25020fabb74891ebaff8e9890ec33873edeaf0f431"
+ANDROID_SIGNED_MANIFEST_SHA = "b5bb74ef6413b5ef47c4564c0373badfb078d971637ff7b2d0a8accfc7101e43"
+ANDROID_SIGNED_REDUCER_SHA = "5ed1f56ba98d01d1ac3d8a43325ad515a7d935f9a1cb6ce8e7b20a484cb4f28b"
 ANDROID_SUPPORT_LAYOUT = (
   ("bundletool", "bundletool-all-1.18.3.jar",
    "https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar",
@@ -3605,7 +3605,7 @@ def android_signed_source():
       captured = []
       for path, size, expected in (
         (ANDROID_SUPPORT_MANIFEST, 3023, "3450a83882cecdc9d8e402380ccf21e6dc5cec65382cbc7c18b4e6ff6a9aeb8f"),
-        (DESKTOP / "macos-installed-inputs/android-support-signed.json", 3942, ANDROID_SIGNED_MANIFEST_SHA),
+        (DESKTOP / "macos-installed-inputs/android-support-signed.json", 3920, ANDROID_SIGNED_MANIFEST_SHA),
         (PRODUCER_PROFILE, 488, "2f42e8e333ceb5dd96089c3dd7c38fbe4aaa1c79b6ae7369157c06179f0c08f2"),
         (SERVICE_PROFILE, 219, "7f1a96c30d75d915e84f1a45095170ba6e4b2870203efda199515c7260e98663"),
       ):

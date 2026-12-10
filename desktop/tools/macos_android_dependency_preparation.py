@@ -890,11 +890,11 @@ UI_REF = 'refs/heads/verify/desktop-macos-installed'
 UI_REFS = (UI_REF, 'refs/heads/verify/desktop-macos-candidate')
 UI_TARGET = 'aarch64-apple-darwin'
 UI_CATALOGUE = 'desktop/src-tauri/src/android_supplier_macos_catalogue.rs'
-UI_CATALOGUE_PIN = [720044, '429d95bd08eafc48c9595068ee9f372c20fefb87e76710ebdeb96be2e9062a0c']
+UI_CATALOGUE_PIN = [720045, 'dea1d3b6d31513258c2bcad9d8a0aaccd4b0494d4106b79ca331e6cb3ef5a613']
 UI_CATALOGUE_ASSETS = {UI_TARGET: (186, 574528), 'x86_64-apple-darwin': (190, 582616)}
 # Filled by the separately admitted SOURCE materializer with exact two-pack
 # byte/hash/path tuples. Empty means only the already pinned historical source.
-UI_TYPED_CATALOGUES = {'aarch64-apple-darwin': [{'bytes': 2464464, 'kind': 'records', 'path': 'android_supplier_macos_catalogue_assets/arm64_records_16a691ed63f9b8f455e05a9cd00800306ce57083baf6522f2ac171801a313982.bin', 'sha256': '16a691ed63f9b8f455e05a9cd00800306ce57083baf6522f2ac171801a313982'}, {'bytes': 5520680, 'kind': 'strings', 'path': 'android_supplier_macos_catalogue_assets/arm64_strings_7b298479dc1b213264c097b5958ee30c36fc03674036b920ec5bb6247c8d045f.bin', 'sha256': '7b298479dc1b213264c097b5958ee30c36fc03674036b920ec5bb6247c8d045f'}], 'x86_64-apple-darwin': [{'bytes': 2464160, 'kind': 'records', 'path': 'android_supplier_macos_catalogue_assets/x86_64_records_a67db67eb49769c97f28fa5f4234d146647a4c1b1c910532dc1c701a8c958e3b.bin', 'sha256': 'a67db67eb49769c97f28fa5f4234d146647a4c1b1c910532dc1c701a8c958e3b'}, {'bytes': 5520210, 'kind': 'strings', 'path': 'android_supplier_macos_catalogue_assets/x86_64_strings_2c20a82ec44dba34f764cf28811d8a6b7baacf6fcd85cf4bdc1ea866e1179124.bin', 'sha256': '2c20a82ec44dba34f764cf28811d8a6b7baacf6fcd85cf4bdc1ea866e1179124'}]}
+UI_TYPED_CATALOGUES = {'aarch64-apple-darwin': [{'bytes': 2464464, 'kind': 'records', 'path': 'android_supplier_macos_catalogue_assets/arm64_records_051bb1e229699b25cd92953044e87800a7c4fef027fd07e7c94637cf8be06883.bin', 'sha256': '051bb1e229699b25cd92953044e87800a7c4fef027fd07e7c94637cf8be06883'}, {'bytes': 5520680, 'kind': 'strings', 'path': 'android_supplier_macos_catalogue_assets/arm64_strings_6f738cb611a1e1e5e468d395ecefe7afcf0845a1f063fd6f6afa2b4d9d64c06a.bin', 'sha256': '6f738cb611a1e1e5e468d395ecefe7afcf0845a1f063fd6f6afa2b4d9d64c06a'}], 'x86_64-apple-darwin': [{'bytes': 2464160, 'kind': 'records', 'path': 'android_supplier_macos_catalogue_assets/x86_64_records_08330bbc4362e95f73a84c5b9c9a7049385519916c334aab2cacbb517a3b3ea6.bin', 'sha256': '08330bbc4362e95f73a84c5b9c9a7049385519916c334aab2cacbb517a3b3ea6'}, {'bytes': 5520210, 'kind': 'strings', 'path': 'android_supplier_macos_catalogue_assets/x86_64_strings_248731b8e022d0f4b1cff9369c17ed394a693f4fd43124ffa0c95b8758917efb.bin', 'sha256': '248731b8e022d0f4b1cff9369c17ed394a693f4fd43124ffa0c95b8758917efb'}]}
 UI_ALIAS = 'mrk-disposable-android-ui'  # Public disposable identifier, not a password.
 UI_INPUT_ENV = 'TEST_RUNNER_MRK_NORMAL_UI_ANDROID_INPUT_FIXTURE'
 UI_PASSWORD_ENV = ('MRK_ANDROID_UI_STORE_PASSWORD', 'MRK_ANDROID_UI_KEY_PASSWORD')
@@ -913,7 +913,7 @@ def ui_selection(target):
         'url': 'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.20.1%2B1/OpenJDK17U-jdk_x64_mac_hotspot_17.0.20.1_1.tar.gz',
         'archivePrefix': 'jdk-17.0.20.1+1'}
     return ('x86_64', 'X64', 'desktop/src-tauri/src/android_supplier_macos_intel_catalogue.rs',
-            [720326, 'b44569f94af28e8ce2c7a900bcefb223d23ddee919ac519abf43ccb01e438526'],
+            [720327, 'b1ce34c3a432e72cb1c07bf9e092cd2580aa94a647b3bea86bbd6dedda6ab768'],
             [jdk, *ARCHIVES[1:4]], {'Jdk': 548, 'Sdk': 14197, 'Gradle': 322}, 750044172)
 
 
