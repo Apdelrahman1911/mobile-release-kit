@@ -344,6 +344,180 @@ def cmd_receipt(args):
     print(json.dumps(summary, indent=1))
 
 
+# ---------------------------------------------------------------------------
+# Signed derivation: the supplier's python3 signed with the Developer ID
+# Application identity (rcodesign on Linux), verified and probed on macOS, and
+# described by the stager's mrk-macos-python-signed-derivation-v1 receipt.
+# ---------------------------------------------------------------------------
+
+def _signing_modules():
+    stager = load("_mrk_linux_signing_stager", TOOLS / "stage_macos_installed.py")
+    helper = load("_mrk_linux_signing_helper", TOOLS / "macos_android_helper_package.py")
+    transport = load("_mrk_linux_signing_transport", TOOLS / "macos_python_supplier_transport.py")
+    matcher = load("_mrk_linux_signing_matcher", TOOLS / "macos_cpython_orchestrator.py")
+    return stager, helper, transport, matcher
+
+
+def _original_supplier(stager, transport, directory):
+    pins = stager.SIGNED_ORIGINAL_SUPPLIERS[TARGET]
+    receipt = (directory / "supplier-receipt.json").read_bytes()
+    archive = (directory / "supplier.tar").read_bytes()
+    need(digest(receipt) == pins["receiptSha256"] and digest(archive) == pins["tarSha256"], "python-original-six-pins")
+    lock_body, _ = lock()
+    provenance, rows = stager.fresh_supplier_receipt(receipt, pins["receiptSha256"], lock_body, target=TARGET)
+    original = transport.project_archive(archive, rows, stager)
+    need(set(original) == set(rows), "python-original-complete-inventory")
+    return pins, receipt, provenance, original
+
+
+def _record(role, command, calls, *, timeout=300):
+    done = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
+    calls.append({"role": role, "returncode": done.returncode,
+                  "stdoutSha256": digest(done.stdout), "stderrSha256": digest(done.stderr)})
+    if done.returncode:
+        sys.stderr.write((done.stdout + done.stderr).decode("utf-8", "replace")[-4000:])
+    need(done.returncode == 0, "call-" + role)
+    return done
+
+
+def _identity(stager):
+    producer = (ROOT / "desktop/packaging/macos-install-producer-signing.profile").read_bytes()
+    service = (ROOT / "desktop/packaging/macos-android-service-signing.profile").read_bytes()
+    entitlements = (ROOT / "desktop/packaging/macos-empty-entitlements.plist").read_bytes()
+    selection = stager.packaging_signing_data(producer, service)
+    need(digest(entitlements) == stager.SIGNED_ENTITLEMENTS_SHA256, "python-empty-entitlement-source")
+    return selection, producer, service, entitlements
+
+
+def cmd_sign_python(args):
+    stager, helper, transport, matcher = _signing_modules()
+    pins, _receipt, provenance, original = _original_supplier(stager, transport, args.supplier)
+    selection, _producer, _service, _entitlements = _identity(stager)
+    need((os.environ["MRK_TEAM"], os.environ["MRK_LEAF_SHA1"]) == (selection.team, selection.leaf_sha1),
+         "python-signing-identity-profile")
+    python = original[stager.SIGNED_PYTHON_PATH][0]
+    out = args.out
+    (out / "slot").mkdir(mode=0o700, parents=True)
+    slot = out / "slot/python3"
+    build.write(slot, python, 0o755)
+    calls = []
+    _record("python-sign", ["rcodesign", "sign", "--p12-file", os.environ["MRK_P12_FILE"],
+                            "--p12-password-file", os.environ["MRK_P12_PASSWORD_FILE"],
+                            "--binary-identifier", helper.PYTHON_IDENTIFIER, "--code-signature-flags", "runtime",
+                            "--entitlements-xml-path", str(ROOT / "desktop/packaging/macos-empty-entitlements.plist"),
+                            str(slot)], calls)
+    signed = slot.read_bytes()
+    matcher.macho_content_valid(python, signed, "arm64", signing=True)
+    flags = helper.python_code_flags(signed, "arm64", "python-shipping", matcher)
+    payload = out / "signed-payload"
+    payload.mkdir(mode=0o700)
+    derived = dict(original)
+    derived[stager.SIGNED_PYTHON_PATH] = (signed, 0o555)
+    for name, (body, mode) in sorted(derived.items()):
+        path = payload / name
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        build.write(path, body, mode)
+    build.seal(payload)
+    row = lambda body: {"path": stager.SIGNED_PYTHON_PATH, "size": len(body), "mode": 0o555, "sha256": digest(body)}
+    state = {"pins": pins, "originalInventorySha256": provenance["inventorySha256"],
+             "originalPython": row(python), "signedPython": row(signed), "codeDirectoryFlags": flags,
+             "files": [{"path": name, "size": len(body), "sha256": digest(body), "mode": mode}
+                       for name, (body, mode) in sorted(derived.items())],
+             "calls": calls, "team": selection.team, "leafSha1": selection.leaf_sha1,
+             "signingWorkflow": os.environ["GITHUB_WORKFLOW_REF"], "signingRunId": os.environ["GITHUB_RUN_ID"],
+             "signingRunAttempt": os.environ["GITHUB_RUN_ATTEMPT"], "signingSourceCommit": os.environ["GITHUB_SHA"],
+             "sourceBinding": source_binding()}
+    state["sourceFiles"] = {name: value["sha256"] for name, value in state["sourceBinding"].items()}
+    (out / "signing-state.json").write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
+    print(json.dumps({"signedPython": state["signedPython"], "codeDirectoryFlags": flags}, indent=1))
+
+
+def cmd_sign_probe(args):
+    """macOS runner only: native strict verification against the designated requirement, then the probes."""
+    stager, helper, _transport, _matcher = _signing_modules()
+    state = json.loads(args.state.read_text())
+    selection, _producer, _service, _entitlements = _identity(stager)
+    work = args.work.resolve()
+    payload = (work / "signed-payload").resolve(strict=True)
+    executable = payload / stager.SIGNED_PYTHON_PATH
+    need(digest(executable.read_bytes()) == state["signedPython"]["sha256"], "python-signed-transport")
+    actual = build.tree_rows(payload, maximum=build.PAYLOAD_LIMIT, max_files=build.PAYLOAD_FILES)
+    need(list(actual.values()) == state["files"], "python-signed-payload-correspondence")
+    calls = []
+    requirement = helper.signing_requirement((selection.team, selection.leaf_sha1), helper.PYTHON_IDENTIFIER)
+    verified = _record("python-verify", ["/usr/bin/codesign", "--verify", "--strict", "--all-architectures",
+                                         "--test-requirement", "=" + requirement, str(executable)], calls, timeout=60)
+    need(not verified.stdout and not verified.stderr, "python-strict-signature-original")
+    shown = subprocess.run(["/usr/bin/codesign", "-dvv", str(executable)], capture_output=True, check=False)
+    sys.stderr.write(shown.stderr.decode("utf-8", "replace"))
+    scratch = work / "probe-scratch"
+    scratch.mkdir(mode=0o700)
+    builtins = sorted(set(build.BOOTSTRAP + build.INTRINSIC + build.OPTIONAL))
+    need(len(builtins) == 61, "python-exact-builtin-roster")
+    context = {"schemaVersion": 1, "target": TARGET, "payload": str(payload), "checkout": str(ROOT),
+               "scratch": str(scratch.resolve()), "sourceCommit": state["signingSourceCommit"], "builtins": builtins,
+               "files": state["files"], "sourceFiles": state["sourceFiles"]}
+    context_path = work / "python-probe-context.json"
+    context_path.write_bytes(canonical(context))
+    clean = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
+    clean.update(LANG="C", LC_ALL="C", TZ="UTC")
+    for role in ("modules", "loader", "tls", "cancellation"):
+        done = subprocess.run([str(executable), "-I", "-S", "-B", str(TOOLS / "macos_cpython_source_probe.py"),
+                               role, TARGET, str(context_path)], env=clean, capture_output=True, timeout=120, check=False)
+        calls.append({"role": "python-" + role, "returncode": done.returncode,
+                      "stdoutSha256": digest(done.stdout), "stderrSha256": digest(done.stderr)})
+        print("python-" + role + ": exit", done.returncode, file=sys.stderr)
+        if done.returncode:
+            sys.stderr.write(done.stderr.decode("utf-8", "replace")[-4000:])
+        need(done.returncode == 0, "native-probe-exit:" + role)
+        build.probe_result(done.stdout, role, TARGET, probe)
+    after = build.tree_rows(payload, maximum=build.PAYLOAD_LIMIT, max_files=build.PAYLOAD_FILES)
+    need(list(after.values()) == state["files"], "python-signed-payload-post")
+    args.output.write_text(json.dumps(calls, indent=1, sort_keys=True) + "\n")
+    print(json.dumps(calls, indent=1))
+
+
+def cmd_sign_receipt(args):
+    stager, _helper, transport, _matcher = _signing_modules()
+    state = json.loads(args.state.read_text())
+    pins, original_receipt, _provenance, original = _original_supplier(stager, transport, args.supplier)
+    need(state["pins"] == pins and state["sourceBinding"] == source_binding(), "python-signing-state-drift")
+    selection, producer, service, entitlements = _identity(stager)
+    signed = args.signed.read_bytes()
+    calls = state["calls"] + json.loads(args.native.read_text())
+    roles = [call["role"] for call in calls]
+    need(roles == ["python-sign", "python-verify", "python-modules", "python-loader", "python-tls", "python-cancellation"]
+         and all(call["returncode"] == 0 for call in calls), "python-evidence-roster")
+    receipt = {"schemaVersion": 1, "kind": stager.SIGNED_PYTHON_KIND, "purpose": "configured-shipping",
+               "target": TARGET, "pythonVersion": stager.supplier_python_version(TARGET), "originalSupplier": pins,
+               "originalInventorySha256": state["originalInventorySha256"], "originalPython": state["originalPython"],
+               "signedPython": state["signedPython"],
+               "signer": {"sourceCommit": state["signingSourceCommit"], "workflow": state["signingWorkflow"],
+                          "runId": state["signingRunId"], "runAttempt": state["signingRunAttempt"],
+                          "identifier": stager.SIGNED_PYTHON_IDENTIFIER, "teamIdentifier": selection.team,
+                          "leafCertificateSha1": selection.leaf_sha1, "producerProfileSha256": digest(producer),
+                          "serviceProfileSha256": digest(service), "entitlementsSha256": digest(entitlements),
+                          "codeDirectoryFlags": state["codeDirectoryFlags"], "timestampRequested": True},
+               "nativeEvidence": {call["role"]: {"stdoutSha256": call["stdoutSha256"], "stderrSha256": call["stderrSha256"]}
+                                  for call in calls},
+               "originalsKnown": True, "sourcePost": True, "supplierPost": True, "nonimagePost": True,
+               "targetRetired": True, "closesKnown": True, "outerExitRequired": True,
+               "assurance": "pinned-native-signature-and-probes-not-notarization-or-installed-authority"}
+    body = stager.canonical(receipt)
+    check = argparse.Namespace(target=TARGET, expected_signing_receipt=digest(body), expected_signed_python=digest(signed),
+                               expected_supplier=pins["receiptSha256"], expected_signing_source=state["signingSourceCommit"],
+                               expected_signing_run=state["signingRunId"], expected_signing_attempt=state["signingRunAttempt"])
+    stager.signed_python_receipt(body, signed, check, original, original_receipt, producer, service, entitlements)
+    args.out.mkdir(mode=0o700, parents=True)
+    build.write(args.out / "python3", signed, 0o644)
+    build.write(args.out / "python-signed-receipt.json", body, 0o644)
+    summary = {"signedPythonSha256": digest(signed), "signingReceiptSha256": digest(body),
+               "signingSourceCommit": state["signingSourceCommit"], "signingRunId": state["signingRunId"],
+               "signingRunAttempt": state["signingRunAttempt"], "producerProfileSha256": digest(producer),
+               "serviceProfileSha256": digest(service), "stagerReceiptCheck": "passed"}
+    print(json.dumps(summary, indent=1, sort_keys=True))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -368,10 +542,20 @@ def main():
     for name in ("payload", "state", "native", "toolchain", "out"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--source-commit", required=True)
+    p = sub.add_parser("sign-python")
+    for name in ("supplier", "out"):
+        p.add_argument("--" + name, type=Path, required=True)
+    p = sub.add_parser("sign-probe")
+    for name in ("work", "state", "output"):
+        p.add_argument("--" + name, type=Path, required=True)
+    p = sub.add_parser("sign-receipt")
+    for name in ("supplier", "state", "signed", "native", "out"):
+        p.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
     try:
         {"admit": cmd_admit, "project": cmd_project, "sources": cmd_sources, "seal": cmd_seal,
-         "probe": cmd_probe, "receipt": cmd_receipt}[args.command](args)
+         "probe": cmd_probe, "receipt": cmd_receipt, "sign-python": cmd_sign_python,
+         "sign-probe": cmd_sign_probe, "sign-receipt": cmd_sign_receipt}[args.command](args)
     except build.BuildRefused as error:
         print("refused:", error, file=sys.stderr)
         return 1

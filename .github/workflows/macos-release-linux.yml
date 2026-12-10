@@ -11,6 +11,8 @@ name: macOS release on Linux
 #               and the Developer ID Application identity (environment macos-developer-id).
 #   [cpython]   cross-build the static CPython supplier on ubuntu; a macos-26 job only executes
 #               its native probes (live runtime); the receipt and supplier.tar are written on ubuntu.
+#   [pysign]    sign that python3 with Developer ID Application (rcodesign); macos-26 only verifies and
+#               probes it; the capsule receipt is written and admitted on ubuntu.
 
 on:
   push:
@@ -25,6 +27,8 @@ on:
       - desktop/tools/macos_linux_release.py
       - desktop/tools/macos_linux_cpython_supplier.py
       - desktop/tools/macos_cpython_source_*
+      - desktop/tools/stage_macos_installed.py
+      - desktop/tools/macos_android_helper_package.py
       - desktop/tools/macos_linux_enroll_fixtures.py
       - .github/actions/macos-linux-*/**
   workflow_dispatch:
@@ -430,6 +434,166 @@ jobs:
           path: ${{ runner.temp }}/export/
           retention-days: 90
           if-no-files-found: error
+
+  pysign:
+    name: Sign the supplier's python3 with Developer ID Application on ubuntu-24.04 (rcodesign)
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(github.event.head_commit.message, '[pysign]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - name: Download only the pinned Linux-built CPython supplier
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '48659438823'
+          artifact-ids: '16462243991'
+          path: ${{ runner.temp }}/supplier
+          merge-multiple: 'false'
+          digest-mismatch: error
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Sign python3 (identifier, hardened runtime, empty entitlements, secure timestamp) and check its code directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_cpython_supplier.py sign-python --supplier "$RUNNER_TEMP/supplier" \
+            --out "$RUNNER_TEMP/pysign"
+          rcodesign print-signature-info "$RUNNER_TEMP/pysign/slot/python3" | head -60
+      - name: Wipe key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - name: Package the signed payload for the macOS verification job
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pysign-out"
+          tar -C "$RUNNER_TEMP/pysign" --numeric-owner --owner=0 --group=0 -cf "$RUNNER_TEMP/pysign-out/signed-payload.tar" signed-payload
+          cp "$RUNNER_TEMP/pysign/signing-state.json" "$RUNNER_TEMP/pysign/slot/python3" "$RUNNER_TEMP/pysign-out/"
+          sha256sum -- "$RUNNER_TEMP/pysign-out/"*
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/pysign-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-signed-unreceipted
+          path: ${{ runner.temp }}/pysign-out/
+          retention-days: 7
+          if-no-files-found: error
+
+  pysign-probe:
+    name: Live runtime only - codesign strict verification and native probes of the signed python3 on macos-26
+    needs: pysign
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: python-signed-unreceipted
+          path: ${{ runner.temp }}/in
+      - name: Verify against the designated requirement, then run the four probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -n 1024
+          W="$RUNNER_TEMP/pysign-work"; mkdir -m 0700 "$W"
+          tar -C "$W" -xpf "$RUNNER_TEMP/in/signed-payload.tar"
+          python3 -I desktop/tools/macos_linux_cpython_supplier.py sign-probe --work "$W" \
+            --state "$RUNNER_TEMP/in/signing-state.json" --output "$RUNNER_TEMP/native-calls.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-signed-native-calls
+          path: ${{ runner.temp }}/native-calls.json
+          retention-days: 7
+          if-no-files-found: error
+
+  pysign-receipt:
+    name: Signed python3 capsule and receipt on ubuntu-24.04, checked with the stager's own receipt admission
+    needs: [pysign, pysign-probe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - name: Download only the pinned Linux-built CPython supplier
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '48659438823'
+          artifact-ids: '16462243991'
+          path: ${{ runner.temp }}/supplier
+          merge-multiple: 'false'
+          digest-mismatch: error
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: python-signed-unreceipted
+          path: ${{ runner.temp }}/in
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: python-signed-native-calls
+          path: ${{ runner.temp }}/native
+      - name: Write the capsule (python3 and python-signed-receipt.json)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_cpython_supplier.py sign-receipt --supplier "$RUNNER_TEMP/supplier" \
+            --state "$RUNNER_TEMP/in/signing-state.json" --signed "$RUNNER_TEMP/in/python3" \
+            --native "$RUNNER_TEMP/native/native-calls.json" --out "$RUNNER_TEMP/capsule" | tee "$RUNNER_TEMP/summary.json"
+          { echo "### Signed python3 capsule"; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-signed-capsule-aarch64-apple-darwin-linux
+          path: |
+            ${{ runner.temp }}/capsule/python3
+            ${{ runner.temp }}/capsule/python-signed-receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
 
   suppliers:
     name: Signed supplier inputs on ubuntu-24.04 (rcodesign, Developer ID Application)

@@ -104,7 +104,7 @@ PYTHON_PHASES = ("python-engineering", "python-shipping")
 PYTHON_IDENTIFIER = "dev.mobile-release-kit.desktop.python"
 PYTHON_ROLES = ("python-sign", "python-verify", "python-modules", "python-loader", "python-tls", "python-cancellation")
 PYTHON_SUPPLIERS = {
-    ARM_TARGET: {'receiptSha256': '8472de6eaf5c12b9f46d96ff97830c9cf4f02c98943c0c9134eddd48519d589c', 'tarSha256': '2e6efe239af9e7bc6f3688997d41a9607aa2980528d68fcaa8c97e40d611f438', 'sourceCommit': '9a64371c72dc56de3de3bcc63e7a368a91b7437d', 'runId': '44870109681', 'runAttempt': '1', 'artifactId': '14693417053'},
+    ARM_TARGET: {'receiptSha256': '8560f8b2c269532649e112e606ed358a9549b50a0a5203ab69e63dba55f3283e', 'tarSha256': '4e2d96210af9693b13d29d32f46332673162a37e08498ec22e000d7330829935', 'sourceCommit': '9150d995eb3e2d789830c9e84fe4fbf8e1838e7e', 'runId': '48659438823', 'runAttempt': '1', 'artifactId': '16462243991'},
     INTEL_TARGET: {'receiptSha256': 'afba303207b19692b73fb1288b56afcd73378fc29b0b0ede4ff10eb2e0f949b8', 'tarSha256': 'ff976626b48e95abc414d46ff91f1ebb183416356bb4706b8e673b7c9018ca9c', 'sourceCommit': 'a2f7a10b4c86305f5ee65c6779ceaf6b128cd8fa', 'runId': '38343340695', 'runAttempt': '1', 'artifactId': '11787588635'},
 }
 
