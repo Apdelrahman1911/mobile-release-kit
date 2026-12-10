@@ -1,0 +1,175 @@
+name: macOS release on Linux
+
+# The Mobile Release Kit macOS release chain built entirely on ubuntu-24.04 with
+# ios-linux/ios-on-linux (Apple CLT MacOSX.sdk, clang/lld, rcodesign). macos-*
+# runners are used only for live runtime tests, never for building, signing,
+# packaging or notarizing.
+#
+# Stage 1 (this job): cross-compile every shipping native component of the
+# installed product for aarch64-apple-darwin, unsigned, and check each Mach-O.
+
+on:
+  push:
+    branches: [release/macos-on-linux]
+    paths:
+      - .github/workflows/macos-release-linux.yml
+      - desktop/native/**
+      - desktop/helpers/**
+      - desktop/src-tauri/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IOL_SHA: 5bd7ed7decc7ccd4fa8dd592c44df76a78f32d41
+  TARGET: aarch64-apple-darwin
+  RUSTUP_TOOLCHAIN: 1.98.1
+  CARGO_INCREMENTAL: '0'
+  MACOS_MIN: '26.0'
+
+jobs:
+  compile:
+    name: Cross-compile all shipping macOS components (aarch64, unsigned) on ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: ${{ env.MACOS_MIN }}
+
+      - name: Release projection and Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/tools/desktop_version.py check
+          release=$(python3 -c 'import json;print(json.load(open("desktop/macos-installed-inputs/build-release.json"))["release"])')
+          version=$(python3 -c 'import json;print(json.load(open("desktop/macos-installed-inputs/build-release.json"))["packageVersion"])')
+          {
+            echo "MRK_MACOS_INSTALL_SOURCE_COMMIT=$GITHUB_SHA"
+            echo "MRK_IMAGE_RELEASE_ID=$release"
+            echo "MRK_VERSION=$version"
+            echo "MACOSX_DEPLOYMENT_TARGET=$MACOS_MIN"
+            echo "OUT=$RUNNER_TEMP/components"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/components"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          rustc +"$RUSTUP_TOOLCHAIN" -vV | sed -n '1,4p'
+          echo "release=$release version=$version"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Build the embedded frontend
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+
+      - name: C entry and facades (clang, libSystem only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc=(clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -x c -std=c11 -Wall -Wextra -Werror -O2 -DMRK_ENTRY_METADATA_ONLY=1)
+          e=desktop/native/macos-installed-entry
+          "${cc[@]}" "$e/entry.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m desktop/src-tauri/src/macos_install_fixed_paths.rs -o "$OUT/mrk-macos-entry"
+          for role in desktop resident; do
+            name=$([ $role = desktop ] && echo mobile-release-kit-desktop || echo mrk-android-register)
+            "${cc[@]}" -DMRK_IMAGE_SOURCE_COMMIT="\"$MRK_MACOS_INSTALL_SOURCE_COMMIT\"" -DMRK_IMAGE_RELEASE_ID="\"$MRK_IMAGE_RELEASE_ID\"" \
+              "$e/${role}_facade.c" "$e/gate.c" desktop/src-tauri/src/macos_install_fixed_paths.rs -o "$OUT/$name"
+          done
+
+      - name: Objective-C Applications launcher and Remove-image uninstaller
+        shell: bash
+        run: |
+          set -euo pipefail
+          oc=(clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -fobjc-arc -O2 -Wall -Werror)
+          "${oc[@]}" -framework AppKit -framework Security desktop/native/macos-applications-launcher/main.m -o "$OUT/mrk-macos-launcher"
+          "${oc[@]}" -framework AppKit desktop/native/macos-uninstaller/main.m -o "$OUT/mrk-macos-uninstaller"
+
+      - name: Rust desktop image (cdylib)
+        shell: bash
+        run: |
+          set -euo pipefail; start=$(date +%s)
+          CARGO_TARGET_DIR="$RUNNER_TEMP/t-desktop-image" cargo build --locked --release \
+            --manifest-path desktop/helpers/macos-desktop-image/Cargo.toml --lib --target "$TARGET"
+          find "$RUNNER_TEMP/t-desktop-image/$TARGET/release" -maxdepth 1 -name '*.dylib' -exec cp {} "$OUT/" \;
+          echo "desktop image seconds: $(( $(date +%s) - start ))"
+
+      - name: Rust resident image (cdylib)
+        shell: bash
+        run: |
+          set -euo pipefail; start=$(date +%s)
+          CARGO_TARGET_DIR="$RUNNER_TEMP/t-resident" cargo build --locked --release \
+            --manifest-path desktop/helpers/macos-android-register/Cargo.toml \
+            --config profile.release.package.mobile-release-kit-desktop.opt-level=1 \
+            --config profile.release.package.mrk-android-catalogue-schema.opt-level=1 \
+            --lib --target "$TARGET"
+          cp "$RUNNER_TEMP/t-resident/$TARGET/release/libmrk_resident_image.dylib" "$OUT/"
+          echo "resident image seconds: $(( $(date +%s) - start ))"
+
+      - name: Rust vault helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_DIR="$RUNNER_TEMP/t-vault" cargo build --locked --release \
+            --manifest-path desktop/helpers/macos-vault-helper/Cargo.toml --target "$TARGET"
+          find "$RUNNER_TEMP/t-vault/$TARGET/release" -maxdepth 1 -type f -perm -u+x -exec cp {} "$OUT/" \;
+
+      - name: Rust installed CLI, root installer and remover
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          set -euo pipefail
+          for spec in "installed-cli:mrk" "macos-installed-installer:mrk-macos-install" "macos-installed-remover:mrk-macos-remove"; do
+            feature=${spec%%:*}; bin=${spec#*:}; start=$(date +%s)
+            CARGO_TARGET_DIR="$RUNNER_TEMP/t-$bin" cargo build --locked --release --no-default-features --features "$feature" --bin "$bin" --target "$TARGET"
+            cp "$RUNNER_TEMP/t-$bin/$TARGET/release/$bin" "$OUT/"
+            echo "$bin seconds: $(( $(date +%s) - start ))"
+          done
+
+      - name: Check every Mach-O and record SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$OUT"; ls -la
+          for f in *; do python3 "$GITHUB_WORKSPACE/.ios-on-linux/scripts/verify-macho.py" "$f"; done
+          for f in *; do echo "== $f"; llvm-objdump-18 --macho --dylibs-used "$f" | tail -n +2 | sed 's/ (compat.*//' ; done
+          sha256sum * | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-components-unsigned
+          path: ${{ runner.temp }}/components
+          retention-days: 7
+          if-no-files-found: error
