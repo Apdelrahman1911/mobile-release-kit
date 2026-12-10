@@ -632,7 +632,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         id: python
         with:
-          python-version: '3.14.10'
+          # The stager's fixed DATA interpreter (the runtime preparer compiles Mac core bytecode with 3.14.7).
+          python-version: '3.14.7'
       - name: Select the configured signed runtime and Store component (SOURCE data)
         shell: bash
         run: |
