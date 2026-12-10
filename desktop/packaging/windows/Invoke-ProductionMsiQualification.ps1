@@ -157,9 +157,12 @@ try {
     # every such right.
     Test-AclCheckerRejectsTamperRights
     $progDir = Join-Path ${env:ProgramFiles} 'Mobile Release Kit'
-    $progDataDir = Join-Path $env:ProgramData 'Mobile Release Kit'
+    # The MSI's deferred PublishRuntime action (MrkInstallerTransaction.dll) keeps its
+    # machine state in %ProgramData%\Mobile Release Kit Installer under a protected DACL;
+    # the MSI itself installs only under Program Files. Both trees must exist and pass.
+    $progDataDir = Join-Path $env:ProgramData 'Mobile Release Kit Installer'
     foreach ($dir in @($progDir, $progDataDir)) { Assert-ProtectedTree $dir }
-    Record 'protected-runtime-acls' @{ programFilesNonWritableByUsers = $true; programDataNonWritableByUsers = $true }
+    Record 'protected-runtime-acls' @{ programFiles = $progDir; programDataInstallerState = $progDataDir; nonAdminTamperRights = 0 }
 
     # 3. Verify mrk.exe on PATH and default-deny status exit 3
     $cli = Join-Path $progDir 'mrk.exe'
