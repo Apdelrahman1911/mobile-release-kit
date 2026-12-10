@@ -155,6 +155,31 @@ public static class MrkQuitDialog {
   public static void ClickOk(IntPtr dialog) { IntPtr r; SendMessageTimeoutW(dialog, 0x0466, (IntPtr)1, IntPtr.Zero, 2, 5000, out r); }
   // Fallback: WM_COMMAND IDOK.
   public static void CommandOk(IntPtr dialog) { PostMessageW(dialog, 0x0111, (IntPtr)1, IntPtr.Zero); }
+  [DllImport("user32")] static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  static string Cls(IntPtr h) { var sb = new StringBuilder(128); GetClassNameW(h, sb, 128); return sb.ToString(); }
+  static string Txt(IntPtr h) { var sb = new StringBuilder(256); GetWindowTextW(h, sb, 256); return sb.ToString(); }
+  // Click every Button control of the dialog with BM_CLICK, exactly like a mouse click on OK.
+  public static string ClickButtons(IntPtr dialog) {
+    var clicked = new StringBuilder();
+    EnumChildWindows(dialog, (h, l) => {
+      if (Cls(h) == "Button") { IntPtr r; SendMessageTimeoutW(h, 0x00F5, IntPtr.Zero, IntPtr.Zero, 2, 5000, out r); clicked.Append("BM_CLICK[" + Txt(h) + "] "); }
+      return true; }, IntPtr.Zero);
+    return clicked.Length == 0 ? "no-button-children" : clicked.ToString().Trim();
+  }
+  public static void Close(IntPtr dialog) { PostMessageW(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+  public static void PressEnter(IntPtr dialog) { SetForegroundWindow(dialog); keybd_event(0x0D, 0, 0, UIntPtr.Zero); keybd_event(0x0D, 0, 2, UIntPtr.Zero); }
+  // Every top-level window of the process: handle, class, visibility, owner, title.
+  public static string Describe(int pid) {
+    var sb = new StringBuilder();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+      if (p == (uint)pid) sb.Append(string.Format("[0x{0:X} {1} vis={2} owner=0x{3:X} '{4}'] ", h.ToInt64(), Cls(h), IsWindowVisible(h), GetWindow(h, 4).ToInt64(), Txt(h)));
+      return true; }, IntPtr.Zero);
+    return sb.Length == 0 ? "no-windows" : sb.ToString().Trim();
+  }
 }
 '@
 function AnswerQuit($proc, $label) {
@@ -217,9 +242,17 @@ function TestElevatedRefusal($exe) {
       $ok = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $okCondition)
       if ($ok) { $ok.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $dismissal.Add('uia-invoke-ok') } else { $dismissal.Add('uia-ok-button-not-found') }
     } catch { $dismissal.Add('uia-error: ' + $_.Exception.Message) }
-    if (!$proc.WaitForExit(5000)) { [MrkQuitDialog]::ClickOk($handle); $dismissal.Add('TDM_CLICK_BUTTON IDOK') }
-    if (!$proc.WaitForExit(5000)) { [MrkQuitDialog]::CommandOk($handle); $dismissal.Add('WM_COMMAND IDOK') }
-    if (!$proc.WaitForExit(10000)) { Shot 'elevated-startup-refusal-not-dismissed'; throw "Refusal dialog failed to dismiss ($($dismissal -join '; '))" }
+    $dismissal.Add('windows: ' + [MrkQuitDialog]::Describe($proc.Id))
+    if (!$proc.WaitForExit(3000)) { $dismissal.Add([MrkQuitDialog]::ClickButtons($handle)) }
+    if (!$proc.WaitForExit(4000)) { [MrkQuitDialog]::ClickOk($handle); $dismissal.Add('TDM_CLICK_BUTTON IDOK') }
+    if (!$proc.WaitForExit(3000)) { [MrkQuitDialog]::CommandOk($handle); $dismissal.Add('WM_COMMAND IDOK') }
+    if (!$proc.WaitForExit(3000)) { [MrkQuitDialog]::Close($handle); $dismissal.Add('WM_CLOSE') }
+    if (!$proc.WaitForExit(3000)) { [MrkQuitDialog]::PressEnter($handle); $dismissal.Add('foreground+Enter') }
+    if (!$proc.WaitForExit(10000)) {
+      Shot 'elevated-startup-refusal-not-dismissed'
+      $dismissal.Add('after: ' + [MrkQuitDialog]::Describe($proc.Id))
+      throw "Refusal dialog failed to dismiss ($($dismissal -join '; '))"
+    }
     if ($proc.ExitCode -ne 1 -or $proc.StandardError.ReadToEnd().TrimEnd() -cne $expected) {
       throw 'Elevated refusal exit code or diagnostic differs'
     }
