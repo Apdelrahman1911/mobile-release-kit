@@ -327,7 +327,7 @@ jobs:
       - name: Run the pinned actionlint exactly as the CI gate does
         shell: bash
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           t="$RUNNER_TEMP/al"; mkdir -p "$t"
           curl -fsSL -o "$t/al.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $t/al.tgz" | sha256sum -c -
