@@ -491,8 +491,8 @@ fn signed_manifest_data(source: &[u8]) -> Option<SignedManifest<'_>> {
         || (p.repository, p.source_commit, p.source_tree, p.workflow, p.run_id, p.run_attempt,
             p.artifact_id, p.artifact_name, p.artifact_sha256) !=
            ("Apdelrahman1911/mobile-release-kit", "8e4a942c5f23dd6bfd850ddd31b6addf347fc0b3",
-            "316dd3a8e5314b88382609745f55f85c6ac6ac84", ".github/workflows/desktop-macos-android-support-signing.yml",
-            "38109802320", "1", "11691308054", "mrk-macos-android-signed-support",
+            "316dd3a8e5314b88382609745f55f85c6ac6ac84", ".github/workflows/macos-release-linux.yml",
+            "38109802320", "1", "11691308054", "macos-signed-android-support",
             "7c921bd7a1b95c18a82b51c582999a2413996d1cfb8a931d69dae7db902254b2")
         || (value.receipt.file_name, value.receipt.size, value.receipt.sha256) !=
            ("android-support-signed-receipt.json", 7246, "e2173da3cfe294ea8dd8d1365c115973d5b20c9fb90eb2b315dbfb7a34234918") { return None; }

@@ -4,19 +4,19 @@
   "upstreamManifestSha256": "3450a83882cecdc9d8e402380ccf21e6dc5cec65382cbc7c18b4e6ff6a9aeb8f",
   "producer": {
     "repository": "Apdelrahman1911/mobile-release-kit",
-    "sourceCommit": "8e4a942c5f23dd6bfd850ddd31b6addf347fc0b3",
-    "sourceTree": "316dd3a8e5314b88382609745f55f85c6ac6ac84",
-    "workflow": ".github/workflows/desktop-macos-android-support-signing.yml",
-    "runId": "38109802320",
+    "sourceCommit": "fe652fea701dcf575c6fbed90c87d769c9026356",
+    "sourceTree": "908a48b9fe14f198c2cc845a9e2ec93f9c90d1fb",
+    "workflow": ".github/workflows/macos-release-linux.yml",
+    "runId": "48490279911",
     "runAttempt": "1",
-    "artifactId": "11691308054",
-    "artifactName": "mrk-macos-android-signed-support",
-    "artifactSha256": "7c921bd7a1b95c18a82b51c582999a2413996d1cfb8a931d69dae7db902254b2"
+    "artifactId": "16374199233",
+    "artifactName": "macos-signed-android-support",
+    "artifactSha256": "7ec589fed5ab406b5150d483e57619e0599083607da2d4ab71e3b8dd30632602"
   },
   "receipt": {
     "fileName": "android-support-signed-receipt.json",
-    "size": 7246,
-    "sha256": "e2173da3cfe294ea8dd8d1365c115973d5b20c9fb90eb2b315dbfb7a34234918"
+    "size": 6192,
+    "sha256": "ee94d6cc7d05907836345f09db99004c9773032e62626d5a7392ef86203a1e3b"
   },
   "archives": [
     {
@@ -29,10 +29,10 @@
         "sha256": "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
       },
       "derived": {
-        "size": 32494771,
-        "sha256": "b87fef6d0b3c7a6c43debb7b069639136af549d8b0f0bb7bac452328f0eb5a18"
+        "size": 32510380,
+        "sha256": "bbe9936b8ad373757e12ea34614e3ebbf3c4d9e71d6b5f64721d04019edc246d"
       },
-      "inventorySha256": "cabce07ec3d7126e518c4d53113cf4ee6cb90f32a1cc7a64e4b57c7dfb66189f"
+      "inventorySha256": "149072fec5594c35dd46a24625c454cd21e1b25ef22c58779d45da9f4c29112b"
     },
     {
       "id": "aapt2",
@@ -44,10 +44,10 @@
         "sha256": "5d0aec6851fffbc9f6c8a8b50390c0bc976aa0ddf57a8a3a39061ed54b609ad1"
       },
       "derived": {
-        "size": 4328126,
-        "sha256": "8326ffc2288059ba6af3357ea96f5db93220e4c65ffd1909f9330951302fde21"
+        "size": 4350573,
+        "sha256": "8798e384a75064bc99fe64c7f8179c6f366d76a045b10a87db5a5b30a9dcb352"
       },
-      "inventorySha256": "e7e625fbbbc7c99ab31881c8ff230cf98d42225dc8e22648602631fe43cbeb2b"
+      "inventorySha256": "b6ce588bb4445f19abd0577ac47bb0b693bce3b4e81e9ba91677f98d28b9f9d3"
     }
   ],
   "members": [
@@ -60,8 +60,8 @@
         "sha256": "995cf1a04fb55045dd22ae3d6248f32d649bac9dfa7bf9357507499794051c6b"
       },
       "derived": {
-        "size": 11155600,
-        "sha256": "f92ad6590ec0af754fa653a8adf0d81744ccaf2bc1cd8c57b235d4cd797e120a"
+        "size": 11184592,
+        "sha256": "059b084918a80c299af9fcae7fec45dbaecbfa51d2cabfd853018dc8e1ed3584"
       },
       "slices": [
         {
@@ -83,8 +83,8 @@
         "sha256": "e8ad39879b107ed955388d29555ddbcff3ada41598780eef579246752dd96c75"
       },
       "derived": {
-        "size": 237664,
-        "sha256": "287f2e19f62834b151a3bc36fbe8bf12e026e314dfa6e8ce5e40bf9f4461359f"
+        "size": 236240,
+        "sha256": "f31418e09bf324e167195c71cd8e5477dcd9feca4a7e0ff44dfa614ebe1b40fe"
       },
       "slices": [
         {
@@ -106,8 +106,8 @@
         "sha256": "213e3d049e2c85daa930ed777bbd5627c1c5479a8d6698029b8f9c0161ad0a7e"
       },
       "derived": {
-        "size": 11163520,
-        "sha256": "388f89156088e0b64416381af414e21604488c83df7f3aad2ae787f14347d820"
+        "size": 11192560,
+        "sha256": "fdb39c001fee1b05793d6a563f474ec0e06dd61677c5e2fa2cae31c55d971dd1"
       },
       "slices": [
         {

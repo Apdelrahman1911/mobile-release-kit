@@ -20,8 +20,13 @@ MEMBER_LIMIT = 16 * 1024 * 1024
 UPSTREAM_BYTES = 3023
 UPSTREAM_SHA256 = "3450a83882cecdc9d8e402380ccf21e6dc5cec65382cbc7c18b4e6ff6a9aeb8f"
 REPOSITORY = "Apdelrahman1911/mobile-release-kit"
-WORKFLOW = ".github/workflows/desktop-macos-android-support-signing.yml"
-ARTIFACT_NAME = "mrk-macos-android-signed-support"
+# Produced on ubuntu-24.04 with rcodesign (Developer ID Application) since the
+# macOS pipeline moved to Linux; macos-* runners only run live runtime tests.
+WORKFLOW = ".github/workflows/macos-release-linux.yml"
+WORKFLOW_REF = re.compile(r"refs/heads/(?:main|release/[a-z0-9][a-z0-9._-]{0,63})")
+ARTIFACT_NAME = "macos-signed-android-support"
+RECEIPT_KIND = "macos-android-support-signed-linux-v1"
+SIGNING_TOOL = re.compile(r"apple-codesign 0\.(?:29|[3-9][0-9])\.[0-9]{1,3}")
 RECEIPT_NAME = "android-support-signed-receipt.json"
 KIND = "mrk-macos-signed-android-support-v1"
 PRODUCER_PROFILE_BYTES = 488
@@ -218,22 +223,23 @@ def _receipt_envelope(relation, raw, producer_profile_raw, service_profile_raw):
     value = _keys(_decode(raw), (
         "schemaVersion", "kind", "source", "sourceTree", "workflow", "runId", "runAttempt",
         "sourceNominationSha256", "signer", "archives", "nativeMembers", "notarizationQualified",
-        "productReady", "outerExitRequired", "sourcePost", "inputPost", "nonDeliveryScratchRetired",
-        "originalsClosed", "nativeOriginals", "credentialOriginalsSha256", "credentialOriginalCount", "credentialContexts",
+        "productReady", "signingTool", "nativeOriginals",
     ))
     producer = dict(relation.producer)
+    prefix = REPOSITORY + "/" + WORKFLOW + "@"
     _need(type(value["schemaVersion"]) is int and value["schemaVersion"] == 1
-          and value["kind"] == "macos-android-support-signed-v1"
+          and value["kind"] == RECEIPT_KIND
           and value["source"] == producer["sourceCommit"] and value["sourceTree"] == producer["sourceTree"]
           and value["runId"] == producer["runId"] and value["runAttempt"] == producer["runAttempt"]
-          and value["workflow"] == REPOSITORY + "/" + WORKFLOW + "@refs/heads/verify/desktop-macos-android-support-signing"
+          and type(value["workflow"]) is str and value["workflow"].startswith(prefix)
+          and WORKFLOW_REF.fullmatch(value["workflow"][len(prefix):]) is not None
           and value["sourceNominationSha256"] == UPSTREAM_SHA256, "receipt-source")
+    _need(type(value["signingTool"]) is str and SIGNING_TOOL.fullmatch(value["signingTool"]) is not None, "receipt-signing-tool")
     signer = _keys(value["signer"], ("teamIdentifier", "certificateSha1", "producerProfileSha256", "serviceProfileSha256"))
     _need(signer == {"teamIdentifier": SIGNER_TEAM, "certificateSha1": SIGNER_SHA1,
                      "producerProfileSha256": PRODUCER_PROFILE_SHA256, "serviceProfileSha256": SERVICE_PROFILE_SHA256},
           "receipt-signer")
-    _need(all(value[key] is True for key in ("outerExitRequired", "sourcePost", "inputPost", "nonDeliveryScratchRetired", "originalsClosed"))
-          and value["notarizationQualified"] is False and value["productReady"] is False, "receipt-finality")
+    _need(value["notarizationQualified"] is False and value["productReady"] is False, "receipt-finality")
     rows = value["archives"]
     _need(type(rows) is list and len(rows) == 2, "receipt-archives")
     for row, expected in zip(rows, relation.archives):
@@ -280,18 +286,9 @@ def _receipt_envelope(relation, raw, producer_profile_raw, service_profile_raw):
     rows = value["nativeOriginals"]
     _need(type(rows) is list and len(rows) == len(roles), "receipt-originals")
     for row, role in zip(rows, roles):
-        _keys(row, ("role", "entered", "returned", "capturesSettled", "returncode", "stdoutSha256", "stderrSha256"))
-        _need(row["role"] == role and all(row[key] is True for key in ("entered", "returned", "capturesSettled"))
-              and type(row["returncode"]) is int and row["returncode"] == 0
+        _keys(row, ("role", "returncode", "stdoutSha256", "stderrSha256"))
+        _need(row["role"] == role and type(row["returncode"]) is int and row["returncode"] == 0
               and _hex(row["stdoutSha256"]) and _hex(row["stderrSha256"]), "receipt-native-original")
-    _need(type(value["credentialOriginalCount"]) is int and value["credentialOriginalCount"] == 57
-          and _hex(value["credentialOriginalsSha256"]), "receipt-credential-originals")
-    contexts = value["credentialContexts"]
-    _need(type(contexts) is list and len(contexts) == 3, "receipt-credential-contexts")
-    for row, member in zip(contexts, relation.members):
-        _keys(row, ("purpose", "searchRestored", "defaultUnchanged", "retired", "closed"))
-        _need(row["purpose"] == member.role
-              and all(row[key] is True for key in ("searchRestored", "defaultUnchanged", "retired", "closed")), "receipt-credential-finality")
 
 
 def admit_capsule(relation: Nomination, receipt_raw: bytes, archives: dict[str, bytes], *,

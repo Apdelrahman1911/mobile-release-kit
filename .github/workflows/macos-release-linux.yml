@@ -288,3 +288,51 @@ jobs:
           path: ${{ runner.temp }}/retained
           retention-days: 90
           if-no-files-found: error
+
+  enroll:
+    name: Enroll the Linux-signed Android support (regenerate catalogues and pins as a patch)
+    if: contains(github.event.head_commit.message, '[enroll]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - name: Fetch the two pinned historical catalogue preimages
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" \
+            fetch --no-tags --depth=1 origin 648c8f1c0966606d219e576a49d5b992727c2200 a59110f4a7599917debc16778d10668e07374151
+      - name: Download the signed capsule from the supplier run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: '16374199233'
+          run-id: '48490279911'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/capsule
+          merge-multiple: 'true'
+          digest-mismatch: error
+      - name: Derive catalogues and replace pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name ci; git config user.email ci@invalid
+          git fetch --no-tags --depth=3 origin 1ee26c55fbc93d38f6cfe0f8a4c4f7a91a0c7d2e 2>/dev/null || true
+          python3 -I desktop/tools/macos_linux_enroll_android.py "$RUNNER_TEMP/capsule" HEAD~1 | tee "$RUNNER_TEMP/enroll.log"
+          git add -A
+          git diff --cached --stat | tail -40
+          git diff --cached --binary > "$RUNNER_TEMP/enroll.patch"
+          ls -la "$RUNNER_TEMP/enroll.patch"
+          cp "$RUNNER_TEMP/enroll.log" "$RUNNER_TEMP/enroll.patch" "$RUNNER_TEMP/capsule/"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-support-enrollment-patch
+          path: |
+            ${{ runner.temp }}/enroll.patch
+            ${{ runner.temp }}/enroll.log
+          retention-days: 14
