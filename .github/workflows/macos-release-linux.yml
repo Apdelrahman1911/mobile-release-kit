@@ -377,6 +377,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The cancellation probe bounds descriptors; the Mac producers run it under the same limit.
+          ulimit -n 1024
           W="$RUNNER_TEMP/probe-work"; mkdir -m 0700 "$W"
           tar -C "$W" -xpf "$RUNNER_TEMP/in/supplier-unreceipted.tar"
           sw_vers; uname -m
