@@ -7,8 +7,17 @@ data decision stays with the existing reviewed tools: inputs are admitted by
 ``stage_macos_installed.py`` validators, unchanged.
 
 Subcommands:
-  probe   Run the stager's own Mach-O and cargo-record validators against the
-          Linux-compiled components in a work directory and report each one.
+  probe        Run the stager's own Mach-O and cargo-record validators against the
+               Linux-compiled components in a work directory and report each one.
+  sign-file    Developer ID sign one Mach-O in place with rcodesign (hardened runtime,
+               the fixed empty entitlements, Apple timestamp), then prove only the
+               signature changed and re-admit it with the stager's validator.
+  sign-bundle  Sign one bundle's main executable and seal its resources like codesign
+               without --deep (rcodesign --shallow, every nested path excluded), then
+               prove no other file changed, nested code is not re-signed, and the
+               only new file is Contents/_CodeSignature/CodeResources.
+Both print sha256=<hex> of the signed main Mach-O, and need MRK_P12_FILE and
+MRK_P12_PASSWORD_FILE from the macos-linux-identities action.
 """
 from __future__ import annotations
 
@@ -16,11 +25,17 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import plistlib
+import stat
+import subprocess
 import sys
 
 TOOLS = Path(__file__).absolute().parent
 TARGET = "aarch64-apple-darwin"
+ENTITLEMENTS = TOOLS.parent / "packaging/macos-empty-entitlements.plist"
+CODE_RESOURCES = "Contents/_CodeSignature/CodeResources"
 
 
 def load_stager():
@@ -86,13 +101,118 @@ def probe(work: Path, package_version: str) -> int:
     return 1 if failed else 0
 
 
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def need(value, reason):
+    if not value:
+        raise SystemExit("MRK_LINUX_SIGNING_REFUSED=" + reason)
+
+
+def rcodesign(stager, extra, path):
+    body = ENTITLEMENTS.read_bytes()
+    need(digest(body) == stager.SIGNED_ENTITLEMENTS_SHA256, "empty-entitlements-profile")
+    command = ["rcodesign", "sign", "--p12-file", os.environ["MRK_P12_FILE"],
+               "--p12-password-file", os.environ["MRK_P12_PASSWORD_FILE"],
+               "--code-signature-flags", "runtime", "--entitlements-xml-path", str(ENTITLEMENTS), *extra, str(path)]
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    sys.stderr.write(result.stdout.decode("utf-8", "replace")[-6000:])
+    need(result.returncode == 0, "rcodesign-status-%d" % result.returncode)
+
+
+def validator(stager, role):
+    return {"macho": lambda b: stager.macho(b, system_only=True, target=TARGET),
+            "entry": lambda b: stager.entry_macho(b, target=TARGET),
+            "resident-image": lambda b: stager.image_macho(b, "resident", target=TARGET),
+            "desktop-image": lambda b: stager.image_macho(b, "desktop", target=TARGET)}[role]
+
+
+def regular(path):
+    info = os.lstat(path)
+    need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "regular-file")
+    return path.read_bytes(), stat.S_IMODE(info.st_mode)
+
+
+def sign_file(path: Path, identifier: str, role: str) -> int:
+    stager = load_stager()
+    matcher = load("_mrk_linux_signing_matcher", TOOLS / "macos_cpython_orchestrator.py")
+    before, mode = regular(path)
+    validator(stager, role)(before)
+    rcodesign(stager, ["--binary-identifier", identifier], path)
+    after, after_mode = regular(path)
+    need(after_mode == mode, "mode-changed")
+    matcher.macho_content_valid(before, after, "arm64", signing=True)
+    validator(stager, role)(after)
+    print("sha256=" + digest(after))
+    sys.stderr.write("signed %s as %s: %d -> %d bytes\n" % (path.name, identifier, len(before), len(after)))
+    return 0
+
+
+def snapshot(root: Path):
+    files = {}
+    for directory, names, leaves in os.walk(root):
+        for name in names + leaves:
+            full = Path(directory) / name
+            need(not full.is_symlink(), "bundle-symlink")
+        for name in leaves:
+            full = Path(directory) / name
+            files[full.relative_to(root).as_posix()] = regular(full)
+    return files
+
+
+def sign_bundle(bundle: Path, role: str) -> int:
+    stager = load_stager()
+    matcher = load("_mrk_linux_signing_matcher", TOOLS / "macos_cpython_orchestrator.py")
+    before = snapshot(bundle)
+    need(CODE_RESOURCES not in before, "bundle-already-sealed")
+    info = plistlib.loads(before["Contents/Info.plist"][0])
+    main_name = "Contents/MacOS/" + info["CFBundleExecutable"]
+    expected = {"launcher": "dev.mobile-release-kit.desktop.launcher", "payload": stager.BUNDLE_ID,
+                "root": stager.ENTRY_BUNDLE_ID}[role]
+    need(info.get("CFBundleIdentifier") == expected and main_name in before, "bundle-identity")
+    check = validator(stager, "macho" if role == "launcher" else "entry")
+    check(before[main_name][0])
+    rcodesign(stager, ["--shallow", "--exclude", "**"], bundle)
+    after = snapshot(bundle)
+    need(set(after) == set(before) | {CODE_RESOURCES}, "bundle-roster-changed")
+    for name, (body, mode) in before.items():
+        if name == main_name:
+            need(after[name][1] == mode, "main-mode-changed")
+            matcher.macho_content_valid(body, after[name][0], "arm64", signing=True)
+        else:
+            need(after[name] == (body, mode), "nested-or-resource-changed:" + name)
+    check(after[main_name][0])
+    sealed = plistlib.loads(after[CODE_RESOURCES][0])
+    need(type(sealed) is dict and "files2" in sealed, "code-resources-shape")
+    print("sha256=" + digest(after[main_name][0]))
+    sys.stderr.write("sealed %s (%s): %d files, CodeResources %s\n"
+                     % (bundle.name, expected, len(after), digest(after[CODE_RESOURCES][0])))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("probe")
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--package-version", required=True)
+    p = sub.add_parser("sign-file")
+    p.add_argument("--path", required=True, type=Path)
+    p.add_argument("--identifier", required=True)
+    p.add_argument("--role", required=True, choices=("macho", "entry", "resident-image", "desktop-image"))
+    p = sub.add_parser("sign-bundle")
+    p.add_argument("--path", required=True, type=Path)
+    p.add_argument("--role", required=True, choices=("launcher", "payload", "root"))
     args = parser.parse_args(argv)
+    if args.command == "sign-file":
+        return sign_file(args.path.absolute(), args.identifier, args.role)
+    if args.command == "sign-bundle":
+        return sign_bundle(args.path.absolute(), args.role)
     if args.command == "probe":
         return probe(args.work.absolute(), args.package_version)
     return 2

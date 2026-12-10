@@ -14,6 +14,9 @@ name: macOS release on Linux
 #   [prepare]   SOURCE selections, Python projection, signed tools, Store and runtime composition.
 #   [pysign]    sign that python3 with Developer ID Application (rcodesign); macos-26 only verifies and
 #               probes it; the capsule receipt is written and admitted on ubuntu.
+#   [build]     (with [prepare]) cross-build every component, sign each with rcodesign in the Mac
+#               route's order, stage the app with the stager and seal it inside-out; macos-26 only
+#               runs Apple codesign --verify on the result.
 
 on:
   push:
@@ -847,6 +850,297 @@ jobs:
           path: ${{ runner.temp }}/prepared-out/
           retention-days: 7
           if-no-files-found: error
+
+  build:
+    name: Build and Developer ID sign the app on ubuntu-24.04 (cargo/clang cross-build, rcodesign, stager app)
+    needs: prepare
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(github.event.head_commit.message, '[build]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MRK_MACOS_TARGET: aarch64-apple-darwin
+      MRK_MACOS_NATIVE_SCOPE: disabled
+      MRK_MACOS_PACKAGE_ROLE: ordinary-image
+      MRK_MACOS_STORE_RUNTIME: signed-component
+      MRK_BUNDLED_PROTOCOL_SHA256: 083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5
+      MRK_GITHUB_PREFLIGHT_TOOLING_SHA: d4a639b396eaa60385b223a154710e99a2862e67
+      MRK_GITHUB_RELEASE_TOOLING_SHA: d4a639b396eaa60385b223a154710e99a2862e67
+      MACOSX_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: ${{ env.MACOS_MIN }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-prepared-work
+          path: ${{ runner.temp }}/prepared-in
+      - name: Restore the prepared work and latch the computed runtime, seal and packaging bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          name=$(cat "$RUNNER_TEMP/prepared-in/work-name.txt")
+          [[ "$name" =~ ^mrk-macos-installed\.[A-Za-z0-9]{8}$ ]]
+          tar -C "$RUNNER_TEMP" -xpf "$RUNNER_TEMP/prepared-in/prepared-work.tar"
+          rm -rf "$RUNNER_TEMP/prepared-in"
+          W="$RUNNER_TEMP/$name"
+          python3 -I -S -B - "$W" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          w = Path(sys.argv[1])
+          env = {"MRK_MACOS_WORK": str(w), "MRK_MACOS_INSTALL_SOURCE_COMMIT": os.environ["GITHUB_SHA"]}
+          binding = json.loads((w / "runtime-binding-result.json").read_text())
+          keys = {"sourceInputsSha256": "MRK_BUNDLED_RUNTIME_SOURCE_SHA256",
+                  "runtimeManifestSha256": "MRK_BUNDLED_RUNTIME_MANIFEST_SHA256",
+                  "runtimeBindingSha256": "MRK_MACOS_RUNTIME_BINDING_SHA256"}
+          if set(binding) != set(keys) or not all(re.fullmatch(r"[0-9a-f]{64}", v) for v in binding.values()):
+              raise SystemExit("computed runtime binding shape")
+          env.update({keys[k]: v for k, v in binding.items()})
+          seal = json.loads((w / "github-tools-selection.json").read_text())["tools"]["github-seal"]["signed"]
+          env["MRK_MACOS_GITHUB_SEAL_SHA256"], env["MRK_MACOS_GITHUB_SEAL_BYTES"] = seal["signedSha256"], str(seal["signedBytes"])
+          packaging = json.loads((w / "packaging-selection.json").read_text())
+          if packaging.get("kind") != "source-packaging-selection-data" or packaging.get("nativeAuthority") is not False:
+              raise SystemExit("packaging selection shape")
+          env["MRK_MACOS_SOURCE_SIGNER_SHA1"] = packaging["leafCertificateSha1"]
+          env["MRK_MACOS_SOURCE_PACKAGE_VERSION"] = packaging["packageVersion"]
+          env["MRK_IMAGE_RELEASE_ID"] = packaging["release"]
+          release = json.loads(Path("desktop/macos-installed-inputs/build-release.json").read_text())
+          if (release["packageVersion"], release["release"]) != (packaging["packageVersion"], packaging["release"]):
+              raise SystemExit("packaging selection differs from the build release")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="ascii") as out:
+              for key, value in env.items():
+                  out.write(key + "=" + value + "\n")
+          print(json.dumps(env, indent=1, sort_keys=True))
+          PY
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          rustc +"$RUSTUP_TOOLCHAIN" -vV | sed -n '1,4p'
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Resident image and C facade, then sign both (the Mac resident part runs before the vault helper)
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"
+          (cd desktop/helpers/macos-android-register && CARGO_TARGET_DIR="$W/resident-target" cargo build --manifest-path Cargo.toml --locked --release \
+            --config profile.release.package.mobile-release-kit-desktop.opt-level=1 \
+            --config profile.release.package.mrk-android-catalogue-schema.opt-level=1 \
+            --target "$TARGET" --lib --message-format=json-render-diagnostics > "$W/resident-build.jsonl")
+          install -m 0755 "$W/resident-target/$TARGET/release/libmrk_resident_image.dylib" "$W/libmrk_resident_image.dylib"
+          e=desktop/native/macos-installed-entry
+          clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -x c -std=c11 -Wall -Wextra -Werror -O2 \
+            -DMRK_ENTRY_METADATA_ONLY=1 -DMRK_IMAGE_SOURCE_COMMIT="\"$MRK_MACOS_INSTALL_SOURCE_COMMIT\"" -DMRK_IMAGE_RELEASE_ID="\"$MRK_IMAGE_RELEASE_ID\"" \
+            "$e/resident_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$W/mrk-android-register"
+          chmod 0755 "$W/mrk-android-register"
+          image=$(python3 -I desktop/tools/macos_linux_release.py sign-file --path "$W/libmrk_resident_image.dylib" \
+            --identifier dev.mobile-release-kit.desktop.android-register.image --role resident-image)
+          helper=$(python3 -I desktop/tools/macos_linux_release.py sign-file --path "$W/mrk-android-register" \
+            --identifier dev.mobile-release-kit.desktop.android-register --role entry)
+          [[ "$image" =~ ^sha256=[0-9a-f]{64}$ && "$helper" =~ ^sha256=[0-9a-f]{64}$ ]]
+          { echo "MRK_MACOS_RESIDENT_IMAGE_SHA256=${image#sha256=}"; echo "MRK_MACOS_ANDROID_HELPER_SHA256=${helper#sha256=}"; } >> "$GITHUB_ENV"
+      - name: Vault helper, then sign it (its signed digest is compiled into the app)
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"
+          CARGO_TARGET_DIR="$W/vault-helper-target" cargo build --manifest-path desktop/helpers/macos-vault-helper/Cargo.toml \
+            --locked --release --target "$TARGET" --message-format=json > "$W/vault-helper-build.jsonl"
+          h="$W/vault-helper-target/$TARGET/release/mrk-vault-keychain"
+          r=$(python3 -I desktop/tools/macos_linux_release.py sign-file --path "$h" --identifier mrk-vault-keychain --role macho)
+          [[ "$r" =~ ^sha256=[0-9a-f]{64}$ ]]
+          { echo "MRK_MACOS_VAULT_HELPER_SHA256=${r#sha256=}"; echo "MRK_MACOS_VAULT_HELPER_BYTES=$(stat -c %s "$h")"; } >> "$GITHUB_ENV"
+      - name: Embedded frontend
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Desktop image (cdylib)
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"
+          CARGO_TARGET_DIR="$W/cargo-target" cargo build --locked --release --manifest-path ../helpers/macos-desktop-image/Cargo.toml --lib \
+            --target "$TARGET" --message-format=json-render-diagnostics > "$W/normal-build.jsonl"
+          echo "MRK_MACOS_DESKTOP_IMAGE_SHA256=$(sha256sum "$W/cargo-target/$TARGET/release/libmrk_desktop_image.dylib" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Remover and installed CLI (no install inventory yet), then sign both
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"
+          CARGO_TARGET_DIR="$W/remover-target" env -u MRK_MACOS_INSTALL_INVENTORY_SHA256 cargo build --locked --release --no-default-features \
+            --features macos-installed-remover --bin mrk-macos-remove --target "$TARGET" --message-format=json-render-diagnostics > "$W/remover-build.jsonl"
+          CARGO_TARGET_DIR="$W/installed-cli-target" cargo build --locked --release --no-default-features --features installed-cli \
+            --bin mrk --target "$TARGET" --message-format=json-render-diagnostics > "$W/installed-cli-build.jsonl"
+          cd "$GITHUB_WORKSPACE"
+          remover=$(python3 -I desktop/tools/macos_linux_release.py sign-file --path "$W/remover-target/$TARGET/release/mrk-macos-remove" \
+            --identifier dev.mobile-release-kit.desktop.remove --role macho)
+          cli=$(python3 -I desktop/tools/macos_linux_release.py sign-file --path "$W/installed-cli-target/$TARGET/release/mrk" \
+            --identifier dev.mobile-release-kit.desktop.cli --role macho)
+          [[ "$remover" =~ ^sha256=[0-9a-f]{64}$ && "$cli" =~ ^sha256=[0-9a-f]{64}$ ]]
+          { echo "MRK_MACOS_REMOVER_SHA256=${remover#sha256=}"; echo "MRK_MACOS_INSTALLED_CLI_SHA256=${cli#sha256=}"; } >> "$GITHUB_ENV"
+      - name: Entry and desktop facade (unsigned until their bundles are sealed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"
+          cc=(clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -x c -std=c11 -Wall -Wextra -Werror -O2 -DMRK_ENTRY_METADATA_ONLY=1)
+          e=desktop/native/macos-installed-entry
+          "${cc[@]}" "$e/entry.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$W/mrk-macos-entry"
+          "${cc[@]}" -DMRK_IMAGE_SOURCE_COMMIT="\"$MRK_MACOS_INSTALL_SOURCE_COMMIT\"" -DMRK_IMAGE_RELEASE_ID="\"$MRK_IMAGE_RELEASE_ID\"" \
+            "$e/desktop_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$W/mobile-release-kit-desktop"
+          chmod 0755 "$W/mrk-macos-entry" "$W/mobile-release-kit-desktop"
+          { echo "MRK_MACOS_ENTRY_SHA256=$(sha256sum "$W/mrk-macos-entry" | cut -d' ' -f1)"
+            echo "MRK_MACOS_DESKTOP_FACADE_SHA256=$(sha256sum "$W/mobile-release-kit-desktop" | cut -d' ' -f1)"; } >> "$GITHUB_ENV"
+      - name: Applications launcher (Objective-C port), then seal its bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; l=desktop/native/macos-applications-launcher
+          app="$W/applications-launcher/MobileReleaseKitLauncher.app"
+          mkdir -m 700 "$W/applications-launcher"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          chmod 0755 "$app" "$app/Contents" "$app/Contents/MacOS" "$app/Contents/Resources"
+          clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -fobjc-arc -O2 -Wall -Werror \
+            -framework AppKit -framework Security "$l/main.m" -o "$app/Contents/MacOS/mrk-macos-launcher"
+          chmod 0755 "$app/Contents/MacOS/mrk-macos-launcher"
+          install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
+          install -m 0644 desktop/src-tauri/icons/icon.png "$app/Contents/Resources/icon.png"
+          r=$(python3 -I desktop/tools/macos_linux_release.py sign-bundle --path "$app" --role launcher)
+          [[ "$r" =~ ^sha256=[0-9a-f]{64}$ ]]
+          echo "MRK_MACOS_APPLICATIONS_LAUNCHER_SHA256=${r#sha256=}" >> "$GITHUB_ENV"
+      - name: Stage the app with the stager (every input admitted by its digest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"
+          mkdir -m 700 "$W/app"
+          python3 -I -S -B desktop/tools/macos_linux_prepare.py stager app --target "$MRK_MACOS_TARGET" \
+            --github-seal "$W/github-seal-capsule/mrk-github-seal" \
+            --expected-github-seal "$MRK_MACOS_GITHUB_SEAL_SHA256" --expected-github-seal-bytes "$MRK_MACOS_GITHUB_SEAL_BYTES" \
+            --package-role "$MRK_MACOS_PACKAGE_ROLE" \
+            --entry-binary "$W/mrk-macos-entry" --expected-entry "$MRK_MACOS_ENTRY_SHA256" \
+            --vault-helper "$W/vault-helper-target/$TARGET/release/mrk-vault-keychain" --expected-vault-helper "$MRK_MACOS_VAULT_HELPER_SHA256" \
+            --remover "$W/remover-target/$TARGET/release/mrk-macos-remove" --expected-remover "$MRK_MACOS_REMOVER_SHA256" \
+            --remover-cargo-messages "$W/remover-build.jsonl" --remover-cargo-target-dir "$W/remover-target" \
+            --installed-cli "$W/installed-cli-target/$TARGET/release/mrk" --expected-installed-cli "$MRK_MACOS_INSTALLED_CLI_SHA256" \
+            --installed-cli-cargo-messages "$W/installed-cli-build.jsonl" --installed-cli-cargo-target-dir "$W/installed-cli-target" \
+            --android-helper "$W/mrk-android-register" --expected-android-helper "$MRK_MACOS_ANDROID_HELPER_SHA256" \
+            --resident-image "$W/libmrk_resident_image.dylib" --expected-resident-image "$MRK_MACOS_RESIDENT_IMAGE_SHA256" \
+            --bundletool-archive "$W/signed-android-transport/bundletool-all-1.18.3.jar" \
+            --aapt2-archive "$W/signed-android-transport/aapt2-8.9.2-12782657-osx.jar" \
+            --android-support-signed-receipt "$W/signed-android-transport/android-support-signed-receipt.json" \
+            --binary "$W/mobile-release-kit-desktop" --expected-app-binary "$MRK_MACOS_DESKTOP_FACADE_SHA256" \
+            --desktop-image "$W/cargo-target/$TARGET/release/libmrk_desktop_image.dylib" --expected-desktop-image "$MRK_MACOS_DESKTOP_IMAGE_SHA256" \
+            --desktop-image-cargo-messages "$W/normal-build.jsonl" --desktop-image-cargo-target-dir "$W/cargo-target" \
+            --applications-launcher "$W/applications-launcher/MobileReleaseKitLauncher.app" \
+            --expected-applications-launcher "$MRK_MACOS_APPLICATIONS_LAUNCHER_SHA256" \
+            --output "$W/app/Mobile Release Kit.app" | tee "$W/app-result.json"
+      - name: Sign inside-out (desktop image, payload app, root app; never --deep)
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; root="$W/app/Mobile Release Kit.app"; payload="$root/Contents/Helpers/MobileReleaseKitPayload.app"
+          image=$(python3 -I desktop/tools/macos_linux_release.py sign-file --path "$payload/Contents/Frameworks/libmrk_desktop_image.dylib" \
+            --identifier libmrk_desktop_image --role desktop-image)
+          payload_r=$(python3 -I desktop/tools/macos_linux_release.py sign-bundle --path "$payload" --role payload)
+          root_r=$(python3 -I desktop/tools/macos_linux_release.py sign-bundle --path "$root" --role root)
+          for r in "$image" "$payload_r" "$root_r"; do [[ "$r" =~ ^sha256=[0-9a-f]{64}$ ]]; done
+          { echo "MRK_MACOS_SIGNED_DESKTOP_IMAGE_SHA256=${image#sha256=}"; echo "MRK_MACOS_SIGNED_PAYLOAD_SHA256=${payload_r#sha256=}"
+            echo "MRK_MACOS_SIGNED_ENTRY_SHA256=${root_r#sha256=}"; } >> "$GITHUB_ENV"
+          rcodesign print-signature-info "$root" | head -40
+      - name: Wipe the signing key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - name: Keep the signed app and the build records
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$RUNNER_TEMP/signed-out"; mkdir -p "$out"
+          tar -C "$W/app" -cpf "$out/signed-app.tar" "Mobile Release Kit.app"
+          cp "$W"/app-result.json "$W"/*-build.jsonl "$out/"
+          env | grep -E '^MRK_(MACOS|BUNDLED|IMAGE)_[A-Z0-9_]*=' | grep -v -E 'P12|PASSWORD|NOTARY|KEY' | sort > "$out/build-env.txt"
+          (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/signed-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-signed-app-linux
+          path: ${{ runner.temp }}/signed-out/
+          retention-days: 14
+          if-no-files-found: error
+
+  build-verify:
+    name: Apple codesign verification of the Linux-signed app on macos-26 (verification only; nothing is built or signed)
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-signed-app-linux
+          path: ${{ runner.temp }}/signed
+      - name: codesign --verify --strict on every signed component, then the designated requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signed"; shasum -a 256 -c SHA256SUMS
+          mkdir app && tar -C app -xpf signed-app.tar
+          root="$PWD/app/Mobile Release Kit.app"; payload="$root/Contents/Helpers/MobileReleaseKitPayload.app"
+          for p in "$payload/Contents/Frameworks/libmrk_desktop_image.dylib" "$payload/Contents/Frameworks/libmrk_resident_image.dylib" \
+                   "$payload/Contents/Helpers/mrk-vault-keychain" "$payload/Contents/Helpers/mrk-macos-remove" \
+                   "$payload/Contents/Helpers/mrk-github-seal" "$payload/Contents/Helpers/mrk-android-register" \
+                   "$root/Contents/MacOS/mrk" "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$payload" "$root"; do
+            /usr/bin/codesign --verify --strict --verbose=2 "$p"
+            /usr/bin/codesign -d --verbose=2 -r- "$p" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Authority|TeamIdentifier|Timestamp|designated)' || true
+          done
+          /usr/bin/codesign --verify --strict --deep --verbose=2 "$root"
 
   suppliers:
     name: Signed supplier inputs on ubuntu-24.04 (rcodesign, Developer ID Application)
