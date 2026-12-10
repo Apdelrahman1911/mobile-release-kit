@@ -206,12 +206,24 @@ function TestElevatedRefusal($exe) {
       throw 'Elevated startup refusal text differs from the expected message'
     }
     Shot 'elevated-startup-refusal'
-    [MrkQuitDialog]::CommandOk($handle)
-    if (!$proc.WaitForExit(10000)) { throw 'Refusal dialog failed to dismiss' }
+    # Press OK like a user: invoke the OK button through UI Automation, then fall
+    # back to TDM_CLICK_BUTTON (task dialog) and WM_COMMAND IDOK (message box).
+    # Each attempt is recorded; the dialog must actually close and the process exit.
+    $dismissal = New-Object System.Collections.Generic.List[string]
+    $okCondition = [System.Windows.Automation.AndCondition]::new(
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'OK'))
+    try {
+      $ok = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $okCondition)
+      if ($ok) { $ok.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $dismissal.Add('uia-invoke-ok') } else { $dismissal.Add('uia-ok-button-not-found') }
+    } catch { $dismissal.Add('uia-error: ' + $_.Exception.Message) }
+    if (!$proc.WaitForExit(5000)) { [MrkQuitDialog]::ClickOk($handle); $dismissal.Add('TDM_CLICK_BUTTON IDOK') }
+    if (!$proc.WaitForExit(5000)) { [MrkQuitDialog]::CommandOk($handle); $dismissal.Add('WM_COMMAND IDOK') }
+    if (!$proc.WaitForExit(10000)) { Shot 'elevated-startup-refusal-not-dismissed'; throw "Refusal dialog failed to dismiss ($($dismissal -join '; '))" }
     if ($proc.ExitCode -ne 1 -or $proc.StandardError.ReadToEnd().TrimEnd() -cne $expected) {
       throw 'Elevated refusal exit code or diagnostic differs'
     }
-    Step 'elevated-startup-refusal' @{ dialogText = $expected; exitCode = $proc.ExitCode }
+    Step 'elevated-startup-refusal' @{ dialogText = $expected; exitCode = $proc.ExitCode; dismissal = ($dismissal -join '; ') }
   } finally {
     if (!$proc.HasExited) { $proc.Kill() }
     $proc.Dispose()
