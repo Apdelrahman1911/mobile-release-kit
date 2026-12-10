@@ -90,7 +90,7 @@ jobs:
 
   real-msi-build-and-lifecycle:
     name: Build and qualify real Windows MSI (install, repair, upgrade, UI smoke)
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: github.event_name != 'workflow_dispatch' || inputs.run_full_msi
     runs-on: windows-2025
     timeout-minutes: 150
     env:
@@ -142,6 +142,11 @@ jobs:
             --source-tree $tree `
             --output "$env:RUNNER_TEMP\mrk-msi-build"
           if ($LASTEXITCODE) { throw 'Real MSI build failed' }
+      - name: Test the #81 four-operation elevated allowlist boundaries (native)
+        shell: pwsh
+        run: |
+          cargo test --locked --manifest-path desktop/native/windows-installed-native/Cargo.toml --lib -- elevated_policy --nocapture
+          if ($LASTEXITCODE) { throw 'Elevated allowlist boundary tests failed' }
       - name: Run full MSI lifecycle, ACL, CLI, repair, upgrade, and standard-user UI smoke
         shell: pwsh
         env:

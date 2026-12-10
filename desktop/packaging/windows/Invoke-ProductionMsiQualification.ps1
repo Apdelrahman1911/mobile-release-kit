@@ -2,7 +2,12 @@
 #   1. Clean install (msiexec /i)
 #   2. Protected runtime ACL verification (BUILTIN\Users read/execute only)
 #   3. Installed mrk.exe on Machine PATH + default-deny exit 3
-#   4. MSI Repair (msiexec /fa) and in-place reinstall/upgrade with user-data preservation
+#   4. Recovery: a deleted installed file is restored by MSI repair (msiexec /fa)
+#   4b. Same-version in-place reinstall (REINSTALL=ALL REINSTALLMODE=vomus). This is NOT a
+#       cross-version upgrade: no earlier production Windows MSI exists to upgrade from.
+#   Throughout: the app's real per-user data folder (%LOCALAPPDATA%\dev.mobile-release-kit.desktop,
+#   Tauri app_local_data_dir) and a disposable test credential in the app's Windows Credential
+#   Manager GitHub target must survive repair, reinstall and uninstall untouched.
 #   5. Full Invoke-InstalledAppSmoke.ps1 (elevated refusal dialog + standard-user launch + quit + reopen + uninstall)
 #   6. Post-uninstall verification that user data is preserved and mrk/PATH are cleanly removed
 param(
@@ -31,13 +36,26 @@ function Record($name, $data) {
     $report.steps += [ordered]@{ name = $name; utc = [DateTime]::UtcNow.ToString('o'); data = $data }
 }
 
-# Create disposable user-data preservation marker in the runner's LocalAppData
-$userDataDir = Join-Path $env:LOCALAPPDATA 'Mobile Release Kit'
+# Disposable preservation marker in the app's real data folder (Tauri app_local_data_dir).
+$userDataDir = Join-Path $env:LOCALAPPDATA 'dev.mobile-release-kit.desktop'
+$createdUserDataDir = !(Test-Path -LiteralPath $userDataDir)
 New-Item -ItemType Directory -Path $userDataDir -Force | Out-Null
 $markerPath = Join-Path $userDataDir 'qualification-preservation-marker.json'
 $markerPayload = '{"marker":"mrk-msi-upgrade-preservation","schema":1}'
 Set-Content -LiteralPath $markerPath -Value $markerPayload -Encoding utf8 -NoNewline
 $markerSha = (Get-FileHash $markerPath -Algorithm SHA256).Hash
+
+# Disposable test credential in the app's GitHub vault target (keyring crate Windows
+# target "<user>.<service>"). A random throwaway value on a disposable runner; never a real token.
+$credTarget = 'github.com.dev.mobile-release-kit.desktop.github'
+$credValue = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+$null = & cmdkey.exe "/generic:$credTarget" '/user:github.com' "/pass:$credValue"
+$credValue = $null
+function Assert-Preserved($phase) {
+    if ((Get-FileHash $markerPath -Algorithm SHA256).Hash -cne $markerSha) { throw "User data marker altered during $phase." }
+    $listing = (& cmdkey.exe "/list:$credTarget") -join "`n"
+    if ($listing -notmatch [regex]::Escape($credTarget)) { throw "Vault credential removed during $phase." }
+}
 
 try {
     # 1. Install
@@ -67,35 +85,46 @@ try {
     if ($LASTEXITCODE -ne 3) { throw "Installed mrk status --json expected exit 3, got $LASTEXITCODE" }
     Record 'cli-default-deny' @{ exitCode = 3 }
 
-    # 4. Repair (msiexec /fa)
+    # 4. Recovery through repair: delete an installed binary, then msiexec /fa must restore it byte-identically
+    $cliSha = (Get-FileHash $cli -Algorithm SHA256).Hash
+    Remove-Item -LiteralPath $cli -Force
+    if (Test-Path -LiteralPath $cli) { throw 'Could not remove installed mrk.exe for the recovery test.' }
     $repairLog = Join-Path $Evidence 'qual-repair.log'
     $r = Start-Process msiexec.exe -ArgumentList @('/fa', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$repairLog`"") -Wait -PassThru
     if ($r.ExitCode -ne 0) { throw "MSI repair failed ($($r.ExitCode))." }
-    if ((Get-FileHash $markerPath -Algorithm SHA256).Hash -cne $markerSha) { throw 'User data marker altered during MSI repair.' }
-    Record 'repair' @{ exitCode = $r.ExitCode; userDataPreserved = $true }
+    if (!(Test-Path -LiteralPath $cli) -or (Get-FileHash $cli -Algorithm SHA256).Hash -cne $cliSha) { throw 'MSI repair did not restore mrk.exe byte-identically.' }
+    $null = & $cli status --json 2>$null
+    if ($LASTEXITCODE -ne 3) { throw "Repaired mrk status --json expected exit 3, got $LASTEXITCODE" }
+    Assert-Preserved 'MSI repair'
+    Record 'recovery-repair' @{ exitCode = $r.ExitCode; deletedFileRestored = 'mrk.exe'; sha256 = $cliSha; userDataPreserved = $true; vaultCredentialPreserved = $true }
 
-    # 5. In-place reinstall / upgrade (REINSTALL=ALL REINSTALLMODE=vomus)
+    # 5. Same-version in-place reinstall (REINSTALL=ALL REINSTALLMODE=vomus); not a cross-version upgrade
     $upgradeLog = Join-Path $Evidence 'qual-reinstall-upgrade.log'
     $u = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", 'REINSTALL=ALL', 'REINSTALLMODE=vomus', '/qn', '/norestart', '/l*v', "`"$upgradeLog`"") -Wait -PassThru
     if ($u.ExitCode -ne 0) { throw "MSI reinstall/upgrade failed ($($u.ExitCode))." }
-    if ((Get-FileHash $markerPath -Algorithm SHA256).Hash -cne $markerSha) { throw 'User data marker altered during MSI upgrade.' }
-    Record 'reinstall-upgrade' @{ exitCode = $u.ExitCode; userDataPreserved = $true }
+    Assert-Preserved 'MSI reinstall'
+    Record 'same-version-reinstall' @{ exitCode = $u.ExitCode; userDataPreserved = $true; vaultCredentialPreserved = $true; crossVersionUpgrade = 'not-tested-no-earlier-production-msi' }
 
     # 6. Clean uninstall before running full Invoke-InstalledAppSmoke.ps1 fresh lifecycle
     $preUnLog = Join-Path $Evidence 'qual-pre-smoke-uninstall.log'
     $x = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$preUnLog`"") -Wait -PassThru
     if ($x.ExitCode -ne 0) { throw "MSI pre-smoke uninstall failed ($($x.ExitCode))." }
-    if ((Get-FileHash $markerPath -Algorithm SHA256).Hash -cne $markerSha) { throw 'MSI uninstall deleted user data unexpectedly.' }
-    Record 'uninstall-preserves-userdata' @{ exitCode = $x.ExitCode; userDataPreserved = $true }
+    Assert-Preserved 'MSI uninstall'
+    foreach ($gone in @($progDir, (Join-Path $progDir 'mrk.exe'))) {
+        if (Test-Path -LiteralPath $gone) { throw "Uninstall left installed content behind: $gone" }
+    }
+    Record 'uninstall-cleanup-preserves-userdata' @{ exitCode = $x.ExitCode; programFilesRemoved = $true; userDataPreserved = $true; vaultCredentialPreserved = $true }
 
     # 7. Run full installed-app smoke (elevated refusal dialog + standard-user launch + quit + reopen + uninstall)
     $smokeEvidence = Join-Path $Evidence 'installed-app-smoke'
     & (Join-Path $PSScriptRoot 'Invoke-InstalledAppSmoke.ps1') -Stage $Stage -Evidence $smokeEvidence
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "Invoke-InstalledAppSmoke.ps1 failed ($LASTEXITCODE)." }
-    if ((Get-FileHash $markerPath -Algorithm SHA256).Hash -cne $markerSha) { throw 'User data marker altered during installed-app smoke.' }
-    Record 'installed-app-smoke' @{ status = 'PASS'; userDataPreserved = $true }
+    Assert-Preserved 'installed-app smoke'
+    Record 'installed-app-smoke' @{ status = 'PASS'; userDataPreserved = $true; vaultCredentialPreserved = $true }
 } finally {
     Remove-Item -LiteralPath $markerPath -Force -ErrorAction SilentlyContinue
+    if ($createdUserDataDir) { Remove-Item -LiteralPath $userDataDir -Recurse -Force -ErrorAction SilentlyContinue }
+    $null = & cmdkey.exe "/delete:$credTarget" 2>$null
     $report | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Evidence 'msi-qualification-report.json') -Encoding utf8
 }
 Write-Output 'Windows production MSI qualification passed.'
