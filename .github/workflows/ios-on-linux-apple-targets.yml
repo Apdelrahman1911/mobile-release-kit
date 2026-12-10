@@ -205,20 +205,31 @@ jobs:
                             "x86sim_darwin_root": x86 or None, "xtool_source_sdk_files": int(xt),
                             "ios_on_linux_source_sdk_files": int(iol), "xtool_sdkbuilder_xcode_input_cases": int(inputs)}))
           PY
+          # A Darwin header tree that is not a full SDK (x86sim ships tools/dev/nosdk) is still
+          # wired as the sysroot below, so its coverage is proven by a real compile, not assumed.
+          partial=$(python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1]))["candidates"]; print(c[0]["root"] if c and c[0]["darwin"] else "")' "$RUNNER_TEMP/iol/x86sim-sdk-survey.json")
+          if [ -n "$partial" ]; then
+            (cd "$partial" && find . -type f | sort) > "$RUNNER_TEMP/iol/x86sim-darwin-headers-filelist.txt"
+            echo "Partial Darwin header tree $partial: $(wc -l < "$RUNNER_TEMP/iol/x86sim-darwin-headers-filelist.txt") files"
+          fi
           echo "IOL_SDKROOT=$sdk" >> "$GITHUB_ENV"
           echo "IOL_SDK_SOURCE=$source" >> "$GITHUB_ENV"
+          echo "IOL_PARTIAL_ROOT=$partial" >> "$GITHUB_ENV"
           tail -n 1 "$RUNNER_TEMP/iol/results.jsonl"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: env.IOL_SDKROOT != ''
+        if: env.IOL_SDKROOT != '' || env.IOL_PARTIAL_ROOT != ''
         with:
           node-version: '24.20.0'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - name: Case A - real ${{ matrix.target }} compile with SDKROOT and sysroot wired
-        if: env.IOL_SDKROOT != ''
+        if: env.IOL_SDKROOT != '' || env.IOL_PARTIAL_ROOT != ''
         run: |
           set -uo pipefail
-          export SDKROOT="$IOL_SDKROOT"
+          if [ -n "$IOL_SDKROOT" ]; then export SDKROOT="$IOL_SDKROOT"; else
+            # Partial tree only: the compile runs for evidence and cannot fail the job.
+            export SDKROOT="$IOL_PARTIAL_ROOT"; IOL_SDK_SOURCE="x86sim-nosdk-partial-headers"
+          fi
           t=${TARGET//-/_}; T=$(echo "$t" | tr '[:lower:]' '[:upper:]')
           sys="--target=$CLANG_TRIPLE -isysroot $SDKROOT --sysroot=$SDKROOT -mmacosx-version-min=15.0"
           export "CC_$t=clang-18" "CFLAGS_$t=$sys" "OBJCFLAGS_$t=$sys" "BINDGEN_EXTRA_CLANG_ARGS_$t=$sys"
@@ -242,7 +253,8 @@ jobs:
           run desktop-check cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol,macos-installed-observation
           run mrk-link cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mrk --features installed-cli
           run desktop-link cargo build --locked --release --manifest-path desktop/src-tauri/Cargo.toml --target "$TARGET" --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol,macos-installed-observation
-          exit $rc
+          if [ -n "$IOL_SDKROOT" ]; then exit $rc; fi
+          exit 0
       - name: Case B - no MacOSX SDK from ios-on-linux; record the exact missing SDK surface
         if: env.IOL_SDKROOT == ''
         run: |
@@ -272,6 +284,7 @@ jobs:
           path: |
             ${{ runner.temp }}/iol/*.jsonl
             ${{ runner.temp }}/iol/*.json
+            ${{ runner.temp }}/iol/*.txt
           retention-days: 14
 
   linux-desktop-0214:
