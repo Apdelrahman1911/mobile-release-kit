@@ -249,6 +249,46 @@ def notary_tool(arguments, timeout):
     return text
 
 
+def input_arguments(stager, work: Path, env) -> dict:
+    """The stager input_command arguments shared by the notary preflight and the final ticket-bound input."""
+    app = work / "app" / stager.APP_NAME
+    launcher = app / stager.LAUNCHER_BUNDLE
+    return dict(target=TARGET, package_role=env["MRK_MACOS_PACKAGE_ROLE"], current_runtime=True,
+                  expected_entry=env["MRK_MACOS_SIGNED_ENTRY_SHA256"], expected_app_binary=env["MRK_MACOS_SIGNED_PAYLOAD_SHA256"],
+                  expected_vault_helper=env["MRK_MACOS_VAULT_HELPER_SHA256"], expected_installed_cli=env["MRK_MACOS_INSTALLED_CLI_SHA256"],
+                  expected_github_seal=env["MRK_MACOS_GITHUB_SEAL_SHA256"], expected_github_seal_bytes=int(env["MRK_MACOS_GITHUB_SEAL_BYTES"]),
+                  expected_remover=env["MRK_MACOS_REMOVER_SHA256"], expected_android_helper=env["MRK_MACOS_ANDROID_HELPER_SHA256"],
+                  expected_resident_image=env["MRK_MACOS_RESIDENT_IMAGE_SHA256"],
+                  expected_desktop_image=env["MRK_MACOS_SIGNED_DESKTOP_IMAGE_SHA256"],
+                  expected_manifest=env["MRK_BUNDLED_RUNTIME_MANIFEST_SHA256"], app=app, runtime=work / "runtime",
+                  applications_launcher=launcher, expected_applications_launcher=env["MRK_MACOS_APPLICATIONS_LAUNCHER_SHA256"])
+
+
+def final_input(work: Path) -> int:
+    """Rebuild the final ticket-bound installer input from an already stapled app (a reused notarize run).
+
+    Requires the three stapled ticket digests recorded by notarize-payload and the recorded inventory,
+    so the rebuilt input is the same input the notarize run bound; nothing is re-signed or re-stapled."""
+    import argparse as _argparse
+    stager = load_stager()
+    env = os.environ
+    common = input_arguments(stager, work, env)
+    record = json.loads((work / "payload-notarization.json").read_text())
+    tickets = record["tickets"]
+    app = common["app"]
+    for row in tickets:
+        body, mode = regular(app / row["path"])
+        need(mode & 0o7133 == 0 and len(body) == row["bytes"] and digest(body) == row["sha256"], "final-input-ticket")
+    need(not os.path.lexists(work / "input"), "final-input-occupied")
+    args = _argparse.Namespace(**common, output=work / "input", expected_applications_launcher_ticket=tickets[2]["sha256"])
+    result = stager.input_command(args, ticket_expectations=tickets)
+    need(result.get("qualification") == "fresh-install-input-not-installed"
+         and result.get("inventorySha256") == env["MRK_MACOS_INSTALL_INVENTORY_SHA256"]
+         and result.get("inventorySha256") == record["input"]["inventorySha256"], "final-input-inventory")
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
 NOTARY_APP_NAME = "MobileReleaseKit.app"  # macos_android_helper_package.NOTARY_APP_NAME
 
 
@@ -277,17 +317,8 @@ def notarize_payload(work: Path) -> int:
     import argparse as _argparse
     stager = load_stager()
     env = os.environ
-    app = work / "app" / stager.APP_NAME
-    launcher = app / stager.LAUNCHER_BUNDLE
-    common = dict(target=TARGET, package_role=env["MRK_MACOS_PACKAGE_ROLE"], current_runtime=True,
-                  expected_entry=env["MRK_MACOS_SIGNED_ENTRY_SHA256"], expected_app_binary=env["MRK_MACOS_SIGNED_PAYLOAD_SHA256"],
-                  expected_vault_helper=env["MRK_MACOS_VAULT_HELPER_SHA256"], expected_installed_cli=env["MRK_MACOS_INSTALLED_CLI_SHA256"],
-                  expected_github_seal=env["MRK_MACOS_GITHUB_SEAL_SHA256"], expected_github_seal_bytes=int(env["MRK_MACOS_GITHUB_SEAL_BYTES"]),
-                  expected_remover=env["MRK_MACOS_REMOVER_SHA256"], expected_android_helper=env["MRK_MACOS_ANDROID_HELPER_SHA256"],
-                  expected_resident_image=env["MRK_MACOS_RESIDENT_IMAGE_SHA256"],
-                  expected_desktop_image=env["MRK_MACOS_SIGNED_DESKTOP_IMAGE_SHA256"],
-                  expected_manifest=env["MRK_BUNDLED_RUNTIME_MANIFEST_SHA256"], app=app, runtime=work / "runtime",
-                  applications_launcher=launcher, expected_applications_launcher=env["MRK_MACOS_APPLICATIONS_LAUNCHER_SHA256"])
+    common = input_arguments(stager, work, env)
+    app, launcher = common["app"], common["applications_launcher"]
     target_dir = work / TARGET
     target_dir.mkdir(mode=0o700)
     preflight = stager.input_command(_argparse.Namespace(**common, output=target_dir / "payload-input"))
@@ -337,7 +368,11 @@ def main(argv=None) -> int:
     p.add_argument("--role", required=True, choices=("launcher", "payload", "root"))
     p = sub.add_parser("notarize-payload")
     p.add_argument("--work", required=True, type=Path)
+    p = sub.add_parser("final-input", help="rebuild the final ticket-bound input from a stapled app (reused notarize run)")
+    p.add_argument("--work", required=True, type=Path)
     args = parser.parse_args(argv)
+    if args.command == "final-input":
+        return final_input(args.work.absolute())
     if args.command == "notarize-payload":
         return notarize_payload(args.work.absolute())
     if args.command == "sign-file":
