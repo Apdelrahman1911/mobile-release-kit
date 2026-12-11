@@ -1327,6 +1327,7 @@ jobs:
           /usr/bin/codesign --verify --strict --deep "$root"; echo "baseline codesign exit $?"
           /usr/bin/codesign -dvvv "$root" 2>&1 | grep -E 'Identifier|Authority=Dev|Notarization|CDHash=|Timestamp'
           /usr/sbin/spctl --assess --type execute -vvv "$root"; echo "baseline spctl exit $?"
+          echo "$root" > "$RUNNER_TEMP/baseline-root.txt"
           /usr/bin/syspolicy_check distribution "$root" 2>&1 | grep -v Progress; echo "baseline syspolicy_check exit $?"
       - name: syspolicy_check, spctl, codesign details and the stapled tickets
         shell: bash
@@ -1343,12 +1344,30 @@ jobs:
             /usr/sbin/spctl --assess --type execute -vvv "$p"; echo "spctl exit $?"
             /usr/bin/syspolicy_check distribution "$p" --verbose; echo "syspolicy_check exit $?"
           done
-          ls -la /usr/bin/xprotect /usr/libexec/*xp* /Library/Apple/System/Library/CoreServices/XProtect.app/Contents/MacOS 2>&1 | head
-          /usr/bin/xprotect version 2>&1 | head -5
-          for f in "$root/Contents/MacOS/mrk-macos-entry" "$root/Contents/MacOS/mrk" "$root/Contents/Resources/THIRD-PARTY-NOTICES.txt" \
-                   "$root/Contents/Resources/icon.png" "$root/Contents/CodeResources" "$root/Contents/_CodeSignature/CodeResources" "$root"; do
-            echo "--- xprotect check $f"; /usr/bin/xprotect check "$f" 2>&1 | tail -5
-          done
+          compare() {  # $1 label, $2 root
+            local r="$2"; echo "===== $1"
+            for c in "$r" "$r/Contents/MacOS/mrk" "$r/Contents/MacOS/mrk-macos-entry" \
+                     "$r/Contents/Helpers/MobileReleaseKitLauncher.app" "$r/Contents/Helpers/MobileReleaseKitPayload.app"; do
+              echo "--- $1 ${c#$r}"
+              /usr/bin/codesign -dvvv "$c" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|CDHash=|CandidateCDHash sha256|Signature size|Timestamp|Notarization|Runtime|Sealed|Internal|Info.plist|TeamIdentifier|Platform|Library)'
+              /usr/bin/codesign -d -r- "$c" 2>&1 | tail -1 | cut -c1-200
+              /usr/bin/codesign -d --entitlements - --xml "$c" 2>/dev/null | head -c 300; echo
+              cd20=$(/usr/bin/codesign -dvvv "$c" 2>&1 | sed -n 's/^CDHash=//p')
+              for tk in "$r/Contents/CodeResources" "$r/Contents/Helpers/MobileReleaseKitPayload.app/Contents/CodeResources" \
+                        "$r/Contents/Helpers/MobileReleaseKitLauncher.app/Contents/CodeResources"; do
+                [ -f "$tk" ] || continue
+                if xxd -p "$tk" | tr -d '\n' | grep -q "$cd20"; then echo "  cdhash $cd20 IN ticket ${tk#$r/}"; else echo "  cdhash $cd20 not in ticket ${tk#$r/}"; fi
+              done
+            done
+            for tk in "$r/Contents/CodeResources" "$r/Contents/Helpers/MobileReleaseKitPayload.app/Contents/CodeResources" \
+                      "$r/Contents/Helpers/MobileReleaseKitLauncher.app/Contents/CodeResources"; do
+              [ -f "$tk" ] && { echo "ticket ${tk#$r/} $(stat -f %z "$tk") bytes"; xxd "$tk" | head -6; }
+            done
+            ls -laR "$r/Contents/MacOS" "$r/Contents/Resources" | head -20
+            /usr/sbin/spctl --assess --type execute --raw "$r" 2>&1 | grep -v -E '^\s*$' | head -30
+          }
+          compare linux "$root"
+          [ -s "$RUNNER_TEMP/baseline-root.txt" ] && compare mac-0.2.13 "$(cat "$RUNNER_TEMP/baseline-root.txt")"
           since=$(date '+%Y-%m-%d %H:%M:%S')
           /usr/bin/syspolicy_check distribution "$root" >/dev/null 2>&1
           /usr/bin/log show --start "$since" --style compact \
