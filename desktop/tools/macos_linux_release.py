@@ -249,6 +249,30 @@ def notary_tool(arguments, timeout):
     return text
 
 
+NOTARY_APP_NAME = "MobileReleaseKit.app"  # macos_android_helper_package.NOTARY_APP_NAME
+
+
+def rename_notary_copy(copy: Path) -> None:
+    """Mirror the Mac route's notary_rename_copy: in the disposable notary copy only, rename the
+    root app directory "app" to "MobileReleaseKit.app". Apple's notary service recognizes a bundle by
+    its .app name; under "app" it tickets the root's main executable alone, so the stapled root ticket
+    omits the nested CLI and helpers and Gatekeeper's offline deep check rejects the root."""
+    before_parent, before_child = os.lstat(copy), os.lstat(copy / "app")
+    need(stat.S_ISDIR(before_parent.st_mode) and stat.S_ISDIR(before_child.st_mode)
+         and stat.S_IMODE(before_parent.st_mode) == stat.S_IMODE(before_child.st_mode) == 0o555
+         and not os.path.lexists(copy / NOTARY_APP_NAME), "notary-copy-sealed-directories")
+    os.chmod(copy, 0o755)
+    try:
+        os.rename(copy / "app", copy / NOTARY_APP_NAME)
+    finally:
+        os.chmod(copy, 0o555)
+    after_parent, after_child = os.lstat(copy), os.lstat(copy / NOTARY_APP_NAME)
+    need((after_child.st_dev, after_child.st_ino, after_child.st_mode) == (before_child.st_dev, before_child.st_ino, before_child.st_mode)
+         and (after_parent.st_dev, after_parent.st_ino, after_parent.st_mode) == (before_parent.st_dev, before_parent.st_ino, before_parent.st_mode)
+         and not os.path.lexists(copy / "app"), "notary-copy-rename-original")
+    sys.stderr.write("notary copy: renamed the root app directory to %s (disposable copy only)\n" % NOTARY_APP_NAME)
+
+
 def notarize_payload(work: Path) -> int:
     import argparse as _argparse
     stager = load_stager()
@@ -269,6 +293,7 @@ def notarize_payload(work: Path) -> int:
     preflight = stager.input_command(_argparse.Namespace(**common, output=target_dir / "payload-input"))
     need(preflight.get("qualification") == "fresh-install-input-not-installed", "preflight-input")
     sys.stderr.write("preflight input: %d files, inventory %s\n" % (preflight["fileCount"], preflight["inventorySha256"]))
+    rename_notary_copy(target_dir / "payload-input")
     archive = target_dir / "MobileReleaseKit-notary-payload.zip"
     zip_keep_parent(target_dir / "payload-input", archive)
     archive_sha = digest(archive.read_bytes())

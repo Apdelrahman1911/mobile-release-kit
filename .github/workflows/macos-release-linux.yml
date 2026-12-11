@@ -58,7 +58,7 @@ env:
   MACOS_MIN: '26.0'
   # A completed build run whose prepared work and signed app the [notarize] job may reuse
   # when that commit does not also run [build] (empty: only this run's build).
-  MRK_LINUX_BUILD_RUN: ''
+  MRK_LINUX_BUILD_RUN: '48682079307'
 
 jobs:
   compile:
@@ -1281,7 +1281,18 @@ jobs:
           for p in "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app" "$root"; do
             /usr/bin/xcrun stapler validate "$p"
           done
-          /usr/sbin/spctl --assess --type execute --verbose=4 "$root"
+          for p in "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app" "$root"; do
+            /usr/sbin/spctl --assess --type execute --verbose=4 "$p"
+          done
+          # The root's stapled ticket must vouch for the nested CLI and both helper bundles (as the Mac route's does),
+          # or Gatekeeper's offline deep policy check rejects the root.
+          ticket=$(xxd -p "$root/Contents/CodeResources" | tr -d '\n')
+          for c in "$root" "$root/Contents/MacOS/mrk" "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app"; do
+            h=$(/usr/bin/codesign -dvvv "$c" 2>&1 | sed -n 's/^CDHash=//p')
+            [[ "$ticket" == *"$h"* ]] || { echo "root ticket omits $h (${c#$root})"; exit 1; }
+            echo "root ticket covers $h (${c#$root})"
+          done
+          /usr/bin/syspolicy_check distribution "$root"
 
 
   notary-log:
