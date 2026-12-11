@@ -29,7 +29,15 @@ package only when release inputs change → owner-approved distribution**.
   checks. Mixed legacy native workflows retain their integrity tests until
   equivalent direct checks exist; their remaining UI dependencies are not passes.
 
-## Current Mac candidate package
+## macOS release pipeline (Linux, since 0.2.14)
+
+Every macOS release artifact is built, signed, notarized and stapled on
+`ubuntu-24.04` by `.github/workflows/macos-release-linux.yml`; macOS runners
+only verify the Linux-built output and run live install tests. See
+[macOS release on Linux](macos-release-on-linux.md). The Mac-runner routes
+below are historical: they are no longer used to produce releases.
+
+## Current Mac candidate package (historical Mac-runner route)
 
 The fixed `verify/desktop-macos-candidate` branch selects a package-only route
 in `desktop-macos-installed.yml`. It reuses the nominated signed Python, Store,
@@ -254,7 +262,7 @@ skips, partial execution, and unknown cleanup are not successes. Diagnostics
 retain their existing size/privacy limits without duplicating the test list in
 every context record.
 
-## Package and specialized native migration is incomplete
+## Package and specialized native migration (historical; superseded by the Linux pipeline above)
 
 The existing `desktop-macos-installed.yml` and its CPython, runtime-signing,
 Android-support, and GitHub-tool supplier workflows still provide packaging. They use the

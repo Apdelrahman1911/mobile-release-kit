@@ -70,8 +70,8 @@ REMOVAL_ROLES = {case: REMOVAL_ROLE_PREFIX + middle + REMOVAL_ROLE_SUFFIX for ca
     ("ordinary", ("removal-live-cancel", "removal-observer-after-cancel", "removal-live-continue")),
     ("abrupt", ("removal-live-cut", "removal-observer-after-cut", "removal-resume")))}
 REMOVAL_METHODS = {"ordinary": "testInstalledRemovalCancelThenContinue", "abrupt": "testInstalledRemovalContinueBeforeInterruption"}
-REMOVAL_RELEASES = {"aarch64-apple-darwin": "macos26-arm64-desktop-19",
-                    "x86_64-apple-darwin": "macos26-x86_64-desktop-19"}
+REMOVAL_RELEASES = {"aarch64-apple-darwin": "macos26-arm64-desktop-20",
+                    "x86_64-apple-darwin": "macos26-x86_64-desktop-20"}
 NATIVE_ROLES = frozenset((
     "update-baseline-attach", "update-baseline-installer", "update-baseline-detach",
     *REMOVAL_ROLES["ordinary"], *REMOVAL_ROLES["abrupt"],

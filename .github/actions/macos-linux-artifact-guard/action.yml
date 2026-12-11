@@ -19,7 +19,23 @@ runs:
         bad=$(find "$GUARD_PATH" \( -type l -o -iname '*.p12' -o -iname '*.pfx' -o -iname '*.p8' -o -iname '*.pw' \
                 -o -iname 'notary.json' -o -iname 'AuthKey_*' -o -iname '*.pem' -o -iname '*.key' \) -print | wc -l)
         [ "$bad" -eq 0 ] || { echo "::error::$bad key-like file(s) or symlink(s) in the artifact"; exit 1; }
-        if grep -r -l -a -E -- '-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|"private_key"' "$GUARD_PATH" >/dev/null; then
-          echo "::error::private-key material found in the artifact"; exit 1
-        fi
+        # Real key material, not the bare header literal the app's own key validator compiles in:
+        # a complete PEM private-key block (header, base64 body lines, END line) or a JSON
+        # "private_key" field holding a PEM value (service-account form), in any file or archive member.
+        python3 -I -S - "$GUARD_PATH" <<'PY'
+        import os, re, sys
+        pem = re.compile(rb"-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----\r?\n(?:[A-Za-z0-9+/=]{1,80}\r?\n){2,}-----END ([A-Z ]+ )?PRIVATE KEY-----")
+        field = re.compile(rb'"private_key"\s*:\s*"-----BEGIN')
+        hits = []
+        for directory, _names, files in os.walk(sys.argv[1]):
+            for name in files:
+                path = os.path.join(directory, name)
+                with open(path, "rb") as stream:
+                    body = stream.read()
+                if pem.search(body) or field.search(body):
+                    hits.append(os.path.relpath(path, sys.argv[1]))
+        if hits:
+            print("::error::private-key material found in the artifact: " + ", ".join(hits))
+            raise SystemExit(1)
+        PY
         echo "Artifact holds no signing key material: $(find "$GUARD_PATH" -type f | wc -l) file(s)."

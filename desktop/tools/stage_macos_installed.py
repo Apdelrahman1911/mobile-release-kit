@@ -1199,14 +1199,14 @@ def signed_python_workflow(target):
   """The exact signing route of each currently pinned original supplier."""
   target = mac_target(target)
   if target == ARM_TARGET:
-    return ("Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml"
-                "@refs/heads/verify/desktop-macos-candidate")
+    return ("Apdelrahman1911/mobile-release-kit/.github/workflows/macos-release-linux.yml"
+                "@refs/heads/release/macos-on-linux")
   return ("Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-python-runtime-signing.yml"
             "@refs/heads/verify/desktop-macos-python-runtime-signing-shipping")
 
 
 SIGNED_ORIGINAL_SUPPLIERS = {
-  ARM_TARGET: {'receiptSha256': '8472de6eaf5c12b9f46d96ff97830c9cf4f02c98943c0c9134eddd48519d589c', 'tarSha256': '2e6efe239af9e7bc6f3688997d41a9607aa2980528d68fcaa8c97e40d611f438', 'sourceCommit': '9a64371c72dc56de3de3bcc63e7a368a91b7437d', 'runId': '44870109681', 'runAttempt': '1', 'artifactId': '14693417053'},
+  ARM_TARGET: {'receiptSha256': '8560f8b2c269532649e112e606ed358a9549b50a0a5203ab69e63dba55f3283e', 'tarSha256': '4e2d96210af9693b13d29d32f46332673162a37e08498ec22e000d7330829935', 'sourceCommit': '9150d995eb3e2d789830c9e84fe4fbf8e1838e7e', 'runId': '48659438823', 'runAttempt': '1', 'artifactId': '16462243991'},
   INTEL_TARGET: {'receiptSha256': 'afba303207b19692b73fb1288b56afcd73378fc29b0b0ede4ff10eb2e0f949b8', 'tarSha256': 'ff976626b48e95abc414d46ff91f1ebb183416356bb4706b8e673b7c9018ca9c', 'sourceCommit': 'a2f7a10b4c86305f5ee65c6779ceaf6b128cd8fa', 'runId': '38343340695', 'runAttempt': '1', 'artifactId': '11787588635'},
 }
 
@@ -3589,8 +3589,8 @@ def android_signed_source():
     """
   source = DESKTOP / "tools/macos_android_support_signed.py"
   module_name = "mrk_android_signed_support_data"
-  with github_tool_leaf(source, 17486) as body:
-    need(len(body) == 17486 and digest(body) == ANDROID_SIGNED_REDUCER_SHA,
+  with github_tool_leaf(source, 17029) as body:
+    need(len(body) == 17029 and digest(body) == ANDROID_SIGNED_REDUCER_SHA,
        "android-support-source-loader")
     need(module_name not in sys.modules, "android-support-loader-collision")
     spec = importlib.util.spec_from_file_location(module_name, source)

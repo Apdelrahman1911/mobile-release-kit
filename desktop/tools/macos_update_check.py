@@ -455,9 +455,11 @@ def first_launch_observe(pid, work, evidence, label):
     card = []
     # Poll only the original connection. The card may be collapsed or show
     # the renderer’s initial "Not loaded" badge while native inspection runs.
-    deadline = time.monotonic() + 30
+    # The redesigned Build tools page (0.2.13+) has a larger accessibility tree:
+    # one full text read there can take longer than 5 s on a hosted runner.
+    deadline = time.monotonic() + 90
     while navigate.get("clicked") == "Build tools" and (remaining := deadline - time.monotonic()) > 0:
-        tools = ui_query(pid, work, "texts", timeout=min(5, remaining))
+        tools = ui_query(pid, work, "texts", timeout=min(30, remaining))
         card = tools.get("texts") or []
         if RUNTIME_UNAVAILABLE_TEXT in card:
             index = card.index(RUNTIME_UNAVAILABLE_TEXT)
@@ -471,7 +473,7 @@ def first_launch_observe(pid, work, evidence, label):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            details = ui_query(pid, work, "click", RUNTIME_DETAILS_LABEL, timeout=min(5, remaining))
+            details = ui_query(pid, work, "click", RUNTIME_DETAILS_LABEL, timeout=min(30, remaining))
             if details.get("error") == "not-found":
                 details = None
         time.sleep(0.5)
