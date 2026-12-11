@@ -1301,6 +1301,27 @@ jobs:
           run-id: '48682079307'
           name: macos-notarized-app-linux
           path: ${{ runner.temp }}/notarized
+      - name: Baseline - the same checks on the Mac-built desktop-v0.2.13 app (read-only download)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e -uo pipefail
+          b="$RUNNER_TEMP/baseline"; mkdir -p "$b"; cd "$b"
+          gh release download desktop-v0.2.13 --repo Apdelrahman1911/mobile-release-kit \
+            --pattern 'MobileReleaseKit-0.2.13-macos-arm64-Install.dmg' --pattern SHA256SUMS
+          grep Install.dmg SHA256SUMS | shasum -a 256 -c -
+          /usr/sbin/spctl --assess --type open --context context:primary-signature -vv MobileReleaseKit-0.2.13-macos-arm64-Install.dmg
+          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MobileReleaseKit-0.2.13-macos-arm64-Install.dmg >/dev/null
+          ls -la "$mnt"; pkg=$(ls "$mnt"/*.pkg | head -1)
+          /usr/sbin/spctl --assess --type install -vv "$pkg"
+          pkgutil --expand-full "$pkg" "$b/expanded"
+          hdiutil detach "$mnt" >/dev/null
+          root=$(find "$b/expanded" -maxdepth 6 -name 'Mobile Release Kit.app' -type d | head -1); echo "root: $root"
+          [ -n "$root" ] || exit 0
+          /usr/bin/codesign -dvvv "$root" 2>&1 | grep -E 'Identifier|Authority=Dev|Notarization|CDHash=|Timestamp'
+          /usr/sbin/spctl --assess --type execute -vvv "$root"; echo "baseline spctl exit $?"
+          /usr/bin/syspolicy_check distribution "$root" 2>&1 | grep -v Progress; echo "baseline syspolicy_check exit $?"
       - name: syspolicy_check, spctl, codesign details and the stapled tickets
         shell: bash
         run: |
