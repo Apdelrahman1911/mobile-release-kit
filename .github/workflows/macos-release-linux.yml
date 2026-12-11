@@ -1677,13 +1677,16 @@ jobs:
           ( umask 077
             openssl pkcs12 -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null \
               || openssl pkcs12 -legacy -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null )
-          openssl dgst -sha256 -sign "$key" -out "$root/producer.sig" "$root/producer.json"
+          # The installer verifies RSA PKCS#1 v1.5 SHA-256 over the NUL-terminated domain plus the descriptor
+          # (install_producer.m message_domain), never the bare descriptor.
+          { printf 'MobileReleaseKit-package-producer-v2\0'; cat "$root/producer.json"; } > "$W/producer.message"
+          openssl dgst -sha256 -sign "$key" -out "$root/producer.sig" "$W/producer.message"
           shred -u "$key" 2>/dev/null || rm -f "$key"
           chmod 0444 "$root/producer.sig"
           leaf=desktop/packaging/macos-install-producer-certificates/leaf.der
           [ "$(sha1sum < "$leaf" | cut -c1-40)" = "$MRK_LEAF_SHA1" ]
           openssl x509 -inform der -in "$leaf" -noout -pubkey > "$W/leaf.pub"
-          openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/producer.sig" "$root/producer.json"
+          openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/producer.sig" "$W/producer.message"
           echo "producer.sig: $(stat -c %s "$root/producer.sig") bytes"
           python3 -I desktop/tools/macos_linux_package.py layout --root "$root"
       - name: HFS+ UDZO image of the three-file root, Developer ID signed as the distribution image
@@ -1800,7 +1803,8 @@ jobs:
           pkgutil --check-signature "$mnt/Install.pkg"
           /usr/sbin/spctl --assess --type install --verbose=4 "$mnt/Install.pkg"
           openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
-          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" "$mnt/producer.json"
+          { printf 'MobileReleaseKit-package-producer-v2\0'; cat "$mnt/producer.json"; } > "producer.message"
+          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" producer.message
           python3 -I - "$mnt" <<'PY'
           import importlib.util, os, stat, sys
           from pathlib import Path
@@ -1967,13 +1971,15 @@ jobs:
           ( umask 077
             openssl pkcs12 -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null \
               || openssl pkcs12 -legacy -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null )
-          openssl dgst -sha256 -sign "$key" -out "$root/remove-producer.sig" "$root/remove-producer.json"
+          # Remove domain (install_producer.m remove_message_domain), NUL-terminated, then the descriptor.
+          { printf 'MobileReleaseKit-remove-producer-v1\0'; cat "$root/remove-producer.json"; } > "$W/remove-producer.message"
+          openssl dgst -sha256 -sign "$key" -out "$root/remove-producer.sig" "$W/remove-producer.message"
           shred -u "$key" 2>/dev/null || rm -f "$key"
           chmod 0444 "$root/remove-producer.sig"
           leaf=desktop/packaging/macos-install-producer-certificates/leaf.der
           [ "$(sha1sum < "$leaf" | cut -c1-40)" = "$MRK_LEAF_SHA1" ]
           openssl x509 -inform der -in "$leaf" -noout -pubkey > "$W/leaf.pub"
-          openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/remove-producer.sig" "$root/remove-producer.json"
+          openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/remove-producer.sig" "$W/remove-producer.message"
           python3 -I desktop/tools/macos_linux_package.py remove-layout --root "$root"
       - name: Uninstaller app (Swift port of the AppleScript applet, universal arm64 + x86_64, Linux swiftc), Developer ID signed
         shell: bash
@@ -2093,7 +2099,8 @@ jobs:
           ls -lO "$mnt"
           for name in Remove.pkg remove-producer.json remove-producer.sig; do cmp "$mnt/$name" "$name"; done
           openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
-          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/remove-producer.sig" "$mnt/remove-producer.json"
+          { printf 'MobileReleaseKit-remove-producer-v1\0'; cat "$mnt/remove-producer.json"; } > "remove-producer.message"
+          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/remove-producer.sig" remove-producer.message
           python3 -I "$GITHUB_WORKSPACE/desktop/tools/macos_linux_package.py" remove-layout --root "$mnt"
           app="$mnt/Uninstall Mobile Release Kit.app"
           ls -lR "$app"
@@ -2328,7 +2335,8 @@ jobs:
           print("POLICIES=" + json.dumps(producer["signingPolicies"], sort_keys=True, separators=(",", ":")))
           PY
           openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
-          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" "$mnt/producer.json"
+          { printf 'MobileReleaseKit-package-producer-v2\0'; cat "$mnt/producer.json"; } > "producer.message"
+          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" producer.message
           hdiutil detach "$mnt" >/dev/null
 
   notary-log:
