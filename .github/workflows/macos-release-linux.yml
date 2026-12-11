@@ -59,6 +59,7 @@ env:
   # A completed build run whose prepared work and signed app the [notarize] job may reuse
   # when that commit does not also run [build] (empty: only this run's build).
   MRK_LINUX_BUILD_RUN: '48682079307'
+  MRK_LINUX_NOTARIZE_RUN: '48690168428'
 
 jobs:
   compile:
@@ -1261,13 +1262,31 @@ jobs:
   notarize-verify:
     name: Gatekeeper and stapler validation of the Linux-notarized app on macos-26 (verification only)
     needs: notarize
+    # always(): a skipped upstream build (notarize reusing MRK_LINUX_BUILD_RUN) must not skip verification.
+    if: >-
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (needs.notarize.result == 'success'
+          || (needs.notarize.result == 'skipped' && contains(github.event.head_commit.message, '[verify]')))
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+      - name: Download the notarized app from this run
+        if: needs.notarize.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/notarized
+      - name: Download the notarized app from the pinned notarize run
+        if: needs.notarize.result != 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
           name: macos-notarized-app-linux
           path: ${{ runner.temp }}/notarized
       - name: codesign, stapler validate and spctl assess
