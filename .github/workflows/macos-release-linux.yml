@@ -1343,6 +1343,17 @@ jobs:
             /usr/sbin/spctl --assess --type execute -vvv "$p"; echo "spctl exit $?"
             /usr/bin/syspolicy_check distribution "$p" --verbose; echo "syspolicy_check exit $?"
           done
+          ls -la /usr/bin/xprotect /usr/libexec/*xp* /Library/Apple/System/Library/CoreServices/XProtect.app/Contents/MacOS 2>&1 | head
+          /usr/bin/xprotect version 2>&1 | head -5
+          for f in "$root/Contents/MacOS/mrk-macos-entry" "$root/Contents/MacOS/mrk" "$root/Contents/Resources/THIRD-PARTY-NOTICES.txt" \
+                   "$root/Contents/Resources/icon.png" "$root/Contents/CodeResources" "$root/Contents/_CodeSignature/CodeResources" "$root"; do
+            echo "--- xprotect check $f"; /usr/bin/xprotect check "$f" 2>&1 | tail -5
+          done
+          since=$(date '+%Y-%m-%d %H:%M:%S')
+          /usr/bin/syspolicy_check distribution "$root" >/dev/null 2>&1
+          /usr/bin/log show --start "$since" --style compact \
+            --predicate 'process CONTAINS[c] "xprotect" OR subsystem CONTAINS[c] "xprotect" OR process CONTAINS[c] "syspolicy" OR process CONTAINS[c] "xpto"' 2>/dev/null \
+            | grep -v -E 'SecTrust|SecKey|CFNetwork|com.apple.network' | grep -i -E 'error|fail|xprotect|xpto|scan|reject|malform|invalid|unsupport|mach' | head -80
           /usr/bin/codesign --verify --strict -vvvv -R="notarized" --check-notarization "$root"; echo "check-notarization exit $?"
           /usr/bin/codesign --verify --strict -vvvv -R="notarized" --check-notarization "$root/Contents/MacOS/mrk"; echo "cli check-notarization exit $?"
           /usr/bin/codesign --verify --strict -vvvv -R="notarized" --check-notarization "$root/Contents/MacOS/mrk-macos-entry"; echo "entry check-notarization exit $?"
