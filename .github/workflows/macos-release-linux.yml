@@ -1451,9 +1451,14 @@ jobs:
           head -c 512 /dev/urandom > "$RUNNER_TEMP/notarize-macos.selftest/key.json"
           ln "$RUNNER_TEMP/keys/app.p12" "$RUNNER_TEMP/app-p12-hardlink"
           sha256sum "$RUNNER_TEMP/app-p12-hardlink" | cut -d' ' -f1 > "$RUNNER_TEMP/before"
-          mkdir -p "$RUNNER_TEMP/clean" "$RUNNER_TEMP/planted-pem" "$RUNNER_TEMP/planted-name" "$RUNNER_TEMP/planted-link"
+          mkdir -p "$RUNNER_TEMP/clean" "$RUNNER_TEMP/planted-pem" "$RUNNER_TEMP/planted-json" "$RUNNER_TEMP/planted-name" "$RUNNER_TEMP/planted-link"
           echo ok > "$RUNNER_TEMP/clean/receipt.json"
-          printf -- '-----BEGIN PRIVATE KEY-----\nAAAA\n' > "$RUNNER_TEMP/planted-pem/receipt.json"
+          # The app's own key validator compiles in the bare header literal; that alone is not key material.
+          printf -- 'starts_with("-----BEGIN PRIVATE KEY-----\n") -----END PRIVATE KEY-----\n' > "$RUNNER_TEMP/clean/app-literal.bin"
+          # A throwaway P-256 key generated here (dummy, never a credential), embedded in a binary-looking file.
+          { head -c 256 /dev/urandom; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256; head -c 256 /dev/urandom; } \
+            > "$RUNNER_TEMP/planted-pem/receipt.json"
+          printf '{"type":"service_account","private_key":"-----BEGIN PRIVATE KEY-----\\nMIG\\n"}\n' > "$RUNNER_TEMP/planted-json/key.json"
           echo x > "$RUNNER_TEMP/planted-name/app.p12"
           ln -s /etc/hostname "$RUNNER_TEMP/planted-link/receipt.json"
       - uses: ./.github/actions/macos-linux-wipe-keys
@@ -1473,6 +1478,11 @@ jobs:
         uses: ./.github/actions/macos-linux-artifact-guard
         with:
           path: ${{ runner.temp }}/planted-pem
+      - id: json
+        continue-on-error: true
+        uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/planted-json
       - id: name
         continue-on-error: true
         uses: ./.github/actions/macos-linux-artifact-guard
@@ -1483,12 +1493,13 @@ jobs:
         uses: ./.github/actions/macos-linux-artifact-guard
         with:
           path: ${{ runner.temp }}/planted-link
-      - name: The guard refused all three planted artifacts
+      - name: The guard refused all four planted artifacts
         shell: bash
         run: |
           set -euo pipefail
-          echo "pem=${{ steps.pem.outcome }} name=${{ steps.name.outcome }} link=${{ steps.link.outcome }}"
-          [ "${{ steps.pem.outcome }}" = failure ] && [ "${{ steps.name.outcome }}" = failure ] && [ "${{ steps.link.outcome }}" = failure ]
+          echo "pem=${{ steps.pem.outcome }} json=${{ steps.json.outcome }} name=${{ steps.name.outcome }} link=${{ steps.link.outcome }}"
+          [ "${{ steps.pem.outcome }}" = failure ] && [ "${{ steps.json.outcome }}" = failure ]
+          [ "${{ steps.name.outcome }}" = failure ] && [ "${{ steps.link.outcome }}" = failure ]
 
   preserve:
     name: Preserve the retained signed macOS inputs (unchanged bytes, 90-day retention)
