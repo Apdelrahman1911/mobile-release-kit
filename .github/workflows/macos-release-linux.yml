@@ -2818,3 +2818,183 @@ jobs:
             ${{ runner.temp }}/enroll.patch
             ${{ runner.temp }}/enroll.log
           retention-days: 14
+
+  release:
+    name: Draft the macOS release from this run's verified Linux-built media (main only)
+    needs: [build, build-verify, notarize, notarize-verify, package, package-verify, image, image-verify, remove, remove-verify, live-media, live-install]
+    # On protected main: one full run where every stage built here and every macos-26 check and
+    # live install mode passed on these exact bytes; it attests and creates a draft release.
+    # On release/macos-on-linux: a dry run of the same assembly and checks on the pinned runs'
+    # artifacts that attests nothing and creates nothing.
+    if: >-
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[release]')
+      && ((github.ref == 'refs/heads/main' && github.ref_protected
+           && needs.build.result == 'success' && needs.build-verify.result == 'success'
+           && needs.notarize.result == 'success' && needs.notarize-verify.result == 'success'
+           && needs.package.result == 'success' && needs.package-verify.result == 'success'
+           && needs.image.result == 'success' && needs.image-verify.result == 'success'
+           && needs.remove.result == 'success' && needs.remove-verify.result == 'success'
+           && needs.live-media.result == 'success' && needs.live-install.result == 'success')
+          || (github.ref == 'refs/heads/release/macos-on-linux'
+           && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')))
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download this run's Install package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ github.ref == 'refs/heads/main' && github.run_id || env.MRK_LINUX_PACKAGE_RUN }}
+          name: macos-install-package-linux
+          path: ${{ runner.temp }}/in/package
+      - name: Download this run's Install image
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ github.ref == 'refs/heads/main' && github.run_id || env.MRK_LINUX_IMAGE_RUN }}
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/in/image
+      - name: Download this run's Remove image
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ github.ref == 'refs/heads/main' && github.run_id || env.MRK_LINUX_REMOVE_RUN }}
+          name: macos-remove-image-linux
+          path: ${{ runner.temp }}/in/remove
+      - name: Bind descriptors to the packages; write RELEASE-MANIFEST.json and SHA256SUMS
+        shell: bash
+        env:
+          MRK_MEDIA_RUN: ${{ github.ref == 'refs/heads/main' && github.run_id || env.MRK_LINUX_IMAGE_RUN }}
+          MRK_MEDIA_ATTEMPT: ${{ github.ref == 'refs/heads/main' && github.run_attempt || '1' }}
+        run: |
+          set -euo pipefail
+          for d in package image remove; do (cd "$RUNNER_TEMP/in/$d" && sha256sum --strict -c SHA256SUMS); done
+          python3 -I - "$RUNNER_TEMP/in" "$RUNNER_TEMP/release" "$GITHUB_WORKSPACE" <<'PY'
+          import hashlib, importlib.util, json, os, shutil, subprocess, sys
+          from pathlib import Path
+          src, out, ws = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+          out.mkdir()
+          sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+          release = json.loads((ws / "desktop/macos-installed-inputs/build-release.json").read_text())
+          version, release_id = release["packageVersion"], release["release"]
+          leaf = ws / "desktop/packaging/macos-install-producer-certificates/leaf.der"
+          pub = out.parent / "leaf.pub"
+          subprocess.run(["openssl", "x509", "-inform", "der", "-in", str(leaf), "-noout", "-pubkey", "-out", str(pub)], check=True)
+          def signed(body, sig, domain):
+              message = out.parent / "message"
+              message.write_bytes(domain.encode() + b"\0" + body.read_bytes())
+              subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(pub), "-signature", str(sig), str(message)], check=True)
+          spec = importlib.util.spec_from_file_location("stager", ws / "desktop/tools/stage_macos_installed.py")
+          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
+          install_pkg = src / "package/MobileReleaseKit.pkg"
+          producer, producer_sig = src / "image/producer.json", src / "image/producer.sig"
+          current = stager.maintenance_producer_data(producer.read_bytes(), target="aarch64-apple-darwin")["releaseSet"]["current"]
+          assert (current["release"], current["packageVersion"], current["packageSha256"]) == (release_id, version, sha(install_pkg)), "install-descriptor-binding"
+          signed(producer, producer_sig, "MobileReleaseKit-package-producer-v2")
+          remove_pkg = src / "remove/Remove.pkg"
+          remove_producer, remove_sig = src / "remove/remove-producer.json", src / "remove/remove-producer.sig"
+          assert sha(remove_pkg) in remove_producer.read_text(), "remove-descriptor-binding"
+          signed(remove_producer, remove_sig, "MobileReleaseKit-remove-producer-v1")
+          names = {"install": f"MobileReleaseKit-{version}-macos-arm64-Install.dmg",
+                   "remove": f"MobileReleaseKit-{version}-macos-arm64-Remove.dmg"}
+          shutil.copyfile(src / "image/MobileReleaseKit.dmg", out / names["install"])
+          shutil.copyfile(src / "remove/MobileReleaseKit-Remove.dmg", out / names["remove"])
+          leaf_sha = sha(leaf)
+          package_row = lambda pkg, body, sig: {"bytes": pkg.stat().st_size, "descriptorSha256": sha(body),
+                                                "developerIdApplicationLeafSha256": leaf_sha, "sha256": sha(pkg), "signatureSha256": sha(sig)}
+          tree = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True).stdout.strip()
+          head = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+          assert head == os.environ["GITHUB_SHA"], "checkout-is-run-commit"
+          run, attempt = os.environ["MRK_MEDIA_RUN"], os.environ["MRK_MEDIA_ATTEMPT"]
+          manifest = {"buildAttempt": attempt, "buildRun": run, "carrierAttempt": attempt, "carrierRun": run,
+                      "images": {n: {"bytes": (out / n).stat().st_size, "sha256": sha(out / n)} for n in sorted(names.values())},
+                      "packages": {"Install.pkg": package_row(install_pkg, producer, producer_sig),
+                                   "Remove.pkg": package_row(remove_pkg, remove_producer, remove_sig)},
+                      "release": release_id, "schemaVersion": 1, "sourceCommit": head, "sourceTree": tree,
+                      "target": "aarch64-apple-darwin", "version": version}
+          (out / "RELEASE-MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+          rows = [names["install"], names["remove"], "RELEASE-MANIFEST.json"]
+          (out / "SHA256SUMS").write_text("".join(f"{sha(out / n)}  {n}\n" for n in rows))
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"MRK_RELEASE_VERSION={version}\nMRK_RELEASE_ID={release_id}\nMRK_SOURCE_TREE={tree}\n")
+          print(json.dumps(manifest, indent=2, sort_keys=True))
+          PY
+          (cd "$RUNNER_TEMP/release" && cat SHA256SUMS && sha256sum --strict -c SHA256SUMS)
+      - name: Attest the release media
+        if: github.ref == 'refs/heads/main'
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+      - name: Create the draft release (new tag only; published releases stay immutable)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+          tag="desktop-v$MRK_RELEASE_VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $tag already exists"; exit 1; fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::tag $tag already exists"; exit 1; fi
+          cd "$RUNNER_TEMP/release"
+          install="MobileReleaseKit-$MRK_RELEASE_VERSION-macos-arm64-Install.dmg"
+          remove="MobileReleaseKit-$MRK_RELEASE_VERSION-macos-arm64-Remove.dmg"
+          row() { printf '| `%s` | %s B | `%s` |\n' "$1" "$(stat -c %s "$1")" "$(sha256sum "$1" | cut -c1-64)"; }
+          {
+            echo "# Mobile Release Kit Desktop $MRK_RELEASE_VERSION — macOS Apple Silicon (ARM64)"
+            echo
+            echo "Signed, Apple-notarized and attested desktop release for **Apple Silicon (\`arm64\`) Macs running macOS 26 or later**."
+            echo "The first release built, signed, notarized and stapled entirely on \`ubuntu-24.04\`; macOS runners only verified it and ran the live install tests."
+            echo
+            echo "## Highlights"
+            echo "- In-place upgrade from \`0.2.13\` that preserves user data, preferences and credential vault state."
+            echo "- Guided uninstaller rebuilt in Swift as a universal (\`arm64\` + \`x86_64\`) hardened-runtime app inside the Remove image."
+            echo
+            echo "## Frozen source and provenance"
+            echo "- **Source commit:** \`$GITHUB_SHA\`"
+            echo "- **Source tree:** \`$MRK_SOURCE_TREE\`"
+            echo "- **Release ID:** \`$MRK_RELEASE_ID\`"
+            echo "- **Build, verification and live install run:** $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- **GitHub attestation:** $ATTESTATION_URL"
+            echo
+            echo "## Verified checksums (SHA-256)"
+            echo "| Artifact | Size | SHA-256 |"
+            echo "| --- | --- | --- |"
+            row "$install"; row "$remove"; row RELEASE-MANIFEST.json; row SHA256SUMS
+            echo
+            echo "Verify downloaded artifacts before installing:"
+            echo '```sh'
+            echo "shasum -a 256 -c SHA256SUMS"
+            echo "gh attestation verify $install \\"
+            echo "  --repo $GITHUB_REPOSITORY \\"
+            echo "  --source-ref refs/heads/main \\"
+            echo "  --source-digest $GITHUB_SHA \\"
+            echo "  --deny-self-hosted-runners"
+            echo '```'
+            echo
+            echo "## Installation and upgrade notes"
+            echo "1. Double-click \`$install\` (so macOS mounts it under \`/Volumes/MobileReleaseKit\`) and open \`Install.pkg\`."
+            echo "2. Existing \`0.2.13\` installations upgrade in place and keep user data and preferences in \`~/Library/Application Support/dev.mobile-release-kit.desktop/\`."
+            echo "3. To remove the app, mount \`$remove\` and open **Uninstall Mobile Release Kit**, or run \`Remove.pkg\`."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Mobile Release Kit Desktop $MRK_RELEASE_VERSION (macOS Apple Silicon)" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$install" "$remove" RELEASE-MANIFEST.json SHA256SUMS
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|"\(.name) \(.size) \(.digest)"'

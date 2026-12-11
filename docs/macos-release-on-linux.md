@@ -25,6 +25,7 @@ Each job runs only when its tag is in the head commit message (never put a tag i
 | `[image]` | producer descriptor and signature, Install image, sign, notarize, staple (`image-verify`) | ubuntu (+ macos-26 verify) |
 | `[remove]` | Remove package, remove descriptor, uninstaller app, Remove image (`remove-verify`) | ubuntu (+ macos-26 verify) |
 | `[live]` | live install tests (`fresh`, `update` from the previous release, `remove`, `uninstaller`, `delete-data`) with `desktop/tools/macos_update_check.py` | macos-26 |
+| `[release]` | on protected `main` only, and only when every stage, macOS check and live mode passed in the same run: binds both descriptors to the packages, writes `RELEASE-MANIFEST.json` and `SHA256SUMS`, attests the media and creates the draft `desktop-vX.Y.Z` release (environment `release`). On `release/macos-on-linux` it is a dry run on the pinned runs that creates nothing. | ubuntu-24.04 |
 
 The stages chain inside one run. When a commit omits an earlier stage, a later stage reuses the run pinned in the workflow `env` (`MRK_LINUX_*_RUN`). Each verify job can also reuse its pinned run by itself (`[pkgverify]`, `[imgverify]`).
 
@@ -39,3 +40,4 @@ The stages chain inside one run. When a commit omits an earlier stage, a later s
 1. Edit `desktop/macos-installed-inputs/build-release.json`: set `packageVersion` and the next `macos26-arm64-desktop-NN`. Project the version into the fields listed by `desktop/tools/desktop_version.py`, and update the release id in the Intel row and in `REMOVAL_RELEASES`.
 2. Append the previous published release to `producer-history.json` `acceptedPredecessors`. Take the row from that release's Install image `producer.json` (`releaseSet.current`); its sha256 must equal `descriptorSha256` in the release manifest.
 3. Push one commit with all of `[prepare] [build] [notarize] [package] [image] [remove] [live] [lint]`. Once it passes, pin the run ids.
+4. After the pull request is merged, dispatch the workflow on `main` with `stages` set to all of those plus `[release]`. Check the draft's asset digests against `RELEASE-MANIFEST.json`, then publish it. Published releases are never edited or replaced.
