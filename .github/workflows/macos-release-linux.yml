@@ -1533,23 +1533,6 @@ jobs:
           run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
           name: macos-install-package-linux
           path: ${{ runner.temp }}/package
-      - name: Diagnose - root pkgutil --expand-full of the Linux and 0.2.13 packages (read-only)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e -uo pipefail
-          b=$(mktemp -d); (cd "$b" && gh release download desktop-v0.2.13 --repo Apdelrahman1911/mobile-release-kit --pattern 'MobileReleaseKit-0.2.13-macos-arm64-Install.dmg')
-          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$b/MobileReleaseKit-0.2.13-macos-arm64-Install.dmg" >/dev/null
-          cp "$mnt/Install.pkg" "$b/mac.pkg"; hdiutil detach "$mnt" >/dev/null
-          for label in linux mac; do
-            pkg="$RUNNER_TEMP/package/MobileReleaseKit.pkg"; [ "$label" = mac ] && pkg="$b/mac.pkg"
-            d=$(mktemp -d)
-            sudo pkgutil --expand-full "$pkg" "$d/f" > "$d/log" 2>&1; echo "$label root expand-full exit $?"; tail -5 "$d/log"
-            echo "$label entries: $(sudo find "$d/f" | wc -l)"
-            sudo find "$d/f" -maxdepth 3 | sed "s#$d/f#.#" | sort | head -12
-            sudo codesign -dv "$d/f/MobileReleaseKit.pkg/Scripts/mrk-macos-install" 2>&1 | grep -E 'Identifier|Authority=Developer|TeamIdentifier'
-          done
       - name: pkgutil, stapler, spctl and the xar layout
         shell: bash
         run: |
@@ -1559,8 +1542,7 @@ jobs:
           xcrun stapler validate MobileReleaseKit.pkg
           /usr/sbin/spctl --assess --type install --verbose=4 MobileReleaseKit.pkg
           xar -tf MobileReleaseKit.pkg
-          x=$(mktemp -d); pkgutil --expand MobileReleaseKit.pkg "$x/expanded"; ls -laR "$x/expanded" | head -20
-          cat "$x/expanded/Distribution" | head -30
+          x=$(mktemp -d); (cd "$x" && xar -xf "$RUNNER_TEMP/package/MobileReleaseKit.pkg" Distribution && cat Distribution)
 
   notary-log:
     name: Compare Apple notary logs of the Linux and Mac payload submissions (read-only; no submission)

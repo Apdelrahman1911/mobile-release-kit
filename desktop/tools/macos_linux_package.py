@@ -23,6 +23,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import stat
 import struct
 import sys
@@ -208,6 +209,22 @@ def component(args) -> int:
     return 0
 
 
+def productbuild_distribution(source: bytes, component: str = COMPONENT, identifier: str = PACKAGE_ID) -> bytes:
+    """The Distribution productbuild writes into the product from the committed definition: the
+    component reference becomes "#<component>" (inside this product; without "#" Installer and
+    Apple's notary look for the component beside the product), gains installKBytes/updateKBytes,
+    and a trailing bundle-version pkg-ref is added. This is the form the stager's
+    install_product_distribution audit admits, as in the Mac-built 0.2.13 Install.pkg."""
+    text = source.decode("utf-8")
+    pattern = re.compile(r'(<pkg-ref id="%s" version="[0-9A-Za-z.+-]+" auth="root")>%s(</pkg-ref>)(\s*</installer-gui-script>\s*)$'
+                         % (re.escape(identifier), re.escape(component)))
+    found = pattern.search(text)
+    need(found is not None and len(pattern.findall(text)) == 1, "product-distribution-reference")
+    replacement = ('%s installKBytes="0" updateKBytes="0">#%s%s\n  <pkg-ref id="%s">\n    <bundle-version/>\n  </pkg-ref>%s'
+                   % (found.group(1), component, found.group(2), identifier, found.group(3)))
+    return (text[:found.start()] + replacement).encode("utf-8")
+
+
 def product(args) -> int:
     stager = load_stager()
     work = args.work.absolute()
@@ -223,7 +240,8 @@ def product(args) -> int:
     # productbuild's member order (as in the Mac-built 0.2.13 Install.pkg): component, Resources, Distribution.
     write_xar(unsigned, [(COMPONENT + "/PackageInfo", members["PackageInfo"], 0o444),
                          (COMPONENT + "/Scripts", xar_raw_member(work / "package-component" / COMPONENT, "Scripts"), 0o644),
-                         ("Resources/InstallerReadMe.html", readme, 0o644), ("Distribution", distribution, 0o644)])
+                         ("Resources/InstallerReadMe.html", readme, 0o644),
+                         ("Distribution", productbuild_distribution(distribution), 0o644)])
     audit = product_audit(stager, work, unsigned)
     print(json.dumps({"presentation": prepared, "productAudit": audit}, sort_keys=True))
     return 0
