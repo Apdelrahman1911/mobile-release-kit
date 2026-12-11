@@ -1317,13 +1317,13 @@ jobs:
           /usr/sbin/spctl --assess --type install -vv "$pkg"
           pkgutil --expand-full "$pkg" "$b/expanded"
           hdiutil detach "$mnt" >/dev/null
-          s="$b/expanded/MobileReleaseKit.pkg/Scripts"; ls -la "$s"; file "$s/input"; ls -la "$s/input" | head
-          if [ -f "$s/input" ]; then mkdir -p "$b/input"; (cd "$b/input" && { tar -xpf "$s/input" 2>/dev/null || ditto -x "$s/input" . || cpio -idm < "$s/input"; }); fi
-          entry=$(find "$b" -path '*/Contents/MacOS/mrk-macos-entry' -type f | head -1); echo "entry: $entry"
-          [ -n "$entry" ] || exit 0
-          contents=$(dirname "$(dirname "$entry")")
-          mkdir -p "$b/copy/Mobile Release Kit.app"; ditto "$contents" "$b/copy/Mobile Release Kit.app/Contents"
-          root="$b/copy/Mobile Release Kit.app"
+          # The installer materializes the app at install time (Scripts/input is a placeholder), so check the
+          # installed 0.2.13 app on this disposable runner, as the Mac route's installed_signature_check does.
+          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MobileReleaseKit-0.2.13-macos-arm64-Install.dmg >/dev/null
+          sudo /usr/sbin/installer -pkg "$mnt/Install.pkg" -target / ; echo "baseline install exit $?"
+          grep -i -E 'mobile|mrk' /var/log/install.log | tail -25
+          hdiutil detach "$mnt" >/dev/null
+          root="/Applications/Mobile Release Kit.app"; ls -la "$root/Contents" "$root/Contents/MacOS"
           /usr/bin/codesign --verify --strict --deep "$root"; echo "baseline codesign exit $?"
           /usr/bin/codesign -dvvv "$root" 2>&1 | grep -E 'Identifier|Authority=Dev|Notarization|CDHash=|Timestamp'
           /usr/sbin/spctl --assess --type execute -vvv "$root"; echo "baseline spctl exit $?"
