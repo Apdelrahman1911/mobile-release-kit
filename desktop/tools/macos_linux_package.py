@@ -413,6 +413,72 @@ def remove_layout(args) -> int:
     return 0
 
 
+FINDER_INVISIBLE = 0x4000  # kIsInvisible; macOS HFS+ reports it as UF_HIDDEN
+
+
+def hfs_hide(args) -> int:
+    """Set the Finder invisible flag (UF_HIDDEN on macOS) on named files in the
+    root folder of an unmounted, non-journaled HFS+ volume, like the Mac route's
+    fchflags(UF_HIDDEN) on the image sidecars before imaging. Only fdFlags of
+    the named catalog file records change."""
+    image = args.image
+    wanted = set(args.names)
+    with open(image, "r+b") as handle:
+        handle.seek(1024)
+        header = handle.read(512)
+        if header[:2] != b"H+":
+            raise ValueError("hfs-signature")
+        if struct.unpack(">I", header[4:8])[0] & 0x2000:
+            raise ValueError("hfs-journaled")
+        block = struct.unpack(">I", header[40:44])[0]
+        fork = header[272:352]
+        logical, _, total = struct.unpack(">QII", fork[:16])
+        extents = [struct.unpack(">II", fork[16 + 8 * i:24 + 8 * i]) for i in range(8)]
+        extents = [(start, count) for start, count in extents if count]
+        if sum(count for _, count in extents) != total:
+            raise ValueError("hfs-catalog-overflow-extents")
+
+        def file_offset(offset):
+            for start, count in extents:
+                if offset < count * block:
+                    return start * block + offset
+                offset -= count * block
+            raise ValueError("hfs-catalog-offset")
+
+        def read(offset, size):
+            handle.seek(file_offset(offset))
+            return bytearray(handle.read(size))
+
+        head = read(0, 512)
+        node_size = struct.unpack(">H", head[32:34])[0]
+        node = struct.unpack(">I", head[24:28])[0]
+        changed = set()
+        while node:
+            data = read(node * node_size, node_size)
+            forward, _, kind, _, count = struct.unpack(">IIbBH", data[:12])
+            if kind != -1:
+                raise ValueError("hfs-leaf-kind")
+            offsets = [struct.unpack(">H", data[node_size - 2 * (i + 1):node_size - 2 * i])[0] for i in range(count)]
+            dirty = False
+            for at in offsets:
+                key_length, parent, name_length = struct.unpack(">HIH", data[at:at + 8])
+                name = bytes(data[at + 8:at + 8 + 2 * name_length]).decode("utf-16-be")
+                record = at + 2 + key_length
+                if parent == 2 and name in wanted and struct.unpack(">h", data[record:record + 2])[0] == 2:
+                    flags = struct.unpack(">H", data[record + 56:record + 58])[0]
+                    data[record + 56:record + 58] = struct.pack(">H", flags | FINDER_INVISIBLE)
+                    changed.add(name)
+                    dirty = True
+            if dirty:
+                handle.seek(file_offset(node * node_size))
+                handle.write(data)
+            node = forward
+        if changed != wanted:
+            raise ValueError("hfs-hide-missing:" + ",".join(sorted(wanted - changed)))
+    print(json.dumps({"hidden": sorted(changed), "catalogBytes": logical, "nodeSize": node_size}, sort_keys=True))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -451,11 +517,14 @@ def main(argv=None) -> int:
     p.add_argument("--output", required=True, type=Path)
     p = sub.add_parser("remove-layout")
     p.add_argument("--root", required=True, type=Path)
+    p = sub.add_parser("hfs-hide")
+    p.add_argument("--image", required=True, type=Path)
+    p.add_argument("names", nargs="+")
     args = parser.parse_args(argv)
     try:
         return {"component": component, "product": product, "audit": audit, "producer": producer, "layout": layout,
                 "remove-component": remove_component, "remove-audit": remove_audit, "remove-producer": remove_producer,
-                "remove-layout": remove_layout}[args.command](args)
+                "remove-layout": remove_layout, "hfs-hide": hfs_hide}[args.command](args)
     except SystemExit:
         raise
     except BaseException as error:  # stager Refused and others: surface only the reason code

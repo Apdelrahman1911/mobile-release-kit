@@ -64,7 +64,7 @@ env:
   MRK_LINUX_NOTARIZE_RUN: '48690168428'
   MRK_LINUX_PACKAGE_RUN: '48699364355'
   MRK_LINUX_IMAGE_RUN: '48701420040'
-  MRK_LINUX_REMOVE_RUN: '48703408642'
+  MRK_LINUX_REMOVE_RUN: '48704766296'
 
 jobs:
   compile:
@@ -1321,10 +1321,14 @@ jobs:
 
   package:
     name: Install package on ubuntu-24.04 (root installer, scripts-only component, product, Installer sign, notarize, staple)
+    needs: [build, notarize]
     if: >-
-      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
       && contains(github.event.head_commit.message, '[package]')
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: macos-developer-id
@@ -1368,7 +1372,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_BUILD_RUN }}
+          run-id: ${{ needs.build.result == 'success' && github.run_id || env.MRK_LINUX_BUILD_RUN }}
           name: macos-prepared-work
           path: ${{ runner.temp }}/in/macos-prepared-work
       - name: Download the stapled app from the pinned notarize run
@@ -1376,7 +1380,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
+          run-id: ${{ needs.notarize.result == 'success' && github.run_id || env.MRK_LINUX_NOTARIZE_RUN }}
           name: macos-notarized-app-linux
           path: ${{ runner.temp }}/in/macos-notarized-app-linux
       - name: Restore the work tree and the stapled app, latch the build and notarize bindings
@@ -1548,10 +1552,15 @@ jobs:
 
   image:
     name: Install image on ubuntu-24.04 (producer descriptor and signature, HFS+ UDZO dmg, Developer ID sign, notarize, staple)
+    needs: [build, notarize, package]
     if: >-
-      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
       && contains(github.event.head_commit.message, '[image]')
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
+      && (needs.package.result == 'success' || needs.package.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: macos-developer-id
@@ -1589,7 +1598,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_BUILD_RUN }}
+          run-id: ${{ needs.build.result == 'success' && github.run_id || env.MRK_LINUX_BUILD_RUN }}
           name: macos-prepared-work
           path: ${{ runner.temp }}/in/macos-prepared-work
       - name: Download the stapled app from the pinned notarize run
@@ -1597,7 +1606,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
+          run-id: ${{ needs.notarize.result == 'success' && github.run_id || env.MRK_LINUX_NOTARIZE_RUN }}
           name: macos-notarized-app-linux
           path: ${{ runner.temp }}/in/macos-notarized-app-linux
       - name: Download the stapled Install package from the pinned package run
@@ -1605,7 +1614,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
+          run-id: ${{ needs.package.result == 'success' && github.run_id || env.MRK_LINUX_PACKAGE_RUN }}
           name: macos-install-package-linux
           path: ${{ runner.temp }}/in/macos-install-package-linux
       - name: Restore the work tree and the stapled app, latch the build, notarize and package bindings
@@ -1675,6 +1684,7 @@ jobs:
             hfsplus "$raw" chmod 444 "/$name"
           done
           hfsplus "$raw" ls /
+          python3 -I desktop/tools/macos_linux_package.py hfs-hide --image "$raw" producer.json producer.sig
           dmg dmg "$raw" "$out/unsigned.dmg" >/dev/null
           rm -f "$raw"
           rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" \
@@ -1786,14 +1796,22 @@ jobs:
           stager.distribution_layout_data(names, "Install.pkg", {n: v for n, (v, _) in actual.items()}, actual)
           print("three-file roster and 0444 modes: OK", names)
           PY
+          stat -f "%Sf %N" "$mnt"/*
+          for name in producer.json producer.sig; do [ "$(stat -f %Sf "$mnt/$name")" = hidden ] || { echo "::error::$name not hidden"; exit 1; }; done
           hdiutil detach "$mnt"
 
   remove:
     name: Remove package and image on ubuntu-24.04 (remove component, Installer sign, notarize, staple, remove descriptor and signature, uninstaller app, HFS+ UDZO dmg)
+    needs: [build, notarize, package, image]
     if: >-
-      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
       && contains(github.event.head_commit.message, '[remove]')
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
+      && (needs.package.result == 'success' || needs.package.result == 'skipped')
+      && (needs.image.result == 'success' || needs.image.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: macos-developer-id
@@ -1837,7 +1855,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_BUILD_RUN }}
+          run-id: ${{ needs.build.result == 'success' && github.run_id || env.MRK_LINUX_BUILD_RUN }}
           name: macos-prepared-work
           path: ${{ runner.temp }}/in/macos-prepared-work
       - name: Download the stapled app from the pinned notarize run
@@ -1845,7 +1863,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
+          run-id: ${{ needs.notarize.result == 'success' && github.run_id || env.MRK_LINUX_NOTARIZE_RUN }}
           name: macos-notarized-app-linux
           path: ${{ runner.temp }}/in/macos-notarized-app-linux
       - name: Download the stapled Install package from the pinned package run
@@ -1853,7 +1871,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
+          run-id: ${{ needs.package.result == 'success' && github.run_id || env.MRK_LINUX_PACKAGE_RUN }}
           name: macos-install-package-linux
           path: ${{ runner.temp }}/in/macos-install-package-linux
       - name: Download the Install image originals from the pinned image run
@@ -1861,7 +1879,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_IMAGE_RUN }}
+          run-id: ${{ needs.image.result == 'success' && github.run_id || env.MRK_LINUX_IMAGE_RUN }}
           name: macos-install-image-linux
           path: ${{ runner.temp }}/in/macos-install-image-linux
       - name: Restore the work tree and the stapled app, latch the build, notarize and package bindings
@@ -1990,6 +2008,7 @@ jobs:
             hfsplus "$raw" chmod "$(stat -c %a "$root/$p")" "/$p"
           done
           hfsplus "$raw" ls /
+          python3 -I desktop/tools/macos_linux_package.py hfs-hide --image "$raw" Remove.pkg remove-producer.json remove-producer.sig
           dmg dmg "$raw" "$out/unsigned.dmg" >/dev/null
           rm -f "$raw"
           rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" \
@@ -2073,7 +2092,176 @@ jobs:
           /usr/sbin/spctl --assess --type execute --verbose=4 "$app"
           cmp "$app/Contents/Resources/removal-data-v1.sh" "$GITHUB_WORKSPACE/desktop/macos-installed-inputs/uninstaller/removal-data-v1.sh"
           lipo -archs "$app/Contents/MacOS/applet"
+          stat -f "%Sf %N" "$mnt"/*
+          for name in Remove.pkg remove-producer.json remove-producer.sig; do [ "$(stat -f %Sf "$mnt/$name")" = hidden ] || { echo "::error::$name not hidden"; exit 1; }; done
           hdiutil detach "$mnt"
+
+  live-media:
+    name: Live-test media from the Linux-built package, Install image and Remove image (artifacts in the update check's shape)
+    needs: [package, image, remove]
+    if: >-
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(github.event.head_commit.message, '[live]')
+      && (needs.package.result == 'success' || needs.package.result == 'skipped')
+      && (needs.image.result == 'success' || needs.image.result == 'skipped')
+      && (needs.remove.result == 'success' || needs.remove.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      selection: ${{ steps.selection.outputs.selection }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ needs.package.result == 'success' && github.run_id || env.MRK_LINUX_PACKAGE_RUN }}
+          name: macos-install-package-linux
+          path: ${{ runner.temp }}/in/package
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ needs.image.result == 'success' && github.run_id || env.MRK_LINUX_IMAGE_RUN }}
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/in/image
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ needs.remove.result == 'success' && github.run_id || env.MRK_LINUX_REMOVE_RUN }}
+          name: macos-remove-image-linux
+          path: ${{ runner.temp }}/in/remove
+      - name: Stage the prepared package, its signed producer pair and the Remove image, each bound to the descriptor
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/in"; s="$RUNNER_TEMP/stage"; mkdir -p "$s/prepared" "$s/carrier/producer-root" "$s/removal"
+          cp "$in/package/MobileReleaseKit.pkg" "$s/prepared/MobileReleaseKit.pkg"
+          cp "$in/image/producer.json" "$in/image/producer.sig" "$s/carrier/producer-root/"
+          cp "$in/remove/MobileReleaseKit-Remove.dmg" "$s/removal/MobileReleaseKit-Remove.dmg"
+          python3 -I - "$s" "$GITHUB_RUN_ID" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          s, run = Path(sys.argv[1]), sys.argv[2]
+          current = json.loads((s / "carrier/producer-root/producer.json").read_bytes())["releaseSet"]["current"]
+          package = hashlib.sha256((s / "prepared/MobileReleaseKit.pkg").read_bytes()).hexdigest()
+          assert package == current["packageSha256"], "package-not-the-descriptor's"
+          prepared = {"schemaVersion": 1, "packageVersion": current["packageVersion"], "release": current["release"],
+                      "origin": {"runId": run, "source": current["sourceCommit"]},
+                      "members": [{"name": "MobileReleaseKit.pkg", "sha256": package}]}
+          (s / "prepared/PREPARED.json").write_text(json.dumps(prepared, indent=2, sort_keys=True) + "\n")
+          row = {"runId": run, "packageSha256": package, "packageVersion": current["packageVersion"], "release": current["release"]}
+          (s / "next.json").write_text(json.dumps(row))
+          print(json.dumps(row))
+          PY
+          echo "image=$(sha256sum "$s/removal/MobileReleaseKit-Remove.dmg" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+      - id: prepared
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-live-prepared
+          path: ${{ runner.temp }}/stage/prepared
+          if-no-files-found: error
+          retention-days: 14
+      - id: carrier
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-live-carrier
+          path: ${{ runner.temp }}/stage/carrier
+          if-no-files-found: error
+          retention-days: 14
+      - id: removal
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-live-removal
+          path: ${{ runner.temp }}/stage/removal
+          if-no-files-found: error
+          retention-days: 14
+      - name: Selection (previous is the published 0.2.13 build and carrier; next and removal are this media)
+        id: selection
+        shell: bash
+        env:
+          PREPARED: ${{ steps.prepared.outputs.artifact-id }}
+          CARRIER: ${{ steps.carrier.outputs.artifact-id }}
+          REMOVAL: ${{ steps.removal.outputs.artifact-id }}
+          IMAGE: ${{ steps.stage.outputs.image }}
+        run: |
+          set -euo pipefail
+          sel=$(python3 -I - "$RUNNER_TEMP/stage/next.json" <<'PY'
+          import json, os, sys
+          nxt = json.load(open(sys.argv[1]))
+          nxt.update(artifactId=os.environ["PREPARED"], carrierArtifactId=os.environ["CARRIER"])
+          previous = {"runId": "47041354590", "artifactId": "15709214049", "carrierArtifactId": "15713705900",
+                      "packageSha256": "d0df7c173ffec354f77da65bc3799a4f8ad821e12349954fe9756a83d3a19cf3",
+                      "packageVersion": "0.2.13", "release": "macos26-arm64-desktop-19"}
+          print(json.dumps({"schemaVersion": 1, "previous": previous, "next": nxt,
+                            "removal": {"runId": nxt["runId"], "artifactId": os.environ["REMOVAL"], "imageSha256": os.environ["IMAGE"]}},
+                           sort_keys=True, separators=(",", ":")))
+          PY
+          )
+          echo "$sel"
+          echo "selection=$sel" >> "$GITHUB_OUTPUT"
+
+  live-install:
+    name: Live install test on macos-26 (${{ matrix.mode }}) of the Linux-built media
+    needs: live-media
+    if: always() && needs.live-media.result == 'success'
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fresh, update, remove, uninstaller, delete-data]
+    env:
+      BASH_ENV: ''
+      ENV: ''
+    steps:
+      - name: Require a disposable Apple Silicon GUI host
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]
+          [[ "$(sw_vers -productVersion)" == 26.* && "$(uname -m)" == arm64 && "$(id -u)" != 0 ]]
+          [[ ! -e "/Library/Application Support/MobileReleaseKit" && ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Execute the production lifecycle (${{ matrix.mode }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTION: ${{ needs.live-media.outputs.selection }}
+          MRK_CHECK_QUARANTINED_REMOVE_MEDIA: ${{ matrix.mode == 'uninstaller' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/mrk-live.XXXXXXXX")"
+          printf 'MRK_UPDATE_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          printf '%s\n' "$SELECTION" > "$work/selection.json"
+          python3 -I -B desktop/tools/macos_update_check.py --selection "$work/selection.json" --work "$work" --mode '${{ matrix.mode }}'
+      - name: Result summary
+        if: ${{ !cancelled() && env.MRK_UPDATE_WORK != '' }}
+        run: |
+          for f in "$MRK_UPDATE_WORK"/evidence/RESULT.json; do
+            [ -f "$f" ] || continue
+            python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[1].rsplit("/",1)[-1], json.dumps({k:d.get(k) for k in ("passed","failure","reason","mode")} if isinstance(d,dict) else None))' "$f" 2>/dev/null || true
+          done | head -20
+      - name: Retain scenario result and bounded evidence
+        if: ${{ !cancelled() && env.MRK_UPDATE_WORK != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-live-install-${{ matrix.mode }}
+          path: ${{ env.MRK_UPDATE_WORK }}/evidence
+          if-no-files-found: warn
+          retention-days: 30
 
   baseline-producer:
     name: Read the published 0.2.13 producer descriptor (read-only, for the 0.2.14 accepted-predecessor row)
