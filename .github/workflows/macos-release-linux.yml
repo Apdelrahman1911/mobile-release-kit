@@ -1435,7 +1435,8 @@ jobs:
           python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["productAudit"]; json.dump(d, open(sys.argv[2],"w"))' \
             "$W/product.json" "$W/product-audit-unsigned.json"
           cat "$W/component.json" "$W/product.json"
-      - name: Installer-sign, notarize and staple the product, auditing it after each change
+      - name: Installer-sign the product and re-audit it
+        id: product_signed
         shell: bash
         run: |
           set -euo pipefail
@@ -1444,6 +1445,12 @@ jobs:
             "$W/package-unsigned/MobileReleaseKit.pkg" "$out/MobileReleaseKit.pkg"
           python3 -I desktop/tools/macos_linux_package.py audit --work "$W" --package "$out/MobileReleaseKit.pkg" \
             --expect-same-as "$W/product-audit-unsigned.json"
+      - name: Notarize and staple the product, then re-audit it
+        if: ${{ !contains(github.event.head_commit.message, '[no-notary]') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$W/package-final"
           rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --wait --max-wait-seconds 3600 "$out/MobileReleaseKit.pkg" \
             > "$W/package-notary.log" 2>&1 || { tail -60 "$W/package-notary.log"; exit 1; }
           grep -E 'status|Accepted|submission' "$W/package-notary.log" | grep -v -i 'key' | tail -8
@@ -1455,18 +1462,22 @@ jobs:
       - name: Wipe the signing key material
         if: always()
         uses: ./.github/actions/macos-linux-wipe-keys
-      - name: Keep the stapled Install package and its audit
+      - name: Keep the Install package (stapled, or signed-only for diagnosis) and its audits
+        if: always() && steps.product_signed.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           W="$MRK_MACOS_WORK"; out="$RUNNER_TEMP/package-out"; mkdir -p "$out"
-          cp "$W/package-final/MobileReleaseKit.pkg" "$W/package-audit.json" "$W/component.json" "$W/product.json" "$out/"
+          cp "$W/package-final/MobileReleaseKit.pkg" "$W/component.json" "$W/product.json" "$out/"
+          [ -f "$W/package-audit.json" ] && cp "$W/package-audit.json" "$out/"
           { grep -E '^MRK_' "$RUNNER_TEMP/in/macos-notarized-app-linux/notarize-env.txt"; } > "$out/package-env.txt"
           (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
       - uses: ./.github/actions/macos-linux-artifact-guard
+        if: always() && steps.product_signed.outcome == 'success'
         with:
           path: ${{ runner.temp }}/package-out
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && steps.product_signed.outcome == 'success'
         with:
           name: macos-install-package-linux
           path: ${{ runner.temp }}/package-out/
@@ -1475,6 +1486,7 @@ jobs:
   package-verify:
     name: Installer signature, notarization and Gatekeeper checks of the Linux-built package on macos-26 (verification only)
     needs: package
+    if: always() && needs.package.result != 'skipped' && needs.package.result != 'cancelled'
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
@@ -1484,6 +1496,28 @@ jobs:
         with:
           name: macos-install-package-linux
           path: ${{ runner.temp }}/package
+      - name: Diagnose - native extraction of the Linux package beside the Mac-built 0.2.13 package (read-only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e -uo pipefail
+          cd "$RUNNER_TEMP/package"; shasum -a 256 -c SHA256SUMS
+          toc() { xar --dump-toc=/dev/stdout -f "$1" | awk '/<X509Certificate>/{skip=1} !skip{print} /<\/X509Certificate>/{skip=0}'; }
+          echo "=== linux TOC"; toc MobileReleaseKit.pkg | head -150
+          echo "=== linux xar -tvf"; xar -tvf MobileReleaseKit.pkg 2>&1 | head -20
+          x=$(mktemp -d); pkgutil --expand MobileReleaseKit.pkg "$x/e"; echo "expand exit $?"; ls -laR "$x/e" | head -20
+          sudo pkgutil --expand-full MobileReleaseKit.pkg "$x/f" 2>&1 | tail -5; echo "expand-full exit $?"; sudo ls -la "$x/f" "$x/f/MobileReleaseKit.pkg" 2>&1 | head -20
+          (mkdir "$x/s" && cd "$x/s" && xar -xf "$RUNNER_TEMP/package/MobileReleaseKit.pkg" MobileReleaseKit.pkg/Scripts && file MobileReleaseKit.pkg/Scripts \
+            && gzip -dc MobileReleaseKit.pkg/Scripts | cpio -it 2>&1 | head -5; gzip -dc MobileReleaseKit.pkg/Scripts | cpio -it 2>&1 | tail -3)
+          b=$(mktemp -d); cd "$b"
+          gh release download desktop-v0.2.13 --repo Apdelrahman1911/mobile-release-kit --pattern 'MobileReleaseKit-0.2.13-macos-arm64-Install.dmg'
+          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MobileReleaseKit-0.2.13-macos-arm64-Install.dmg >/dev/null
+          echo "=== 0.2.13 TOC"; toc "$mnt/Install.pkg" | head -150
+          (mkdir "$b/s" && cd "$b/s" && xar -xf "$mnt/Install.pkg" MobileReleaseKit.pkg/Scripts && file MobileReleaseKit.pkg/Scripts \
+            && gzip -dc MobileReleaseKit.pkg/Scripts | cpio -itv 2>&1 | head -5; gzip -dc MobileReleaseKit.pkg/Scripts | od -c | head -12)
+          echo "=== linux cpio head"; (cd "$x/s" && gzip -dc MobileReleaseKit.pkg/Scripts | od -c | head -12)
+          hdiutil detach "$mnt" >/dev/null
       - name: pkgutil, stapler, spctl and the xar layout
         shell: bash
         run: |
