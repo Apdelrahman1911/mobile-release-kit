@@ -1787,6 +1787,238 @@ jobs:
           PY
           hdiutil detach "$mnt"
 
+  remove:
+    name: Remove package and image on ubuntu-24.04 (remove component, Installer sign, notarize, staple, remove descriptor and signature, HFS+ UDZO dmg)
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(github.event.head_commit.message, '[remove]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MRK_MACOS_TARGET: aarch64-apple-darwin
+      MRK_MACOS_NATIVE_SCOPE: disabled
+      MRK_MACOS_PACKAGE_ROLE: ordinary-image
+      MRK_MACOS_STORE_RUNTIME: signed-component
+      MACOSX_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - name: Download the prepared work from the pinned build run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_BUILD_RUN }}
+          name: macos-prepared-work
+          path: ${{ runner.temp }}/in/macos-prepared-work
+      - name: Download the stapled app from the pinned notarize run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/in/macos-notarized-app-linux
+      - name: Download the stapled Install package from the pinned package run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
+          name: macos-install-package-linux
+          path: ${{ runner.temp }}/in/macos-install-package-linux
+      - name: Download the Install image originals from the pinned image run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_IMAGE_RUN }}
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/in/macos-install-image-linux
+      - name: Restore the work tree and the stapled app, latch the build, notarize and package bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          in="$RUNNER_TEMP/in"
+          (cd "$in/macos-notarized-app-linux" && sha256sum -c SHA256SUMS)
+          (cd "$in/macos-install-package-linux" && sha256sum -c SHA256SUMS)
+          (cd "$in/macos-install-image-linux" && sha256sum -c SHA256SUMS)
+          cmp "$in/macos-install-image-linux/image-env.txt" "$in/macos-install-package-linux/package-env.txt"
+          cmp <(grep -E '^MRK_' "$in/macos-notarized-app-linux/notarize-env.txt") "$in/macos-install-package-linux/package-env.txt"
+          name=$(cat "$in/macos-prepared-work/work-name.txt")
+          [[ "$name" =~ ^mrk-macos-installed\.[A-Za-z0-9]{8}$ ]]
+          tar -C "$RUNNER_TEMP" -xpf "$in/macos-prepared-work/prepared-work.tar"
+          W="$RUNNER_TEMP/$name"
+          mkdir -m 700 "$W/app"
+          tar -C "$W/app" -xpf "$in/macos-notarized-app-linux/stapled-app.tar"
+          cp "$in/macos-notarized-app-linux/payload-notarization.json" "$W/"
+          grep -E '^MRK_(MACOS|BUNDLED|IMAGE)_[A-Z0-9_]*=[A-Za-z0-9._-]*$' "$in/macos-notarized-app-linux/notarize-env.txt" \
+            | grep -v '^MRK_MACOS_WORK=' >> "$GITHUB_ENV"
+          grep -qE '^MRK_MACOS_INSTALL_SOURCE_COMMIT=[0-9a-f]{40}$' "$in/macos-notarized-app-linux/notarize-env.txt"
+          echo "MRK_MACOS_WORK=$W" >> "$GITHUB_ENV"
+          rm -rf "$in/macos-prepared-work"
+      - name: Rebuild the final ticket-bound input from the stapled app (same inventory)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_release.py final-input --work "$MRK_MACOS_WORK"
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Build, Installer-sign, notarize and staple the scripts-only Remove package, auditing it after each change
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$W/remove-package-final"; mkdir -m 700 "$out"
+          [[ "$MRK_MACOS_REMOVER_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          python3 -I desktop/tools/macos_linux_package.py remove-component --work "$W" --expected-remover "$MRK_MACOS_REMOVER_SHA256" \
+            > "$W/remove-component.json"
+          cat "$W/remove-component.json"
+          rcodesign sign --p12-file "$MRK_KEYS/inst.p12" --p12-password-file "$MRK_KEYS/inst.pw" \
+            "$W/remove-package-unsigned/Remove.pkg" "$out/Remove.pkg"
+          python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$out/Remove.pkg" \
+            --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > /dev/null
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --wait --max-wait-seconds 3600 "$out/Remove.pkg" \
+            > "$W/remove-package-notary.log" 2>&1 || { grep -v -i key "$W/remove-package-notary.log" | tail -60; exit 1; }
+          grep -E 'poll state after|"status"' "$W/remove-package-notary.log" | tail -2
+          grep -q Accepted "$W/remove-package-notary.log" && ! grep -q Invalid "$W/remove-package-notary.log"
+          rcodesign staple "$out/Remove.pkg"
+          python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$out/Remove.pkg" \
+            --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > "$W/remove-package-audit.json"
+          cat "$W/remove-package-audit.json"
+      - name: Remove descriptor and its Developer ID Application signature, checked against the committed leaf
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; root="$W/remove-producer-root"; in="$RUNNER_TEMP/in/macos-install-image-linux"
+          python3 -I desktop/tools/macos_linux_package.py remove-producer --work "$W" --package "$W/remove-package-final/Remove.pkg" \
+            --installed-producer "$in/producer.json" --installed-signature "$in/producer.sig" \
+            --source "$MRK_MACOS_INSTALL_SOURCE_COMMIT" --output "$root"
+          key="$MRK_KEYS/producer-key.pem"
+          ( umask 077
+            openssl pkcs12 -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null \
+              || openssl pkcs12 -legacy -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null )
+          openssl dgst -sha256 -sign "$key" -out "$root/remove-producer.sig" "$root/remove-producer.json"
+          shred -u "$key" 2>/dev/null || rm -f "$key"
+          chmod 0444 "$root/remove-producer.sig"
+          leaf=desktop/packaging/macos-install-producer-certificates/leaf.der
+          [ "$(sha1sum < "$leaf" | cut -c1-40)" = "$MRK_LEAF_SHA1" ]
+          openssl x509 -inform der -in "$leaf" -noout -pubkey > "$W/leaf.pub"
+          openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/remove-producer.sig" "$root/remove-producer.json"
+          python3 -I desktop/tools/macos_linux_package.py remove-layout --root "$root"
+      - name: HFS+ UDZO Remove image, Developer ID signed as the remove distribution image, notarized and stapled
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; root="$W/remove-producer-root"; out="$W/remove-distribution"; mkdir -m 700 "$out"
+          raw="$W/remove-distribution.hfs"
+          bytes=$(( $(du -sb "$root" | cut -f1) + 48 * 1024 * 1024 ))
+          truncate -s $(( (bytes / 1048576 + 1) * 1048576 )) "$raw"
+          mkfs.hfsplus -v MobileReleaseKit "$raw" >/dev/null
+          for name in Remove.pkg remove-producer.json remove-producer.sig; do
+            hfsplus "$raw" add "$root/$name" "/$name"
+            hfsplus "$raw" chmod 444 "/$name"
+          done
+          hfsplus "$raw" ls /
+          dmg dmg "$raw" "$out/unsigned.dmg" >/dev/null
+          rm -f "$raw"
+          rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" \
+            --binary-identifier dev.mobile-release-kit.desktop.remove-distribution "$out/unsigned.dmg" "$out/MobileReleaseKit-Remove.dmg"
+          rm -f "$out/unsigned.dmg"
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --wait --max-wait-seconds 3600 "$out/MobileReleaseKit-Remove.dmg" \
+            > "$W/remove-image-notary.log" 2>&1 || { grep -v -i key "$W/remove-image-notary.log" | tail -60; exit 1; }
+          grep -E 'poll state after|"status"' "$W/remove-image-notary.log" | tail -2
+          grep -q Accepted "$W/remove-image-notary.log" && ! grep -q Invalid "$W/remove-image-notary.log"
+          rcodesign staple "$out/MobileReleaseKit-Remove.dmg"
+      - name: Wipe the signing key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - name: Keep the stapled Remove image with its originals
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$RUNNER_TEMP/remove-out"; mkdir -p "$out"
+          cp "$W/remove-distribution/MobileReleaseKit-Remove.dmg" "$W/remove-producer-root/Remove.pkg" \
+            "$W/remove-producer-root/remove-producer.json" "$W/remove-producer-root/remove-producer.sig" "$W/remove-package-audit.json" "$out/"
+          cp "$RUNNER_TEMP/in/macos-install-package-linux/package-env.txt" "$out/remove-env.txt"
+          (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/remove-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-remove-image-linux
+          path: ${{ runner.temp }}/remove-out/
+          retention-days: 30
+
+  remove-verify:
+    name: Remove package and image checks of the Linux-built Remove image on macos-26 (verification only)
+    needs: remove
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-remove-image-linux
+          path: ${{ runner.temp }}/remove
+      - name: pkgutil, stapler, spctl, codesign requirement, read-only mount, roster and the remove producer signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/remove"; shasum -a 256 -c SHA256SUMS
+          pkgutil --check-signature Remove.pkg
+          xcrun stapler validate Remove.pkg
+          /usr/sbin/spctl --assess --type install --verbose=4 Remove.pkg
+          hdiutil verify MobileReleaseKit-Remove.dmg
+          leaf_sha1=$(shasum -a 1 < "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" | cut -c1-40)
+          req='identifier "dev.mobile-release-kit.desktop.remove-distribution" and anchor apple generic'
+          req+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          req+=" and certificate leaf[subject.OU] = \"7CGZ2343AA\" and certificate leaf = H\"$leaf_sha1\""
+          codesign --verify --strict --verbose=2 --test-requirement "=$req" MobileReleaseKit-Remove.dmg
+          xcrun stapler validate MobileReleaseKit-Remove.dmg
+          /usr/sbin/spctl --assess --type open --context context:primary-signature --verbose=4 MobileReleaseKit-Remove.dmg
+          mnt=$(cd "$(mktemp -d)" && pwd -P)
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mnt" MobileReleaseKit-Remove.dmg >/dev/null
+          mount | grep " on $mnt "
+          ls -lO "$mnt"
+          for name in Remove.pkg remove-producer.json remove-producer.sig; do cmp "$mnt/$name" "$name"; done
+          openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
+          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/remove-producer.sig" "$mnt/remove-producer.json"
+          python3 -I "$GITHUB_WORKSPACE/desktop/tools/macos_linux_package.py" remove-layout --root "$mnt"
+          hdiutil detach "$mnt"
+
   notary-log:
     name: Compare Apple notary logs of the Linux and Mac payload submissions (read-only; no submission)
     if: >-

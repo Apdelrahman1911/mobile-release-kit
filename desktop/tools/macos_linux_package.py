@@ -61,7 +61,7 @@ def digest(body):
     return hashlib.sha256(body).hexdigest()
 
 
-def package_info(version: str) -> bytes:
+def package_info(version: str, identifier: str = PACKAGE_ID) -> bytes:
     """pkgbuild --nopayload --scripts --identifier --version --install-location / output shape
     (observed on the Mac-built 0.2.13 component), without a claimed generator-version."""
     return (
@@ -77,7 +77,7 @@ def package_info(version: str) -> bytes:
         '    <scripts>\n'
         '        <postinstall file="./postinstall" timeout="600"/>\n'
         '    </scripts>\n'
-        '</pkg-info>\n' % (PACKAGE_ID, version)).encode("ascii")
+        '</pkg-info>\n' % (identifier, version)).encode("ascii")
 
 
 def odc_cpio(root: Path, owner) -> bytes:
@@ -324,6 +324,95 @@ def layout(args) -> int:
     return 0
 
 
+REMOVE_ID = "dev.mobile-release-kit.desktop.remove"
+REMOVER_IN_INPUT = "input/app/Contents/Helpers/MobileReleaseKitPayload.app/Contents/Helpers/mrk-macos-remove"
+
+
+def remove_arguments(**values):
+    return argparse.Namespace(target=TARGET, fixture=False, remove=True, store_runtime=False, **values)
+
+
+def remove_component(args) -> int:
+    """The Mac 'Prepare the fixed two-file removal package' step: stager remove-scripts, pkgbuild
+    --nopayload (id dev.mobile-release-kit.desktop.remove), prepare-remove-package, the final
+    PackageInfo + root-owned Scripts component, audit-remove-package."""
+    stager = load_stager()
+    work = args.work.absolute()
+    version = stager.source_build_selection(TARGET).package_version
+    scripts = work / "remove-scripts"
+    remover = work / REMOVER_IN_INPUT
+    result = stager.remove_scripts_command(argparse.Namespace(target=TARGET, remover=remover,
+        expected_remover=args.expected_remover, output=scripts))
+    info = package_info(version, REMOVE_ID)
+    owner = (os.getuid(), os.getgid())
+    original = work / "Remove-original.pkg"
+    write_xar(original, [("PackageInfo", info, 0o644), ("Scripts", gzip_bytes(odc_cpio(scripts, owner)), 0o644)])
+    prepared = stager.prepare_package_command(remove_arguments(expected_remover=args.expected_remover,
+        scripts=scripts, package=original, output=work / "remove-package-parts"))
+    need(prepared.get("packageIdentifier") == REMOVE_ID, "prepare-remove-package")
+    parts_info = (work / "remove-package-parts" / "PackageInfo").read_bytes()
+    need(parts_info == info, "prepared-remove-package-info")
+    (work / "remove-package-unsigned").mkdir(mode=0o700)
+    final = work / "remove-package-unsigned" / "Remove.pkg"
+    write_xar(final, [("PackageInfo", parts_info, 0o444), ("Scripts", gzip_bytes(odc_cpio(scripts, (0, 0))), 0o644)])
+    audit = stager.audit_command(remove_arguments(expected_remover=args.expected_remover,
+        scripts=scripts, package=final, original_package=original))
+    print(json.dumps({"removeScripts": result, "prepared": prepared, "removeAudit": audit}, sort_keys=True))
+    return 0
+
+
+def remove_audit(args) -> int:
+    stager = load_stager()
+    work = args.work.absolute()
+    result = stager.audit_command(remove_arguments(expected_remover=args.expected_remover, scripts=work / "remove-scripts",
+        package=args.package.absolute(), original_package=work / "Remove-original.pkg"))
+    if args.expect_same_as:
+        before = json.loads(args.expect_same_as.read_text())["removeAudit"]
+        keep = lambda value: {k: v for k, v in value.items() if k not in ("packageSha256", "packageSize")}
+        need(keep(result) == keep(before), "remove-audit-changed")
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+def remove_producer(args) -> int:
+    """The stager's remove-input over the installed producer pair, the final inventory, the signed
+    remover and the stapled Remove.pkg; the Remove image root gets Remove.pkg and
+    remove-producer.json (0444). remove-producer.sig is made afterwards over these exact bytes."""
+    stager = load_stager()
+    work = args.work.absolute()
+    emitter = work / "remove-emitter-input"
+    result = stager.remove_input_command(argparse.Namespace(target=TARGET,
+        installed_producer=args.installed_producer.absolute(), installed_signature=args.installed_signature.absolute(),
+        inventory=work / "input" / stager.INSTALLATION_INVENTORY_NAME, remover=work / REMOVER_IN_INPUT,
+        package=args.package.absolute(), output=emitter, expected_source=args.source,
+        expected_manifest=os.environ["MRK_BUNDLED_RUNTIME_MANIFEST_SHA256"]))
+    descriptor = (emitter / "remove-descriptor-input.json").read_bytes()
+    need(digest(descriptor) == result["descriptorSha256"], "remove-descriptor-readback")
+    root = args.output.absolute()
+    root.mkdir(mode=0o755)
+    for name, value in (("Remove.pkg", args.package.read_bytes()), ("remove-producer.json", descriptor)):
+        fd = os.open(root / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(value)
+        os.chmod(root / name, 0o444)
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+def remove_layout(args) -> int:
+    """The stager's closed Remove roster check of the image root (three files, 0444), optionally
+    with the uninstaller app beside them."""
+    stager = load_stager()
+    root = args.root.absolute()
+    files = ("Remove.pkg", "remove-producer.json", "remove-producer.sig")
+    names = sorted(os.listdir(root))
+    actual = {name: ((root / name).read_bytes(), stat.S_IMODE(os.lstat(root / name).st_mode)) for name in files}
+    uninstaller = "Uninstall Mobile Release Kit.app" if "Uninstall Mobile Release Kit.app" in names else None
+    stager.removal_distribution_layout_data(names, {n: v for n, (v, _) in actual.items()}, actual, uninstaller=uninstaller)
+    print(json.dumps({name: digest(value) for name, (value, _) in actual.items()}, sort_keys=True))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -345,9 +434,28 @@ def main(argv=None) -> int:
     p.add_argument("--output", required=True, type=Path)
     p = sub.add_parser("layout")
     p.add_argument("--root", required=True, type=Path)
+    p = sub.add_parser("remove-component")
+    p.add_argument("--work", required=True, type=Path)
+    p.add_argument("--expected-remover", required=True)
+    p = sub.add_parser("remove-audit")
+    p.add_argument("--work", required=True, type=Path)
+    p.add_argument("--package", required=True, type=Path)
+    p.add_argument("--expected-remover", required=True)
+    p.add_argument("--expect-same-as", type=Path)
+    p = sub.add_parser("remove-producer")
+    p.add_argument("--work", required=True, type=Path)
+    p.add_argument("--package", required=True, type=Path)
+    p.add_argument("--installed-producer", required=True, type=Path)
+    p.add_argument("--installed-signature", required=True, type=Path)
+    p.add_argument("--source", required=True)
+    p.add_argument("--output", required=True, type=Path)
+    p = sub.add_parser("remove-layout")
+    p.add_argument("--root", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        return {"component": component, "product": product, "audit": audit, "producer": producer, "layout": layout}[args.command](args)
+        return {"component": component, "product": product, "audit": audit, "producer": producer, "layout": layout,
+                "remove-component": remove_component, "remove-audit": remove_audit, "remove-producer": remove_producer,
+                "remove-layout": remove_layout}[args.command](args)
     except SystemExit:
         raise
     except BaseException as error:  # stager Refused and others: surface only the reason code
