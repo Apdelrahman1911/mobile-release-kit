@@ -123,7 +123,18 @@ def gzip_bytes(body: bytes) -> bytes:
 def write_xar(path: Path, entries) -> None:
     """xar v1, SHA-1 TOC checksum at heap offset 0, members stored uncompressed (octet-stream, as
     `xar --compression=none`). entries: list of (relative path, bytes, mode); parent directories
-    are created in order of first appearance."""
+    are created in order of first appearance. File ids follow TOC document order and member data
+    is laid out in that same order, as Apple's xar writes it: a reader that streams the heap
+    (Apple's notary service) cannot seek back to a member stored before an earlier TOC entry."""
+    tree = {}
+    for relative, body, mode in entries:
+        parts = relative.split("/")
+        node = tree
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+            need(isinstance(node, dict), "xar-path-conflict")
+        need(parts[-1] not in node, "xar-duplicate-member")
+        node[parts[-1]] = (body, mode)
     xar = ET.Element("xar")
     toc = ET.SubElement(xar, "toc")
     check = ET.SubElement(toc, "checksum", style="sha1")
@@ -131,7 +142,6 @@ def write_xar(path: Path, entries) -> None:
     ET.SubElement(check, "size").text = "20"
     ET.SubElement(toc, "creation-time").text = EPOCH_ISO
     heap = bytearray()
-    directories = {}
     next_id = [1]
 
     def metadata(element, kind, mode, name):
@@ -141,33 +151,27 @@ def write_xar(path: Path, entries) -> None:
                            ("mtime", EPOCH_ISO + "Z"), ("inode", identifier), ("deviceno", "0")):
             ET.SubElement(element, tag).text = value
 
-    def parent_of(parts):
-        if not parts:
-            return toc
-        if parts not in directories:
-            parent = parent_of(parts[:-1])
+    def emit(parent, node):
+        for name, value in node.items():
             element = ET.SubElement(parent, "file", id=str(next_id[0]))
             next_id[0] += 1
-            metadata(element, "directory", 0o755, parts[-1])
-            directories[parts] = element
-        return directories[parts]
+            if isinstance(value, dict):
+                metadata(element, "directory", 0o755, name)
+                emit(element, value)
+                continue
+            body, mode = value
+            data = ET.SubElement(element, "data")
+            ET.SubElement(data, "length").text = str(len(body))
+            ET.SubElement(data, "offset").text = str(20 + len(heap))
+            ET.SubElement(data, "size").text = str(len(body))
+            ET.SubElement(data, "encoding", style="application/octet-stream")
+            sha1 = hashlib.sha1(body).hexdigest()
+            ET.SubElement(data, "archived-checksum", style="sha1").text = sha1
+            ET.SubElement(data, "extracted-checksum", style="sha1").text = sha1
+            metadata(element, "file", mode, name)
+            heap.extend(body)
 
-    for relative, body, mode in entries:
-        parts = tuple(relative.split("/"))
-        parent = parent_of(parts[:-1])
-        element = ET.SubElement(parent, "file", id=str(next_id[0]))
-        next_id[0] += 1
-        offset = 20 + len(heap)
-        heap.extend(body)
-        data = ET.SubElement(element, "data")
-        ET.SubElement(data, "length").text = str(len(body))
-        ET.SubElement(data, "offset").text = str(offset)
-        ET.SubElement(data, "size").text = str(len(body))
-        ET.SubElement(data, "encoding", style="application/octet-stream")
-        sha1 = hashlib.sha1(body).hexdigest()
-        ET.SubElement(data, "archived-checksum", style="sha1").text = sha1
-        ET.SubElement(data, "extracted-checksum", style="sha1").text = sha1
-        metadata(element, "file", mode, parts[-1])
+    emit(toc, tree)
     toc_xml = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(xar, encoding="utf-8")
     packed = zlib.compress(toc_xml, 9)
     need(len(packed) <= 1024 * 1024 and len(toc_xml) <= 2 * 1024 * 1024, "xar-toc-bound")
@@ -216,9 +220,10 @@ def product(args) -> int:
     members = stager.xar_members((work / "package-component" / COMPONENT).read_bytes())
     (work / "package-unsigned").mkdir(mode=0o700)
     unsigned = work / "package-unsigned" / COMPONENT
-    write_xar(unsigned, [("Distribution", distribution, 0o644), ("Resources/InstallerReadMe.html", readme, 0o644),
-                         (COMPONENT + "/PackageInfo", members["PackageInfo"], 0o444),
-                         (COMPONENT + "/Scripts", xar_raw_member(work / "package-component" / COMPONENT, "Scripts"), 0o644)])
+    # productbuild's member order (as in the Mac-built 0.2.13 Install.pkg): component, Resources, Distribution.
+    write_xar(unsigned, [(COMPONENT + "/PackageInfo", members["PackageInfo"], 0o444),
+                         (COMPONENT + "/Scripts", xar_raw_member(work / "package-component" / COMPONENT, "Scripts"), 0o644),
+                         ("Resources/InstallerReadMe.html", readme, 0o644), ("Distribution", distribution, 0o644)])
     audit = product_audit(stager, work, unsigned)
     print(json.dumps({"presentation": prepared, "productAudit": audit}, sort_keys=True))
     return 0
