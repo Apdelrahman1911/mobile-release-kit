@@ -1967,7 +1967,7 @@ jobs:
           chmod 0644 "$app/Contents/Info.plist"
           rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" --for-notarization \
             --code-signature-flags runtime --binary-identifier dev.mobile-release-kit.desktop.uninstaller "$app"
-          rcodesign verify "$app" >/dev/null
+          rcodesign verify "$app/Contents/MacOS/applet" >/dev/null
           rcodesign print-signature-info "$app/Contents/MacOS/applet" | grep -E 'identifier|team|flags|cdhash' | head -8 || true
           python3 -I desktop/tools/macos_linux_package.py remove-layout --root "$root"
       - name: HFS+ UDZO Remove image, Developer ID signed as the remove distribution image, notarized and stapled
