@@ -2075,6 +2075,49 @@ jobs:
           lipo -archs "$app/Contents/MacOS/applet"
           hdiutil detach "$mnt"
 
+  baseline-producer:
+    name: Read the published 0.2.13 producer descriptor (read-only, for the 0.2.14 accepted-predecessor row)
+    if: github.repository == 'Apdelrahman1911/mobile-release-kit' && contains(github.event.head_commit.message, '[baseline]')
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mount the 0.2.13 Install image read-only, bind producer.json to the release manifest and print releaseSet.current
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d); cd "$d"
+          gh release download desktop-v0.2.13 --repo Apdelrahman1911/mobile-release-kit \
+            --pattern 'MobileReleaseKit-0.2.13-macos-arm64-Install.dmg' --pattern RELEASE-MANIFEST.json --pattern SHA256SUMS
+          grep 'Install.dmg' SHA256SUMS | shasum -a 256 -c
+          mnt=$(cd "$(mktemp -d)" && pwd -P)
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mnt" MobileReleaseKit-0.2.13-macos-arm64-Install.dmg >/dev/null
+          python3 -I - "$mnt" RELEASE-MANIFEST.json "$GITHUB_WORKSPACE" <<'PY'
+          import hashlib, importlib.util, json, sys
+          from pathlib import Path
+          mnt, manifest, ws = Path(sys.argv[1]), json.load(open(sys.argv[2])), Path(sys.argv[3])
+          body = (mnt / "producer.json").read_bytes()
+          pkg = hashlib.sha256((mnt / "Install.pkg").read_bytes()).hexdigest()
+          assert hashlib.sha256(body).hexdigest() == manifest["packages"]["Install.pkg"]["descriptorSha256"], "descriptor-binding"
+          assert pkg == manifest["packages"]["Install.pkg"]["sha256"], "package-binding"
+          spec = importlib.util.spec_from_file_location("stager", ws / "desktop/tools/stage_macos_installed.py")
+          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
+          producer = stager.maintenance_producer_data(body, target="aarch64-apple-darwin")
+          current = producer["releaseSet"]["current"]
+          assert current["packageSha256"] == pkg and current["packageVersion"] == "0.2.13"
+          print("PREDECESSOR=" + json.dumps(current, sort_keys=True, separators=(",", ":")))
+          print("POLICIES=" + json.dumps(producer["signingPolicies"], sort_keys=True, separators=(",", ":")))
+          PY
+          openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
+          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" "$mnt/producer.json"
+          hdiutil detach "$mnt" >/dev/null
+
   notary-log:
     name: Compare Apple notary logs of the Linux and Mac payload submissions (read-only; no submission)
     if: >-
