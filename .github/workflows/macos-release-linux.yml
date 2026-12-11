@@ -1757,7 +1757,7 @@ jobs:
           req='identifier "dev.mobile-release-kit.desktop.distribution" and anchor apple generic'
           req+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
           req+=" and certificate leaf[subject.OU] = \"7CGZ2343AA\" and certificate leaf = H\"$leaf_sha1\""
-          codesign --verify --strict --verbose=2 -R="=$req" MobileReleaseKit.dmg
+          codesign --verify --strict --verbose=2 --test-requirement "=$req" MobileReleaseKit.dmg
           mnt=$(cd "$(mktemp -d)" && pwd -P)
           hdiutil attach -readonly -nobrowse -noautoopen -plist -mountpoint "$mnt" MobileReleaseKit.dmg > attach.plist
           python3 -I - attach.plist "$mnt" <<'PY'
