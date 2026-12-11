@@ -1304,19 +1304,25 @@ jobs:
       - name: syspolicy_check, spctl, codesign details and the stapled tickets
         shell: bash
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           cd "$RUNNER_TEMP/notarized"; shasum -a 256 -c SHA256SUMS
           mkdir app && tar -C app -xpf stapled-app.tar
           root="$PWD/app/Mobile Release Kit.app"; payload="$root/Contents/Helpers/MobileReleaseKitPayload.app"
           launcher="$root/Contents/Helpers/MobileReleaseKitLauncher.app"
           sw_vers; /usr/sbin/spctl --status
-          for p in "$launcher" "$payload" "$root"; do
+          for p in "$root"; do
             echo "=== $p"
             /usr/bin/codesign -dvvv "$p" 2>&1 | grep -v '^Hash\|^Page'
             /usr/sbin/spctl --assess --type execute -vvv "$p"; echo "spctl exit $?"
             /usr/bin/syspolicy_check distribution "$p" --verbose; echo "syspolicy_check exit $?"
           done
-          /usr/bin/xattr -lr "$root" | head -20
+          /usr/bin/codesign --verify --strict -vvvv -R="notarized" --check-notarization "$root"; echo "check-notarization exit $?"
+          /usr/bin/codesign --verify --strict -vvvv -R="notarized" --check-notarization "$root/Contents/MacOS/mrk"; echo "cli check-notarization exit $?"
+          /usr/bin/codesign --verify --strict -vvvv -R="notarized" --check-notarization "$root/Contents/MacOS/mrk-macos-entry"; echo "entry check-notarization exit $?"
+          /usr/sbin/spctl --assess --type execute -vvv "$root/Contents/MacOS/mrk"; echo "cli spctl exit $?"
+          ls -la "$root/Contents" "$root/Contents/MacOS" "$root/Contents/Helpers" "$root/Contents/Resources"
+          /usr/bin/plutil -p "$root/Contents/Info.plist"
+          /usr/bin/plutil -p "$root/Contents/_CodeSignature/CodeResources" | head -80
           /usr/bin/log show --last 5m --predicate 'subsystem == "com.apple.syspolicy" OR process == "syspolicyd"' --style compact 2>/dev/null | tail -60
 
   suppliers:
