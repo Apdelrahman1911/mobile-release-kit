@@ -63,6 +63,7 @@ env:
   MRK_LINUX_BUILD_RUN: '48682079307'
   MRK_LINUX_NOTARIZE_RUN: '48690168428'
   MRK_LINUX_PACKAGE_RUN: '48699364355'
+  MRK_LINUX_IMAGE_RUN: '48701420040'
 
 jobs:
   compile:
@@ -1712,16 +1713,32 @@ jobs:
   image-verify:
     name: Image signature, notarization, mount and sidecar checks of the Linux-built Install image on macos-26 (verification only)
     needs: image
+    if: >-
+      always()
+      && ((needs.image.result != 'skipped' && needs.image.result != 'cancelled')
+          || (needs.image.result == 'skipped' && contains(github.event.head_commit.message, '[imgverify]')))
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+      - name: Download the image from this run
+        if: needs.image.result != 'skipped'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/image
+      - name: Download the image from the pinned image run
+        if: needs.image.result == 'skipped'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_IMAGE_RUN }}
           name: macos-install-image-linux
           path: ${{ runner.temp }}/image
       - name: hdiutil, codesign, stapler, spctl, read-only mount, the three-file roster and the producer signature
@@ -1735,7 +1752,13 @@ jobs:
           codesign -dvvv MobileReleaseKit.dmg 2>&1 | grep -qx 'Identifier=dev.mobile-release-kit.desktop.distribution'
           xcrun stapler validate MobileReleaseKit.dmg
           /usr/sbin/spctl --assess --type open --context context:primary-signature --verbose=4 MobileReleaseKit.dmg
-          mnt=$(mktemp -d)
+          # The Mac route's designated requirement for distribution images (signing_requirement).
+          leaf_sha1=$(shasum -a 1 < "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" | cut -c1-40)
+          req='identifier "dev.mobile-release-kit.desktop.distribution" and anchor apple generic'
+          req+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          req+=" and certificate leaf[subject.OU] = \"7CGZ2343AA\" and certificate leaf = H\"$leaf_sha1\""
+          codesign --verify --strict --verbose=2 -R="=$req" MobileReleaseKit.dmg
+          mnt=$(cd "$(mktemp -d)" && pwd -P)
           hdiutil attach -readonly -nobrowse -noautoopen -plist -mountpoint "$mnt" MobileReleaseKit.dmg > attach.plist
           python3 -I - attach.plist "$mnt" <<'PY'
           import importlib.util, pathlib, sys
