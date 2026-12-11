@@ -61,6 +61,7 @@ env:
   # when that commit does not also run [build] (empty: only this run's build).
   MRK_LINUX_BUILD_RUN: '48682079307'
   MRK_LINUX_NOTARIZE_RUN: '48690168428'
+  MRK_LINUX_PACKAGE_RUN: '48692961877'
 
 jobs:
   compile:
@@ -1486,38 +1487,67 @@ jobs:
   package-verify:
     name: Installer signature, notarization and Gatekeeper checks of the Linux-built package on macos-26 (verification only)
     needs: package
-    if: always() && needs.package.result != 'skipped' && needs.package.result != 'cancelled'
+    if: >-
+      always()
+      && ((needs.package.result != 'skipped' && needs.package.result != 'cancelled')
+          || (needs.package.result == 'skipped' && contains(github.event.head_commit.message, '[pkgverify]')))
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+      - name: Download the package from this run
+        if: needs.package.result != 'skipped'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: macos-install-package-linux
           path: ${{ runner.temp }}/package
-      - name: Diagnose - native extraction of the Linux package beside the Mac-built 0.2.13 package (read-only)
+      - name: Download the package from the pinned package run
+        if: needs.package.result == 'skipped'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
+          name: macos-install-package-linux
+          path: ${{ runner.temp }}/package
+      - name: Diagnose - unprivileged native extraction of the Linux and 0.2.13 packages (read-only)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e -uo pipefail
           cd "$RUNNER_TEMP/package"; shasum -a 256 -c SHA256SUMS
-          toc() { xar --dump-toc=/dev/stdout -f "$1" | awk '/<X509Certificate>/{skip=1} !skip{print} /<\/X509Certificate>/{skip=0}'; }
-          echo "=== linux TOC"; toc MobileReleaseKit.pkg | head -150
-          echo "=== linux xar -tvf"; xar -tvf MobileReleaseKit.pkg 2>&1 | head -20
-          x=$(mktemp -d); pkgutil --expand MobileReleaseKit.pkg "$x/e"; echo "expand exit $?"; ls -laR "$x/e" | head -20
-          sudo pkgutil --expand-full MobileReleaseKit.pkg "$x/f" 2>&1 | tail -5; echo "expand-full exit $?"; sudo ls -la "$x/f" "$x/f/MobileReleaseKit.pkg" 2>&1 | head -20
-          (mkdir "$x/s" && cd "$x/s" && xar -xf "$RUNNER_TEMP/package/MobileReleaseKit.pkg" MobileReleaseKit.pkg/Scripts && file MobileReleaseKit.pkg/Scripts \
-            && gzip -dc MobileReleaseKit.pkg/Scripts | cpio -it 2>&1 | head -5; gzip -dc MobileReleaseKit.pkg/Scripts | cpio -it 2>&1 | tail -3)
-          b=$(mktemp -d); cd "$b"
-          gh release download desktop-v0.2.13 --repo Apdelrahman1911/mobile-release-kit --pattern 'MobileReleaseKit-0.2.13-macos-arm64-Install.dmg'
-          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MobileReleaseKit-0.2.13-macos-arm64-Install.dmg >/dev/null
-          echo "=== 0.2.13 TOC"; toc "$mnt/Install.pkg" | head -150
-          (mkdir "$b/s" && cd "$b/s" && xar -xf "$mnt/Install.pkg" MobileReleaseKit.pkg/Scripts && file MobileReleaseKit.pkg/Scripts \
-            && gzip -dc MobileReleaseKit.pkg/Scripts | cpio -itv 2>&1 | head -5; gzip -dc MobileReleaseKit.pkg/Scripts | od -c | head -12)
-          echo "=== linux cpio head"; (cd "$x/s" && gzip -dc MobileReleaseKit.pkg/Scripts | od -c | head -12)
-          hdiutil detach "$mnt" >/dev/null
+          b=$(mktemp -d); (cd "$b" && gh release download desktop-v0.2.13 --repo Apdelrahman1911/mobile-release-kit --pattern 'MobileReleaseKit-0.2.13-macos-arm64-Install.dmg')
+          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$b/MobileReleaseKit-0.2.13-macos-arm64-Install.dmg" >/dev/null
+          cp "$mnt/Install.pkg" "$b/mac.pkg"; hdiutil detach "$mnt" >/dev/null
+          for label in linux mac; do
+            pkg="$RUNNER_TEMP/package/MobileReleaseKit.pkg"; [ "$label" = mac ] && pkg="$b/mac.pkg"
+            d=$(mktemp -d); echo "===== $label"
+            pkgutil --expand "$pkg" "$d/e" > "$d/e.log" 2>&1; echo "$label expand exit $?"; tail -3 "$d/e.log"
+            find "$d/e" | wc -l
+            (cd "$d" && xar -xf "$pkg" MobileReleaseKit.pkg/Scripts)
+            gzip -dc "$d/MobileReleaseKit.pkg/Scripts" > "$d/scripts.cpio"
+            echo "$label cpio entries: $(cpio -it < "$d/scripts.cpio" 2>/dev/null | wc -l)"
+            mkdir "$d/x"; (cd "$d/x" && cpio -idm < "$d/scripts.cpio" > "$d/cpio.log" 2>&1); echo "$label cpio -idm exit $?"; tail -3 "$d/cpio.log"
+            echo "$label extracted: $(find "$d/x" | wc -l)"
+            mkdir "$d/y"; ditto -x "$d/scripts.cpio" "$d/y" > "$d/ditto.log" 2>&1; echo "$label ditto -x exit $?"; tail -3 "$d/ditto.log"
+            echo "$label ditto extracted: $(find "$d/y" | wc -l)"
+            python3 - "$d/scripts.cpio" <<'PY2'
+          import sys
+          b = open(sys.argv[1], "rb").read()
+          off = 0
+          for i in range(6):
+              h = b[off:off + 76]
+              f = [h[6:12], h[12:18], h[18:24], h[24:30], h[30:36], h[36:42], h[42:48], h[48:59], h[59:65], h[65:76]]
+              ns, fs = int(f[8], 8), int(f[9], 8)
+              name = b[off + 76:off + 76 + ns - 1]
+              print("dev=%s ino=%s mode=%s uid=%s gid=%s nlink=%s rdev=%s mtime=%s name=%s size=%d" % (*(x.decode() for x in f[:8]), name.decode(), fs))
+              off += 76 + ns + fs
+          print("tail:", b[-96:])
+          PY2
+          done
       - name: pkgutil, stapler, spctl and the xar layout
         shell: bash
         run: |
