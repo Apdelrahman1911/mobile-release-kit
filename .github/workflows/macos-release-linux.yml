@@ -62,7 +62,7 @@ env:
   # when that commit does not also run [build] (empty: only this run's build).
   MRK_LINUX_BUILD_RUN: '48682079307'
   MRK_LINUX_NOTARIZE_RUN: '48690168428'
-  MRK_LINUX_PACKAGE_RUN: '48692961877'
+  MRK_LINUX_PACKAGE_RUN: '48699364355'
 
 jobs:
   compile:
@@ -1543,6 +1543,226 @@ jobs:
           /usr/sbin/spctl --assess --type install --verbose=4 MobileReleaseKit.pkg
           xar -tf MobileReleaseKit.pkg
           x=$(mktemp -d); (cd "$x" && xar -xf "$RUNNER_TEMP/package/MobileReleaseKit.pkg" Distribution && cat Distribution)
+
+  image:
+    name: Install image on ubuntu-24.04 (producer descriptor and signature, HFS+ UDZO dmg, Developer ID sign, notarize, staple)
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(github.event.head_commit.message, '[image]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MRK_MACOS_TARGET: aarch64-apple-darwin
+      MRK_MACOS_NATIVE_SCOPE: disabled
+      MRK_MACOS_PACKAGE_ROLE: ordinary-image
+      MRK_MACOS_STORE_RUNTIME: signed-component
+      MACOSX_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - name: Download the prepared work from the pinned build run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_BUILD_RUN }}
+          name: macos-prepared-work
+          path: ${{ runner.temp }}/in/macos-prepared-work
+      - name: Download the stapled app from the pinned notarize run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/in/macos-notarized-app-linux
+      - name: Download the stapled Install package from the pinned package run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
+          name: macos-install-package-linux
+          path: ${{ runner.temp }}/in/macos-install-package-linux
+      - name: Restore the work tree and the stapled app, latch the build, notarize and package bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          in="$RUNNER_TEMP/in"
+          (cd "$in/macos-notarized-app-linux" && sha256sum -c SHA256SUMS)
+          (cd "$in/macos-install-package-linux" && sha256sum -c SHA256SUMS)
+          cmp <(grep -E '^MRK_' "$in/macos-notarized-app-linux/notarize-env.txt") "$in/macos-install-package-linux/package-env.txt"
+          name=$(cat "$in/macos-prepared-work/work-name.txt")
+          [[ "$name" =~ ^mrk-macos-installed\.[A-Za-z0-9]{8}$ ]]
+          tar -C "$RUNNER_TEMP" -xpf "$in/macos-prepared-work/prepared-work.tar"
+          W="$RUNNER_TEMP/$name"
+          mkdir -m 700 "$W/app"
+          tar -C "$W/app" -xpf "$in/macos-notarized-app-linux/stapled-app.tar"
+          cp "$in/macos-notarized-app-linux/payload-notarization.json" "$W/"
+          grep -E '^MRK_(MACOS|BUNDLED|IMAGE)_[A-Z0-9_]*=[A-Za-z0-9._-]*$' "$in/macos-notarized-app-linux/notarize-env.txt" \
+            | grep -v '^MRK_MACOS_WORK=' >> "$GITHUB_ENV"
+          grep -qE '^MRK_MACOS_INSTALL_SOURCE_COMMIT=[0-9a-f]{40}$' "$in/macos-notarized-app-linux/notarize-env.txt"
+          echo "MRK_MACOS_WORK=$W" >> "$GITHUB_ENV"
+          rm -rf "$in/macos-prepared-work"
+      - name: Rebuild the final ticket-bound input from the stapled app (same inventory)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_release.py final-input --work "$MRK_MACOS_WORK"
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Producer descriptor and its Developer ID Application signature, checked against the committed leaf
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; root="$W/producer-root"; in="$RUNNER_TEMP/in/macos-install-package-linux"
+          python3 -I desktop/tools/macos_linux_package.py producer --work "$W" --package "$in/MobileReleaseKit.pkg" \
+            --package-audit "$in/package-audit.json" --source "$MRK_MACOS_INSTALL_SOURCE_COMMIT" --output "$root"
+          key="$MRK_KEYS/producer-key.pem"
+          ( umask 077
+            openssl pkcs12 -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null \
+              || openssl pkcs12 -legacy -in "$MRK_KEYS/app.p12" -passin "file:$MRK_KEYS/app.pw" -nocerts -nodes -out "$key" 2>/dev/null )
+          openssl dgst -sha256 -sign "$key" -out "$root/producer.sig" "$root/producer.json"
+          shred -u "$key" 2>/dev/null || rm -f "$key"
+          chmod 0444 "$root/producer.sig"
+          leaf=desktop/packaging/macos-install-producer-certificates/leaf.der
+          [ "$(sha1sum < "$leaf" | cut -c1-40)" = "$MRK_LEAF_SHA1" ]
+          openssl x509 -inform der -in "$leaf" -noout -pubkey > "$W/leaf.pub"
+          openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/producer.sig" "$root/producer.json"
+          echo "producer.sig: $(stat -c %s "$root/producer.sig") bytes"
+          python3 -I desktop/tools/macos_linux_package.py layout --root "$root"
+      - name: HFS+ UDZO image of the three-file root, Developer ID signed as the distribution image
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; root="$W/producer-root"; out="$W/distribution"; mkdir -m 700 "$out"
+          raw="$W/distribution.hfs"
+          bytes=$(( $(du -sb "$root" | cut -f1) + 48 * 1024 * 1024 ))
+          truncate -s $(( (bytes / 1048576 + 1) * 1048576 )) "$raw"
+          mkfs.hfsplus -v MobileReleaseKit "$raw" >/dev/null
+          for name in Install.pkg producer.json producer.sig; do
+            hfsplus "$raw" add "$root/$name" "/$name"
+            hfsplus "$raw" chmod 444 "/$name"
+          done
+          hfsplus "$raw" ls /
+          dmg dmg "$raw" "$out/unsigned.dmg" >/dev/null
+          rm -f "$raw"
+          rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" \
+            --binary-identifier dev.mobile-release-kit.desktop.distribution "$out/unsigned.dmg" "$out/MobileReleaseKit.dmg"
+          rm -f "$out/unsigned.dmg"
+          rcodesign print-signature-info "$out/MobileReleaseKit.dmg" | grep -E 'identifier|team|cdhash' | head -8 || true
+      - name: Notarize and staple the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$W/distribution"
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --wait --max-wait-seconds 3600 "$out/MobileReleaseKit.dmg" \
+            > "$W/image-notary.log" 2>&1 || { grep -v -i key "$W/image-notary.log" | tail -60; exit 1; }
+          grep -E 'poll state after|"status"' "$W/image-notary.log" | tail -2
+          grep -q Accepted "$W/image-notary.log" && ! grep -q Invalid "$W/image-notary.log"
+          rcodesign staple "$out/MobileReleaseKit.dmg"
+      - name: Wipe the signing key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - name: Keep the stapled Install image with its sidecar originals
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$RUNNER_TEMP/image-out"; mkdir -p "$out"
+          cp "$W/distribution/MobileReleaseKit.dmg" "$W/producer-root/producer.json" "$W/producer-root/producer.sig" "$out/"
+          cp "$RUNNER_TEMP/in/macos-install-package-linux/package-env.txt" "$out/image-env.txt"
+          (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/image-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/image-out/
+          retention-days: 30
+
+  image-verify:
+    name: Image signature, notarization, mount and sidecar checks of the Linux-built Install image on macos-26 (verification only)
+    needs: image
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/image
+      - name: hdiutil, codesign, stapler, spctl, read-only mount, the three-file roster and the producer signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/image"; shasum -a 256 -c SHA256SUMS
+          hdiutil verify MobileReleaseKit.dmg
+          codesign --verify --strict --verbose=2 MobileReleaseKit.dmg
+          codesign -dvvv MobileReleaseKit.dmg 2>&1 | grep -E '^(Identifier|Format|Authority|TeamIdentifier|Timestamp|Notarization)'
+          codesign -dvvv MobileReleaseKit.dmg 2>&1 | grep -qx 'Identifier=dev.mobile-release-kit.desktop.distribution'
+          xcrun stapler validate MobileReleaseKit.dmg
+          /usr/sbin/spctl --assess --type open --context context:primary-signature --verbose=4 MobileReleaseKit.dmg
+          mnt=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -noautoopen -plist -mountpoint "$mnt" MobileReleaseKit.dmg > attach.plist
+          python3 -I - attach.plist "$mnt" <<'PY'
+          import importlib.util, pathlib, sys
+          import os
+          spec = importlib.util.spec_from_file_location("stager", os.environ["GITHUB_WORKSPACE"] + "/desktop/tools/stage_macos_installed.py")
+          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
+          print("device:", stager.distribution_mount_data(pathlib.Path(sys.argv[1]).read_bytes(), b"", 0, pathlib.Path(sys.argv[2])))
+          PY
+          mount | grep " on $mnt "
+          ls -lO "$mnt"
+          for name in producer.json producer.sig; do cmp "$mnt/$name" "$name"; done
+          pkgutil --check-signature "$mnt/Install.pkg"
+          /usr/sbin/spctl --assess --type install --verbose=4 "$mnt/Install.pkg"
+          openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
+          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" "$mnt/producer.json"
+          python3 -I - "$mnt" <<'PY'
+          import importlib.util, os, stat, sys
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("stager", os.environ["GITHUB_WORKSPACE"] + "/desktop/tools/stage_macos_installed.py")
+          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
+          root = Path(sys.argv[1])
+          names = sorted(n for n in os.listdir(root) if not n.startswith("."))
+          actual = {n: ((root / n).read_bytes(), stat.S_IMODE(os.lstat(root / n).st_mode)) for n in names}
+          stager.distribution_layout_data(names, "Install.pkg", {n: v for n, (v, _) in actual.items()}, actual)
+          print("three-file roster and 0444 modes: OK", names)
+          PY
+          hdiutil detach "$mnt"
 
   notary-log:
     name: Compare Apple notary logs of the Linux and Mac payload submissions (read-only; no submission)

@@ -278,6 +278,52 @@ def audit(args) -> int:
     return 0
 
 
+def producer(args) -> int:
+    """Install image root: the stapled Install.pkg and the producer descriptor the Mac
+    package-install phase builds (stager packaging_descriptor_data), both 0444. producer.sig is
+    made afterwards with the Developer ID Application key over these exact descriptor bytes."""
+    stager = load_stager()
+    work = args.work.absolute()
+    body = args.package.read_bytes()
+    recorded = json.loads(args.package_audit.read_text())
+    need(recorded.get("packageSha256") == digest(body) and recorded.get("packageSize") == len(body), "image-package-audit-binding")
+    selection = stager.source_build_selection(TARGET)
+    source = stager.packaging_signing_data(stager.source_packaging_input("producer-profile"),
+                                           stager.source_packaging_input("service-profile"))
+    need(source.leaf_sha1 == os.environ["MRK_LEAF_SHA1"], "image-producer-signer")
+    inventory_hash = os.environ["MRK_MACOS_INSTALL_INVENTORY_SHA256"]
+    manifest_hash = os.environ["MRK_BUNDLED_RUNTIME_MANIFEST_SHA256"]
+    inventory = (work / "input" / stager.INSTALLATION_INVENTORY_NAME).read_bytes()
+    stager.observation_inventory_bytes(inventory, inventory_hash, manifest_hash, selection=selection)
+    descriptor = stager.packaging_descriptor_data(stager.source_packaging_input("history"), source, selection,
+        source_commit=args.source, manifest=manifest_hash, inventory=inventory_hash, package=digest(body))
+    root = args.output.absolute()
+    root.mkdir(mode=0o755)
+    for name, value in (("Install.pkg", body), ("producer.json", descriptor)):
+        fd = os.open(root / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(value)
+        os.chmod(root / name, 0o444)
+    print(json.dumps({"packageSha256": digest(body), "descriptorSha256": digest(descriptor), "descriptorBytes": len(descriptor),
+                      "release": selection.release, "packageVersion": selection.package_version,
+                      "leafCertificateSha1": source.leaf_sha1}, sort_keys=True))
+    return 0
+
+
+def layout(args) -> int:
+    """The stager's closed three-file roster check of the image root (names, bytes, 0444)."""
+    stager = load_stager()
+    root = args.root.absolute()
+    names = sorted(os.listdir(root))
+    actual = {name: ((root / name).read_bytes(), stat.S_IMODE(os.lstat(root / name).st_mode)) for name in names}
+    expected = {name: value for name, (value, _) in actual.items()}
+    stager.distribution_layout_data(names, "Install.pkg", expected, actual)
+    producer_data = stager.maintenance_producer_data(actual["producer.json"][0], target=TARGET)
+    need(producer_data["releaseSet"]["current"]["packageSha256"] == digest(actual["Install.pkg"][0]), "image-producer-package-binding")
+    print(json.dumps({name: digest(value) for name, value in expected.items()}, sort_keys=True))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -291,9 +337,17 @@ def main(argv=None) -> int:
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--package", required=True, type=Path)
     p.add_argument("--expect-same-as", type=Path)
+    p = sub.add_parser("producer")
+    p.add_argument("--work", required=True, type=Path)
+    p.add_argument("--package", required=True, type=Path)
+    p.add_argument("--package-audit", required=True, type=Path)
+    p.add_argument("--source", required=True)
+    p.add_argument("--output", required=True, type=Path)
+    p = sub.add_parser("layout")
+    p.add_argument("--root", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        return {"component": component, "product": product, "audit": audit}[args.command](args)
+        return {"component": component, "product": product, "audit": audit, "producer": producer, "layout": layout}[args.command](args)
     except SystemExit:
         raise
     except BaseException as error:  # stager Refused and others: surface only the reason code
