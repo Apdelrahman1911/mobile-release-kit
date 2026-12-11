@@ -41,6 +41,7 @@ on:
       - desktop/tools/macos_linux_enroll_fixtures.py
       - desktop/tools/macos_linux_notary_log.py
       - desktop/tools/macos_linux_package.py
+      - desktop/tools/macos_linux_pkg_lab.py
       - .github/actions/macos-linux-*/**
   workflow_dispatch:
 
@@ -1446,6 +1447,26 @@ jobs:
             "$W/package-unsigned/MobileReleaseKit.pkg" "$out/MobileReleaseKit.pkg"
           python3 -I desktop/tools/macos_linux_package.py audit --work "$W" --package "$out/MobileReleaseKit.pkg" \
             --expect-same-as "$W/product-audit-unsigned.json"
+      - name: Lab - notarize single-change variants of the product (diagnosis only, nothing kept)
+        if: contains(github.event.head_commit.message, '[pkglab]')
+        shell: bash
+        run: |
+          set -uo pipefail
+          W="$MRK_MACOS_WORK"; lab="$W/pkg-lab"
+          python3 -I desktop/tools/macos_linux_pkg_lab.py --work "$W" --iol-script .ios-on-linux/scripts/package-macos-bundle.py \
+            --installer "$W/cargo-target/$TARGET/release/mrk-macos-install" --output "$lab" || exit 1
+          for v in product-iolxar product-iolcpio product-small component; do
+            rcodesign sign --p12-file "$MRK_KEYS/inst.p12" --p12-password-file "$MRK_KEYS/inst.pw" "$lab/$v.pkg" "$lab/$v-signed.pkg" >/dev/null 2>&1 \
+              || { echo "LAB $v: signing failed"; continue; }
+            ( rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --wait --max-wait-seconds 1200 "$lab/$v-signed.pkg" > "$lab/$v.log" 2>&1
+              echo "LAB $v: exit $?" > "$lab/$v.status" ) &
+          done
+          wait
+          for v in product-iolxar product-iolcpio product-small component; do
+            cat "$lab/$v.status" 2>/dev/null
+            grep -E 'poll state after|"message"|"status"' "$lab/$v.log" 2>/dev/null | grep -v -i key | tail -4 | sed "s/^/  $v: /"
+          done
+          rm -rf "$lab"
       - name: Notarize and staple the product, then re-audit it
         if: ${{ !contains(github.event.head_commit.message, '[no-notary]') }}
         shell: bash
@@ -1512,45 +1533,22 @@ jobs:
           run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
           name: macos-install-package-linux
           path: ${{ runner.temp }}/package
-      - name: Diagnose - unprivileged native extraction of the Linux and 0.2.13 packages (read-only)
+      - name: Diagnose - root pkgutil --expand-full of the Linux and 0.2.13 packages (read-only)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e -uo pipefail
-          cd "$RUNNER_TEMP/package"; shasum -a 256 -c SHA256SUMS
           b=$(mktemp -d); (cd "$b" && gh release download desktop-v0.2.13 --repo Apdelrahman1911/mobile-release-kit --pattern 'MobileReleaseKit-0.2.13-macos-arm64-Install.dmg')
           mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$b/MobileReleaseKit-0.2.13-macos-arm64-Install.dmg" >/dev/null
           cp "$mnt/Install.pkg" "$b/mac.pkg"; hdiutil detach "$mnt" >/dev/null
           for label in linux mac; do
             pkg="$RUNNER_TEMP/package/MobileReleaseKit.pkg"; [ "$label" = mac ] && pkg="$b/mac.pkg"
-            d=$(mktemp -d); echo "===== $label"
-            pkgutil --expand "$pkg" "$d/e" > "$d/e.log" 2>&1; echo "$label expand exit $?"; tail -3 "$d/e.log"
-            find "$d/e" | wc -l
-            (cd "$d" && xar -xf "$pkg" MobileReleaseKit.pkg/Scripts)
-            gzip -dc "$d/MobileReleaseKit.pkg/Scripts" > "$d/scripts.cpio"
-            echo "$label cpio entries: $(cpio -it < "$d/scripts.cpio" 2>/dev/null | wc -l)"
-            mkdir "$d/x"; (cd "$d/x" && cpio -idm < "$d/scripts.cpio" > "$d/cpio.log" 2>&1); echo "$label cpio -idm exit $?"; tail -3 "$d/cpio.log"
-            echo "$label extracted: $(find "$d/x" | wc -l)"
-            echo "$label bsdtar outer:"; /usr/bin/tar -tvf "$pkg" 2>&1 | head -8; echo "bsdtar -t exit $?"
-            mkdir "$d/o"; (cd "$d/o" && /usr/bin/tar -xf "$pkg" 2>&1 | tail -3; echo "$label bsdtar outer -x exit ${PIPESTATUS[0]}"); ls -la "$d/o" "$d/o/MobileReleaseKit.pkg" 2>&1 | tail -6
-            cmp "$d/o/MobileReleaseKit.pkg/Scripts" "$d/MobileReleaseKit.pkg/Scripts" && echo "$label bsdtar Scripts identical to xar's"
-            echo "$label bsdtar Scripts entries: $(/usr/bin/tar -tzf "$d/MobileReleaseKit.pkg/Scripts" 2>"$d/bt.err" | wc -l)"; tail -3 "$d/bt.err"
-            /usr/bin/tar -tvzf "$d/MobileReleaseKit.pkg/Scripts" 2>&1 | sed -n '1,4p'
-            /usr/bin/tar -xOf "$pkg" Distribution 2>&1 | head -3
-            python3 - "$d/scripts.cpio" <<'PY2'
-          import sys
-          b = open(sys.argv[1], "rb").read()
-          off = 0
-          for i in range(6):
-              h = b[off:off + 76]
-              f = [h[6:12], h[12:18], h[18:24], h[24:30], h[30:36], h[36:42], h[42:48], h[48:59], h[59:65], h[65:76]]
-              ns, fs = int(f[8], 8), int(f[9], 8)
-              name = b[off + 76:off + 76 + ns - 1]
-              print("dev=%s ino=%s mode=%s uid=%s gid=%s nlink=%s rdev=%s mtime=%s name=%s size=%d" % (*(x.decode() for x in f[:8]), name.decode(), fs))
-              off += 76 + ns + fs
-          print("tail:", b[-96:])
-          PY2
+            d=$(mktemp -d)
+            sudo pkgutil --expand-full "$pkg" "$d/f" > "$d/log" 2>&1; echo "$label root expand-full exit $?"; tail -5 "$d/log"
+            echo "$label entries: $(sudo find "$d/f" | wc -l)"
+            sudo find "$d/f" -maxdepth 3 | sed "s#$d/f#.#" | sort | head -12
+            sudo codesign -dv "$d/f/MobileReleaseKit.pkg/Scripts/mrk-macos-install" 2>&1 | grep -E 'Identifier|Authority=Developer|TeamIdentifier'
           done
       - name: pkgutil, stapler, spctl and the xar layout
         shell: bash
