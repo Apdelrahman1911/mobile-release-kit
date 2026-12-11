@@ -164,9 +164,10 @@ jobs:
           # shellcheck disable=SC2086
           "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
             -framework AppKit -framework Security "$l/main.swift" -o "$app/Contents/MacOS/mrk-macos-launcher"
+          echo "launcher built: $(llvm-lipo-18 -archs "$app/Contents/MacOS/mrk-macos-launcher" 2>&1 || true)"
           install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
           install -m 0644 desktop/src-tauri/icons/icon.png "$app/Contents/Resources/icon.png"
-          desktop/tools/macos_linux_swift_uninstaller.sh "$OUT/mrk-macos-uninstaller"
+          bash -x desktop/tools/macos_linux_swift_uninstaller.sh "$OUT/mrk-macos-uninstaller"
 
       - name: Resident image (cdylib; the Mac builder's opt-level overrides)
         if: ${{ !cancelled() }}

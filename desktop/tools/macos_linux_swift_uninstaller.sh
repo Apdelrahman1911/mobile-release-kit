@@ -14,13 +14,20 @@ for arch in arm64 x86_64; do
   flags_var="SWIFT_MACOS_$( [ "$arch" = arm64 ] && echo ARM64 || echo X86_64 )_FLAGS"
   mkdir "$scratch/$arch"
   # Same output basename per slice, so both carry the same default identifier.
+  echo "swiftc $arch ($flags_var)"
+  status=0
   # shellcheck disable=SC2086
   "$SWIFTC" ${!flags_var} -swift-version 6 -O -whole-module-optimization -module-cache-path "$scratch/mc-$arch" \
-    -framework AppKit -framework Foundation "$src" -o "$scratch/$arch/applet"
+    -framework AppKit -framework Foundation "$src" -o "$scratch/$arch/applet" || status=$?
+  [ "$status" -eq 0 ] || { echo "::error::swiftc $arch exited $status"; exit 1; }
+  [ -s "$scratch/$arch/applet" ] || { echo "::error::swiftc $arch wrote no binary"; exit 1; }
 done
-llvm-lipo-18 -create "$scratch/arm64/applet" "$scratch/x86_64/applet" -output "$out"
+lipo="${LLVM_LIPO:-llvm-lipo-18}"
+"$lipo" -create "$scratch/arm64/applet" "$scratch/x86_64/applet" -output "$out"
 chmod 0755 "$out"
-[ "$(llvm-lipo-18 -archs "$out" | tr ' ' '\n' | sort | tr '\n' ' ')" = "arm64 x86_64 " ]
+archs="$("$lipo" -archs "$out" | tr ' ' '\n' | grep . | sort | tr '\n' ' ')"
+echo "archs: $archs"
+[ "$archs" = "arm64 x86_64 " ] || { echo "::error::universal uninstaller has archs '$archs'"; exit 1; }
 for arch in arm64 x86_64; do
   libs=$(llvm-objdump-18 --macho --dylibs-used --arch "$arch" "$out" | tail -n +2 | awk '{print $1}')
   echo "$arch:"; echo "$libs" | sed 's/^/  /'
