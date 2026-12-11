@@ -52,10 +52,16 @@ def token(key_file: str) -> str:
         path = os.path.join(scratch, "k.pem")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as handle:
+            if "-----BEGIN" not in pem:  # rcodesign stores the PKCS#8 key as bare base64 DER
+                body = "".join(pem.split())
+                pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(body[i:i + 64] for i in range(0, len(body), 64)) + "\n-----END PRIVATE KEY-----"
             handle.write(pem if pem.endswith("\n") else pem + "\n")
         try:
             der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", path], input=signing_input,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+            if der.returncode != 0:
+                raise SystemExit("MRK_NOTARY_LOG_REFUSED=token-signing " + der.stderr.decode("utf-8", "replace")[:300])
+            der = der.stdout
         finally:
             with open(path, "r+b") as handle:
                 handle.write(b"\0" * os.path.getsize(path))
