@@ -39,6 +39,7 @@ on:
       - desktop/tools/stage_macos_installed.py
       - desktop/tools/macos_android_helper_package.py
       - desktop/tools/macos_linux_enroll_fixtures.py
+      - desktop/tools/macos_linux_notary_log.py
       - .github/actions/macos-linux-*/**
   workflow_dispatch:
 
