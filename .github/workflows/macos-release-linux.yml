@@ -1789,7 +1789,7 @@ jobs:
           hdiutil detach "$mnt"
 
   remove:
-    name: Remove package and image on ubuntu-24.04 (remove component, Installer sign, notarize, staple, remove descriptor and signature, HFS+ UDZO dmg)
+    name: Remove package and image on ubuntu-24.04 (remove component, Installer sign, notarize, staple, remove descriptor and signature, uninstaller app, HFS+ UDZO dmg)
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
@@ -1823,6 +1823,12 @@ jobs:
           install_x86sim: 'false'
           install_rcodesign: 'true'
           install_packaging_tools: 'true'
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: ${{ env.MACOS_MIN }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.7'
@@ -1934,6 +1940,36 @@ jobs:
           openssl x509 -inform der -in "$leaf" -noout -pubkey > "$W/leaf.pub"
           openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/remove-producer.sig" "$root/remove-producer.json"
           python3 -I desktop/tools/macos_linux_package.py remove-layout --root "$root"
+      - name: Uninstaller app (Objective-C port of the AppleScript applet), clang against the CLT SDK, Developer ID signed
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; root="$W/remove-producer-root"
+          app="$root/Uninstall Mobile Release Kit.app"
+          version=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["removeScripts"]["packageVersion"])' "$W/remove-component.json")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          clang -target "arm64-apple-macos$MACOS_MIN" -isysroot "$MACOSX_SDKROOT" -fobjc-arc -O2 -Wall -fuse-ld=lld \
+            -framework AppKit -framework Foundation desktop/native/macos-uninstaller/main.m -o "$app/Contents/MacOS/applet"
+          chmod 0755 "$app/Contents/MacOS/applet"
+          install -m 0444 desktop/macos-installed-inputs/uninstaller/removal-data-v1.sh "$app/Contents/Resources/removal-data-v1.sh"
+          python3 -I - "$app/Contents/Info.plist" "$version" <<'PY'
+          import plistlib, sys
+          info = {"CFBundleDevelopmentRegion": "en", "CFBundleExecutable": "applet",
+                  "CFBundleIdentifier": "dev.mobile-release-kit.desktop.uninstaller",
+                  "CFBundleInfoDictionaryVersion": "6.0", "CFBundleName": "Uninstall Mobile Release Kit",
+                  "CFBundleDisplayName": "Uninstall Mobile Release Kit", "CFBundlePackageType": "APPL",
+                  "CFBundleShortVersionString": sys.argv[2], "CFBundleVersion": sys.argv[2],
+                  "LSMinimumSystemVersion": "26.0", "NSHighResolutionCapable": True}
+          with open(sys.argv[1], "wb") as handle:
+              plistlib.dump(info, handle, fmt=plistlib.FMT_XML, sort_keys=True)
+          PY
+          chmod 0644 "$app/Contents/Info.plist"
+          rcodesign sign --p12-file "$MRK_KEYS/app.p12" --p12-password-file "$MRK_KEYS/app.pw" --for-notarization \
+            --code-signature-flags runtime --binary-identifier dev.mobile-release-kit.desktop.uninstaller "$app"
+          rcodesign verify "$app" >/dev/null
+          rcodesign print-signature-info "$app/Contents/MacOS/applet" | grep -E 'identifier|team|flags|cdhash' | head -8 || true
+          python3 -I desktop/tools/macos_linux_package.py remove-layout --root "$root"
       - name: HFS+ UDZO Remove image, Developer ID signed as the remove distribution image, notarized and stapled
         shell: bash
         run: |
@@ -1946,6 +1982,12 @@ jobs:
           for name in Remove.pkg remove-producer.json remove-producer.sig; do
             hfsplus "$raw" add "$root/$name" "/$name"
             hfsplus "$raw" chmod 444 "/$name"
+          done
+          app="Uninstall Mobile Release Kit.app"
+          (cd "$root" && find "$app" -type d | sort) | while IFS= read -r d; do hfsplus "$raw" mkdir "/$d"; hfsplus "$raw" chmod 755 "/$d"; done
+          (cd "$root" && find "$app" -type f | sort) | while IFS= read -r p; do
+            hfsplus "$raw" add "$root/$p" "/$p"
+            hfsplus "$raw" chmod "$(stat -c %a "$root/$p")" "/$p"
           done
           hfsplus "$raw" ls /
           dmg dmg "$raw" "$out/unsigned.dmg" >/dev/null
@@ -2018,6 +2060,19 @@ jobs:
           openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
           openssl dgst -sha256 -verify leaf.pub -signature "$mnt/remove-producer.sig" "$mnt/remove-producer.json"
           python3 -I "$GITHUB_WORKSPACE/desktop/tools/macos_linux_package.py" remove-layout --root "$mnt"
+          app="$mnt/Uninstall Mobile Release Kit.app"
+          ls -lR "$app"
+          [ -x "$app/Contents/MacOS/applet" ]
+          plutil -p "$app/Contents/Info.plist"
+          ureq='identifier "dev.mobile-release-kit.desktop.uninstaller" and anchor apple generic'
+          ureq+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          ureq+=" and certificate leaf[subject.OU] = \"7CGZ2343AA\" and certificate leaf = H\"$leaf_sha1\""
+          codesign --verify --strict --deep --verbose=2 --test-requirement "=$ureq" "$app"
+          codesign -dvvv "$app" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Authority=Developer|Timestamp|Runtime)' || true
+          codesign -d --entitlements - "$app" 2>&1 | tail -3
+          /usr/sbin/spctl --assess --type execute --verbose=4 "$app"
+          cmp "$app/Contents/Resources/removal-data-v1.sh" "$GITHUB_WORKSPACE/desktop/macos-installed-inputs/uninstaller/removal-data-v1.sh"
+          lipo -archs "$app/Contents/MacOS/applet"
           hdiutil detach "$mnt"
 
   notary-log:
