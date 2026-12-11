@@ -1451,7 +1451,7 @@ jobs:
         if: contains(github.event.head_commit.message, '[pkglab]')
         shell: bash
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           W="$MRK_MACOS_WORK"; lab="$W/pkg-lab"
           python3 -I desktop/tools/macos_linux_pkg_lab.py --work "$W" --iol-script .ios-on-linux/scripts/package-macos-bundle.py \
             --installer "$W/cargo-target/$TARGET/release/mrk-macos-install" --output "$lab" || exit 1
@@ -1597,12 +1597,13 @@ jobs:
           installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
           installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
           notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
-      - name: Fetch and compare the 2026-12-03 (Mac, 0.2.13) and 2026-12-11 (Linux) Install package notary logs
+      - name: Fetch the notary logs of the Install package lab variants
         shell: bash
         run: |
           set -euo pipefail
           python3 -I desktop/tools/macos_linux_notary_log.py --api-key-file "$MRK_KEYS/notary.json" \
-            --created-prefix 2026-12-03 --created-prefix 2026-12-11 --name MobileReleaseKit.pkg --name Install.pkg
+            --created-prefix 2026-12-11T02 --name product-iolxar-signed.pkg --name product-iolcpio-signed.pkg \
+            --name product-small-signed.pkg --name component-signed.pkg
       - name: Wipe the signing key material
         if: always()
         uses: ./.github/actions/macos-linux-wipe-keys
