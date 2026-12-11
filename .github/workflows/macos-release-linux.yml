@@ -2285,8 +2285,11 @@ jobs:
           if [ "$mode" = fresh-published ]; then
             python3 -I - "$work/selection.json" <<'PY'
           import json, sys
-          path = sys.argv[1]; selection = json.load(open(path))
-          selection["next"] = selection["previous"]
+          path = sys.argv[1]; live = json.load(open(path))
+          # fresh downloads only "next". The loader still requires an older "previous":
+          # take the checked-in published 0.1.4 row, which fresh never fetches.
+          older = json.load(open("desktop/macos-installed-inputs/update-check-selection.json"))["previous"]
+          selection = {"schemaVersion": 1, "previous": older, "next": live["previous"]}
           json.dump(selection, open(path, "w"), indent=1, sort_keys=True)
           print("fresh reference:", selection["next"]["release"], selection["next"]["packageVersion"])
           PY
