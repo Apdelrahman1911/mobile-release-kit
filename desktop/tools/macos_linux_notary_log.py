@@ -80,7 +80,7 @@ def main(argv=None) -> int:
     parser.add_argument("--api-key-file", required=True)
     parser.add_argument("--created-prefix", action="append", required=True,
                         help="createdDate prefix (UTC, e.g. 2026-12-03) of submissions to fetch; repeatable")
-    parser.add_argument("--name", default=ARCHIVE)
+    parser.add_argument("--name", action="append")
     args = parser.parse_args(argv)
     bearer = token(args.api_key_file)
     listing = get(API + "?limit=100", bearer)
@@ -90,7 +90,7 @@ def main(argv=None) -> int:
         print("  %s %s %s %s" % (attributes.get("createdDate"), attributes.get("status"), attributes.get("name"), ident))
     for ident, attributes in rows:
         created = attributes.get("createdDate") or ""
-        if attributes.get("name") != args.name or not any(created.startswith(p) for p in args.created_prefix):
+        if attributes.get("name") not in (args.name or [ARCHIVE]) or not any(created.startswith(p) for p in args.created_prefix):
             continue
         url = get("%s/%s/logs" % (API, ident), bearer)["data"]["attributes"]["developerLogUrl"]
         log = get(url)

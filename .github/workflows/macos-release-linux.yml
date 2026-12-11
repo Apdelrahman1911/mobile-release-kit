@@ -1599,12 +1599,12 @@ jobs:
           installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
           installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
           notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
-      - name: Fetch and compare the 2026-12-03 (Mac, 0.2.13) and 2026-12-11 (Linux) payload notary logs
+      - name: Fetch and compare the 2026-12-03 (Mac, 0.2.13) and 2026-12-11 (Linux) Install package notary logs
         shell: bash
         run: |
           set -euo pipefail
           python3 -I desktop/tools/macos_linux_notary_log.py --api-key-file "$MRK_KEYS/notary.json" \
-            --created-prefix 2026-12-03 --created-prefix 2026-12-11
+            --created-prefix 2026-12-03 --created-prefix 2026-12-11 --name MobileReleaseKit.pkg --name Install.pkg
       - name: Wipe the signing key material
         if: always()
         uses: ./.github/actions/macos-linux-wipe-keys
