@@ -1,0 +1,41 @@
+# macOS release on Linux
+
+Since Desktop 0.2.14, every macOS release artifact is built, signed, notarized and stapled on `ubuntu-24.04`. This covers the app, the installer chain, `Install.pkg`, `Remove.pkg`, both UDZO images and the guided uninstaller. `macOS` runners are used only to verify the Linux-built output and to run live install tests. The workflow is `.github/workflows/macos-release-linux.yml`.
+
+## Toolchain
+
+- [`ios-linux/ios-on-linux`](https://github.com/ios-linux/ios-on-linux), pinned by commit (`IOL_SHA`):
+  - `setup-toolchain` (cargo-zigbuild, rcodesign, packaging tools);
+  - `setup-apple-sdk` with `sdk_mode: apple-clt` (Apple CLT `MacOSX.sdk`; the license is accepted in the workflow).
+- `rcodesign` handles Developer ID code signing (hardened runtime), Installer signing of flat packages, signing of UDIF images, notary submission and stapling.
+- Flat packages are written by `desktop/tools/macos_linux_package.py`. It produces the xar layout with the TOC in document order, the cpio/gzip members, and the Distribution in productbuild's output form (`#MobileReleaseKit.pkg`).
+- Images are made with `mkfs.hfsplus`, `hfsplus` and `dmg`. The Install and Remove sidecars carry the Finder invisible flag, which macOS reports as `UF_HIDDEN` (`macos_linux_package.py hfs-hide`).
+- The guided uninstaller is the Objective-C port `desktop/native/macos-uninstaller/main.m`. It is compiled with `clang` against the CLT SDK as `Contents/MacOS/applet`. `main.applescript` stays as the behavioral reference for its dialogs. Swift targets need Linux Swift support in `apple-clt` mode ([ios-linux/ios-on-linux#10](https://github.com/ios-linux/ios-on-linux/issues/10)), so the macOS helpers stay C/Objective-C until it lands.
+
+## Stages
+
+Each job runs only when its tag is in the head commit message (never put a tag in a commit body). The tags are:
+
+| Tag | Job | Runner |
+|---|---|---|
+| `[prepare]` | runtime/Store selection, signed Python projection, Store restore, runtime composition, packaging selection, Android support | ubuntu |
+| `[build]` | cross-compile, Developer ID sign and stage the app (`build-verify`: Apple `codesign --verify`) | ubuntu (+ macos-26 verify) |
+| `[notarize]` | notarize and staple app, payload and launcher; final ticket-bound input (`notarize-verify`: stapler, spctl, syspolicy_check) | ubuntu (+ macos-26 verify) |
+| `[package]` | `mrk-macos-install`, scripts-only component, product, Installer sign, notarize, staple (`package-verify`) | ubuntu (+ macos-26 verify) |
+| `[image]` | producer descriptor and signature, Install image, sign, notarize, staple (`image-verify`) | ubuntu (+ macos-26 verify) |
+| `[remove]` | Remove package, remove descriptor, uninstaller app, Remove image (`remove-verify`) | ubuntu (+ macos-26 verify) |
+| `[live]` | live install tests (`fresh`, `update` from the previous release, `remove`, `uninstaller`, `delete-data`) with `desktop/tools/macos_update_check.py` | macos-26 |
+
+The stages chain inside one run. When a commit omits an earlier stage, a later stage reuses the run pinned in the workflow `env` (`MRK_LINUX_*_RUN`). Each verify job can also reuse its pinned run by itself (`[pkgverify]`, `[imgverify]`).
+
+## Credentials and approvals
+
+- The jobs that use secrets run in the `macos-developer-id` environment. The secret names are unchanged: `MRK_MACOS_DEVELOPER_ID_P12_*`, `MRK_MACOS_INSTALLER_P12_*` and `MRK_MACOS_NOTARY_API_KEY_BASE64`.
+- `.github/actions/macos-linux-identities` materializes the keys. `macos-linux-wipe-keys` (with `if: always()`) and `macos-linux-artifact-guard` run before every upload.
+- Each producer descriptor is signed with the Developer ID Application key (RSA PKCS#1 v1.5, SHA-256) and verified against `desktop/packaging/macos-install-producer-certificates/leaf.der` before upload.
+
+## Version bump
+
+1. Edit `desktop/macos-installed-inputs/build-release.json`: set `packageVersion` and the next `macos26-arm64-desktop-NN`. Project the version into the fields listed by `desktop/tools/desktop_version.py`, and update the release id in the Intel row and in `REMOVAL_RELEASES`.
+2. Append the previous published release to `producer-history.json` `acceptedPredecessors`. Take the row from that release's Install image `producer.json` (`releaseSet.current`); its sha256 must equal `descriptorSha256` in the release manifest.
+3. Push one commit with all of `[prepare] [build] [notarize] [package] [image] [remove] [live] [lint]`. Once it passes, pin the run ids.

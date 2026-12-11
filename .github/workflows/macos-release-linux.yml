@@ -5,7 +5,8 @@ name: macOS release on Linux
 # runners are used only for live runtime tests, never for building, signing,
 # packaging or notarizing.
 #
-# Jobs (push to release/macos-on-linux; a job runs when the commit message names it):
+# Jobs (push to release/macos-on-linux, or workflow_dispatch on main with the tags in `stages`;
+# a job runs when the commit message or `stages` names it):
 #   [compile]   cross-compile every shipping native component, unsigned, check each Mach-O.
 #   [suppliers] produce the signed supplier inputs (Android support today) with rcodesign
 #               and the Developer ID Application identity (environment macos-developer-id).
@@ -44,6 +45,11 @@ on:
       - desktop/tools/macos_linux_pkg_lab.py
       - .github/actions/macos-linux-*/**
   workflow_dispatch:
+    inputs:
+      stages:
+        description: Stage tags to run, as in a commit message (for example "[package] [image] [remove] [live]")
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -69,7 +75,7 @@ env:
 jobs:
   compile:
     name: Cross-compile all shipping macOS components (aarch64, unsigned) on ubuntu-24.04
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[compile]')
+    if: github.event_name == 'workflow_dispatch' || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[compile]')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -224,7 +230,7 @@ jobs:
 
   cpython:
     name: Static CPython 3.14.10 supplier cross-built on ubuntu-24.04 (zlib, OpenSSL static; Mach-O arm64)
-    if: contains(github.event.head_commit.message, '[cpython]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[cpython]')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -459,7 +465,7 @@ jobs:
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[pysign]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pysign]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: macos-developer-id
@@ -619,7 +625,7 @@ jobs:
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[prepare]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[prepare]')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -870,7 +876,7 @@ jobs:
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[build]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[build]')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     environment: macos-developer-id
@@ -1168,7 +1174,7 @@ jobs:
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[notarize]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[notarize]')
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -1272,7 +1278,7 @@ jobs:
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (needs.notarize.result == 'success'
-          || (needs.notarize.result == 'skipped' && contains(github.event.head_commit.message, '[verify]')))
+          || (needs.notarize.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[verify]')))
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
@@ -1326,7 +1332,7 @@ jobs:
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[package]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[package]')
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
     runs-on: ubuntu-24.04
@@ -1454,7 +1460,7 @@ jobs:
           python3 -I desktop/tools/macos_linux_package.py audit --work "$W" --package "$out/MobileReleaseKit.pkg" \
             --expect-same-as "$W/product-audit-unsigned.json"
       - name: Lab - notarize single-change variants of the product (diagnosis only, nothing kept)
-        if: contains(github.event.head_commit.message, '[pkglab]')
+        if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkglab]')
         shell: bash
         run: |
           set +e -uo pipefail
@@ -1474,7 +1480,7 @@ jobs:
           done
           rm -rf "$lab"
       - name: Notarize and staple the product, then re-audit it
-        if: ${{ !contains(github.event.head_commit.message, '[no-notary]') }}
+        if: ${{ !contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[no-notary]') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1517,7 +1523,7 @@ jobs:
     if: >-
       always()
       && ((needs.package.result != 'skipped' && needs.package.result != 'cancelled')
-          || (needs.package.result == 'skipped' && contains(github.event.head_commit.message, '[pkgverify]')))
+          || (needs.package.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkgverify]')))
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
@@ -1557,7 +1563,7 @@ jobs:
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[image]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[image]')
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
       && (needs.package.result == 'success' || needs.package.result == 'skipped')
@@ -1727,7 +1733,7 @@ jobs:
     if: >-
       always()
       && ((needs.image.result != 'skipped' && needs.image.result != 'cancelled')
-          || (needs.image.result == 'skipped' && contains(github.event.head_commit.message, '[imgverify]')))
+          || (needs.image.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[imgverify]')))
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
@@ -1807,7 +1813,7 @@ jobs:
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[remove]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[remove]')
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
       && (needs.package.result == 'success' || needs.package.result == 'skipped')
@@ -2103,7 +2109,7 @@ jobs:
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && contains(github.event.head_commit.message, '[live]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[live]')
       && (needs.package.result == 'success' || needs.package.result == 'skipped')
       && (needs.image.result == 'success' || needs.image.result == 'skipped')
       && (needs.remove.result == 'success' || needs.remove.result == 'skipped')
@@ -2265,7 +2271,7 @@ jobs:
 
   baseline-producer:
     name: Read the published 0.2.13 producer descriptor (read-only, for the 0.2.14 accepted-predecessor row)
-    if: github.repository == 'Apdelrahman1911/mobile-release-kit' && contains(github.event.head_commit.message, '[baseline]')
+    if: github.repository == 'Apdelrahman1911/mobile-release-kit' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[baseline]')
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
@@ -2311,7 +2317,7 @@ jobs:
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
       && github.ref == 'refs/heads/release/macos-on-linux'
-      && contains(github.event.head_commit.message, '[notarylog]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[notarylog]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: macos-developer-id
@@ -2356,7 +2362,7 @@ jobs:
     name: Gatekeeper diagnosis of a Linux-notarized app on macos-26 (read-only; reuses a completed notarize run)
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
-      && contains(github.event.head_commit.message, '[gatekeeper]')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[gatekeeper]')
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
@@ -2462,7 +2468,7 @@ jobs:
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[suppliers]'))
+      && (github.event_name == 'workflow_dispatch' || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[suppliers]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: macos-developer-id
@@ -2521,7 +2527,7 @@ jobs:
 
   pins:
     name: Regenerate enrollment test fixtures and report every oracle value (patch only)
-    if: contains(github.event.head_commit.message, '[pins]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pins]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -2585,7 +2591,7 @@ jobs:
 
   lint:
     name: actionlint 1.7.12 (the CI gate's pinned binary) on every workflow, with and without shellcheck
-    if: contains(github.event.head_commit.message, '[lint]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[lint]')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2608,7 +2614,7 @@ jobs:
 
   custody-selftest:
     name: Key custody self-test (dummy material only, no environment, no secrets)
-    if: contains(github.event.head_commit.message, '[custody]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[custody]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -2676,7 +2682,7 @@ jobs:
 
   preserve:
     name: Preserve the retained signed macOS inputs (unchanged bytes, 90-day retention)
-    if: contains(github.event.head_commit.message, '[preserve]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[preserve]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -2723,7 +2729,7 @@ jobs:
 
   enroll:
     name: Enroll the Linux-signed Android support (regenerate catalogues and pins as a patch)
-    if: contains(github.event.head_commit.message, '[enroll]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[enroll]')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
