@@ -43,6 +43,7 @@ on:
       - desktop/tools/macos_linux_notary_log.py
       - desktop/tools/macos_linux_package.py
       - desktop/tools/macos_linux_pkg_lab.py
+      - desktop/tools/macos_linux_swift_uninstaller.sh
       - .github/actions/macos-linux-*/**
   workflow_dispatch:
     inputs:
@@ -59,7 +60,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IOL_SHA: 5bd7ed7decc7ccd4fa8dd592c44df76a78f32d41
+  IOL_SHA: 96a30cf0fe7153ecda978078e67d8066f8467965
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
@@ -104,6 +105,7 @@ jobs:
           sdk_mode: apple-clt
           accept_apple_clt_license: 'true'
           macos_deployment_target: ${{ env.MACOS_MIN }}
+          install_swift: 'true'
 
       - name: Release projection and Rust toolchain
         shell: bash
@@ -151,18 +153,20 @@ jobs:
               "$e/${role}_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/$name"
           done
 
-      - name: Applications launcher bundle (Objective-C port) and Remove-image uninstaller
+      - name: Applications launcher bundle and Remove-image uninstaller (Swift, Linux swiftc against the CLT Swift SDK)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
           OUT="$W/components"; l=desktop/native/macos-applications-launcher
-          oc=(clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -fobjc-arc -O2 -Wall -Werror)
+          "$SWIFTC" --version
           app="$OUT/MobileReleaseKitLauncher.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          "${oc[@]}" -framework AppKit -framework Security "$l/main.m" -o "$app/Contents/MacOS/mrk-macos-launcher"
+          # shellcheck disable=SC2086
+          "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
+            -framework AppKit -framework Security "$l/main.swift" -o "$app/Contents/MacOS/mrk-macos-launcher"
           install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
           install -m 0644 desktop/src-tauri/icons/icon.png "$app/Contents/Resources/icon.png"
-          "${oc[@]}" -framework AppKit desktop/native/macos-uninstaller/main.m -o "$OUT/mrk-macos-uninstaller"
+          desktop/tools/macos_linux_swift_uninstaller.sh "$OUT/mrk-macos-uninstaller"
 
       - name: Resident image (cdylib; the Mac builder's opt-level overrides)
         if: ${{ !cancelled() }}
@@ -915,6 +919,7 @@ jobs:
           sdk_mode: apple-clt
           accept_apple_clt_license: 'true'
           macos_deployment_target: ${{ env.MACOS_MIN }}
+          install_swift: 'true'
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.7'
@@ -1059,7 +1064,7 @@ jobs:
           chmod 0755 "$W/mrk-macos-entry" "$W/mobile-release-kit-desktop"
           { echo "MRK_MACOS_ENTRY_SHA256=$(sha256sum "$W/mrk-macos-entry" | cut -d' ' -f1)"
             echo "MRK_MACOS_DESKTOP_FACADE_SHA256=$(sha256sum "$W/mobile-release-kit-desktop" | cut -d' ' -f1)"; } >> "$GITHUB_ENV"
-      - name: Applications launcher (Objective-C port), then seal its bundle
+      - name: Applications launcher (the Swift source, Linux swiftc against the CLT Swift SDK; arm64 like the Mac route's per-target build), then seal its bundle
         shell: bash
         run: |
           set -euo pipefail
@@ -1067,8 +1072,13 @@ jobs:
           app="$W/applications-launcher/MobileReleaseKitLauncher.app"
           mkdir -m 700 "$W/applications-launcher"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           chmod 0755 "$app" "$app/Contents" "$app/Contents/MacOS" "$app/Contents/Resources"
-          clang-18 --target=arm64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -fobjc-arc -O2 -Wall -Werror \
-            -framework AppKit -framework Security "$l/main.m" -o "$app/Contents/MacOS/mrk-macos-launcher"
+          "$SWIFTC" --version
+          # shellcheck disable=SC2086
+          "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
+            -framework AppKit -framework Security "$l/main.swift" -o "$app/Contents/MacOS/mrk-macos-launcher"
+          llvm-objdump-18 --macho --dylibs-used "$app/Contents/MacOS/mrk-macos-launcher"
+          if llvm-objdump-18 --macho --private-headers "$app/Contents/MacOS/mrk-macos-launcher" | grep -q LC_RPATH; then
+            echo "::error::launcher carries LC_RPATH"; exit 1; fi
           chmod 0755 "$app/Contents/MacOS/mrk-macos-launcher"
           install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
           install -m 0644 desktop/src-tauri/icons/icon.png "$app/Contents/Resources/icon.png"
@@ -1853,6 +1863,7 @@ jobs:
           sdk_mode: apple-clt
           accept_apple_clt_license: 'true'
           macos_deployment_target: ${{ env.MACOS_MIN }}
+          install_swift: 'true'
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.7'
@@ -1964,7 +1975,7 @@ jobs:
           openssl x509 -inform der -in "$leaf" -noout -pubkey > "$W/leaf.pub"
           openssl dgst -sha256 -verify "$W/leaf.pub" -signature "$root/remove-producer.sig" "$root/remove-producer.json"
           python3 -I desktop/tools/macos_linux_package.py remove-layout --root "$root"
-      - name: Uninstaller app (Objective-C port of the AppleScript applet), clang against the CLT SDK, Developer ID signed
+      - name: Uninstaller app (Swift port of the AppleScript applet, universal arm64 + x86_64, Linux swiftc), Developer ID signed
         shell: bash
         run: |
           set -euo pipefail
@@ -1973,8 +1984,7 @@ jobs:
           version=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["removeScripts"]["packageVersion"])' "$W/remove-component.json")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          clang -target "arm64-apple-macos$MACOS_MIN" -isysroot "$MACOSX_SDKROOT" -fobjc-arc -O2 -Wall -fuse-ld=lld \
-            -framework AppKit -framework Foundation desktop/native/macos-uninstaller/main.m -o "$app/Contents/MacOS/applet"
+          desktop/tools/macos_linux_swift_uninstaller.sh "$app/Contents/MacOS/applet"
           chmod 0755 "$app/Contents/MacOS/applet"
           install -m 0444 desktop/macos-installed-inputs/uninstaller/removal-data-v1.sh "$app/Contents/Resources/removal-data-v1.sh"
           python3 -I - "$app/Contents/Info.plist" "$version" <<'PY'
@@ -2097,7 +2107,14 @@ jobs:
           codesign -d --entitlements - "$app" 2>&1 | tail -3
           /usr/sbin/spctl --assess --type execute --verbose=4 "$app"
           cmp "$app/Contents/Resources/removal-data-v1.sh" "$GITHUB_WORKSPACE/desktop/macos-installed-inputs/uninstaller/removal-data-v1.sh"
-          lipo -archs "$app/Contents/MacOS/applet"
+          [ "$(lipo -archs "$app/Contents/MacOS/applet")" = "x86_64 arm64" ] || [ "$(lipo -archs "$app/Contents/MacOS/applet")" = "arm64 x86_64" ]
+          for arch in arm64 x86_64; do
+            otool -arch "$arch" -L "$app/Contents/MacOS/applet"
+            ! otool -arch "$arch" -L "$app/Contents/MacOS/applet" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' | grep -q .
+            codesign -d -vvv --architecture "$arch" "$app" 2>&1 | grep -E '^(Identifier|CodeDirectory)'
+            codesign -d -vvv --architecture "$arch" "$app" 2>&1 | grep -qx 'Identifier=dev.mobile-release-kit.desktop.uninstaller'
+            codesign -d -vvv --architecture "$arch" "$app" 2>&1 | grep -E '^CodeDirectory' | grep -q 'runtime'
+          done
           stat -f "%Sf %N" "$mnt"/*
           for name in Remove.pkg remove-producer.json remove-producer.sig; do [ "$(stat -f %Sf "$mnt/$name")" = hidden ] || { echo "::error::$name not hidden"; exit 1; }; done
           hdiutil detach "$mnt"
