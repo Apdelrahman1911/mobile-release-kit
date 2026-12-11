@@ -5527,13 +5527,13 @@
   }
  ],
  "lockfiles": {
-  "desktop/helpers/macos-android-register/Cargo.lock": "776bea168206da56f4f5eace1981d85eb7835e37e04ca3d947a3bc725c78806c",
-  "desktop/helpers/macos-desktop-image/Cargo.lock": "5114fc7cfc6360f02085af3c603c7905277bb46f059f5728324bb2f78de09634",
+  "desktop/helpers/macos-android-register/Cargo.lock": "6cdb038907d81d38a18f4c05d6b11ab77d1175cf95b9400745b01830f5ffccf8",
+  "desktop/helpers/macos-desktop-image/Cargo.lock": "ad164526fa8778bf938b27e22b08437968cb282649323eaa05a06dcad4af03b5",
   "desktop/helpers/macos-github-seal/Cargo.lock": "bed5621628fafce21707d508559b97d4563a3b464af0e1a8054877a0b75ff0a3",
   "desktop/helpers/macos-vault-helper/Cargo.lock": "9bcfd7b513f22676f813218b7b9f4b502fe2fbf0b89326fca0615325afe306f9",
   "desktop/native/macos-installed-native/Cargo.lock": "cbca1202e9e38ce50f850baddc91043ec7be8b681203e64532fc91c9f4e091fa",
-  "desktop/package-lock.json": "cff755a78025dafe5f002aca8f59211d9a061a61f2bf0c0e50e286378394093c",
-  "desktop/src-tauri/Cargo.lock": "99de9353675ff64e7927f836a4c0d7eef29530423c6a7a7cceb8ccdb453a5ba0"
+  "desktop/package-lock.json": "24d921b622515426d8144063e9ecf89bedd1022b23b45ab137afc769edda9b2d",
+  "desktop/src-tauri/Cargo.lock": "5ab1bbe88c6c497a6e5c0b57164986b2dde2e873f2f66259b550802a4c68c7c1"
  },
  "noticeBytes": 840336,
  "noticeSha256": "fedd0e54a5ec7b34bef89ded6d6b192e7989205d648770b3dc858738003e87c9",

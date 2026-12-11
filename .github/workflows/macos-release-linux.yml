@@ -2104,12 +2104,14 @@ jobs:
 
   live-media:
     name: Live-test media from the Linux-built package, Install image and Remove image (artifacts in the update check's shape)
-    needs: [package, image, remove]
+    needs: [build, notarize, package, image, remove]
     if: >-
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
       && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[live]')
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
       && (needs.package.result == 'success' || needs.package.result == 'skipped')
       && (needs.image.result == 'success' || needs.image.result == 'skipped')
       && (needs.remove.result == 'success' || needs.remove.result == 'skipped')
