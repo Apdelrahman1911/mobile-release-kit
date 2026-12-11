@@ -1391,6 +1391,10 @@ jobs:
           mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MobileReleaseKit-0.2.13-macos-arm64-Install.dmg >/dev/null
           ls -la "$mnt"; pkg=$(ls "$mnt"/*.pkg | head -1)
           /usr/sbin/spctl --assess --type install -vv "$pkg"
+          echo "=== 0.2.13 Install.pkg structure"; pkgutil --check-signature "$pkg" | head -12
+          xar --dump-toc=/dev/stdout -f "$pkg" | sed -E 's/<(archived|extracted)-checksum[^<]*<\/[a-z-]+>//' | head -120
+          x=$(mktemp -d); (cd "$x" && xar -xf "$pkg" Distribution Resources MobileReleaseKit.pkg/PackageInfo 2>&1 | tail -3)
+          echo "--- Distribution"; cat "$x/Distribution"; echo "--- PackageInfo"; cat "$x/MobileReleaseKit.pkg/PackageInfo"; ls -laR "$x" | head -20
           # Scripts/input has read-only directories, so an unprivileged expand fails with EACCES (copier error 13).
           sudo pkgutil --expand-full "$pkg" "$b/expanded"
           hdiutil detach "$mnt" >/dev/null
