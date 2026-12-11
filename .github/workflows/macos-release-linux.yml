@@ -1283,6 +1283,51 @@ jobs:
           /usr/sbin/spctl --assess --type execute --verbose=4 "$root"
 
 
+  notary-log:
+    name: Compare Apple notary logs of the Linux and Mac payload submissions (read-only; no submission)
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && github.ref == 'refs/heads/release/macos-on-linux'
+      && contains(github.event.head_commit.message, '[notarylog]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: macos-developer-id
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Fetch and compare the 2026-12-03 (Mac, 0.2.13) and 2026-12-11 (Linux) payload notary logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_notary_log.py --api-key-file "$MRK_KEYS/notary.json" \
+            --created-prefix 2026-12-03 --created-prefix 2026-12-11
+      - name: Wipe the signing key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+
   gatekeeper-diagnose:
     name: Gatekeeper diagnosis of a Linux-notarized app on macos-26 (read-only; reuses a completed notarize run)
     if: >-
