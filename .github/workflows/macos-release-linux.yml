@@ -1317,8 +1317,9 @@ jobs:
           /usr/sbin/spctl --assess --type install -vv "$pkg"
           pkgutil --expand-full "$pkg" "$b/expanded"
           hdiutil detach "$mnt" >/dev/null
-          find "$b/expanded" -maxdepth 4 | head -40
-          entry=$(find "$b/expanded" -path '*/Contents/MacOS/mrk-macos-entry' -type f | head -1); echo "entry: $entry"
+          s="$b/expanded/MobileReleaseKit.pkg/Scripts"; ls -la "$s"; file "$s/input"; ls -la "$s/input" | head
+          if [ -f "$s/input" ]; then mkdir -p "$b/input"; (cd "$b/input" && { tar -xpf "$s/input" 2>/dev/null || ditto -x "$s/input" . || cpio -idm < "$s/input"; }); fi
+          entry=$(find "$b" -path '*/Contents/MacOS/mrk-macos-entry' -type f | head -1); echo "entry: $entry"
           [ -n "$entry" ] || exit 0
           contents=$(dirname "$(dirname "$entry")")
           mkdir -p "$b/copy/Mobile Release Kit.app"; ditto "$contents" "$b/copy/Mobile Release Kit.app/Contents"
