@@ -167,7 +167,7 @@ jobs:
           echo "launcher built: $(llvm-lipo-18 -archs "$app/Contents/MacOS/mrk-macos-launcher" 2>&1 || true)"
           install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
           install -m 0644 desktop/src-tauri/icons/icon.png "$app/Contents/Resources/icon.png"
-          bash -x desktop/tools/macos_linux_swift_uninstaller.sh "$OUT/mrk-macos-uninstaller"
+          desktop/tools/macos_linux_swift_uninstaller.sh "$OUT/mrk-macos-uninstaller"
 
       - name: Resident image (cdylib; the Mac builder's opt-level overrides)
         if: ${{ !cancelled() }}
