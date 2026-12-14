@@ -1,0 +1,77 @@
+name: darwinkit Windows Pilot (mobile-release-kit macOS Universal Build & Package)
+
+on:
+  push:
+    branches: [test/darwinkit-windows-pilot]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-universal-on-windows:
+    name: Build, sign & package mobile-release-kit native macOS universal .app/.dmg/.pkg on windows-2025
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out ios-linux/darwinkit@feat/windows-support
+        uses: actions/checkout@v4
+        with:
+          repository: ios-linux/darwinkit
+          ref: feat/windows-support
+          path: .darwinkit
+          persist-credentials: false
+
+      - uses: ./.darwinkit/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ./.darwinkit/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '26.0'
+
+      - name: Cross-compile real mobile-release-kit C/Obj-C macOS entry (arm64 + x86_64) natively on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:RUNNER_TEMP 'mrk-win-out'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $clang = 'C:\Program Files\LLVM\bin\clang.exe'
+          $srcs = @(
+            'desktop/native/macos-installed-entry/entry.c',
+            'desktop/native/macos-installed-entry/gate.c',
+            'desktop/native/macos-installed-native/src/native.m'
+          )
+          foreach ($arch in @('arm64', 'x86_64')) {
+            $outBin = Join-Path $outDir "mrk-macos-entry-$arch"
+            & $clang --target="${arch}-apple-macos26.0" -isysroot $env:SDKROOT -fuse-ld=lld `
+              -Wall -Wextra -Werror -O2 -DMRK_ENTRY_METADATA_ONLY=1 `
+              @srcs -o $outBin
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & python .darwinkit/scripts/verify-macho.py $outBin
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Cross-compiled & verified arm64 + x86_64 Mach-O binaries from mobile-release-kit on Windows!"
+
+      - name: Package universal .app, UDIF .dmg & product .pkg natively on Windows
+        uses: ./.darwinkit/actions/package-macos
+        with:
+          app_name: MobileReleaseKitEntry
+          bundle_id: org.mobilereleasekit.entry.winpilot
+          version: 1.0.0
+          arm64_binary: ${{ runner.temp }}\mrk-win-out\mrk-macos-entry-arm64
+          x86_64_binary: ${{ runner.temp }}\mrk-win-out\mrk-macos-entry-x86_64
+          output_dir: ${{ runner.temp }}\mrk-win-pkg
+          sign_mode: adhoc
+          create_dmg: 'true'
+          create_pkg: 'true'
