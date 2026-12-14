@@ -84,16 +84,16 @@ function Assert-UserData([string] $Phase, $Seeded) {
 }
 
 try {
-    $prior = Get-Input $Prior; $current = Get-Input $Current
-    Record 'inputs' @{ prior = $prior; current = $current; priorArtifactId = $env:PRIOR_MSI_ARTIFACT_ID; priorRun = $env:PRIOR_MSI_RUN }
-    if ([version]$prior.version -ge [version]$current.version) { throw "Prior $($prior.version) is not older than $($current.version)." }
+    $priorInput = Get-Input $Prior; $currentInput = Get-Input $Current
+    Record 'inputs' @{ prior = $priorInput; current = $currentInput; priorArtifactId = $env:PRIOR_MSI_ARTIFACT_ID; priorRun = $env:PRIOR_MSI_RUN }
+    if ([version]$priorInput.version -ge [version]$currentInput.version) { throw "Prior $($priorInput.version) is not older than $($currentInput.version)." }
     if ((Get-Installed).Count -ne 0 -or (Test-Path -LiteralPath $progDir) -or (Test-Path -LiteralPath $userDataDir)) { throw 'Runner is not clean.' }
 
     # 1. Install N-1
-    $r = Invoke-Msi 'install-prior' @('/i', "`"$($prior.path)`"")
+    $r = Invoke-Msi 'install-prior' @('/i', "`"$($priorInput.path)`"")
     if ($r.exitCode -ne 0) { throw "N-1 install failed ($($r.exitCode))." }
     $installed = Get-Installed
-    if ($installed.Count -ne 1 -or $installed[0].version -cne $prior.version) { throw "N-1 not installed as $($prior.version): $($installed | ConvertTo-Json -Compress)" }
+    if ($installed.Count -ne 1 -or $installed[0].version -cne $priorInput.version) { throw "N-1 not installed as $($priorInput.version): $($installed | ConvertTo-Json -Compress)" }
     Assert-Cli 'N-1'
     $priorBinaries = Get-Binaries
     Record 'install-prior' @{ exitCode = $r.exitCode; installed = $installed; binaries = $priorBinaries }
@@ -109,13 +109,13 @@ try {
     Record 'user-data-seeded' @{ files = $seeded; credentialTarget = $credTarget }
 
     # 3. Upgrade to N
-    $r = Invoke-Msi 'upgrade' @('/i', "`"$($current.path)`"")
+    $r = Invoke-Msi 'upgrade' @('/i', "`"$($currentInput.path)`"")
     if ($r.exitCode -ne 0) { throw "Upgrade to N failed ($($r.exitCode))." }
     $installed = Get-Installed
-    if ($installed.Count -ne 1 -or $installed[0].version -cne $current.version) { throw "Upgrade did not leave exactly N installed: $($installed | ConvertTo-Json -Compress)" }
+    if ($installed.Count -ne 1 -or $installed[0].version -cne $currentInput.version) { throw "Upgrade did not leave exactly N installed: $($installed | ConvertTo-Json -Compress)" }
     $upgraded = Get-Binaries
     if ($upgraded.desktopSha256 -ceq $priorBinaries.desktopSha256) { throw 'Desktop binary was not replaced by the upgrade.' }
-    if ($upgraded.desktopProductVersion -notlike "$($current.version)*") { throw "Installed desktop version resource is $($upgraded.desktopProductVersion), expected $($current.version)." }
+    if ($upgraded.desktopProductVersion -notlike "$($currentInput.version)*") { throw "Installed desktop version resource is $($upgraded.desktopProductVersion), expected $($currentInput.version)." }
     if (-not $upgraded.machinePathHasApp) { throw 'mrk.exe install folder missing from the machine PATH after upgrade.' }
     Assert-Cli 'N'
     Assert-UserData 'upgrade' $seeded
@@ -123,10 +123,10 @@ try {
                         runtimeInputChanged = (($priorBinaries.runtimeInput -join '|') -cne ($upgraded.runtimeInput -join '|')) }
 
     # 4. Downgrade attempt is refused and changes nothing
-    $r = Invoke-Msi 'downgrade-attempt' @('/i', "`"$($prior.path)`"")
+    $r = Invoke-Msi 'downgrade-attempt' @('/i', "`"$($priorInput.path)`"")
     if ($r.exitCode -eq 0 -or $r.exitCode -eq 3010) { throw "Downgrade to N-1 was not refused ($($r.exitCode))." }
     $installed = Get-Installed
-    if ($installed.Count -ne 1 -or $installed[0].version -cne $current.version) { throw "Downgrade attempt changed the installed product: $($installed | ConvertTo-Json -Compress)" }
+    if ($installed.Count -ne 1 -or $installed[0].version -cne $currentInput.version) { throw "Downgrade attempt changed the installed product: $($installed | ConvertTo-Json -Compress)" }
     $afterDowngrade = Get-Binaries
     if (($afterDowngrade | ConvertTo-Json -Compress) -cne ($upgraded | ConvertTo-Json -Compress)) { throw 'Downgrade attempt changed installed files.' }
     Assert-UserData 'downgrade attempt' $seeded
@@ -134,14 +134,14 @@ try {
     Record 'downgrade-refused' @{ exitCode = $r.exitCode; installedUnchanged = $true; downgradeMessageInLog = [bool]$message }
 
     # 5. Repair N
-    $r = Invoke-Msi 'repair' @('/fa', "`"$($current.path)`"")
+    $r = Invoke-Msi 'repair' @('/fa', "`"$($currentInput.path)`"")
     if ($r.exitCode -ne 0) { throw "Repair of N failed ($($r.exitCode))." }
     Assert-Cli 'repair'
     Assert-UserData 'repair' $seeded
     Record 'repair' @{ exitCode = $r.exitCode; userDataUnchanged = $true }
 
     # 6. Uninstall N
-    $r = Invoke-Msi 'uninstall' @('/x', "`"$($current.path)`"")
+    $r = Invoke-Msi 'uninstall' @('/x', "`"$($currentInput.path)`"")
     if ($r.exitCode -ne 0) { throw "Uninstall of N failed ($($r.exitCode))." }
     $removed = Get-Binaries
     if ((Get-Installed).Count -ne 0 -or $removed.desktopSha256 -or $removed.cliSha256 -or $removed.machinePathHasApp) { throw "Uninstall left the product, files or PATH entry: $($removed | ConvertTo-Json -Compress)" }
