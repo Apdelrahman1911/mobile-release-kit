@@ -33,11 +33,10 @@ function Get-Input([string] $Root) {
 }
 
 function Get-Installed {
-    $items = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
+    @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
         ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
         Where-Object { $_.DisplayName -ceq 'Mobile Release Kit' } |
         ForEach-Object { [PSCustomObject]@{ productCode = $_.PSChildName; version = [string]$_.DisplayVersion } })
-    return , $items
 }
 
 function Invoke-Msi([string] $Label, [string[]] $Arguments) {
