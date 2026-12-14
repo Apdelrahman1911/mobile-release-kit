@@ -2229,7 +2229,8 @@ jobs:
           import json, os, sys
           nxt = json.load(open(sys.argv[1]))
           nxt.update(artifactId=os.environ["PREPARED"], carrierArtifactId=os.environ["CARRIER"])
-          previous = {"runId": "47041354590", "artifactId": "15709214049", "carrierArtifactId": "15713705900",
+          previous = {"releaseTag": "desktop-v0.2.13", "imageName": "MobileReleaseKit-0.2.13-macos-arm64-Install.dmg",
+                      "imageSha256": "7126891a0112b3e96b6cdaecd9b7fcbb5506eee219e47756852f6da8443fb24b",
                       "packageSha256": "d0df7c173ffec354f77da65bc3799a4f8ad821e12349954fe9756a83d3a19cf3",
                       "packageVersion": "0.2.13", "release": "macos26-arm64-desktop-19"}
           print(json.dumps({"schemaVersion": 1, "previous": previous, "next": nxt,
