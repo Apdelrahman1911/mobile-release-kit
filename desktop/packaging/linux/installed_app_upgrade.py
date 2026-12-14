@@ -80,8 +80,9 @@ def main():
         digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
         def members(p):
             # mode, owner/group, size, path of every data member (timestamps excluded)
-            rc, out, _ = A.sh(['dpkg-deb', '-c', str(p)]); need(rc == 0, 'dpkg-deb -c failed')
-            return sorted((f[0], f[1], f[2], f[5]) for f in (line.split(None, 5) for line in out.splitlines()))
+            proc = subprocess.run(['dpkg-deb', '-c', str(p)], capture_output=True, text=True, timeout=120)
+            need(proc.returncode == 0, 'dpkg-deb -c failed')
+            return sorted((f[0], f[1], f[2], f[5]) for f in (line.split(None, 5) for line in proc.stdout.splitlines() if line.strip()))
         same = members(deb) == members(prior_deb)
         A.step('inputs', builtDeb=deb.name, builtSha256=digest(deb), builtVersion=current,
                priorDeb=prior_deb.name, priorSha256=digest(prior_deb), priorVersion=prior, dataMembersIdentical=same)

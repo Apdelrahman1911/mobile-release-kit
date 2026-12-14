@@ -33,10 +33,11 @@ function Get-Input([string] $Root) {
 }
 
 function Get-Installed {
-    @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
+    $items = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
         ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
         Where-Object { $_.DisplayName -ceq 'Mobile Release Kit' } |
-        ForEach-Object { [ordered]@{ productCode = $_.PSChildName; version = [string]$_.DisplayVersion } })
+        ForEach-Object { [PSCustomObject]@{ productCode = $_.PSChildName; version = [string]$_.DisplayVersion } })
+    return , $items
 }
 
 function Invoke-Msi([string] $Label, [string[]] $Arguments) {
@@ -87,12 +88,12 @@ try {
     $priorInput = Get-Input $Prior; $currentInput = Get-Input $Current
     Record 'inputs' @{ prior = $priorInput; current = $currentInput; priorArtifactId = $env:PRIOR_MSI_ARTIFACT_ID; priorRun = $env:PRIOR_MSI_RUN }
     if ([version]$priorInput.version -ge [version]$currentInput.version) { throw "Prior $($priorInput.version) is not older than $($currentInput.version)." }
-    if ((Get-Installed).Count -ne 0 -or (Test-Path -LiteralPath $progDir) -or (Test-Path -LiteralPath $userDataDir)) { throw 'Runner is not clean.' }
+    if (@(Get-Installed).Count -ne 0 -or (Test-Path -LiteralPath $progDir) -or (Test-Path -LiteralPath $userDataDir)) { throw 'Runner is not clean.' }
 
     # 1. Install N-1
     $r = Invoke-Msi 'install-prior' @('/i', "`"$($priorInput.path)`"")
     if ($r.exitCode -ne 0) { throw "N-1 install failed ($($r.exitCode))." }
-    $installed = Get-Installed
+    $installed = @(Get-Installed)
     if ($installed.Count -ne 1 -or $installed[0].version -cne $priorInput.version) { throw "N-1 not installed as $($priorInput.version): $($installed | ConvertTo-Json -Compress)" }
     Assert-Cli 'N-1'
     $priorBinaries = Get-Binaries
@@ -104,6 +105,7 @@ try {
     Set-Content -LiteralPath (Join-Path $userDataDir 'projects\ci-sample-project.json') -Value '{"name":"ci-sample","schema":1}' -Encoding utf8 -NoNewline
     $credValue = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
     $null = & cmdkey.exe "/generic:$credTarget" '/user:github.com' "/pass:$credValue"
+    if ($LASTEXITCODE -ne 0) { throw "cmdkey add failed ($LASTEXITCODE)." }
     $credValue = $null
     $seeded = Get-UserDataHashes
     Record 'user-data-seeded' @{ files = $seeded; credentialTarget = $credTarget }
@@ -111,7 +113,7 @@ try {
     # 3. Upgrade to N
     $r = Invoke-Msi 'upgrade' @('/i', "`"$($currentInput.path)`"")
     if ($r.exitCode -ne 0) { throw "Upgrade to N failed ($($r.exitCode))." }
-    $installed = Get-Installed
+    $installed = @(Get-Installed)
     if ($installed.Count -ne 1 -or $installed[0].version -cne $currentInput.version) { throw "Upgrade did not leave exactly N installed: $($installed | ConvertTo-Json -Compress)" }
     $upgraded = Get-Binaries
     if ($upgraded.desktopSha256 -ceq $priorBinaries.desktopSha256) { throw 'Desktop binary was not replaced by the upgrade.' }
@@ -125,7 +127,7 @@ try {
     # 4. Downgrade attempt is refused and changes nothing
     $r = Invoke-Msi 'downgrade-attempt' @('/i', "`"$($priorInput.path)`"")
     if ($r.exitCode -eq 0 -or $r.exitCode -eq 3010) { throw "Downgrade to N-1 was not refused ($($r.exitCode))." }
-    $installed = Get-Installed
+    $installed = @(Get-Installed)
     if ($installed.Count -ne 1 -or $installed[0].version -cne $currentInput.version) { throw "Downgrade attempt changed the installed product: $($installed | ConvertTo-Json -Compress)" }
     $afterDowngrade = Get-Binaries
     if (($afterDowngrade | ConvertTo-Json -Compress) -cne ($upgraded | ConvertTo-Json -Compress)) { throw 'Downgrade attempt changed installed files.' }
@@ -144,7 +146,7 @@ try {
     $r = Invoke-Msi 'uninstall' @('/x', "`"$($currentInput.path)`"")
     if ($r.exitCode -ne 0) { throw "Uninstall of N failed ($($r.exitCode))." }
     $removed = Get-Binaries
-    if ((Get-Installed).Count -ne 0 -or $removed.desktopSha256 -or $removed.cliSha256 -or $removed.machinePathHasApp) { throw "Uninstall left the product, files or PATH entry: $($removed | ConvertTo-Json -Compress)" }
+    if (@(Get-Installed).Count -ne 0 -or $removed.desktopSha256 -or $removed.cliSha256 -or $removed.machinePathHasApp) { throw "Uninstall left the product, files or PATH entry: $($removed | ConvertTo-Json -Compress)" }
     Assert-UserData 'uninstall' $seeded
     Record 'uninstall' @{ exitCode = $r.exitCode; productRemoved = $true; pathEntryRemoved = $true; userDataPreserved = $true; vaultCredentialPreserved = $true }
     $report.passed = $true
