@@ -151,6 +151,7 @@ Names below come from the checked source. Treat each file as the owner of its tr
 | [desktop-macos-vault-startup.yml](.github/workflows/desktop-macos-vault-startup.yml) | Desktop macOS actual helper startup diagnosis only |
 | [desktop-session-gtk-compile.yml](.github/workflows/desktop-session-gtk-compile.yml) | Desktop GTK session compilation |
 | [desktop-ubuntu-publication.yml](.github/workflows/desktop-ubuntu-publication.yml) | Installed production shell verification |
+| [release-attestation-verify.yml](.github/workflows/release-attestation-verify.yml) | Verify published Desktop release attestations |
 | [reusable-candidate.yml](.github/workflows/reusable-candidate.yml) | Reusable internal mobile candidate |
 | [reusable-external-testing.yml](.github/workflows/reusable-external-testing.yml) | Reusable external mobile testing promotion |
 | [reusable-preflight.yml](.github/workflows/reusable-preflight.yml) | Reusable mobile release preflight |

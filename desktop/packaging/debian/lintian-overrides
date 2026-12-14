@@ -1,0 +1,6 @@
+# Bundled CPython 3.14 runtime intentionally links zlib and CPython's internal
+# expat statically to isolate the private engine from host distribution library
+# drift; exact upstream source archives and notices are shipped under
+# /usr/share/doc/mobile-release-kit/runtime/.
+mobile-release-kit-desktop: embedded-library expat [usr/lib/mobile-release-kit/runtime-input/x86_64-unknown-linux-gnu/*/python/bin/python3]
+mobile-release-kit-desktop: embedded-library zlib [usr/lib/mobile-release-kit/runtime-input/x86_64-unknown-linux-gnu/*/python/bin/python3]
