@@ -6,9 +6,18 @@ Admitted triggers (github-hosted runners only, first attempt only):
   * pull_request from a branch of this repository (never a fork), on its merge ref.
 Every run of this workflow for a candidate is a one-shot: a second run of the same
 workflow on the same candidate is refused, so a new result needs a reviewed successor
-commit. Runs of OTHER workflows on the same commit are recorded in the retained API
-pages; on shared refs they run concurrently by design and share nothing with this
-disposable VM, so they do not block admission.
+commit.
+
+Other workflows on the same commit: a completed run never blocks (unchanged). An ACTIVE
+run blocks unless it is one of CO_TRIGGERED, started by the same push or pull_request
+event as this run. Those workflows fire on every push to main and every PR into main, so
+they are always active beside this one there. None of them can reach this workflow's
+inputs: every job here runs on a fresh GitHub-hosted VM; no job uses actions/cache or any
+other cache; artifacts are read only from this run (download-artifact without run-id),
+named with this run's id and attempt, and another run cannot upload into this run; the
+pinned inputs are fetched and hash-checked by prepare_ubuntu_execution.py. Any other
+active run (an unknown workflow, a dispatch, a dynamic workflow) is still refused, and
+every other run seen is recorded in request.json with its path, event and status.
 """
 import json, os, re, subprocess, urllib.request
 from pathlib import Path
@@ -17,6 +26,11 @@ REPO='Apdelrahman1911/mobile-release-kit'
 MAIN='refs/heads/main'
 WORKFLOW='.github/workflows/desktop-linux-installer-candidate.yml'
 SOURCE=Path(__file__).resolve().parents[2]
+# Workflows whose own push/pull_request triggers also fire for main and PRs into main.
+CO_TRIGGERED=frozenset('.github/workflows/'+name for name in (
+ 'ci.yml','desktop-ci.yml','desktop-macos-native-compatibility.yml','github-device-flow-tests.yml',
+ 'linux-multi-distro-qualification.yml','microsoft-store-msix-check.yml','release-attestation-verify.yml',
+ 'rust-security-audit.yml','windows-production-qualification.yml','windows-security-and-ui-checks.yml'))
 
 def source_identity(commit,tree):
  for expression,expected in [('HEAD',commit),('HEAD^{tree}',tree)]:
@@ -70,6 +84,9 @@ def check(output,commit,tree):
     raise AssertionError('Candidate already executed; allocate a reviewed successor commit')
    else:
     others.append(dict(id=run['id'],path=run['path'],event=run['event'],status=run['status']))
+    if run['status']!='completed':
+     assert event_name in ('push','pull_request') and run['event']==event_name and run['path'] in CO_TRIGGERED,\
+      'Another active run binds this candidate: '+run['path']+' ('+run['event']+')'
   if len(data['workflow_runs'])<100:break
  else:raise RuntimeError('Run pagination limit')
  assert current in seen,'Original current run not observed'
