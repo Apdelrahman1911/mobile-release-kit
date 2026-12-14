@@ -1,12 +1,42 @@
 name: Linux installer candidate (no publication)
+# Builds the Debian package once on a hosted ubuntu-24.04 VM, then installs it in fresh
+# hosted VMs: the 11 runtime-publication cases, the installed-app smoke (launch, quit,
+# reopen, remove) and the upgrade, remove and purge lifecycle. Nothing is published.
+# Admission (desktop/tools/check_ubuntu_execution.py): push to main, workflow_dispatch on
+# main, or a same-repository pull request into main; first attempt only, one run per commit.
 on:
   push:
-    branches: [verify/desktop-linux-installer-candidate-014]
+    branches: [main]
+    paths:
+      - .github/workflows/desktop-linux-installer-candidate.yml
+      - desktop/packaging/debian/**
+      - desktop/packaging/linux/**
+      - desktop/tools/*ubuntu*
+      - desktop/tools/linux_package_metadata.py
+      - desktop/src-tauri/**
+      - desktop/src/**
+      - desktop/package.json
+      - desktop/package-lock.json
+      - tests/desktop/test_linux_packaging_phase2.py
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/desktop-linux-installer-candidate.yml
+      - desktop/packaging/debian/**
+      - desktop/packaging/linux/**
+      - desktop/tools/*ubuntu*
+      - desktop/tools/linux_package_metadata.py
+      - desktop/src-tauri/**
+      - desktop/src/**
+      - desktop/package.json
+      - desktop/package-lock.json
+      - tests/desktop/test_linux_packaging_phase2.py
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: linux-installer-candidate-014
+  group: linux-installer-candidate-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
@@ -46,6 +76,10 @@ jobs:
           archive="$RUNNER_TEMP/candidate/assembly/$(python3 desktop/tools/linux_package_metadata.py deb-filename)"
           evidence="$RUNNER_TEMP/candidate/evidence"
           dpkg-deb --info "$archive" | tee "$evidence/dpkg-deb-info.txt"
+          dpkg-deb --contents "$archive" > "$evidence/dpkg-deb-contents.txt"
+          grep -E '/usr/share/doc/' "$evidence/dpkg-deb-contents.txt" > "$evidence/notices-listing.txt"
+          echo "notice files: $(wc -l < "$evidence/notices-listing.txt")"
+          { grep -i -E 'python' "$evidence/notices-listing.txt" || true; } | tee "$evidence/cpython-notices.txt"
           sudo apt-get install -y --no-install-recommends lintian
           lintian --fail-on error "$archive" 2>&1 | tee "$evidence/lintian.txt"
       - name: Retain candidate and original evidence even on failure
@@ -134,5 +168,29 @@ jobs:
         with:
           name: linux-installed-app-observation-${{ github.run_id }}
           path: ${{ runner.temp }}/installed-app
+          if-no-files-found: warn
+          retention-days: 14
+  upgrade:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-candidate-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/download
+      - name: Upgrade from a lower revision into the built package, launch, then remove and purge
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: sudo -n --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_TEMP /usr/bin/python3 -B desktop/packaging/linux/installed_app_upgrade.py --download "$RUNNER_TEMP/download" --evidence "$RUNNER_TEMP/upgrade"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-upgrade-observation-${{ github.run_id }}
+          path: ${{ runner.temp }}/upgrade
           if-no-files-found: warn
           retention-days: 14

@@ -187,3 +187,56 @@ jobs:
             ${{ runner.temp }}/mrk-msi-build/msi/binding.json
             ${{ runner.temp }}/mrk-msi-qualification
           retention-days: 14
+
+  msi-cross-version-upgrade:
+    name: Upgrade the 0.2.13 production MSI from main to this MSI, refuse the downgrade, repair, uninstall
+    needs: real-msi-build-and-lifecycle
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # N-1: MobileReleaseKit-0.2.13-windows-x64.msi, built and qualified by this workflow on main
+      # at a4861294 (run 48487280126, attempt 2). The artifact expires on 2026-12-24; after that, pin
+      # the MSI of the newest qualified main run whose version is lower than this one.
+      PRIOR_MSI_RUN: '48487280126'
+      PRIOR_MSI_ARTIFACT_ID: '16377271659'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download this run's MSI (N)
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: windows-real-msi-qualification-${{ github.run_id }}
+          path: ${{ runner.temp }}/msi-current
+      - name: Download the pinned production MSI from main (N-1)
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ env.PRIOR_MSI_RUN }}
+          artifact-ids: ${{ env.PRIOR_MSI_ARTIFACT_ID }}
+          path: ${{ runner.temp }}/msi-prior
+      - name: Upgrade N-1 to N with user data, refuse downgrade, repair and uninstall
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./desktop/packaging/windows/Invoke-MsiCrossVersionUpgrade.ps1 `
+            -Prior "$env:RUNNER_TEMP\msi-prior" `
+            -Current "$env:RUNNER_TEMP\msi-current" `
+            -Evidence "$env:RUNNER_TEMP\mrk-msi-cross-version"
+      - name: Upload cross-version upgrade evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-msi-cross-version-upgrade-${{ github.run_id }}
+          path: ${{ runner.temp }}/mrk-msi-cross-version
+          retention-days: 14
