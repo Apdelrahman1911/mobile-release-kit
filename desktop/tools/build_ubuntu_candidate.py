@@ -99,8 +99,10 @@ def execute(plan, work, lock):
         env['CARGO_TARGET_DIR']=str(work/'shell-target')
         run([('shell-build',[cargo,'build',*shared,'--release','--features','desktop-shell,custom-protocol','--bin','mobile-release-kit-desktop'],3600)],source/'desktop/src-tauri',evidence,env,hosted_shell=True)
         run([('cli-build',[cargo,'build',*shared,'--release','--features','installed-cli','--bin','mrk'],3600)],source/'desktop/src-tauri',evidence,env)
-    for target,name in [('publisher','mrk-runtime-publish'),('shell','mobile-release-kit-desktop'),('shell','mrk')]:
-        shutil.copyfile(work/(target+'-target')/'x86_64-unknown-linux-gnu/release'/name,work/'compiled'/name)
+        for target,name in [('publisher','mrk-runtime-publish'),('shell','mobile-release-kit-desktop'),('shell','mrk')]:
+            shutil.copyfile(work/(target+'-target')/'x86_64-unknown-linux-gnu/release'/name,work/'compiled'/name)
+        run([('strip-compiled',['/usr/bin/strip','--strip-unneeded','--remove-section=.comment','--remove-section=.note',
+              *[str(work/'compiled'/name) for name in ('mrk-runtime-publish','mobile-release-kit-desktop','mrk')]],120)],work,evidence,env)
     binaries=[dict(path=p.name,size=p.stat().st_size,sha256=sha(p)) for p in sorted((work/'compiled').iterdir())]
     inventory=work/'compiler-files.json'; inventory.write_text(json.dumps(binaries,indent=2)+'\n')
     config.update(compiled=str(work/'compiled'),compiler_files=str(inventory),compiler_files_sha256=sha(inventory))

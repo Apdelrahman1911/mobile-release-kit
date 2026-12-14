@@ -8,6 +8,7 @@ not prove compiler provenance, license completeness or native qualification.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import importlib.util
 import os
@@ -72,6 +73,14 @@ def controls(version: str, depends: str, installed_size: int) -> bytes:
         D.need(raw.count(token) == 1, "Package control template differs")
         raw = raw.replace(token, value.encode("ascii"))
     return raw
+
+
+def changelog_gz(version: str) -> bytes:
+    D.need(type(version) is str and re.fullmatch(r"[0-9][A-Za-z0-9.+:~\-]{0,63}", version) is not None,
+           "A concrete Debian package version is required")
+    raw = D.read(TEMPLATES / "changelog.in", 4096)
+    D.need(raw.count(b"@VERSION@") == 2, "Package changelog template differs")
+    return gzip.compress(raw.replace(b"@VERSION@", version.encode("ascii")), compresslevel=9, mtime=0)
 
 
 def runtime_records(root: Path, manifest_sha: str, protocol_sha: str) -> dict[str, dict]:
@@ -177,6 +186,7 @@ def stage(args: argparse.Namespace) -> dict:
         ("postinst", "DEBIAN/postinst", 0o755), ("prerm", "DEBIAN/prerm", 0o755), ("postrm", "DEBIAN/postrm", 0o755),
         ("mobile-release-kit.desktop", "usr/share/applications/mobile-release-kit.desktop", 0o644),
         ("dev.mobile_release_kit.desktop.metainfo.xml", "usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml", 0o644),
+        ("lintian-overrides", "usr/share/lintian/overrides/mobile-release-kit-desktop", 0o644),
         ("README.md", DOCS + "/INSTALLATION.md", 0o644),
     ):
         source = TEMPLATES / name
@@ -186,23 +196,26 @@ def stage(args: argparse.Namespace) -> dict:
     license_path = SOURCE / "LICENSE"
     add(license_path, "usr/share/doc/mobile-release-kit-desktop/copyright",
         D.file_record(license_path, 64 << 10), 0o644)
-    installed_size = (sum(row["size"] for name, (_, row, _) in mapping.items() if not name.startswith("DEBIAN/")) + 1023) // 1024
+    changelog_dest = "usr/share/doc/mobile-release-kit-desktop/changelog.Debian.gz"
+    changelog = changelog_gz(args.version)
+    installed_size = (sum(row["size"] for name, (_, row, _) in mapping.items() if not name.startswith("DEBIAN/")) + len(changelog) + 1023) // 1024
     control = controls(args.version, args.depends, installed_size)
     # Shape/inventory-pin/control checks precede the first output mutation;
     # each payload byte pin is checked again during its exclusive copy/readback.
     args.output.mkdir(mode=0o700)
-    directories = {str(parent) for name in (*mapping, "DEBIAN/control") for parent in Path(name).parents if str(parent) != "."}
+    directories = {str(parent) for name in (*mapping, "DEBIAN/control", changelog_dest) for parent in Path(name).parents if str(parent) != "."}
     for name in sorted(directories, key=lambda value: (len(Path(value).parts), value)):
         (args.output / name).mkdir(mode=0o700)
     for name, (source, row, mode) in sorted(mapping.items()):
         D.copy(source, args.output / name, row, mode)
+    D.write(args.output / changelog_dest, changelog, 0o644)
     D.write(args.output / "DEBIAN/control", control, 0o644)
     # Publish only ordinary package directory modes after all copies/readbacks.
     for name in sorted(directories, key=lambda value: (-len(Path(value).parts), value)):
         os.chmod(args.output / name, 0o755)
-    D.need({path.relative_to(args.output).as_posix() for path in P.files(args.output)} == set(mapping) | {"DEBIAN/control"},
+    D.need({path.relative_to(args.output).as_posix() for path in P.files(args.output)} == set(mapping) | {"DEBIAN/control", changelog_dest},
            "Final package membership differs")
-    return {"files": len(mapping) + 1, "installedSizeKiB": installed_size,
+    return {"files": len(mapping) + 2, "installedSizeKiB": installed_size,
             "runtimeManifestSha256": args.manifest_sha256, "installed": False, "qualified": False}
 
 

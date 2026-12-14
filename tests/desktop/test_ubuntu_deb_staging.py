@@ -6,6 +6,7 @@ or license set. Actual native publisher/package qualification is separate.
 from __future__ import annotations
 
 from copy import copy
+import gzip
 import hashlib
 import importlib.util
 import os
@@ -88,6 +89,10 @@ class DebianStaging(unittest.TestCase):
         self.assertEqual({p.name for p in root.iterdir()}, {"DEBIAN", "usr"})
         self.assertEqual((root / "usr/share/doc/mobile-release-kit-desktop/copyright").read_bytes(),
                          (SOURCE / "LICENSE").read_bytes())
+        changelog = gzip.decompress((root / "usr/share/doc/mobile-release-kit-desktop/changelog.Debian.gz").read_bytes()).decode("ascii")
+        self.assertTrue(changelog.startswith(f"mobile-release-kit-desktop ({self.args.version}) "))
+        self.assertEqual((root / "usr/share/lintian/overrides/mobile-release-kit-desktop").read_bytes(),
+                         (S.TEMPLATES / "lintian-overrides").read_bytes())
         icon = root / "usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
         self.assertEqual(icon.read_bytes(), (SOURCE / "desktop/src-tauri/icons/icon.svg").read_bytes())
         metainfo, = (root / "usr/share/metainfo").iterdir()

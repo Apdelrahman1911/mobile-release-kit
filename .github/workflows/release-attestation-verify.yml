@@ -1,0 +1,63 @@
+name: Verify published Desktop release attestations
+
+# Downloads every asset of a published desktop-v* release (read-only) and runs the same
+# verification the release job runs before it drafts a release
+# (desktop/tools/verify_release_attestations.sh): SHA256SUMS, then a GitHub
+# build-provenance attestation per file, signed by macos-release-linux.yml on a hosted
+# runner, from main at the release's source commit. Never creates, edits or deletes a
+# release or tag.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release-attestation-verify.yml
+      - desktop/tools/verify_release_attestations.sh
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-attestation-verify.yml
+      - desktop/tools/verify_release_attestations.sh
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (default the latest desktop-v* release)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency:
+  group: release-attestation-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the published release assets and verify them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG:-}" ]; then
+            TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 50 \
+                    --json tagName,publishedAt --jq '[.[]|select(.tagName|startswith("desktop-v"))]|sort_by(.publishedAt)|last|.tagName')
+          fi
+          [[ $TAG =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a desktop release tag: $TAG"; exit 1; }
+          [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false ]
+          dir="$RUNNER_TEMP/assets"; mkdir "$dir"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir"
+          source=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceCommit"])' "$dir/RELEASE-MANIFEST.json")
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          echo "release $TAG: manifest source $source, tag commit $tagged"
+          [ "$source" = "$tagged" ] || { echo "::error::manifest source commit differs from the tag commit"; exit 1; }
+          ls -l "$dir"
+          desktop/tools/verify_release_attestations.sh "$dir" "$source"

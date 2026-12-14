@@ -1,0 +1,5 @@
+mobile-release-kit-desktop (@VERSION@) unstable; urgency=medium
+
+  * Release @VERSION@ desktop application, bundled runtime, and mrk CLI.
+
+ -- abdelrahman Fahmy awad <abdelrahmanfahmy.dev@gmail.com>  Mon, 14 Dec 2026 00:00:00 +0000
