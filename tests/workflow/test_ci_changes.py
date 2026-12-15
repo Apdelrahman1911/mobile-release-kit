@@ -106,16 +106,24 @@ class ChangesTests(unittest.TestCase):
 
     def test_desktop_selection_does_not_relabel_core_or_hide_moved_inputs(self):
         value, _ = self.run_selection(scope="desktop", paths=b"desktop/tests/config-edit.test.mjs\0")
-        self.assertEqual(value, "native=false\n")
+        self.assertEqual(value, "native=false\nmacos_native=false\n")
         for paths in (b"docs/moved.rs\0desktop/src-tauri/src/old.rs\0",
                       b"docs/note.md\0desktop/new\ninput\0"):
             value, _ = self.run_selection(scope="desktop", paths=paths)
-            self.assertEqual(value, "native=true\n")
+            self.assertEqual(value, "native=true\nmacos_native=true\n")
+        for paths in (b"desktop/src/App.tsx\0",
+                      b"desktop/packaging/windows/installer.wxs\0",
+                      b"desktop/src-tauri/src/vault_store/linux.rs\0",
+                      b"src/mobile_release/direct_store_delivery.py\0"):
+            value, _ = self.run_selection(scope="desktop", paths=paths)
+            self.assertEqual(value, "native=true\nmacos_native=false\n", paths)
+        push_value, _ = self.run_selection(scope="desktop", event="push", paths=b"desktop/src/App.tsx\0")
+        self.assertEqual(push_value, "native=true\nmacos_native=true\n")
 
     def test_desktop_manual_unknown_base_and_diff_errors_never_skip_native(self):
         for arguments in ({"event": "workflow_dispatch"}, {"event": "push", "base": "0" * 40}, {"base": ""}):
             value, diff = self.run_selection(scope="desktop", **arguments)
-            self.assertEqual(value, "native=true\n")
+            self.assertEqual(value, "native=true\nmacos_native=true\n")
             diff.assert_not_called()
         self.run_selection(scope="desktop", error=subprocess.CalledProcessError(128, ["git", "diff"]))
         self.run_selection(scope="invalid", error=ValueError("unsupported scope"))

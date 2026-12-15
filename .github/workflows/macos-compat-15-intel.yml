@@ -14,7 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IOL_SHA: 96a30cf0fe7153ecda978078e67d8066f8467965
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
   MACOS_MIN: '15.0'
@@ -41,22 +40,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out ios-on-linux at the pinned commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ios-linux/ios-on-linux
-          ref: ${{ env.IOL_SHA }}
-          path: .ios-on-linux
-          persist-credentials: false
-
-      - uses: ./.ios-on-linux/actions/setup-toolchain
+      - uses: ios-linux/darwinkit/actions/setup-toolchain@ddd57a5d9bfc2f9b426ef509304a3dc921039da7 # v1.1.1
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
           install_rcodesign: 'true'
           install_packaging_tools: 'false'
 
-      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+      - uses: ios-linux/darwinkit/actions/setup-apple-sdk@ddd57a5d9bfc2f9b426ef509304a3dc921039da7 # v1.1.1
         with:
           platform: macos
           sdk_mode: apple-clt
@@ -124,6 +115,17 @@ jobs:
           # Ad-hoc sign on Linux (rcodesign, no cert) so arm64 macos-15 kernel allows unsigned verification execution
           for bin in mrk-macos-entry mobile-release-kit-desktop mrk-android-register mrk-macos-launcher mrk-vault-keychain mrk mrk-macos-remove mrk-macos-install; do
             rcodesign sign "$out/$bin"
+            # Static Mach-O verification on ubuntu-24.04 before handing off to macOS live execution
+            arches="$("$LLVM_LIPO" -archs "$out/$bin" | xargs)"
+            [ "$arches" = "$CLANG_ARCH" ] || { echo "UNEXPECTED ARCH in $bin: got '$arches', want '$CLANG_ARCH'"; exit 1; }
+            minos="$(llvm-objdump-18 --macho --private-headers "$out/$bin" | awk '/minos /{if (!v) v=$2} END{print v}')"
+            [ "$minos" = "$MACOS_MIN" ] || [ "$minos" = "${MACOS_MIN}.0" ] || { echo "UNEXPECTED MINOS in $bin: got '$minos', want '$MACOS_MIN'"; exit 1; }
+            llvm-objdump-18 --macho --dylibs-used "$out/$bin" | tail -n +2 | while read -r lib _; do
+              case "$lib" in
+                /usr/lib/*|/System/Library/*) ;;
+                *) echo "UNEXPECTED DYLIB in $bin: $lib"; exit 1 ;;
+              esac
+            done
           done
 
           # Record exact binary sizes and SHA-256 inventory for #72 / #73 sizing analysis

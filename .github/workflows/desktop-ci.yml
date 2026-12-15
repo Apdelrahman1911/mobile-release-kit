@@ -54,6 +54,7 @@ jobs:
     outputs:
       artifact-id: ${{ steps.frontend.outputs.artifact-id }}
       native: ${{ steps.changed.outputs.native }}
+      macos_native: ${{ steps.changed.outputs.macos_native }}
     defaults:
       run:
         working-directory: desktop
@@ -159,18 +160,103 @@ jobs:
             rm -rf -- dist
           fi
 
+  macos-cross-build-linux:
+    name: macOS cross-build on ubuntu-24.04 (${{ matrix.target }})
+    needs: frontend
+    if: >-
+      needs.frontend.outputs.native == 'true'
+      && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos'
+          || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.platform == 'macos-arm' && '[{"target":"aarch64-apple-darwin","arch":"arm64"}]' || inputs.platform == 'macos-intel' && '[{"target":"x86_64-apple-darwin","arch":"x86_64"}]' || '[{"target":"aarch64-apple-darwin","arch":"arm64"},{"target":"x86_64-apple-darwin","arch":"x86_64"}]') }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/src-tauri
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-target
+      MACOSX_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - name: Download only the frontend artifact produced by this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.frontend.outputs.artifact-id }}
+          path: desktop/dist
+          merge-multiple: true
+      - name: Set up darwinkit cross-compilation toolchain
+        uses: ios-linux/darwinkit/actions/setup-toolchain@ddd57a5d9bfc2f9b426ef509304a3dc921039da7 # v1.1.1
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'false'
+          install_packaging_tools: 'false'
+      - name: Set up Apple MacOSX SDK (apple-clt)
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@ddd57a5d9bfc2f9b426ef509304a3dc921039da7 # v1.1.1
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '26.0'
+          install_swift: 'false'
+      - name: Install Rust toolchain and Apple target
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "${{ matrix.target }}" --no-self-update
+      - name: Compile macOS library unit-test harness on Linux
+        run: cargo test --locked --lib --no-default-features --no-run --target "${{ matrix.target }}"
+      - name: Typecheck macOS development-runtime desktop shell on Linux
+        run: cargo check --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,development-runtime --target "${{ matrix.target }}"
+      - name: Build macOS embedded-frontend desktop shell on Linux
+        run: cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol --target "${{ matrix.target }}"
+      - name: Verify cross-compiled Mach-O architecture and structure on Linux
+        working-directory: .
+        env:
+          TARGET: ${{ matrix.target }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bin="desktop/.ci-target/${TARGET}/debug/mobile-release-kit-desktop"
+          [ -f "$bin" ]
+          arches="$("$LLVM_LIPO" -archs "$bin" | xargs)"
+          echo "Cross-compiled $bin arches=$arches"
+          [ "$arches" = "$EXPECTED_ARCH" ]
+          python3 -I -B - "$bin" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "src")
+          from mobile_release.macho import inspect_macho
+          slices = inspect_macho(Path(sys.argv[1]))
+          assert len(slices) == 1, f"expected 1 Mach-O slice, got {len(slices)}"
+          print(f"Mach-O verified: cpu={slices[0].cpu:#x} subtype={slices[0].subtype:#x} uuid={slices[0].uuid}")
+          PY
+      - name: Remove only this job's build and downloaded frontend outputs
+        if: always() && steps.checkout.outcome == 'success'
+        run: rm -rf -- ../.ci-target ../dist
+
   native:
     name: Native tests and build (${{ matrix.os }})
     needs: frontend
     if: needs.frontend.outputs.native == 'true'
     runs-on: ${{ matrix.os }}
-    # Cold Intel runners spent 36 minutes on tests and the development check
-    # before starting the embedded-frontend shell build.
-    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 65 || 45 }}
+    # macos-26 runs only live kernel/APFS tests (arm64 & x86_64 desktop shells
+    # are cross-built on ubuntu-24.04 via darwinkit). macos-26-intel is manual-only.
+    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 65 || matrix.os == 'macos-26' && 25 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON('{"all":["ubuntu-24.04","macos-26","macos-26-intel","windows-2025"],"macos":["macos-26","macos-26-intel"],"macos-arm":["macos-26"],"macos-intel":["macos-26-intel"],"linux":["ubuntu-24.04"],"windows":["windows-2025"]}')[inputs.platform || 'all'] }}
+        os: ${{ fromJSON(inputs.platform == 'macos-intel' && '["macos-26-intel"]' || (inputs.platform == 'macos' || inputs.platform == 'macos-arm') && '["macos-26"]' || inputs.platform == 'linux' && '["ubuntu-24.04"]' || inputs.platform == 'windows' && '["windows-2025"]' || (inputs.platform == 'all' || needs.frontend.outputs.macos_native == 'true') && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04","windows-2025"]') }}
     defaults:
       run:
         shell: bash
@@ -292,8 +378,10 @@ jobs:
           MRK_MACOS_VAULT_FIXTURE_ROOT="$fixture" cargo test --locked --lib --no-default-features \
             "$test_name" -- --exact --ignored --test-threads=1
       - name: Typecheck the distinct development-runtime configuration without a second link
+        if: runner.os != 'macOS'
         run: cargo check --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,development-runtime
       - name: Build the embedded-frontend shell
+        if: runner.os != 'macOS'
         run: cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
       - name: Remove only this job's build and downloaded frontend outputs
         if: always() && steps.checkout.outcome == 'success'
