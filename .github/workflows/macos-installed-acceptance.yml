@@ -59,14 +59,16 @@ jobs:
           uname -a | tee -a "$out/host-env.txt"
           id | tee -a "$out/host-env.txt"
 
-          mnt="$RUNNER_TEMP/dmg-mount"
-          mkdir -p "$mnt"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$RUNNER_TEMP/release-0214/$DMG_NAME"
-          pkg="$(find "$mnt" -maxdepth 2 -name '*.pkg' | head -n 1)"
+          plist="$RUNNER_TEMP/attach.plist"
+          /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -plist \
+            "$RUNNER_TEMP/release-0214/$DMG_NAME" > "$plist"
+          mnt="$(python3 -c 'import plistlib, sys; d=plistlib.load(open(sys.argv[1], "rb")); print([e["mount-point"] for e in d["system-entities"] if e.get("mount-point")][0])' "$plist")"
+          echo "Mounted DMG at $mnt"
+          pkg="$mnt/Install.pkg"
           [ -f "$pkg" ]
           pkgutil --check-signature "$pkg" | tee "$out/pkg-signature.txt"
-          sudo /usr/sbin/installer -pkg "$pkg" -target /
-          hdiutil detach "$mnt" -force || true
+          sudo /usr/sbin/installer -verboseR -pkg "$pkg" -target / | tee "$out/installer.log"
+          /usr/bin/hdiutil detach "$mnt" -force || true
 
           mrk="/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app/Contents/MacOS/mrk"
           [ -x "$mrk" ]
