@@ -93,6 +93,37 @@ def affects_desktop_native(path: bytes) -> bool:
     return True
 
 
+_DESKTOP_NON_MACOS_PREFIXES = (
+    b"desktop/src/", b"desktop/public/", b"desktop/packaging/linux/", b"desktop/packaging/windows/",
+    b"desktop/native/linux-", b"desktop/native/windows-",
+    b"desktop/helpers/windows-", b"desktop/helpers/ubuntu-",
+    b"desktop/src-tauri/src/vault_store/linux", b"desktop/src-tauri/src/vault_store/windows",
+    b"tests/native_desktop_installed_windows", b"tests/native_desktop_installed_ubuntu",
+)
+_DESKTOP_NON_MACOS_EXACT = frozenset({
+    b"desktop/index.html", b"desktop/package.json", b"desktop/package-lock.json",
+    b"desktop/vite.config.ts", b"desktop/vite.config.js", b"desktop/tsconfig.json",
+    b"desktop/src-tauri/src/bin/runtime_publish.rs",
+    b"desktop/src-tauri/src/bin/windows_runtime_publish.rs",
+    b"desktop/src-tauri/tests/session_gtk_qualification.rs",
+})
+
+
+def affects_desktop_macos_native(path: bytes) -> bool:
+    """True only when a desktop-native change needs live macOS kernel/APFS tests.
+
+    macOS arm64 & x86_64 compilation still runs on ubuntu-24.04 via darwinkit
+    whenever affects_desktop_native(path) is True.
+    """
+    if not affects_desktop_native(path):
+        return False
+    if path in _DESKTOP_NON_MACOS_EXACT or path.startswith(_DESKTOP_NON_MACOS_PREFIXES):
+        return False
+    if path.startswith(b"src/"):
+        return affects_macos_native(path)
+    return True
+
+
 def main() -> None:
     event, base, head = (os.environ[key] for key in ("CI_EVENT", "CI_BASE", "CI_HEAD"))
     scope = os.environ.get("CI_SCOPE", "core")
@@ -120,19 +151,22 @@ def main() -> None:
         ], timeout=30).split(b"\0")
         selector = affects_desktop_native if scope == "desktop" else affects_core
         changed = any(selector(path) for path in paths if path)
-        if scope == "core":
-            macos_native = changed and (event == "push" or any(affects_macos_native(path) for path in paths if path))
-        else:
-            macos_native = False
+        macos_selector = affects_desktop_macos_native if scope == "desktop" else affects_macos_native
+        macos_native = changed and (event == "push" or any(macos_selector(path) for path in paths if path))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         if scope == "desktop":
             output.write(f"native={'true' if changed else 'false'}\n")
+            output.write(f"macos_native={'true' if macos_native else 'false'}\n")
         else:
             output.write(f"core={'true' if changed else 'false'}\n")
             output.write(f"macos_native={'true' if macos_native else 'false'}\n")
     if scope == "desktop":
-        print("Product or unknown inputs changed; running native checks." if changed else
-              "Only known test/documentation inputs changed; fast tests still run, native builds are not repeated.")
+        if not changed:
+            print("Only known test/documentation inputs changed; fast tests still run, native builds are not repeated.")
+        elif macos_native:
+            print("macOS-relevant desktop inputs changed; running Linux/Windows, darwinkit macOS cross-builds, and focused macOS-26 runtime tests.")
+        else:
+            print("Portable/frontend/non-macOS desktop inputs changed; running Linux/Windows and darwinkit macOS cross-builds (0 macOS runners).")
     else:
         if not changed:
             print("No core input changes; retaining the required status without rerunning core verification.")

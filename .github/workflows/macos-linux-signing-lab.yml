@@ -33,7 +33,7 @@ jobs:
     environment: macos-developer-id
     timeout-minutes: 75
     env:
-      IOL_SHA: 96a30cf0fe7153ecda978078e67d8066f8467965
+      IOL_SHA: ddd57a5d9bfc2f9b426ef509304a3dc921039da7
       LAB_NAME: MRK Linux Signing Lab
       LAB_ID: dev.mobile-release-kit.desktop.signinglab
       LAB_VERSION: 0.2.15
@@ -42,10 +42,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out ios-on-linux at the pinned commit
+      - name: Check out darwinkit at the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ios-linux/ios-on-linux
+          repository: ios-linux/darwinkit
           ref: ${{ env.IOL_SHA }}
           path: .ios-on-linux
           persist-credentials: false
