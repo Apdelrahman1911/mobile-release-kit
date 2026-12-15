@@ -430,7 +430,6 @@ def cmd_sign(args: argparse.Namespace) -> None:
 
         signed_bytes = dst_bin.read_bytes()
         helper.tool_loader(signed_bytes, purpose, TARGET, stager, matcher)
-        flags = helper.python_code_flags(signed_bytes, "arm64", "python-shipping", matcher)
 
         state["tools"][purpose] = {
             "filename": filename,
@@ -438,7 +437,6 @@ def cmd_sign(args: argparse.Namespace) -> None:
             "build": build_row,
             "signedBytes": len(signed_bytes),
             "signedSha256": sha(signed_bytes),
-            "codeDirectoryFlags": flags,
             "signCall": calls[0],
         }
         print(json.dumps({purpose: {"signedBytes": len(signed_bytes), "signedSha256": sha(signed_bytes)}}, indent=1))

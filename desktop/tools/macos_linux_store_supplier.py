@@ -442,6 +442,7 @@ def cmd_build(args: argparse.Namespace) -> None:
             "--disable-yjit",
             "--disable-rjit",
             "--without-git",
+            "--with-out-ext=-test-",
             f"--with-openssl-dir={deps}",
             f"--with-libyaml-dir={deps}",
             f"--with-zlib-dir={sdk}/usr",
