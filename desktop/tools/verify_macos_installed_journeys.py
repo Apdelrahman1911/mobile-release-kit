@@ -191,7 +191,7 @@ def run_git_timing(out_path: Path) -> dict:
         owner = _AcceptanceOwner("op-stage-1", repo_dir, "stage", rev)
         res = r.apply_review(review, owner, expected_digest=review.digest)
         stage_s = round(time.monotonic() - t0, 3)
-        need(res.state == "committed" and res.settlement == "settled", f"stage-failed:{res}")
+        need(res.state == "succeeded" and res.settlement == "settled", f"stage-failed:{res}")
 
         # 3. Single commit transaction
         t0 = time.monotonic()
@@ -202,7 +202,7 @@ def run_git_timing(out_path: Path) -> dict:
         owner = _AcceptanceOwner("op-commit-1", repo_dir, "commit", rev)
         res = r.apply_review(review, owner, expected_digest=review.digest)
         commit_s = round(time.monotonic() - t0, 3)
-        need(res.state == "committed" and res.settlement == "settled", f"commit-failed:{res}")
+        need(res.state == "succeeded" and res.settlement == "settled", f"commit-failed:{res}")
 
         # 4. 7-transaction stress loop (stage -> unstage -> stage -> commit -> modify -> stage -> commit)
         stress_start = time.monotonic()
@@ -236,7 +236,7 @@ def run_git_timing(out_path: Path) -> dict:
             owner = _AcceptanceOwner(f"op-stress-{tx_idx}", repo_dir, kind, rev)
             res = r.apply_review(review, owner, expected_digest=review.digest)
             dt = round(time.monotonic() - t1, 3)
-            need(res.state == "committed" and res.settlement == "settled", f"stress-{kind}-failed:{res}")
+            need(res.state == "succeeded" and res.settlement == "settled", f"stress-{kind}-failed:{res}")
             tx_times.append({"tx": tx_idx, "action": kind, "seconds": dt})
         stress_total_s = round(time.monotonic() - stress_start, 3)
 
@@ -409,6 +409,8 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
         })
 
         # Step 6: Real Gradle :app:bundleRelease build + jarsigner sign + installed core.zip AAB inspection
+        aapt2_bin = android_home / "build-tools/35.0.0/aapt2"
+        need(aapt2_bin.is_file(), f"step6-aapt2-missing:{aapt2_bin}")
         gradle_user_home = tmp_root / "gradle-home"
         gradle_user_home.mkdir(mode=0o700)
         gradle_env = {
@@ -420,10 +422,15 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
             "GRADLE_USER_HOME": str(gradle_user_home),
             "MOBILE_RELEASE_VERSION_NAME": new_version_name,
             "MOBILE_RELEASE_BUILD_NUMBER": new_build_number,
+            "MOBILE_RELEASE_REQUIRE_SIGNING": "false",
         }
         t_build = time.monotonic()
         run_cmd([
             str(gradle_bin), "--no-daemon", "--stacktrace",
+            f"-Dorg.gradle.java.home={java_home}",
+            f"-Porg.gradle.java.home={java_home}",
+            f"-Dandroid.aapt2FromMavenOverride={aapt2_bin}",
+            f"-Pandroid.aapt2FromMavenOverride={aapt2_bin}",
             "--dependency-verification", "strict",
             ":app:bundleRelease",
         ], cwd=project_dir, env=gradle_env, timeout=600, label="gradle-bundleRelease")
@@ -495,14 +502,14 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
         rev = obs.revision
         stage_rev = r.prepare_local("stage", expected_revision=rev, paths=changed_paths)
         stage_res = r.apply_review(stage_rev, _AcceptanceOwner("android-stage", project_dir, "stage", rev), expected_digest=stage_rev.digest)
-        need(stage_res.state == "committed", f"step7-stage-failed:{stage_res}")
+        need(stage_res.state == "succeeded" and stage_res.settlement == "settled", f"step7-stage-failed:{stage_res}")
 
         r = new_repo()
         obs = r.observe()
         rev = obs.revision
         commit_rev = r.prepare_local("commit", expected_revision=rev, message="Android release 1.2.4 (8) metadata and config", identity=identity)
         commit_res = r.apply_review(commit_rev, _AcceptanceOwner("android-commit", project_dir, "commit", rev), expected_digest=commit_rev.digest)
-        need(commit_res.state == "committed", f"step7-commit-failed:{commit_res}")
+        need(commit_res.state == "succeeded" and commit_res.settlement == "settled", f"step7-commit-failed:{commit_res}")
 
         committed_ver_bytes = ver_path.read_bytes()
         # Simulate an interrupted/dirty edit and verify detection + recovery
