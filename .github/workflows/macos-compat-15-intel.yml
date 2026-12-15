@@ -77,6 +77,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           CLANG_ARCH: ${{ matrix.clang_arch }}
+          SWIFT_FLAGS_VAR: ${{ matrix.swift_flags_var }}
           MACOSX_DEPLOYMENT_TARGET: ${{ env.MACOS_MIN }}
         run: |
           set -euo pipefail
@@ -94,8 +95,8 @@ jobs:
               "$e/${role}_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$out/$name"
           done
 
-          # 2. Swift Applications launcher (macos 15.0 target)
-          swift_flags="-target ${CLANG_ARCH}-apple-macos${MACOS_MIN} -sdk $SDKROOT"
+          # 2. Swift Applications launcher (using setup-apple-sdk SWIFT_MACOS_*_FLAGS with MACOS_MIN=15.0)
+          swift_flags="${!SWIFT_FLAGS_VAR}"
           # shellcheck disable=SC2086
           "$SWIFTC" $swift_flags -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
             -framework AppKit -framework Security desktop/native/macos-applications-launcher/main.swift \
