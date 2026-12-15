@@ -1142,13 +1142,13 @@ jobs:
             "$(command -v python3)" -I -S -B desktop/tools/stage_macos_installed.py project-signed-python --target "$MRK_MACOS_TARGET" \
             --transport-root "$MRK_MACOS_WORK/signed-python-transport" --output "$MRK_MACOS_WORK/signed-python-capsule" \
             | tee "$MRK_MACOS_WORK/signed-python-transport-result.json"
-      - name: Download the preserved signed tool capsules (unchanged bytes)
+      - name: Download the Linux-signed GitHub tool capsules
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           github-token: ${{ github.token }}
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: '48490560837'
-          artifact-ids: '16374209362'
+          run-id: '49511085096'
+          artifact-ids: '16864612780'
           path: ${{ env.MRK_MACOS_WORK }}/retained-tools
           merge-multiple: 'false'
           digest-mismatch: error

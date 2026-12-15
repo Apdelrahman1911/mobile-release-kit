@@ -154,7 +154,8 @@ ruby_api = ARGV.fetch(7)
 
 gem_home = File.join(prefix, "lib/ruby/gems", ruby_api)
 bundle_base = File.join(prefix, "bundle/ruby", ruby_api)
-ext_base = File.join(bundle_base, "extensions", platform_dir, ruby_api)
+# Static libruby (--disable-shared) sets Gem.extension_api_version to "<api>-static".
+ext_base = File.join(bundle_base, "extensions", platform_dir, "#{ruby_api}-static")
 
 [
   File.join(gem_home, "gems"),
@@ -185,17 +186,20 @@ def run_cmd(cmd, env:, chdir:)
   out
 end
 
-def build_extconf(extconf, host_ruby:, env:, ext_dst:, extra_args: [])
+def build_extconf(extconf, host_ruby:, env:, ext_dst:, extra_args: [], in_place: false)
   dir = File.dirname(extconf)
   file = File.basename(extconf)
   run_cmd([host_ruby, file, *extra_args], env: env, chdir: dir)
   run_cmd(["make", "-j4"], env: env, chdir: dir)
-  run_cmd(["make", "install", "sitearchdir=#{ext_dst}", "sitelibdir=#{ext_dst}"], env: env, chdir: dir)
-  # Clean intermediate build objects and Makefiles
+  unless in_place
+    run_cmd(["make", "install", "sitearchdir=#{ext_dst}", "sitelibdir=#{ext_dst}"], env: env, chdir: dir)
+  end
+  # Clean intermediate build objects and Makefiles (keep .bundle when building in place, e.g. digest-crc).
   Dir.glob(File.join(dir, "**", "*")).each do |p|
     next unless File.file?(p)
     base = File.basename(p)
-    if base.end_with?(".o", ".bundle", ".so") || %w[Makefile mkmf.log].include?(base) || base.start_with?("siteconf")
+    remove_bin = !in_place && base.end_with?(".bundle", ".so")
+    if base.end_with?(".o") || remove_bin || %w[Makefile mkmf.log].include?(base) || base.start_with?("siteconf")
       File.delete(p)
     end
   end
@@ -243,21 +247,27 @@ locked.each do |name, version|
     extra += ["--with-libffi-include=#{sdkroot}/usr/include/ffi", "--with-libffi-lib=#{sdkroot}/usr/lib"]
   end
 
+  in_place_ext = false
   spec.extensions.each do |ext_rel|
     ext_path = File.join(gem_dir, ext_rel)
     if ext_rel.end_with?("extconf.rb")
       build_extconf(ext_path, host_ruby: host_ruby, env: ext_env, ext_dst: ext_dst, extra_args: extra)
     else
-      # e.g. digest-crc uses ext/digest/Rakefile; build every sub-extconf.rb cleanly
+      # e.g. digest-crc uses ext/digest/Rakefile with require_paths=["ext","lib"] and loads ext/digest/crc*/crc*_ext.bundle in place.
+      in_place_ext = true
       sub_extconfs = Dir.glob(File.join(File.dirname(ext_path), "**", "extconf.rb")).sort
       abort "No extconf.rb found for #{spec.full_name} (#{ext_rel})" if sub_extconfs.empty?
       sub_extconfs.each do |sub_ec|
-        build_extconf(sub_ec, host_ruby: host_ruby, env: ext_env, ext_dst: ext_dst, extra_args: extra)
+        build_extconf(sub_ec, host_ruby: host_ruby, env: ext_env, ext_dst: ext_dst, extra_args: extra, in_place: true)
       end
     end
   end
 
-  bundles = Dir.glob(File.join(ext_dst, "**", "*.bundle"))
+  bundles = if in_place_ext
+    Dir.glob(File.join(gem_dir, "ext", "**", "*.bundle"))
+  else
+    Dir.glob(File.join(ext_dst, "**", "*.bundle"))
+  end
   abort "No .bundle produced for #{spec.full_name}" if bundles.empty?
   File.write(File.join(ext_dst, "gem.build_complete"), "")
   puts "  installed #{bundles.length} bundle(s) for #{spec.full_name}"
@@ -290,8 +300,8 @@ patched = original.sub(/TOPDIR = .*$/, "TOPDIR = " + {str(prefix)!r} + ".freeze"
 # Avoid cross-version mismatch check if patchlevel differs; we run matching Ruby 3.3.14.
 eval(patched, TOPLEVEL_BINDING, {str(target_rbconfig)!r}, 1)
 
-RbConfig::CONFIG["CC"] = "/usr/bin/clang-18"
-RbConfig::CONFIG["CXX"] = "/usr/bin/clang++-18"
+RbConfig::CONFIG["CC"] = "/usr/bin/clang-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+RbConfig::CONFIG["CXX"] = "/usr/bin/clang++-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
 RbConfig::CONFIG["CPP"] = "/usr/bin/clang-18 -E --target=arm64-apple-macos{macos_min} -isysroot {sdk}"
 RbConfig::CONFIG["AR"] = "llvm-ar-18"
 RbConfig::CONFIG["RANLIB"] = "llvm-ranlib-18"
@@ -456,9 +466,23 @@ def cmd_build(args: argparse.Namespace) -> None:
         ], cwd=ruby_build, env=ruby_env, timeout=600, label="target-ruby-configure")
         run_checked(["make", "-j4"], cwd=ruby_build, env=ruby_env, timeout=900, label="target-ruby-make")
         run_checked([
-            "make", "install-bin", "install-lib", "install-ext", "install-hdr",
+            "make", "install-bin", "install-lib", "install-ext",
             "INSTRUBY_OPTS=--exclude=bundled-gems",
         ], cwd=ruby_build, env=ruby_env, timeout=300, label="target-ruby-install")
+
+        # Install common Ruby headers (matching StoreRuntimeComponent.install_headers in build_macos_store_runtime.sh)
+        hdr_dst = runtime_dir / f"include/ruby-{RUBY_API}"
+        hdr_src = ruby_src / "include"
+        for src_hdr in sorted(hdr_src.rglob("*")):
+            if src_hdr.is_dir():
+                (hdr_dst / src_hdr.relative_to(hdr_src)).mkdir(mode=0o755, parents=True, exist_ok=True)
+            elif src_hdr.is_file() and src_hdr.suffix in (".h", ".hpp"):
+                dst_hdr = hdr_dst / src_hdr.relative_to(hdr_src)
+                dst_hdr.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                if not dst_hdr.exists():
+                    shutil.copyfile(src_hdr, dst_hdr)
+                    dst_hdr.chmod(0o644)
+        need((hdr_dst / "ruby.h").is_file() and (hdr_dst / "ruby/version.h").is_file(), "common-ruby-headers")
 
         # Locate cross-built rbconfig.rb and verify host_cpu == arm64 and host_os starts with darwin
         rbconfigs = list(runtime_dir.glob(f"lib/ruby/{RUBY_API}/*/rbconfig.rb"))
@@ -523,10 +547,16 @@ def cmd_build(args: argparse.Namespace) -> None:
                 machos.append(rel)
         need("runtime/bin/ruby" in machos and len(machos) >= 50, f"macho-count:{len(machos)}")
 
-        # 8. Pack unsigned archive and record build state
+        # 8. Pack unsigned archive, verify with archive_scan, and record build state
         archive_path = out / "store-unsigned.tar.gz"
         rows = pack_runtime_tar(runtime_dir, archive_path)
         archive_bytes = archive_path.read_bytes()
+        scanned = signing.archive_scan(
+            archive_bytes,
+            lambda body, name: signing.native_policy(body, name, current, matcher),
+            native_count=None,
+        )
+        need(scanned == rows, "archive-scan-mismatch")
         state = {
             "schemaVersion": 1,
             "target": TARGET,
