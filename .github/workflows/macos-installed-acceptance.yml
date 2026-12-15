@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   macos-acceptance:
-    name: Installed desktop-v0.2.14 acceptance on macos-26 (#17 Git timing & #62 Android journey)
+    name: "Installed desktop-v0.2.14 acceptance on macos-26 (#17 Git timing & #62 Android journey)"
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -83,7 +83,7 @@ jobs:
           osascript -e 'tell application "Mobile Release Kit" to quit' || true
           sleep 2
 
-      - name: Issue #17 — Re-measure GitLocalRepository (GitCli Checked) timing using installed 0.2.14 runtime
+      - name: "Issue #17 — Re-measure GitLocalRepository (GitCli Checked) timing using installed 0.2.14 runtime"
         run: |
           set -euo pipefail
           rt="/Library/Application Support/MobileReleaseKit/versions/$INSTALLED_RELEASE/runtime"
@@ -93,7 +93,7 @@ jobs:
             git-timing \
             --out "$RUNNER_TEMP/evidence/git-timing-result.json"
 
-      - name: Issue #62 — Prepare pinned Gradle 8.14.5 and run end-to-end Android project journey (no Store contact)
+      - name: "Issue #62 — Prepare pinned Gradle 8.14.5 and run end-to-end Android project journey (no Store contact)"
         run: |
           set -euo pipefail
           gdir="$RUNNER_TEMP/gradle"

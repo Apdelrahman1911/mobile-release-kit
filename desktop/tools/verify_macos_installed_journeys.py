@@ -33,21 +33,24 @@ GIT_MAX_ALLOWED_SINGLE_SECONDS = 30.0
 artifact_inspection = None
 mrk_config = None
 local_git = None
+git_read = None
 git_core = None
 
 
 def load_installed_core(core_zip: Path) -> None:
-    global artifact_inspection, mrk_config, local_git, git_core
+    global artifact_inspection, mrk_config, local_git, git_read, git_core
     resolved = core_zip.resolve()
     need(resolved.is_file() and resolved.suffix == ".zip", f"missing-core-zip:{resolved}")
     sys.path.insert(0, str(resolved))
     from mobile_release import artifact_inspection as _ai
     from mobile_release import config as _cfg
     from mobile_release import git_repository_local as _lg
+    from mobile_release import git_repository_read as _gr
     from mobile_release import git_service as _gc
     artifact_inspection = _ai
     mrk_config = _cfg
     local_git = _lg
+    git_read = _gr
     git_core = _gc
     loaded_from = str(getattr(_gc, "__file__", ""))
     need(str(resolved) in loaded_from, f"core-not-loaded-from-installed-zip:{loaded_from}")
@@ -140,7 +143,7 @@ def git_init_repo(repo_dir: Path) -> None:
 
 def run_git_timing(out_path: Path) -> dict:
     """Issue #17: Re-measure installed GitLocalRepository (GitCli Checked) on macOS."""
-    has_scan_names = hasattr(git_core, "_scan_names")
+    has_scan_names = hasattr(git_read._ReadSession, "_scan_names")
     need(has_scan_names, "installed-core-missing-pr118-scan-names")
 
     tmp_root = Path(tempfile.mkdtemp(prefix="mrk-git-timing-"))
