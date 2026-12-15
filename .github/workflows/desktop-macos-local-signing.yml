@@ -27,10 +27,9 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        # Current source-owned assignment: five changed obligations, 27 neighbors.
-        # Canonical output SHA256 71a9a29feb08c2d057ae88cee0f1130fc47ee2180e49d7a7c5ce48328af65d1c.
+        # Current source-owned assignment: all 10 macOS-only signing cases live in shard 0.
         # Whole shards are the existing owner's smallest supported selector.
-        shard: [5, 9, 10, 28, 38]
+        shard: [0]
     env:
       MRK_EXPECTED_SHA: ${{ github.sha }}
     steps:
@@ -96,15 +95,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          case "$MRK_SHARD" in 5|9|10|28|38) ;; *) exit 1 ;; esac
+          case "$MRK_SHARD" in 0) ;; *) exit 1 ;; esac
           [[ "$GITHUB_JOB" == test-signing-matrix ]]
           observed_head="$(/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null /usr/bin/git --no-optional-locks -c core.fsmonitor=false -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD)"
           observed_status="$(/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null /usr/bin/git --no-optional-locks -c core.fsmonitor=false -C "$GITHUB_WORKSPACE" status --porcelain=v1 --untracked-files=all)"
           [[ "$observed_head" == "$GITHUB_SHA" && -z "$observed_status" ]]
           # Preserve current selection/owner authority; catalogue edits need a new assignment.
           /usr/bin/shasum -a 256 -c <<'PINS'
-          98845db2b116b524522a9ccb6d8f6fdfe5937b16fa485b6129f6d7fce78755df  .github/scripts/verify_ci.py
-          8315644d4f402a1f99114aae1b16ee7bd59431b82870916c8b48bc007db810de  tests/workflow/local_signing_layered_catalog.py
+          79ac666da1d753a11718ed4cca04da10500a0ba5087fa9ba4d972ae12655c9b7  .github/scripts/verify_ci.py
+          ba97bba5f728cf4c21101a1a37fa04f6a7202bc84a25df889e7b524abb4be866  tests/workflow/local_signing_layered_catalog.py
           c0466d2a6342bf91758037fd477bf32812898b2956d2906b6fb44bdd0705a19c  tests/workflow/local_signing_semantic_catalog.py
           5e5ddda912664da2ef4438532f5b484e3aaa2eb4a774fd9f89ad4cf387160c78  tests/workflow/local_signing_regression_catalog.py
           PINS
