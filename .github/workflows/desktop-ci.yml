@@ -232,9 +232,10 @@ jobs:
           arches="$("$LLVM_LIPO" -archs "$bin" | xargs)"
           echo "Cross-compiled $bin arches=$arches"
           [ "$arches" = "$EXPECTED_ARCH" ]
-          PYTHONPATH=src python3 -I -B - "$bin" <<'PY'
+          python3 -I -B - "$bin" <<'PY'
           import sys
           from pathlib import Path
+          sys.path.insert(0, "src")
           from mobile_release.macho import inspect_macho
           slices = inspect_macho(Path(sys.argv[1]))
           assert len(slices) == 1, f"expected 1 Mach-O slice, got {len(slices)}"
