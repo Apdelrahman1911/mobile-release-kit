@@ -6913,7 +6913,7 @@ def _probe_provider_boundaries(data: dict) -> None:
     """Fixed runtime/HOME controls, without generic missing-fixture allowances."""
     if data["platform"] == "linux":
         targets = data["runtime_executables"]
-        if not isinstance(targets, list) or len(targets) != 2 or any(not Path(p).is_absolute() for p in targets):
+        if not isinstance(targets, list) or len(targets) not in {1, 2} or any(not Path(p).is_absolute() for p in targets):
             raise SessionError("incomplete fixed provider writer-control inventory")
         for target in targets:
             fd, errors = None, []

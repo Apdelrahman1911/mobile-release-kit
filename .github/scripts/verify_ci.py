@@ -1119,7 +1119,7 @@ def compatibility_paths(paths: Paths) -> tuple[tuple[Path, Path], ...]:
                    or any(not isinstance(path, Path) or not path.is_absolute() or ".." in path.parts for path in pair)
                    or pair[0].parent.name != "bin" or pair[0].parent.parent != pair[1] for pair in pairs)):
         raise VerificationError("COMPATIBILITY_RUNTIME_BINDING")
-    roots = [paths.python.parent.parent, paths.ruby.parent.parent,
+    roots = [paths.python.parent.parent, *((paths.ruby.parent.parent,) if paths.ruby is not None else ()),
              *((paths.java_home,) if paths.java_home is not None else ()), *(pair[1] for pair in pairs)]
     if any(left == right or left.is_relative_to(right) or right.is_relative_to(left)
            for index, left in enumerate(roots) for right in roots[index + 1:]):
