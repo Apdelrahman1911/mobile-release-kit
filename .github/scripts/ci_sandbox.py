@@ -988,7 +988,7 @@ def _canonical(value: str | Path) -> Path:
     return p
 
 
-def _runtime_prefix_roles(platform: str, python: Path, python_prefix: Path, ruby: Path,
+def _runtime_prefix_roles(platform: str, python: Path, python_prefix: Path, ruby: Path | None,
                           tool_prefixes: tuple[Path, ...],
                           compatibility_runtimes: tuple[tuple[Path, Path], ...]) -> tuple[tuple[str, Path], ...]:
     """Pure closed-role reconciliation; canonical metadata belongs to admission.
@@ -999,28 +999,29 @@ def _runtime_prefix_roles(platform: str, python: Path, python_prefix: Path, ruby
     never inferred from a pathname or an out-of-owner discovery subprocess.
     """
     if (platform not in {"linux", "darwin"} or type(tool_prefixes) is not tuple
+            or (ruby is None and platform != "linux")
             or type(compatibility_runtimes) is not tuple or len(compatibility_runtimes) not in (0, 3)
             or any(type(row) is not tuple or len(row) != 2 for row in compatibility_runtimes)):
         raise SessionError("selected provider prefix roles are incomplete or ambiguous")
-    paths = (python, python_prefix, ruby, *tool_prefixes,
+    paths = (python, python_prefix, *((ruby,) if ruby is not None else ()), *tool_prefixes,
              *(path for row in compatibility_runtimes for path in row))
     if any(not isinstance(path, Path) or not path.is_absolute() or ".." in path.parts
            or path == Path("/") or len(str(path)) > 4096
            or any(not 32 <= ord(c) < 127 for c in str(path)) for path in paths):
         raise SessionError("selected provider path shape is unsupported")
-    if (python.parent.name != "bin" or ruby.parent.name != "bin" or not _under(python, python_prefix)
+    if (python.parent.name != "bin" or (ruby is not None and ruby.parent.name != "bin") or not _under(python, python_prefix)
             or any(executable.parent.name != "bin" or executable.parent.parent != prefix
                    for executable, prefix in compatibility_runtimes)):
         raise SessionError("selected executable does not have its exact provider prefix")
-    ruby_prefix = ruby.parent.parent
     extras = tuple((role, pair[1]) for role, pair in zip(_COMPATIBILITY_ROLES, compatibility_runtimes))
-    selected = (python_prefix, ruby_prefix, *(prefix for _, prefix in extras))
+    ruby_prefix = ruby.parent.parent if ruby is not None else None
+    selected = (python_prefix, *((ruby_prefix,) if ruby_prefix is not None else ()), *(prefix for _, prefix in extras))
     if len(set(tool_prefixes)) != len(tool_prefixes) or any(prefix not in tool_prefixes for prefix in selected):
         raise SessionError("selected provider prefix roles are incomplete or ambiguous")
     remaining = tuple(prefix for prefix in tool_prefixes if prefix not in selected)
     if len(remaining) != (1 if platform == "linux" else 0):
         raise SessionError("selected provider prefix roles are incomplete or ambiguous")
-    roles = (("python", python_prefix), ("ruby", ruby_prefix))
+    roles = (("python", python_prefix), *((("ruby", ruby_prefix),) if ruby_prefix is not None else ()))
     if platform == "linux":
         roles += (("jdk", remaining[0]),)
     roles += extras
@@ -2344,11 +2345,13 @@ class Session:
     """One VM attempt, one reserved numeric identity, one aggregate deadline."""
 
     def __init__(self, platform: str, root: str | Path, *, python: str | Path,
-                 ruby: str | Path, runner_home: str | Path, runner_temp: str | Path,
+                 ruby: str | Path | None, runner_home: str | Path, runner_temp: str | Path,
                  tool_prefixes: tuple[str | Path, ...] | list[str | Path], deadline: float,
                  compatibility_runtimes: tuple[tuple[str | Path, str | Path], ...] = ()):
         if platform not in {"linux", "darwin"} or sys.platform != platform or os.geteuid() != 0:
             raise SessionError("requires root controller on the selected disposable hosted VM")
+        if ruby is None and platform != "linux":
+            raise SessionError("Darwin sandbox session requires an admitted Ruby runtime")
         if not isinstance(deadline, (int, float)) or not 0 < deadline - time.monotonic() <= 3300:
             raise SessionError("invalid original aggregate deadline")
         if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0):
@@ -2356,7 +2359,8 @@ class Session:
         if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
             raise SessionError("original-parent ownership requires default SIGCHLD disposition")
         self.platform, self.root, self.deadline = platform, _canonical(root), deadline
-        self.python, self.ruby = _canonical(python), _canonical(ruby)
+        self.python = _canonical(python)
+        self.ruby = _canonical(ruby) if ruby is not None else None
         self.runner_home, self.runner_temp = _canonical(runner_home), _canonical(runner_temp)
         self.tool_prefixes = tuple(_canonical(p) for p in tool_prefixes)
         if (type(compatibility_runtimes) is not tuple or len(compatibility_runtimes) not in (0, 3)
@@ -2404,7 +2408,7 @@ class Session:
         for p in self.tool_prefixes:
             if _under(self.root, p) or _under(p, self.root) or p == Path("/"):
                 raise SessionError("runtime prefix overlaps controller or mutable roots")
-        for tool in (self.python, self.ruby):
+        for tool in (self.python, *((self.ruby,) if self.ruby is not None else ())):
             if not any(_under(tool, p) for p in self.tool_prefixes):
                 raise SessionError("runtime outside admitted tool prefixes")
         if platform == "darwin":
@@ -2617,7 +2621,11 @@ class Session:
             raise SessionError("caller attempted to alter fixed clean-environment boundary")
         if "JAVA_TOOL_OPTIONS" in values and values["JAVA_TOOL_OPTIONS"] != JAVA_LIMITS:
             raise SessionError("only the reviewed literal JVM resource options are admitted")
-        result = {"PATH": ":".join([str(self.python.parent), str(self.ruby.parent), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
+        path_parts = [str(self.python.parent)]
+        if self.ruby is not None:
+            path_parts.append(str(self.ruby.parent))
+        path_parts.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+        result = {"PATH": ":".join(path_parts),
                   "LANG": "C.UTF-8" if self.platform == "linux" else "en_US.UTF-8",
                   "LC_ALL": "C.UTF-8" if self.platform == "linux" else "en_US.UTF-8", "TZ": "UTC", "CI": "true"}
         result.update(values)
@@ -5812,7 +5820,7 @@ class Session:
             if self.platform == "linux":
                 data["host_net"] = os.readlink("/proc/self/ns/net")
                 data["host_pid"] = os.readlink("/proc/self/ns/pid")
-                data["runtime_executables"] = [str(self.python), str(self.ruby)]
+                data["runtime_executables"] = [str(self.python), *((str(self.ruby),) if self.ruby is not None else ())]
             else:
                 data["private_pty_required"] = True  # Only this original ordinary top probe.
                 canary, endpoint = _home_paths(self.runner_home, self.root)
@@ -5833,13 +5841,14 @@ class Session:
             os.chown(self.outside_write, 0, 0)
             self.outside_write.chmod(0o400)
             native_note["ok"] = True
-            self._ruby_path_metadata()  # Observation only; the actual probe still decides.
-            ruby = self._run([str(self.ruby), "-e", f"abort unless Process.uid == {self.uid} && Process.gid == {self.gid}; puts 'MRK_RUBY_NUMERIC_OK'"],
-                             cwd=self.work, env={}, seconds=10, latch=False)
-            ruby_note = self._note_capture("ruby-numerical-identity", ruby)
-            if not ruby.ok or ruby.stdout != b"MRK_RUBY_NUMERIC_OK\n":
-                raise SessionError("Ruby is incompatible with the admitted numerical identity")
-            ruby_note["ok"] = True
+            if self.ruby is not None:
+                self._ruby_path_metadata()  # Observation only; the actual probe still decides.
+                ruby = self._run([str(self.ruby), "-e", f"abort unless Process.uid == {self.uid} && Process.gid == {self.gid}; puts 'MRK_RUBY_NUMERIC_OK'"],
+                                 cwd=self.work, env={}, seconds=10, latch=False)
+                ruby_note = self._note_capture("ruby-numerical-identity", ruby)
+                if not ruby.ok or ruby.stdout != b"MRK_RUBY_NUMERIC_OK\n":
+                    raise SessionError("Ruby is incompatible with the admitted numerical identity")
+                ruby_note["ok"] = True
             if self.platform == "darwin":
                 self._signal_preflight()
             cases = (("positive", 0, False), ("nonzero", 7, False),
@@ -6904,7 +6913,7 @@ def _probe_provider_boundaries(data: dict) -> None:
     """Fixed runtime/HOME controls, without generic missing-fixture allowances."""
     if data["platform"] == "linux":
         targets = data["runtime_executables"]
-        if not isinstance(targets, list) or len(targets) != 2 or any(not Path(p).is_absolute() for p in targets):
+        if not isinstance(targets, list) or len(targets) not in {1, 2} or any(not Path(p).is_absolute() for p in targets):
             raise SessionError("incomplete fixed provider writer-control inventory")
         for target in targets:
             fd, errors = None, []

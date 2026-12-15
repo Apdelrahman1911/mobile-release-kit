@@ -818,8 +818,8 @@ _WHEEL = (
     "wheel-copy", "wheel-build", "wheel-inspect", "wheel-environment", "wheel-pip",
     "wheel-install", "wheel-freeze", "wheel-pip-check",
 )
-MATRIX_PHASE_SECONDS = 420
-MATRIX_PAIR_SECONDS = 900
+MATRIX_PHASE_SECONDS = 1200
+MATRIX_PAIR_SECONDS = 2500
 MATRIX_PERSISTED_LIMIT = 256 * 1024**2  # Same whole-attempt bound as original Session captures.
 MATRIX_PHASE_FILES = frozenset({"catalog.json", "matrix-result.json", "results.jsonl.gz"})
 _MATRIX_GATES = (
@@ -931,7 +931,7 @@ class Paths:
     work: Path
     inputs: Path
     python: Path
-    ruby: Path
+    ruby: Path | None
     version: str = "0.3.0"
     java_home: Path | None = None
     compatibility_runtimes: tuple[tuple[Path, Path], ...] = ()
@@ -1119,7 +1119,7 @@ def compatibility_paths(paths: Paths) -> tuple[tuple[Path, Path], ...]:
                    or any(not isinstance(path, Path) or not path.is_absolute() or ".." in path.parts for path in pair)
                    or pair[0].parent.name != "bin" or pair[0].parent.parent != pair[1] for pair in pairs)):
         raise VerificationError("COMPATIBILITY_RUNTIME_BINDING")
-    roots = [paths.python.parent.parent, paths.ruby.parent.parent,
+    roots = [paths.python.parent.parent, *((paths.ruby.parent.parent,) if paths.ruby is not None else ()),
              *((paths.java_home,) if paths.java_home is not None else ()), *(pair[1] for pair in pairs)]
     if any(left == right or left.is_relative_to(right) or right.is_relative_to(left)
            for index, left in enumerate(roots) for right in roots[index + 1:]):
@@ -1129,7 +1129,9 @@ def compatibility_paths(paths: Paths) -> tuple[tuple[Path, Path], ...]:
 
 def environment(paths: Paths, platform: str) -> tuple[tuple[str, str], ...]:
     work = paths.work
-    binary_roots = [paths.source_python.parent, work / "bundler/bin", paths.ruby.parent]
+    binary_roots = [paths.source_python.parent, work / "bundler/bin"]
+    if paths.ruby is not None:
+        binary_roots.append(paths.ruby.parent)
     if paths.java_home is not None:
         binary_roots.append(paths.java_home / "bin")
     binary_roots.extend(map(Path, ("/usr/bin", "/bin", "/usr/sbin", "/sbin")))
@@ -1187,7 +1189,7 @@ def catalog(paths: Paths, platform: str, *, deadline: float, scope: str = "platf
     required_gate_ids(platform, scope)
     if type(deadline) is not float or not math.isfinite(deadline):
         raise VerificationError("INVALID_DEADLINE")
-    pairs = compatibility_paths(paths)
+    pairs = () if scope == "signing-matrix" else compatibility_paths(paths)
     env = environment(paths, platform)
     steps: dict[str, Step] = {}
 
@@ -1228,33 +1230,36 @@ def catalog(paths: Paths, platform: str, *, deadline: float, scope: str = "platf
             "-r", paths.inputs / "python/pip-requirements.txt",
             "-r", paths.inputs / "python/build-requirements.txt",
             "-r", paths.inputs / "python/test-requirements.txt"), seconds=1200)
-    command("bundler", (paths.ruby, paths.ruby.parent / "gem", "install", "--local", "--no-document",
-            "--install-dir", paths.work / "bundler", paths.inputs / "gems/bundler-4.0.16.gem"), seconds=300)
-    command("bundle-install", (*paths.bundle, "install", "--local", "--jobs", "2", "--retry", "0"), seconds=1200)
+    if paths.ruby is not None:
+        command("bundler", (paths.ruby, paths.ruby.parent / "gem", "install", "--local", "--no-document",
+                "--install-dir", paths.work / "bundler", paths.inputs / "gems/bundler-4.0.16.gem"), seconds=300)
+        command("bundle-install", (*paths.bundle, "install", "--local", "--jobs", "2", "--retry", "0"), seconds=1200)
     command("editable-install", python(paths.source_python, "-m", "pip", "install", "--no-index", "--no-compile",
             "--find-links", paths.inputs / "python", "--no-deps", "--editable", paths.work / "source-build"), seconds=900)
     command("source-pip-check", python(paths.source_python, "-m", "pip", "check"))
-    command("bundle-check", (*paths.bundle, "check"))
+    if paths.ruby is not None:
+        command("bundle-check", (*paths.bundle, "check"))
     check("python-pr-journal", paths.source_python, seconds=90)
     check("python-full", paths.source_python, seconds=PYTHON_FULL_SECONDS)
     native = paths.source / "tests/workflow/run_native_profile_checks.py"
     command("native-tools", ("/usr/bin/xcodebuild", "-version"), parser="xcode")
     command("native-profile-source", python(paths.source_python, native), seconds=1500, parser="native")
-    for name, filename, count in RUBY_SUITES:
-        if not count and name != "ruby-supply-wif":
-            # Immutable source supplies exact identities, not runtime test counts.
-            count = len(ruby_expected_ids(paths.source, name))
-        command(name, (*paths.bundle, "exec", paths.ruby, paths.source / "tests/workflow" / filename,
-                        *(("--verbose",) if name != "ruby-supply-wif" else ())),
-                seconds=120 if name == "ruby-native-owner" else
-                310 if name == "ruby-native-capture" else
-                180 if name in {"ruby-native-signal-observation", "ruby-native-spawn"}
-                else 300 if name in NATIVE_RUBY_IDS else 180,
-                parser="supply" if name == "ruby-supply-wif" else "minitest", tests=count)
-    for phase, name in zip(("source", "wheel"), PACKAGED_RUBY_GATES):
-        command(name, packaged_ruby_argv(paths, phase, deadline=deadline),
-                seconds=300, parser="minitest", tests=len(ruby_expected_ids(paths.source, name)))
-    command("fastfile", (*paths.bundle, "exec", paths.ruby, paths.source / "fastlane/run_lane.rb", "--validate"), seconds=180)
+    if paths.ruby is not None:
+        for name, filename, count in RUBY_SUITES:
+            if not count and name != "ruby-supply-wif":
+                # Immutable source supplies exact identities, not runtime test counts.
+                count = len(ruby_expected_ids(paths.source, name))
+            command(name, (*paths.bundle, "exec", paths.ruby, paths.source / "tests/workflow" / filename,
+                            *(("--verbose",) if name != "ruby-supply-wif" else ())),
+                    seconds=120 if name == "ruby-native-owner" else
+                    310 if name == "ruby-native-capture" else
+                    180 if name in {"ruby-native-signal-observation", "ruby-native-spawn"}
+                    else 300 if name in NATIVE_RUBY_IDS else 180,
+                    parser="supply" if name == "ruby-supply-wif" else "minitest", tests=count)
+        for phase, name in zip(("source", "wheel"), PACKAGED_RUBY_GATES):
+            command(name, packaged_ruby_argv(paths, phase, deadline=deadline),
+                    seconds=300, parser="minitest", tests=len(ruby_expected_ids(paths.source, name)))
+        command("fastfile", (*paths.bundle, "exec", paths.ruby, paths.source / "fastlane/run_lane.rb", "--validate"), seconds=180)
     workflow_paths = sorted((paths.source / ".github/workflows").glob("*.yml"))
     workflow_paths += sorted((paths.source / "templates/workflows").glob("*.yml"))
     command("actionlint", (paths.inputs / "actionlint/actionlint", "-no-color", "-ignore",
@@ -1270,7 +1275,8 @@ def catalog(paths: Paths, platform: str, *, deadline: float, scope: str = "platf
     command("wheel-install", python(paths.wheel_python, "-m", "pip", "install", "--no-index", "--no-compile",
             "--no-deps", paths.wheel), seconds=300)
     command("wheel-pip-check", python(paths.wheel_python, "-m", "pip", "check"))
-    check("wheel-smoke", paths.wheel_python, more=("--wheel", str(paths.wheel), "--ruby", str(paths.ruby)))
+    if paths.ruby is not None:
+        check("wheel-smoke", paths.wheel_python, more=("--wheel", str(paths.wheel), "--ruby", str(paths.ruby)))
     check("python-wheel", paths.wheel_python, seconds=900)
     command("native-profile-wheel", python(paths.wheel_python, native, "--installed-wheel"), seconds=1500, parser="native")
     wheel_env = dict(env)
@@ -1278,11 +1284,13 @@ def catalog(paths: Paths, platform: str, *, deadline: float, scope: str = "platf
     wheel_env["MOBILE_RELEASE_TEST_PYTHON"] = str(paths.wheel_python)
     for name in ("wheel-pip", "wheel-install", "wheel-pip-check", "wheel-smoke", "python-wheel", "native-profile-wheel",
                  "ruby-packaged-capture-wheel", *COMPATIBILITY_WHEEL_GATES):
-        steps[name] = dataclasses.replace(steps[name], env=tuple(sorted(wheel_env.items())))
-    installed_env = dict(steps["ruby-packaged-capture-wheel"].env)
-    installed_env["BUNDLE_GEMFILE"] = str(paths.work / "wheel-venv/share/mobile-release-kit/Gemfile")
-    steps["ruby-packaged-capture-wheel"] = dataclasses.replace(
-        steps["ruby-packaged-capture-wheel"], env=tuple(sorted(installed_env.items())))
+        if name in steps:
+            steps[name] = dataclasses.replace(steps[name], env=tuple(sorted(wheel_env.items())))
+    if "ruby-packaged-capture-wheel" in steps:
+        installed_env = dict(steps["ruby-packaged-capture-wheel"].env)
+        installed_env["BUNDLE_GEMFILE"] = str(paths.work / "wheel-venv/share/mobile-release-kit/Gemfile")
+        steps["ruby-packaged-capture-wheel"] = dataclasses.replace(
+            steps["ruby-packaged-capture-wheel"], env=tuple(sorted(installed_env.items())))
     return tuple(steps[name] for name in required_gate_ids(platform, scope))
 
 
@@ -4001,7 +4009,9 @@ def validate_tool_permissions(prefixes: tuple[Path, ...], session, *, deadline: 
 
 
 def tool_evidence(paths: Paths, session, platform: str, *, deadline: float) -> dict:
-    roles = (("python", paths.python.parent.parent), ("ruby", paths.ruby.parent.parent))
+    roles = (("python", paths.python.parent.parent),)
+    if paths.ruby is not None:
+        roles += (("ruby", paths.ruby.parent.parent),)
     if paths.java_home is not None:
         roles += (("jdk", paths.java_home),)
     roles += tuple((role, pair[1]) for role, pair in zip(
@@ -4010,14 +4020,16 @@ def tool_evidence(paths: Paths, session, platform: str, *, deadline: float) -> d
                                                  roles=roles, platform=platform)
     data = {"python": {"version": sys.version.split()[0], "sha256": hashlib.sha256(
                 read_regular(paths.python, deadline=deadline, maximum=64 * 1024**2)).hexdigest()},
-            "ruby": {"sha256": hashlib.sha256(read_regular(paths.ruby, deadline=deadline,
-                                                             maximum=64 * 1024**2)).hexdigest()}}
-    ruby = session.run([str(paths.ruby), "--version"], cwd=paths.work,
-                       env=dict(environment(paths, platform)), seconds=15)
-    version = ruby.stdout.decode("utf-8", "strict").strip()
-    if not ruby.ok or ruby.stderr or not re.fullmatch(r"ruby 3\.3\.12 \([^\r\n]{1,150}\) \[[A-Za-z0-9_.-]+\]", version):
-        raise VerificationError("RUBY_VERSION_OR_FINALITY")
-    data["ruby"]["version"] = version
+            "ruby": None}
+    if paths.ruby is not None:
+        data["ruby"] = {"sha256": hashlib.sha256(read_regular(paths.ruby, deadline=deadline,
+                                                              maximum=64 * 1024**2)).hexdigest()}
+        ruby = session.run([str(paths.ruby), "--version"], cwd=paths.work,
+                           env=dict(environment(paths, platform)), seconds=15)
+        version = ruby.stdout.decode("utf-8", "strict").strip()
+        if not ruby.ok or ruby.stderr or not re.fullmatch(r"ruby 3\.3\.12 \([^\r\n]{1,150}\) \[[A-Za-z0-9_.-]+\]", version):
+            raise VerificationError("RUBY_VERSION_OR_FINALITY")
+        data["ruby"]["version"] = version
     data["protected_absent_optional_headers"] = optional_headers
     data["platform"] = dict(zip(("system", "node", "release", "version", "machine"), os.uname()))
     data["platform"].pop("node")  # A host name is not useful public evidence.
@@ -5711,7 +5723,7 @@ def perform_matrix_gate(step: Step, paths: Paths, session, checks, platform: str
         contract.validate_proof(proof, contract.artifact_name(scope, selection.shard), scope, package_sha, definitions_sha)
         details["proof"] = publish_matrix_proof(selection, proof, contract, session, deadline=pair_deadline)
         check_clock(pair_deadline)
-        details["scope"] = "partial; one of forty-eight shards on one of two required platforms"
+        details["scope"] = "partial; one of twelve Linux shards or the macOS-only shard"
         return CheckResult(True, details)
     except BaseException as exc:
         if rows and rows[-1]["status"] in {"RUNNING", "FINALIZED"}:
@@ -6129,9 +6141,10 @@ def finalize_report(report: dict, session, *, summary: Path | None, runner_temp:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--platform", choices=("linux", "macos"), required=True)
-    for name in ("source", "python", "ruby", "runner-home", "runner-temp", "summary",
-                 "python-312", "python-313", "python-314"):
+    for name in ("source", "python", "runner-home", "runner-temp", "summary"):
         parser.add_argument("--" + name, type=Path, required=True)
+    for name in ("ruby", "python-312", "python-313", "python-314"):
+        parser.add_argument("--" + name, type=Path)
     for name in ("commit", "run-id", "run-attempt", "image"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--java-home", type=Path)
@@ -6139,7 +6152,7 @@ def main(argv: list[str] | None = None) -> int:
                                             "native-python", "native-support"), default="platform")
     parser.add_argument("--repository")
     parser.add_argument("--job", choices=("test-signing-matrix", "test-signing-adapter"))
-    parser.add_argument("--shard", type=int, choices=range(48))
+    parser.add_argument("--shard", type=int, choices=range(12))
     args = parser.parse_args(argv)
     start = time.monotonic()
     deadline = start + AGGREGATE_SECONDS
@@ -6164,9 +6177,11 @@ def main(argv: list[str] | None = None) -> int:
         summary = args.summary.resolve(strict=True)
         matrix = signing_adapter = None
         if args.scope == "signing-matrix":
+            max_shard = 12 if args.platform == "linux" else 1
             if (type(args.repository) is not str
                     or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository)
-                    or args.job != "test-signing-matrix" or type(args.shard) is not int):
+                    or args.job != "test-signing-matrix" or type(args.shard) is not int
+                    or not 0 <= args.shard < max_shard):
                 raise VerificationError("MATRIX_WORKFLOW_BINDING")
             matrix = MatrixSelection(args.repository, args.commit, args.run_id, int(args.run_attempt), args.job,
                                      "ubuntu-24.04" if args.platform == "linux" else "macos-26", args.shard,
@@ -6180,12 +6195,23 @@ def main(argv: list[str] | None = None) -> int:
                 args.job, "ubuntu-24.04" if args.platform == "linux" else "macos-26")
         elif any(value is not None for value in (args.repository, args.job, args.shard)):
             raise VerificationError("UNEXPECTED_MATRIX_SELECTION")
-        python, ruby = args.python.resolve(strict=True), args.ruby.resolve(strict=True)
-        if python != Path(sys.executable).resolve() or python.parent.name != "bin" or ruby.parent.name != "bin":
+        python = args.python.resolve(strict=True)
+        ruby_required = not (args.scope == "signing-matrix" and args.platform == "linux")
+        if ruby_required and args.ruby is None:
             raise VerificationError("TRUSTED_RUNTIME_BINDING")
+        ruby = args.ruby.resolve(strict=True) if args.ruby is not None else None
+        if python != Path(sys.executable).resolve() or python.parent.name != "bin" or (ruby is not None and ruby.parent.name != "bin"):
+            raise VerificationError("TRUSTED_RUNTIME_BINDING")
+        compat_args = tuple(getattr(args, "python_" + line) for line in ("312", "313", "314"))
+        compat_required = args.scope != "signing-matrix"
+        if compat_required and any(selected is None for selected in compat_args):
+            raise VerificationError("COMPATIBILITY_RUNTIME_BINDING")
+        if not compat_required and any(selected is not None for selected in compat_args) and any(selected is None for selected in compat_args):
+            raise VerificationError("COMPATIBILITY_RUNTIME_BINDING")
         compatibility = []
-        for line in ("312", "313", "314"):
-            selected = getattr(args, "python_" + line)
+        for selected in compat_args:
+            if selected is None:
+                continue
             if not selected.is_absolute() or ".." in selected.parts:
                 raise VerificationError("COMPATIBILITY_RUNTIME_BINDING")
             executable = selected.resolve(strict=True)
@@ -6197,8 +6223,9 @@ def main(argv: list[str] | None = None) -> int:
         if (args.platform == "linux") != (args.java_home is not None):
             raise VerificationError("PLATFORM_TOOL_CONTRACT")
         java = canonical_directory(args.java_home) if args.java_home else None
-        prefixes = tuple(dict.fromkeys((Path(sys.base_prefix).resolve(strict=True), ruby.parent.parent,
-                                       *((java,) if java else ()), *(pair[1] for pair in compatibility))))
+        prefixes = tuple(dict.fromkeys((Path(sys.base_prefix).resolve(strict=True),
+                                        *((ruby.parent.parent,) if ruby is not None else ()),
+                                        *((java,) if java else ()), *(pair[1] for pair in compatibility))))
         parent = Path("/tmp" if args.platform == "linux" else "/private/tmp")
         check_capacity(parent, 256 * 1024**2)
         root = Path(tempfile.mkdtemp(prefix=f"mrk-ci-{args.run_id}-{args.run_attempt}-", dir=parent))

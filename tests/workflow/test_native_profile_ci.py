@@ -598,14 +598,18 @@ class NativeProfileCITests(unittest.TestCase):
                 native_job = workflow["jobs"][name]
                 self.assertEqual(native_job["runs-on"], "macos-26")
                 self.assertEqual(native_job["permissions"], {"contents": "read"})
-                for event, core, target in itertools.product(
+                for event, core, macos_native, target in itertools.product(
                         ("pull_request", "push", "workflow_dispatch"),
-                        ("true", "false"), ("full", "macos", "store-lane-macos", "linux", "unknown")):
+                        ("true", "false"), ("true", "false"),
+                        ("full", "macos", "store-lane-macos", "linux", "unknown")):
                     context = {"github": {"event_name": event},
-                               "needs": {"changes": {"outputs": {"core": core}}},
+                               "needs": {"changes": {"outputs": {"core": core, "macos_native": macos_native}}},
                                "inputs": {"verification_target": target}}
-                    expected = core == "true" and (event != "workflow_dispatch" or target in targets)
-                    with self.subTest(event=event, core=core, target=target):
+                    expected = core == "true" and (
+                        (event != "workflow_dispatch" and macos_native == "true")
+                        or (event == "workflow_dispatch" and target in targets)
+                    )
+                    with self.subTest(event=event, core=core, macos_native=macos_native, target=target):
                         self.assertEqual(evaluate_condition(native_job["if"], context,
                                                             success=True, cancelled=False), expected)
                 self.assertNotIn("continue-on-error", native_job)

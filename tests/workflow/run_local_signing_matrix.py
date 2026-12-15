@@ -25,8 +25,8 @@ from workflow import local_signing_matrix_contract as contract
 from workflow import local_signing_case_owner as case_owner
 from workflow import local_signing_matrix_diagnostic as matrix_diagnostic
 
-SHARD_SECONDS = 420
-PAIR_SECONDS = 900
+SHARD_SECONDS = 1200
+PAIR_SECONDS = 2500
 
 
 def write_record(path, value):
@@ -367,6 +367,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--deadline", type=float)
     parser.add_argument("--os", choices=contract.OPERATING_SYSTEMS, required=True)
+    parser.add_argument("--operating-systems", choices=("all", "linux-only"), default="all")
     parser.add_argument("--repository")
     parser.add_argument("--commit")
     parser.add_argument("--run-id")
@@ -387,6 +388,7 @@ def main(argv=None):
     contract.require(args.output.is_absolute() and args.output.parent.resolve(strict=True) == args.output.parent
                      and not args.output.exists() and not args.output.is_symlink(), "fresh canonical output required")
     if args.phase is not None:
+        contract.require(type(args.shard) is int and 0 <= args.shard < contract.shards_for(actual_os), "invalid shard")
         return phase(args, scope)
     if args.adapter_phase is not None:
         return adapter_phase(args, scope)
@@ -394,10 +396,12 @@ def main(argv=None):
     contract.require(args.local == args.local_reduction, "local reduction requires both explicit local selections")
     # This bounded reducer has no process/native code or cleanup authority.
     candidates = ((name, contract.read_proof(path)) for name, path in contract.proof_paths(args.reduce.absolute()))
+    required_os = ((actual_os,) if args.local_reduction else
+                   ("ubuntu-24.04",) if args.operating_systems == "linux-only" else contract.OPERATING_SYSTEMS)
     report = contract.reconcile(candidates, scope,
         contract.digest(contract.package_manifest(ROOT / "src/mobile_release")),
         contract.digest(contract.definitions_manifest(ROOT)),
-        operating_systems=(actual_os,) if args.local_reduction else contract.OPERATING_SYSTEMS)
+        operating_systems=required_os)
     write_record(args.output, report)
     print(json.dumps(report, sort_keys=True), flush=True)
     return 0

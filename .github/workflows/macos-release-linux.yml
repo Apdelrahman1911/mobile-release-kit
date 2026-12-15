@@ -1603,7 +1603,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          in="$RUNNER_TEMP/in"; ls -R "$in" | head -20
+          in="$RUNNER_TEMP/in"; find "$in" -maxdepth 3 | head -20
           (cd "$in/macos-signed-app-linux" && sha256sum -c SHA256SUMS)
           name=$(cat "$in/macos-prepared-work/work-name.txt")
           [[ "$name" =~ ^mrk-macos-installed\.[A-Za-z0-9]{8}$ ]]
@@ -1700,8 +1700,8 @@ jobs:
           ticket=$(xxd -p "$root/Contents/CodeResources" | tr -d '\n')
           for c in "$root" "$root/Contents/MacOS/mrk" "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app"; do
             h=$(/usr/bin/codesign -dvvv "$c" 2>&1 | sed -n 's/^CDHash=//p')
-            [[ "$ticket" == *"$h"* ]] || { echo "root ticket omits $h (${c#$root})"; exit 1; }
-            echo "root ticket covers $h (${c#$root})"
+            [[ "$ticket" == *"$h"* ]] || { echo "root ticket omits $h (${c#"$root"})"; exit 1; }
+            echo "root ticket covers $h (${c#"$root"})"
           done
           /usr/bin/syspolicy_check distribution "$root"
 
@@ -2488,7 +2488,7 @@ jobs:
           [ "$(lipo -archs "$app/Contents/MacOS/applet")" = "x86_64 arm64" ] || [ "$(lipo -archs "$app/Contents/MacOS/applet")" = "arm64 x86_64" ]
           for arch in arm64 x86_64; do
             otool -arch "$arch" -L "$app/Contents/MacOS/applet"
-            ! otool -arch "$arch" -L "$app/Contents/MacOS/applet" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' | grep -q .
+            if otool -arch "$arch" -L "$app/Contents/MacOS/applet" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' | grep -q .; then exit 1; fi
             codesign -d -vvv --architecture "$arch" "$app" 2>&1 | grep -E '^(Identifier|CodeDirectory)'
             codesign -d -vvv --architecture "$arch" "$app" 2>&1 | grep -qx 'Identifier=dev.mobile-release-kit.desktop.uninstaller'
             codesign -d -vvv --architecture "$arch" "$app" 2>&1 | grep -E '^CodeDirectory' | grep -q 'runtime'
@@ -2805,12 +2805,12 @@ jobs:
           grep Install.dmg SHA256SUMS | shasum -a 256 -c -
           /usr/sbin/spctl --assess --type open --context context:primary-signature -vv MobileReleaseKit-0.2.13-macos-arm64-Install.dmg
           mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MobileReleaseKit-0.2.13-macos-arm64-Install.dmg >/dev/null
-          ls -la "$mnt"; pkg=$(ls "$mnt"/*.pkg | head -1)
+          ls -la "$mnt"; pkg=$(find "$mnt" -maxdepth 1 -name '*.pkg' | head -1)
           /usr/sbin/spctl --assess --type install -vv "$pkg"
           echo "=== 0.2.13 Install.pkg structure"; pkgutil --check-signature "$pkg" | head -12
           xar --dump-toc=/dev/stdout -f "$pkg" | sed -E 's/<(archived|extracted)-checksum[^<]*<\/[a-z-]+>//' | head -120
           x=$(mktemp -d); (cd "$x" && xar -xf "$pkg" Distribution Resources MobileReleaseKit.pkg/PackageInfo 2>&1 | tail -3)
-          echo "--- Distribution"; cat "$x/Distribution"; echo "--- PackageInfo"; cat "$x/MobileReleaseKit.pkg/PackageInfo"; ls -laR "$x" | head -20
+          echo "--- Distribution"; cat "$x/Distribution"; echo "--- PackageInfo"; cat "$x/MobileReleaseKit.pkg/PackageInfo"; find "$x" -maxdepth 3 | head -20
           # Scripts/input has read-only directories, so an unprivileged expand fails with EACCES (copier error 13).
           sudo pkgutil --expand-full "$pkg" "$b/expanded"
           hdiutil detach "$mnt" >/dev/null
@@ -2831,20 +2831,17 @@ jobs:
           set +e -uo pipefail
           cd "$RUNNER_TEMP/notarized"; shasum -a 256 -c SHA256SUMS
           mkdir app && tar -C app -xpf stapled-app.tar
-          root="$PWD/app/Mobile Release Kit.app"; payload="$root/Contents/Helpers/MobileReleaseKitPayload.app"
-          launcher="$root/Contents/Helpers/MobileReleaseKitLauncher.app"
+          root="$PWD/app/Mobile Release Kit.app"
           sw_vers; /usr/sbin/spctl --status
-          for p in "$root"; do
-            echo "=== $p"
-            /usr/bin/codesign -dvvv "$p" 2>&1 | grep -v '^Hash\|^Page'
-            /usr/sbin/spctl --assess --type execute -vvv "$p"; echo "spctl exit $?"
-            /usr/bin/syspolicy_check distribution "$p" --verbose; echo "syspolicy_check exit $?"
-          done
+          echo "=== $root"
+          /usr/bin/codesign -dvvv "$root" 2>&1 | grep -v '^Hash\|^Page'
+          /usr/sbin/spctl --assess --type execute -vvv "$root"; echo "spctl exit $?"
+          /usr/bin/syspolicy_check distribution "$root" --verbose; echo "syspolicy_check exit $?"
           compare() {  # $1 label, $2 root
             local r="$2"; echo "===== $1"
             for c in "$r" "$r/Contents/MacOS/mrk" "$r/Contents/MacOS/mrk-macos-entry" \
                      "$r/Contents/Helpers/MobileReleaseKitLauncher.app" "$r/Contents/Helpers/MobileReleaseKitPayload.app"; do
-              echo "--- $1 ${c#$r}"
+              echo "--- $1 ${c#"$r"}"
               /usr/bin/codesign -dvvv "$c" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|CDHash=|CandidateCDHash sha256|Signature size|Timestamp|Notarization|Runtime|Sealed|Internal|Info.plist|TeamIdentifier|Platform|Library)'
               /usr/bin/codesign -d -r- "$c" 2>&1 | tail -1 | cut -c1-200
               /usr/bin/codesign -d --entitlements - --xml "$c" 2>/dev/null | head -c 300; echo
@@ -2852,14 +2849,14 @@ jobs:
               for tk in "$r/Contents/CodeResources" "$r/Contents/Helpers/MobileReleaseKitPayload.app/Contents/CodeResources" \
                         "$r/Contents/Helpers/MobileReleaseKitLauncher.app/Contents/CodeResources"; do
                 [ -f "$tk" ] || continue
-                if xxd -p "$tk" | tr -d '\n' | grep -q "$cd20"; then echo "  cdhash $cd20 IN ticket ${tk#$r/}"; else echo "  cdhash $cd20 not in ticket ${tk#$r/}"; fi
+                if xxd -p "$tk" | tr -d '\n' | grep -q "$cd20"; then echo "  cdhash $cd20 IN ticket ${tk#"$r"/}"; else echo "  cdhash $cd20 not in ticket ${tk#"$r"/}"; fi
               done
             done
             for tk in "$r/Contents/CodeResources" "$r/Contents/Helpers/MobileReleaseKitPayload.app/Contents/CodeResources" \
                       "$r/Contents/Helpers/MobileReleaseKitLauncher.app/Contents/CodeResources"; do
-              [ -f "$tk" ] && { echo "ticket ${tk#$r/} $(stat -f %z "$tk") bytes"; xxd "$tk" | head -6; }
+              [ -f "$tk" ] && { echo "ticket ${tk#"$r"/} $(stat -f %z "$tk") bytes"; xxd "$tk" | head -6; }
             done
-            ls -laR "$r/Contents/MacOS" "$r/Contents/Resources" | head -20
+            find "$r/Contents/MacOS" "$r/Contents/Resources" -maxdepth 3 | head -20
             /usr/sbin/spctl --assess --type execute --raw "$r" 2>&1 | grep -v -E '^\s*$' | head -30
           }
           compare linux "$root"
@@ -3334,6 +3331,7 @@ jobs:
           cd "$RUNNER_TEMP/release"
           install="MobileReleaseKit-$MRK_RELEASE_VERSION-macos-arm64-Install.dmg"
           remove="MobileReleaseKit-$MRK_RELEASE_VERSION-macos-arm64-Remove.dmg"
+          # shellcheck disable=SC2016
           row() { printf '| `%s` | %s B | `%s` |\n' "$1" "$(stat -c %s "$1")" "$(sha256sum "$1" | cut -c1-64)"; }
           {
             echo "# Mobile Release Kit Desktop $MRK_RELEASE_VERSION — macOS Apple Silicon (ARM64)"

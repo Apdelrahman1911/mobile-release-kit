@@ -19,6 +19,66 @@ def affects_core(path: bytes) -> bool:
                     b"Gemfile", b"Gemfile.lock", b".python-version", b".ruby-version"}
 
 
+_MACOS_SRC_PREFIXES = (
+    b"src/mobile_release/ios", b"src/mobile_release/macho", b"src/mobile_release/local_signing",
+    b"src/mobile_release/checked_files", b"src/mobile_release/_native_process",
+    b"src/mobile_release/_profile_", b"src/mobile_release/_command_process",
+    b"src/mobile_release/owned_process", b"src/mobile_release/cancellation",
+    b"src/mobile_release/preflight", b"src/mobile_release/build_inputs",
+    b"src/mobile_release/credentials", b"src/mobile_release/credential_",
+    b"src/mobile_release/_store_lane", b"src/mobile_release/_lifetime_evidence",
+    b"src/mobile_release/operation_recovery", b"src/mobile_release/app_private",
+    b"src/mobile_release/native_", b"src/mobile_release/apple",
+)
+_MACOS_SRC_EXACT = frozenset({
+    b"src/mobile_release/__init__.py", b"src/mobile_release/cli.py",
+    b"src/mobile_release/inspection.py", b"src/mobile_release/tooling.py",
+    b"src/mobile_release/toolchain_policy.py", b"src/mobile_release/discovery.py",
+    b"src/mobile_release/init_transaction.py", b"src/mobile_release/_store_runtime.py",
+    b"src/mobile_release/provenance.py", b"src/mobile_release/stores.py",
+    b"src/mobile_release/android_build_tools_macos.py",
+    b"src/mobile_release/android_current_tools_macos.py",
+})
+_MACOS_UNIT_PREFIXES = (
+    b"test_ios_", b"test_macho_", b"test_local_signing", b"test_checked_files",
+    b"test_native_process", b"test_owned_process", b"test_default_cancellation",
+    b"test_operation_recovery", b"test_profile_process", b"test_build_inputs",
+    b"test_cli_and_build", b"test_apple_", b"test_app_private", b"test_asc_transport",
+    b"test_inspection_budget", b"test_credentials_metadata", b"test_source_observation",
+    b"ios_", b"local_signing_",
+)
+_MACOS_WORKFLOW_TEST_TOKENS = (
+    b"signing", b"native", b"profile", b"command_", b"ci_",
+    b"store_lane", b"ruby_capture", b"upload_validation", b"apple", b"contract",
+)
+
+
+def affects_macos_native(path: bytes) -> bool:
+    """True only when a core change can affect Darwin/Apple-oracle/signing checks."""
+    if not affects_core(path):
+        return False
+    if path in _MACOS_SRC_EXACT or path.startswith(_MACOS_SRC_PREFIXES):
+        return True
+    if path.startswith(b"src/mobile_release/") and path.endswith(b"_macos.py"):
+        return True
+    if path.startswith((b"fastlane/native_", b"fastlane/store_lane")):
+        return True
+    if path in {b"fastlane/Fastfile", b"fastlane/run_lane.rb",
+                b".github/workflows/ci.yml", b".github/verification-tools.json",
+                b"pyproject.toml", b"MANIFEST.in", b"Gemfile", b"Gemfile.lock",
+                b".python-version", b".ruby-version"}:
+        return True
+    if path.startswith(b".github/scripts/") and path != b".github/scripts/stage_ci_linux_ruby.sh":
+        return True
+    if path.startswith(b"tests/unit/"):
+        name = path[len(b"tests/unit/"):]
+        return name.startswith(_MACOS_UNIT_PREFIXES) or name.endswith(b"_macos.py")
+    if path.startswith(b"tests/workflow/"):
+        name = path[len(b"tests/workflow/"):]
+        return any(token in name for token in _MACOS_WORKFLOW_TEST_TOKENS)
+    return False
+
+
 def affects_desktop_native(path: bytes) -> bool:
     """Skip compilation only for known non-product inputs; unknowns build."""
     # Shared JSON fixtures and tests/native_desktop* are compiled into Rust.
@@ -44,6 +104,7 @@ def main() -> None:
         raise ValueError("Unsupported CI event")
     if event == "workflow_dispatch" or base in {"", "0" * 40}:
         changed = True
+        macos_native = True
     else:
         if not re.fullmatch(r"[0-9a-f]{40}", base):
             raise ValueError("Invalid comparison commit")
@@ -59,14 +120,26 @@ def main() -> None:
         ], timeout=30).split(b"\0")
         selector = affects_desktop_native if scope == "desktop" else affects_core
         changed = any(selector(path) for path in paths if path)
+        if scope == "core":
+            macos_native = changed and (event == "push" or any(affects_macos_native(path) for path in paths if path))
+        else:
+            macos_native = False
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"{'native' if scope == 'desktop' else 'core'}={'true' if changed else 'false'}\n")
+        if scope == "desktop":
+            output.write(f"native={'true' if changed else 'false'}\n")
+        else:
+            output.write(f"core={'true' if changed else 'false'}\n")
+            output.write(f"macos_native={'true' if macos_native else 'false'}\n")
     if scope == "desktop":
         print("Product or unknown inputs changed; running native checks." if changed else
               "Only known test/documentation inputs changed; fast tests still run, native builds are not repeated.")
     else:
-        print("Core inputs changed; running core verification." if changed else
-              "No core input changes; retaining the required status without rerunning core verification.")
+        if not changed:
+            print("No core input changes; retaining the required status without rerunning core verification.")
+        elif macos_native:
+            print("Core and macOS-native inputs changed; running Linux and focused macOS verification.")
+        else:
+            print("Portable core inputs changed; running Linux + darwinkit verification (0 macOS runners).")
 
 
 if __name__ == "__main__":

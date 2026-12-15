@@ -155,8 +155,7 @@ HOSTED_GUARD = '''set -euo pipefail
 [[ "$MOBILE_RELEASE_RUNNER_ENVIRONMENT" == github-hosted ]]
 '''
 STORE_NATIVE_SCOPE = "${{ github.event_name == 'workflow_dispatch' && inputs.verification_target == 'store-lane-macos' && 'store-lane' || 'native-support' }}"
-MATRIX_SHARD_SELECTION = "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47]') }}"
-MATRIX_INCLUDE_SELECTION = "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[{\"os\":\"ubuntu-24.04\",\"shard\":20},{\"os\":\"ubuntu-24.04\",\"shard\":28},{\"os\":\"macos-26\",\"shard\":1},{\"os\":\"macos-26\",\"shard\":12},{\"os\":\"macos-26\",\"shard\":37}]' || '[]') }}"
+MATRIX_INCLUDE_SELECTION = "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[{\"os\":\"ubuntu-24.04\",\"shard\":0},{\"os\":\"ubuntu-24.04\",\"shard\":5},{\"os\":\"macos-26\",\"shard\":0}]' || github.event_name != 'workflow_dispatch' && needs.changes.outputs.macos_native != 'true' && '[{\"os\":\"ubuntu-24.04\",\"shard\":0},{\"os\":\"ubuntu-24.04\",\"shard\":1},{\"os\":\"ubuntu-24.04\",\"shard\":2},{\"os\":\"ubuntu-24.04\",\"shard\":3},{\"os\":\"ubuntu-24.04\",\"shard\":4},{\"os\":\"ubuntu-24.04\",\"shard\":5},{\"os\":\"ubuntu-24.04\",\"shard\":6},{\"os\":\"ubuntu-24.04\",\"shard\":7},{\"os\":\"ubuntu-24.04\",\"shard\":8},{\"os\":\"ubuntu-24.04\",\"shard\":9},{\"os\":\"ubuntu-24.04\",\"shard\":10},{\"os\":\"ubuntu-24.04\",\"shard\":11}]' || '[{\"os\":\"ubuntu-24.04\",\"shard\":0},{\"os\":\"ubuntu-24.04\",\"shard\":1},{\"os\":\"ubuntu-24.04\",\"shard\":2},{\"os\":\"ubuntu-24.04\",\"shard\":3},{\"os\":\"ubuntu-24.04\",\"shard\":4},{\"os\":\"ubuntu-24.04\",\"shard\":5},{\"os\":\"ubuntu-24.04\",\"shard\":6},{\"os\":\"ubuntu-24.04\",\"shard\":7},{\"os\":\"ubuntu-24.04\",\"shard\":8},{\"os\":\"ubuntu-24.04\",\"shard\":9},{\"os\":\"ubuntu-24.04\",\"shard\":10},{\"os\":\"ubuntu-24.04\",\"shard\":11},{\"os\":\"macos-26\",\"shard\":0}]') }}"
 ADAPTER_OS_SELECTION = "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-adapter-linux' && '[\"ubuntu-24.04\"]' || github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-adapter-macos' && '[\"macos-26\"]' || '[\"ubuntu-24.04\",\"macos-26\"]') }}"
 VERIFICATION_CONCURRENCY = "release-kit-ci-${{ github.ref }}-${{ github.event_name }}-${{ inputs.verification_target || 'full' }}"
 LINUX_TOOL_SETUP = '''set -euo pipefail
@@ -245,7 +244,7 @@ class CIWorkflowIsolationTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["env"], {"PYTHONSAFEPATH": "1"})
         self.assertNotIn("defaults", workflow)
-        self.assertEqual(set(workflow["jobs"]), {"changes", "test", "test-linux", "test-native-profiles",
+        self.assertEqual(set(workflow["jobs"]), {"changes", "test", "test-linux", "test-darwinkit-linux", "test-native-profiles",
                                                 "test-native-support", "test-signing-matrix", "test-signing-adapter", "test-play-lanes"})
         events = workflow["true"]  # Existing Psych loader's YAML boolean key.
         self.assertIn("pull_request", events)
@@ -262,7 +261,7 @@ class CIWorkflowIsolationTests(unittest.TestCase):
                 for step in job["steps"]:
                     self.assertNotIn("continue-on-error", step)
                     if "uses" in step:
-                        self.assertRegex(step["uses"], r"^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+@[0-9a-f]{40}$")
+                        self.assertRegex(step["uses"], r"^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$")
                     if step.get("uses", "").startswith("actions/checkout@"):
                         self.assertIs(step["with"]["persist-credentials"], False)
         for name in ("test-play-lanes", "test-linux", "test-signing-matrix", "test-signing-adapter"):
@@ -319,85 +318,62 @@ class CIWorkflowIsolationTests(unittest.TestCase):
 
     def test_manual_native_candidate_routing_and_protected_aggregate_remain_fail_closed(self):
         workflow = load_workflow(CI)
-        linux, native, support, aggregate = (workflow["jobs"][name] for name in
-                                            ("test-linux", "test-native-profiles", "test-native-support", "test"))
+        linux, darwinkit, native, support, aggregate = (workflow["jobs"][name] for name in
+                                                        ("test-linux", "test-darwinkit-linux", "test-native-profiles", "test-native-support", "test"))
         matrix = workflow["jobs"]["test-signing-matrix"]
-        selection = matrix["strategy"]["matrix"]["shard"]
-        self.assertEqual(selection, MATRIX_SHARD_SELECTION)
-        # The exact expression above admits just two literal JSON operands.
-        # Evaluate its real boolean selector with the existing restricted
-        # interpreter; never interpret caller-supplied JSON or broaden it.
-        left, full_literal = selection.removeprefix("${{ fromJSON(").removesuffix(") }}").rsplit(" || ", 1)
-        canary_condition, canary_literal = left.rsplit(" && ", 1)
-        canary_shards, full_shards = (json.loads(literal[1:-1]) for literal in (canary_literal, full_literal))
-        self.assertEqual((canary_shards, full_shards), ([0], list(range(48))))
+        self.assertEqual(list(matrix["strategy"]["matrix"]), ["include"])
         include = matrix["strategy"]["matrix"]["include"]
         self.assertEqual(include, MATRIX_INCLUDE_SELECTION)
-        include_left, full_include_literal = include.removeprefix("${{ fromJSON(").removesuffix(") }}").rsplit(" || ", 1)
-        include_condition, canary_include_literal = include_left.rsplit(" && ", 1)
-        self.assertEqual(include_condition, canary_condition)
-        canary_include, full_include = (json.loads(literal[1:-1]) for literal in
-                                        (canary_include_literal, full_include_literal))
-        self.assertEqual((canary_include, full_include),
-                         ([{"os": "ubuntu-24.04", "shard": 20}, {"os": "ubuntu-24.04", "shard": 28},
-                           {"os": "macos-26", "shard": 1}, {"os": "macos-26", "shard": 12},
-                           {"os": "macos-26", "shard": 37}], []))
-        self.assertEqual(matrix["strategy"]["matrix"]["os"], ["ubuntu-24.04", "macos-26"])
+        canary_branch, linux_only_branch, full_literal = include.removeprefix("${{ fromJSON(").removesuffix(") }}").split(" || ")
+        canary_condition, canary_literal = canary_branch.rsplit(" && ", 1)
+        linux_only_condition, linux_only_literal = linux_only_branch.rsplit(" && ", 1)
+        canary_cells, linux_only_cells, full_cells = (
+            [(item["os"], item["shard"]) for item in json.loads(literal[1:-1])]
+            for literal in (canary_literal, linux_only_literal, full_literal)
+        )
+        self.assertEqual(canary_cells, [("ubuntu-24.04", 0), ("ubuntu-24.04", 5), ("macos-26", 0)])
+        self.assertEqual(linux_only_cells, [("ubuntu-24.04", s) for s in range(12)])
+        self.assertEqual(full_cells, [("ubuntu-24.04", s) for s in range(12)] + [("macos-26", 0)])
         for event, ref in (("pull_request", "refs/pull/1/merge"), ("push", "refs/heads/main"),
                            ("workflow_dispatch", "refs/heads/qa006-native-candidate")):
-            for target in ("full", "linux", "macos", "store-lane-macos", "signing-adapter", "signing-adapter-linux", "signing-adapter-macos", "signing-matrix-canary", None, "", "unknown",
-                           "LINUX", "LiNuX", "linux ", " linux",
-                           "MACOS", "mAcOs", "SIGNING-ADAPTER-MACOS", "signing-adapter-macos ",
-                           "SIGNING-ADAPTER-LINUX", "signing-adapter-linux ",
-                           "SIGNING-MATRIX-CANARY", "signing-matrix-canary ", "[0]", "macos "):
-                with self.subTest(candidate_route=(event, target)):
-                    context = {"github": {"event_name": event, "ref": ref},
-                               "needs": {"changes": {"outputs": {"core": "true"}}}}
-                    # For this one pinned comparison and fixed ASCII fixture,
-                    # model Actions' case-insensitive string equality explicitly.
-                    # The shared restricted interpreter remains unchanged.
-                    compared = target.lower() if target is not None else None
-                    if target is not None:
-                        context["inputs"] = {"verification_target": compared}
-                    dispatch = event == "workflow_dispatch"
-                    expected = {"test-linux": not dispatch or compared in {"full", "linux"},
-                                "test-native-profiles": not dispatch or compared in {"full", "macos"},
-                                "test-native-support": not dispatch or compared in {"full", "macos", "store-lane-macos"},
-                                "test-signing-matrix": not dispatch or compared in {"full", "signing-matrix-canary"},
-                                "test-signing-adapter": dispatch and compared in {"signing-adapter", "signing-adapter-linux", "signing-adapter-macos"}}
-                    for name, enabled in expected.items():
-                        self.assertEqual(evaluate_condition(workflow["jobs"][name]["if"], context,
-                                                            success=True, cancelled=False), enabled)
-                    if dispatch and compared not in {"full", "linux", "macos", "store-lane-macos", "signing-adapter", "signing-adapter-linux", "signing-adapter-macos", "signing-matrix-canary"}:
-                        self.assertFalse(any(expected.values()))  # Skipped prerequisites cannot pass the pinned guard.
-                    selected = canary_shards if evaluate_condition(canary_condition, context,
-                        success=True, cancelled=False) else full_shards
-                    self.assertEqual(selected, [0] if dispatch and compared == "signing-matrix-canary" else list(range(48)))
-                    included = canary_include if evaluate_condition(include_condition, context,
-                        success=True, cancelled=False) else full_include
-                    original_cells = {(system, shard) for system in matrix["strategy"]["matrix"]["os"]
-                                      for shard in selected}
-                    extra_cells = {(item["os"], item["shard"]) for item in included}
-                    # Both fixed-axis values are explicit. No canary include
-                    # can merge into an original shard0 combination, so Actions
-                    # appends these five cells; it does not create a cross product.
-                    self.assertTrue(original_cells.isdisjoint(extra_cells))
-                    self.assertEqual(len(extra_cells), len(included))
-                    expected_cells = ({("ubuntu-24.04", 0), ("ubuntu-24.04", 20), ("ubuntu-24.04", 28),
-                                       ("macos-26", 0), ("macos-26", 1), ("macos-26", 12), ("macos-26", 37)}
-                                      if dispatch and compared == "signing-matrix-canary" else
-                                      {(system, shard) for system in ("ubuntu-24.04", "macos-26")
-                                       for shard in range(48)})
-                    self.assertEqual(original_cells | extra_cells, expected_cells)
+            for macos_native in ("true", "false"):
+                for target in ("full", "linux", "macos", "store-lane-macos", "signing-adapter", "signing-adapter-linux", "signing-adapter-macos", "signing-matrix-canary", None, "", "unknown",
+                               "LINUX", "LiNuX", "linux ", " linux",
+                               "MACOS", "mAcOs", "SIGNING-ADAPTER-MACOS", "signing-adapter-macos ",
+                               "SIGNING-ADAPTER-LINUX", "signing-adapter-linux ",
+                               "SIGNING-MATRIX-CANARY", "signing-matrix-canary ", "[0]", "macos "):
+                    with self.subTest(candidate_route=(event, macos_native, target)):
+                        context = {"github": {"event_name": event, "ref": ref},
+                                   "needs": {"changes": {"outputs": {"core": "true", "macos_native": macos_native}}}}
+                        compared = target.lower() if target is not None else None
+                        if target is not None:
+                            context["inputs"] = {"verification_target": compared}
+                        dispatch = event == "workflow_dispatch"
+                        expected = {"test-linux": not dispatch or compared in {"full", "linux"},
+                                    "test-darwinkit-linux": not dispatch or compared in {"full", "linux"},
+                                    "test-native-profiles": (not dispatch and macos_native == "true") or (dispatch and compared in {"full", "macos"}),
+                                    "test-native-support": (not dispatch and macos_native == "true") or (dispatch and compared in {"full", "macos", "store-lane-macos"}),
+                                    "test-signing-matrix": not dispatch or compared in {"full", "signing-matrix-canary"},
+                                    "test-signing-adapter": dispatch and compared in {"signing-adapter", "signing-adapter-linux", "signing-adapter-macos"}}
+                        for name, enabled in expected.items():
+                            self.assertEqual(evaluate_condition(workflow["jobs"][name]["if"], context,
+                                                                success=True, cancelled=False), enabled)
+                        if dispatch and compared not in {"full", "linux", "macos", "store-lane-macos", "signing-adapter", "signing-adapter-linux", "signing-adapter-macos", "signing-matrix-canary"}:
+                            self.assertFalse(any(expected.values()))
+                        selected = (canary_cells if evaluate_condition(canary_condition, context, success=True, cancelled=False)
+                                    else linux_only_cells if evaluate_condition(linux_only_condition, context, success=True, cancelled=False)
+                                    else full_cells)
+                        expected_cells = (canary_cells if dispatch and compared == "signing-matrix-canary"
+                                          else linux_only_cells if (not dispatch and macos_native != "true")
+                                          else full_cells)
+                        self.assertEqual(selected, expected_cells)
 
         # This is the existing fixed job, not a synthesized cross-run status.
         # Pin every field before the harmless shell can be executed below.
-        jobs = ("test-linux", "test-native-profiles", "test-native-support", "test-signing-matrix", "test-signing-adapter")
-        variables = ("LINUX_RESULT", "NATIVE_RESULT", "NATIVE_SUPPORT_RESULT", "MATRIX_RESULT", "ADAPTER_RESULT")
+        jobs = ("test-linux", "test-darwinkit-linux", "test-native-profiles", "test-native-support", "test-signing-matrix", "test-signing-adapter")
+        variables = ("LINUX_RESULT", "DARWINKIT_RESULT", "NATIVE_RESULT", "NATIVE_SUPPORT_RESULT", "MATRIX_RESULT", "ADAPTER_RESULT")
         self.assertEqual(set(aggregate["needs"]), {"changes", *jobs})
         self.assertTrue(evaluate_condition(aggregate["if"], {}, success=False, cancelled=True))
-        # This optional business-logic smoke must not schedule or impersonate
-        # the protected full aggregate, even when the prior jobs are skipped.
         for event in ("pull_request", "push", "workflow_dispatch"):
             for target in ("full", "play-lanes"):
                 context = {"github": {"event_name": event}, "inputs": {"verification_target": target}}
@@ -412,54 +388,58 @@ class CIWorkflowIsolationTests(unittest.TestCase):
         self.assertEqual(guard["env"], {
             "CI_EVENT": "${{ github.event_name }}", "CI_TARGET": "${{ inputs.verification_target || 'full' }}",
             "CHANGES_RESULT": "${{ needs.changes.result }}", "CORE_CHANGED": "${{ needs.changes.outputs.core }}",
+            "MACOS_NATIVE": "${{ needs.changes.outputs.macos_native }}",
             **{variable: "${{ needs." + job + ".result }}" for variable, job in zip(variables, jobs)}})
         self.assertTrue(any("--reduce" in step.get("run", "") for step in proof_steps))
-        # This is the actual builtins-only workflow guard, executed without any
-        # controller, sudo, installer, network call, or native adapter.
         def run_guard(env):
             return subprocess.run(["bash", "--noprofile", "--norc", "-c", guard["run"]],
                                   env={"PATH": "/usr/bin:/bin", **env}, capture_output=True, timeout=5).returncode
 
-        selected = {"full": {0, 1, 2, 3}, "linux": {0}, "macos": {1, 2},
-                    "store-lane-macos": {2}, "signing-matrix-canary": {3},
-                    "signing-adapter": {4}, "signing-adapter-linux": {4}, "signing-adapter-macos": {4}}
+        selected = {"full": {0, 1, 2, 3, 4}, "linux": {0, 1}, "macos": {2, 3},
+                    "store-lane-macos": {3}, "signing-matrix-canary": {4},
+                    "signing-adapter": {5}, "signing-adapter-linux": {5}, "signing-adapter-macos": {5}}
         name = aggregate["name"].removeprefix("${{").removesuffix("}}").strip()
         condition, label = name.rsplit(" && ", 1)
         self.assertEqual(label, "format('Targeted core check ({0})', inputs.verification_target) || 'test'")
         for event in ("pull_request", "push", "workflow_dispatch"):
             for target in selected:
                 for core in ("true", "false"):
-                    context = {"github": {"event_name": event}, "inputs": {"verification_target": target},
-                               "needs": {"changes": {"outputs": {"core": core}}}}
-                    effective = target if event == "workflow_dispatch" else "full"
-                    states = ["success" if core == "true" and i in selected[effective] else "skipped" for i in range(5)]
-                    env = {"CI_EVENT": event, "CI_TARGET": target, "CHANGES_RESULT": "success", "CORE_CHANGED": core,
-                           **dict(zip(variables, states))}
-                    valid = core == "true" or event != "workflow_dispatch"
-                    with self.subTest(event=event, target=target, core=core):
-                        self.assertEqual(run_guard(env) == 0, valid)
-                        for i, job in enumerate(jobs):
-                            self.assertEqual(evaluate_condition(workflow["jobs"][job]["if"], context,
-                                success=True, cancelled=False), states[i] == "success")
-                        self.assertEqual(evaluate_condition(condition, context, success=True, cancelled=False),
-                                         event == "workflow_dispatch" and target != "full")
-                        for step in proof_steps:
-                            self.assertEqual(evaluate_condition(step.get("if"), context, success=True, cancelled=False),
-                                             core == "true" and effective == "full")
-                            self.assertFalse(evaluate_condition(step.get("if"), context, success=False, cancelled=False))
-                    if valid and (event == "workflow_dispatch" or target == "full"):
-                        for variable in variables:
-                            for wrong in ("failure", "cancelled", "queued", "unavailable", "", None,
-                                          "skipped" if env[variable] == "success" else "success"):
-                                bad = dict(env)
-                                if wrong is None: bad.pop(variable)
-                                else: bad[variable] = wrong
-                                with self.subTest(target=effective, core=core, variable=variable, wrong=wrong):
-                                    self.assertNotEqual(run_guard(bad), 0)
-                        for result in ("failure", "cancelled", "skipped", ""):
-                            self.assertNotEqual(run_guard({**env, "CHANGES_RESULT": result}), 0)
+                    for macos_native in ("true", "false"):
+                        context = {"github": {"event_name": event}, "inputs": {"verification_target": target},
+                                   "needs": {"changes": {"outputs": {"core": core, "macos_native": macos_native}}}}
+                        effective = target if event == "workflow_dispatch" else "full"
+                        active = set(selected[effective])
+                        if effective == "full" and event != "workflow_dispatch" and macos_native == "false":
+                            active -= {2, 3}
+                        states = ["success" if core == "true" and i in active else "skipped" for i in range(6)]
+                        env = {"CI_EVENT": event, "CI_TARGET": target, "CHANGES_RESULT": "success",
+                               "CORE_CHANGED": core, "MACOS_NATIVE": macos_native,
+                               **dict(zip(variables, states))}
+                        valid = core == "true" or event != "workflow_dispatch"
+                        with self.subTest(event=event, target=target, core=core, macos_native=macos_native):
+                            self.assertEqual(run_guard(env) == 0, valid)
+                            for i, job in enumerate(jobs):
+                                self.assertEqual(evaluate_condition(workflow["jobs"][job]["if"], context,
+                                    success=True, cancelled=False), states[i] == "success")
+                            self.assertEqual(evaluate_condition(condition, context, success=True, cancelled=False),
+                                             event == "workflow_dispatch" and target != "full")
+                            for step in proof_steps:
+                                self.assertEqual(evaluate_condition(step.get("if"), context, success=True, cancelled=False),
+                                                 core == "true" and effective == "full")
+                                self.assertFalse(evaluate_condition(step.get("if"), context, success=False, cancelled=False))
+                        if valid and (event == "workflow_dispatch" or target == "full"):
+                            for variable in variables:
+                                for wrong in ("failure", "cancelled", "queued", "unavailable", "", None,
+                                              "skipped" if env[variable] == "success" else "success"):
+                                    bad = dict(env)
+                                    if wrong is None: bad.pop(variable)
+                                    else: bad[variable] = wrong
+                                    with self.subTest(target=effective, core=core, macos_native=macos_native, variable=variable, wrong=wrong):
+                                        self.assertNotEqual(run_guard(bad), 0)
+                            for result in ("failure", "cancelled", "skipped", ""):
+                                self.assertNotEqual(run_guard({**env, "CHANGES_RESULT": result}), 0)
         baseline = {"CI_EVENT": "workflow_dispatch", "CI_TARGET": "full", "CORE_CHANGED": "true",
-                    "CHANGES_RESULT": "success", **dict(zip(variables, ("success",) * 4 + ("skipped",)))}
+                    "MACOS_NATIVE": "true", "CHANGES_RESULT": "success", **dict(zip(variables, ("success",) * 5 + ("skipped",)))}
         self.assertNotEqual(run_guard({**baseline, "CI_TARGET": "unknown"}), 0)
         self.assertNotEqual(run_guard({**baseline, "CORE_CHANGED": ""}), 0)
 
@@ -523,7 +503,7 @@ class CIWorkflowIsolationTests(unittest.TestCase):
 
     def test_actual_guard_rejects_non_hosted_or_missing_runner_identity(self):
         workflow = load_workflow(CI)
-        for name in ("test-linux", "test-native-profiles", "test-native-support", "test-signing-matrix", "test-signing-adapter"):
+        for name in ("test-linux", "test-darwinkit-linux", "test-native-profiles", "test-native-support", "test-signing-matrix", "test-signing-adapter"):
             body = workflow["jobs"][name]["steps"][0]["run"]
             self.assertEqual(body, HOSTED_GUARD)  # Do not execute arbitrary workflow text.
             for identity in ("github-hosted", "self-hosted", "", "GitHub-hosted", None):

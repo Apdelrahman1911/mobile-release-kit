@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       core: ${{ steps.changed.outputs.core }}
+      macos_native: ${{ steps.changed.outputs.macos_native }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -241,9 +242,47 @@ jobs:
             --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT" --image "$ImageOS/$ImageVersion" \
             --java-home "$JAVA_HOME_21_X64" --summary "$GITHUB_STEP_SUMMARY"
+  test-darwinkit-linux:
+    needs: changes
+    if: ${{ needs.changes.outputs.core == 'true' && (github.event_name != 'workflow_dispatch' || (inputs.verification_target == 'full' || inputs.verification_target == 'linux')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Require a disposable GitHub-hosted runner
+        env:
+          MOBILE_RELEASE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MOBILE_RELEASE_RUNNER_ENVIRONMENT" == github-hosted ]]
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up darwinkit toolchain (rcodesign and LLVM cross tools)
+        uses: ios-linux/darwinkit/actions/setup-toolchain@ddd57a5d9bfc2f9b426ef509304a3dc921039da7 # v1.1.1
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+      - name: Set up Apple CLT MacOSX.sdk on Linux
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@ddd57a5d9bfc2f9b426ef509304a3dc921039da7 # v1.1.1
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '15.0'
+      - name: Verify Darwin C SDK ABI headers and cross-compiled Mach-O/FAT/dSYM/rcodesign on Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/workflow/verify_darwinkit_linux.py
   test-native-profiles:
     needs: changes
-    if: ${{ needs.changes.outputs.core == 'true' && (github.event_name != 'workflow_dispatch' || (inputs.verification_target == 'full' || inputs.verification_target == 'macos')) }}
+    if: ${{ needs.changes.outputs.core == 'true' && ((github.event_name != 'workflow_dispatch' && needs.changes.outputs.macos_native == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.verification_target == 'full' || inputs.verification_target == 'macos'))) }}
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
@@ -309,7 +348,7 @@ jobs:
             --scope native-python --summary "$GITHUB_STEP_SUMMARY"
   test-native-support:
     needs: changes
-    if: ${{ needs.changes.outputs.core == 'true' && (github.event_name != 'workflow_dispatch' || (inputs.verification_target == 'full' || inputs.verification_target == 'macos' || inputs.verification_target == 'store-lane-macos')) }}
+    if: ${{ needs.changes.outputs.core == 'true' && ((github.event_name != 'workflow_dispatch' && needs.changes.outputs.macos_native == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.verification_target == 'full' || inputs.verification_target == 'macos' || inputs.verification_target == 'store-lane-macos'))) }}
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
@@ -384,11 +423,9 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 13
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47]') }}
-        os: [ubuntu-24.04, macos-26]
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[{"os":"ubuntu-24.04","shard":20},{"os":"ubuntu-24.04","shard":28},{"os":"macos-26","shard":1},{"os":"macos-26","shard":12},{"os":"macos-26","shard":37}]' || '[]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[{"os":"ubuntu-24.04","shard":0},{"os":"ubuntu-24.04","shard":5},{"os":"macos-26","shard":0}]' || github.event_name != 'workflow_dispatch' && needs.changes.outputs.macos_native != 'true' && '[{"os":"ubuntu-24.04","shard":0},{"os":"ubuntu-24.04","shard":1},{"os":"ubuntu-24.04","shard":2},{"os":"ubuntu-24.04","shard":3},{"os":"ubuntu-24.04","shard":4},{"os":"ubuntu-24.04","shard":5},{"os":"ubuntu-24.04","shard":6},{"os":"ubuntu-24.04","shard":7},{"os":"ubuntu-24.04","shard":8},{"os":"ubuntu-24.04","shard":9},{"os":"ubuntu-24.04","shard":10},{"os":"ubuntu-24.04","shard":11}]' || '[{"os":"ubuntu-24.04","shard":0},{"os":"ubuntu-24.04","shard":1},{"os":"ubuntu-24.04","shard":2},{"os":"ubuntu-24.04","shard":3},{"os":"ubuntu-24.04","shard":4},{"os":"ubuntu-24.04","shard":5},{"os":"ubuntu-24.04","shard":6},{"os":"ubuntu-24.04","shard":7},{"os":"ubuntu-24.04","shard":8},{"os":"ubuntu-24.04","shard":9},{"os":"ubuntu-24.04","shard":10},{"os":"ubuntu-24.04","shard":11},{"os":"macos-26","shard":0}]') }}
     steps:
       - name: Require a disposable GitHub-hosted runner
         env:
@@ -406,22 +443,8 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
-      - name: Set up the fixed Python 3.12 compatibility runtime
-        id: python312
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.12'
-      - name: Set up the fixed Python 3.13 compatibility runtime
-        id: python313
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-      - name: Set up the fixed Python 3.14 compatibility runtime
-        id: python314
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.14'
-      - name: Set up pinned Ruby without project installation
+      - name: Set up pinned Ruby for Darwin HOME sandbox positive control
+        if: ${{ matrix.os == 'macos-26' }}
         uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
         with:
           ruby-version: '3.3.12'
@@ -448,17 +471,12 @@ jobs:
       - name: Require the original source and installed-wheel matrix pair
         env:
           MRK_PYTHON: ${{ steps.python.outputs.python-path }}
-          MRK_PYTHON_312: ${{ steps.python312.outputs.python-path }}
-          MRK_PYTHON_313: ${{ steps.python313.outputs.python-path }}
-          MRK_PYTHON_314: ${{ steps.python314.outputs.python-path }}
           MRK_OS: ${{ matrix.os }}
           MRK_SHARD: ${{ matrix.shard }}
         shell: bash
         run: |
           set -euo pipefail
-          ruby_executable="$(command -v ruby)"
-          [[ "$MRK_PYTHON" == /* && "$ruby_executable" == /* ]] || exit 1
-          [[ "$MRK_PYTHON_312" == /* && "$MRK_PYTHON_313" == /* && "$MRK_PYTHON_314" == /* ]] || exit 1
+          [[ "$MRK_PYTHON" == /* ]] || exit 1
           case "$MRK_OS" in
             ubuntu-24.04) platform=linux ;;
             macos-26) platform=macos ;;
@@ -466,8 +484,7 @@ jobs:
           esac
           verifier_args=("$MRK_PYTHON" -I -B .github/scripts/verify_ci.py \
             --platform "$platform" --source "$GITHUB_WORKSPACE" \
-            --python "$MRK_PYTHON" --ruby "$ruby_executable" \
-            --python-312 "$MRK_PYTHON_312" --python-313 "$MRK_PYTHON_313" --python-314 "$MRK_PYTHON_314" \
+            --python "$MRK_PYTHON" \
             --runner-home "$HOME" --runner-temp "$RUNNER_TEMP" \
             --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT" --image "$ImageOS/$ImageVersion" \
@@ -476,7 +493,10 @@ jobs:
             --job "$GITHUB_JOB" --shard "$MRK_SHARD")
           if [[ "$platform" == linux ]]; then
             verifier_args+=(--java-home "$JAVA_HOME_21_X64")
-            verifier_args=(/bin/bash .github/scripts/stage_ci_linux_ruby.sh "${verifier_args[@]}")
+          else
+            ruby_executable="$(command -v ruby)"
+            [[ "$ruby_executable" == /* ]] || exit 1
+            verifier_args+=(--ruby "$ruby_executable")
           fi
           sudo -n env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin PYTHONSAFEPATH=1 "${verifier_args[@]}"
       - name: Preserve only the successful compact pair proof
@@ -591,7 +611,7 @@ jobs:
   # targeted run reports its own result without masquerading as full CI.
   test:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.verification_target != 'full' && format('Targeted core check ({0})', inputs.verification_target) || 'test' }}
-    needs: [changes, test-linux, test-native-profiles, test-native-support, test-signing-matrix, test-signing-adapter]
+    needs: [changes, test-linux, test-darwinkit-linux, test-native-profiles, test-native-support, test-signing-matrix, test-signing-adapter]
     if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.verification_target != 'play-lanes') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -604,7 +624,9 @@ jobs:
           CI_TARGET: ${{ inputs.verification_target || 'full' }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           CORE_CHANGED: ${{ needs.changes.outputs.core }}
+          MACOS_NATIVE: ${{ needs.changes.outputs.macos_native }}
           LINUX_RESULT: ${{ needs.test-linux.result }}
+          DARWINKIT_RESULT: ${{ needs.test-darwinkit-linux.result }}
           NATIVE_RESULT: ${{ needs.test-native-profiles.result }}
           NATIVE_SUPPORT_RESULT: ${{ needs.test-native-support.result }}
           MATRIX_RESULT: ${{ needs.test-signing-matrix.result }}
@@ -612,18 +634,27 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$CHANGES_RESULT" == success ]] || { echo 'Core change selection failed.'; exit 1; }
-          jobs=(linux native-profiles native-support signing-matrix signing-adapter)
-          results=("$LINUX_RESULT" "$NATIVE_RESULT" "$NATIVE_SUPPORT_RESULT" "$MATRIX_RESULT" "$ADAPTER_RESULT")
-          expected=(skipped skipped skipped skipped skipped)
+          jobs=(linux darwinkit native-profiles native-support signing-matrix signing-adapter)
+          results=("$LINUX_RESULT" "$DARWINKIT_RESULT" "$NATIVE_RESULT" "$NATIVE_SUPPORT_RESULT" "$MATRIX_RESULT" "$ADAPTER_RESULT")
+          expected=(skipped skipped skipped skipped skipped skipped)
           [[ "$CI_EVENT" == workflow_dispatch ]] || CI_TARGET=full
           if [[ "$CORE_CHANGED" == true ]]; then
+            if [[ "$CI_EVENT" != workflow_dispatch && "$MACOS_NATIVE" != true && "$MACOS_NATIVE" != false ]]; then
+              echo 'Invalid macos_native change-selection result.'; exit 1
+            fi
             case "$CI_TARGET" in
-              full) expected=(success success success success skipped) ;;
-              linux) expected[0]=success ;;
-              macos) expected[1]=success; expected[2]=success ;;
-              store-lane-macos) expected[2]=success ;;
-              signing-matrix-canary) expected[3]=success ;;
-              signing-adapter|signing-adapter-linux|signing-adapter-macos) expected[4]=success ;;
+              full)
+                if [[ "$CI_EVENT" == workflow_dispatch || "$MACOS_NATIVE" == true ]]; then
+                  expected=(success success success success success skipped)
+                else
+                  expected=(success success skipped skipped success skipped)
+                fi
+                ;;
+              linux) expected[0]=success; expected[1]=success ;;
+              macos) expected[2]=success; expected[3]=success ;;
+              store-lane-macos) expected[3]=success ;;
+              signing-matrix-canary) expected[4]=success ;;
+              signing-adapter|signing-adapter-linux|signing-adapter-macos) expected[5]=success ;;
               *) echo 'Unknown verification target.'; exit 1 ;;
             esac
           elif [[ "$CORE_CHANGED" != false || "$CI_EVENT" == workflow_dispatch ]]; then
@@ -652,13 +683,21 @@ jobs:
           path: ${{ runner.temp }}/signing-matrix-proofs
           merge-multiple: false
           digest-mismatch: error
-      - name: Require the actual complete source and wheel union on both operating systems
+      - name: Require the actual complete source and wheel union on all selected operating systems
         if: needs.changes.outputs.core == 'true' && (github.event_name != 'workflow_dispatch' || inputs.verification_target == 'full')
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          MACOS_NATIVE: ${{ needs.changes.outputs.macos_native }}
         shell: bash
         run: |
           set -euo pipefail
+          os_mode=all
+          if [[ "$CI_EVENT" != workflow_dispatch && "$MACOS_NATIVE" != true ]]; then
+            os_mode=linux-only
+          fi
           /usr/bin/python3 -I -S -B tests/workflow/run_local_signing_matrix.py \
             --reduce "$RUNNER_TEMP/signing-matrix-proofs" \
             --output "$RUNNER_TEMP/signing-matrix-complete.json" --os ubuntu-24.04 \
+            --operating-systems "$os_mode" \
             --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --job "$GITHUB_JOB"

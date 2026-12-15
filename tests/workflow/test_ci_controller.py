@@ -2684,7 +2684,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
         rig.contract.definitions_manifest = lambda *_args, **_kwargs: {"definitions": "bound"}
         rig.package_sha = contract.digest({"package": "bound"})
         rig.definitions_sha = contract.digest({"definitions": "bound"})
-        rig.step = controller.Step("local-signing-matrix", kind="matrix", seconds=900)
+        rig.step = controller.Step("local-signing-matrix", kind="matrix", seconds=2500)
 
         def run(argv, **options):
             phase = argv[argv.index("--phase") + 1]
@@ -2757,7 +2757,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
     def execute(self, rig):
         with rig.scope_context():
             return rig.controller.perform_matrix_gate(rig.step, rig.paths, rig.session, rig.checks,
-                                                       "linux", rig.selection, deadline=2000.0)
+                                                       "linux", rig.selection, deadline=3000.0)
 
     def progress(self, rig, *, events=1, phase="source"):
         """Canonical public DATA, not an original capture or a result receipt."""
@@ -2806,7 +2806,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
 
                 def run(*args, **kwargs):
                     value = original_run(*args, **kwargs)
-                    rig.clock = 910.0 if mode == "pair-expired" else 431.0
+                    rig.clock = 2510.0 if mode == "pair-expired" else 1211.0
                     return value
 
                 def idle(*, deadline):
@@ -2831,8 +2831,8 @@ class SigningMatrixControllerTests(unittest.TestCase):
                     self.assertIn("idle_error", row)
                 run_index = next(index for index, event in enumerate(rig.events) if event[0] == "run")
                 options = rig.events[run_index][3]
-                self.assertEqual((options["seconds"], options["absolute_deadline"]), (420, 430.0))
-                self.assertEqual([event for event in rig.events[run_index + 1:] if event[0] == "idle"], [("idle", 430.0)])
+                self.assertEqual((options["seconds"], options["absolute_deadline"]), (1200, 1210.0))
+                self.assertEqual([event for event in rig.events[run_index + 1:] if event[0] == "idle"], [("idle", 1210.0)])
                 self.assertFalse(any(event[0] in {"read", "inspect", "actual", "finalized", "publish"}
                                      for event in rig.events[run_index + 1:]))
                 self.assertNotIn("PRIVATE", json.dumps(result.details))
@@ -2843,15 +2843,15 @@ class SigningMatrixControllerTests(unittest.TestCase):
         diagnostic = controller.SigningMatrixDiagnostic("source", "ubuntu-24.04", 0, tuple(rig.selected), (), ())
         argv = controller.matrix_phase_argv(rig.paths, rig.selection, "source", deadline=20.0)
         with rig.scope_context():
-            for pair in (None, True, float("nan"), float("inf"), 19.0, 911.0):
+            for pair in (None, True, float("nan"), float("inf"), 19.0, 2511.0):
                 with self.subTest(pair=pair), self.assertRaisesRegex(controller.VerificationError,
                                                                     "SIGNING_MATRIX_DIAGNOSTIC_DEADLINE"):
                     controller.original_native_capture(rig.session, argv, rig.paths, [], "source",
-                        deadline=20.0, seconds=420, env={}, signing_matrix_diagnostic=diagnostic,
+                        deadline=20.0, seconds=1200, env={}, signing_matrix_diagnostic=diagnostic,
                         signing_matrix_pair_deadline=pair)
             with self.assertRaisesRegex(controller.VerificationError, "SIGNING_MATRIX_DIAGNOSTIC_SCOPE"):
                 controller.original_native_capture(rig.session, argv, rig.paths, [], "source",
-                    deadline=20.0, seconds=420, env={}, signing_matrix_pair_deadline=30.0)
+                    deadline=20.0, seconds=1200, env={}, signing_matrix_pair_deadline=30.0)
             self.assertEqual(rig.events, [])
             original = ValueError("PRIVATE original failure")
             rows = []
@@ -2860,7 +2860,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
                     patch.object(controller, "signing_matrix_progress", side_effect=RuntimeError("PRIVATE progress")) as progress, \
                     self.assertRaises(ValueError) as caught:
                 controller.original_native_capture(rig.session, argv, rig.paths, rows, "source",
-                    deadline=20.0, seconds=420, env={}, signing_matrix_diagnostic=diagnostic,
+                    deadline=20.0, seconds=1200, env={}, signing_matrix_diagnostic=diagnostic,
                     signing_matrix_pair_deadline=30.0)
             self.assertIs(caught.exception, original)
             self.assertEqual(failure.call_args.kwargs, {"deadline": 30.0})
@@ -2876,11 +2876,11 @@ class SigningMatrixControllerTests(unittest.TestCase):
         self.assertIsNot(rig.captures[0], rig.captures[1])
         runs = [event for event in rig.events if event[0] == "run"]
         self.assertEqual([event[1] for event in runs], ["source", "wheel"])
-        self.assertEqual([event[3]["absolute_deadline"] for event in runs], [430.0, 431.0])
+        self.assertEqual([event[3]["absolute_deadline"] for event in runs], [1210.0, 1211.0])
         for _, phase, argv, options in runs:
             self.assertEqual(options["profile"], "ordinary")
             self.assertIs(options["dispose_retained_domain"], False)
-            self.assertEqual(options["seconds"], 420)
+            self.assertEqual(options["seconds"], 1200)
             self.assertIn("-I", argv)
             self.assertIn("-S", argv)
             self.assertIn("-B", argv)
@@ -2888,8 +2888,8 @@ class SigningMatrixControllerTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--repository") + 1], rig.selection.repository)
             self.assertFalse(any(key.startswith("GITHUB_") for key in options["env"]))
         publication = next(index for index, event in enumerate(rig.events) if event[0] == "publish")
-        self.assertEqual(rig.events[publication - 1], ("idle", 910.0))
-        self.assertEqual(rig.events[publication][1], 910.0)
+        self.assertEqual(rig.events[publication - 1], ("idle", 2510.0))
+        self.assertEqual(rig.events[publication][1], 2510.0)
         proof = rig.events[publication][2]
         self.assertEqual(proof["schemaVersion"], 2)
         self.assertEqual(proof["catalogSha256"], rig.catalog_sha)
@@ -2897,7 +2897,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
         self.assertTrue(all(event[1] == tuple(rig.selected) and event[3] == rig.selection.operating_system
                             for event in rig.events if event[0] == "actual"))
         first_read = next(index for index, event in enumerate(rig.events) if event[0] == "read")
-        self.assertEqual(rig.events[first_read - 2], ("idle", 430.0))
+        self.assertEqual(rig.events[first_read - 2], ("idle", 1210.0))
         self.assertTrue(result.details["proof"]["private_raw_outputs_published"] is False)
 
     def test_original_failure_or_unknown_cannot_read_outputs_or_dispatch_wheel(self):
@@ -2922,7 +2922,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
                         {"executedCaseIds": []}, {"shard": True}, {"extra": True},
                         {"schemaVersion": 1}, {"schemaVersion": 2.0}, {"catalogSha256": "f" * 64},
                         {"coverage": {}}, {"expectedCaseIds": []}, {"elapsed": True}, {"elapsed": -1},
-                        {"elapsed": 421}, {"scope": "legacy-partial"}):
+                        {"elapsed": 1201}, {"scope": "legacy-partial"}):
             with self.subTest(changes=changes):
                 rig = self.rig()
                 rig.changes["source"] = changes
@@ -2983,13 +2983,13 @@ class SigningMatrixControllerTests(unittest.TestCase):
 
     def test_preparation_and_final_proof_publication_consume_original_cutoffs(self):
         rig = self.rig()
-        rig.inspect_advance = 421.0
+        rig.inspect_advance = 1201.0
         result = self.execute(rig)
         self.assertFalse(result.ok)
         self.assertEqual(result.error, "AGGREGATE_DEADLINE")
         self.assertFalse(rig.captures)
         rig = self.rig()
-        rig.publish_advance = 899.0
+        rig.publish_advance = 2499.0
         result = self.execute(rig)
         self.assertFalse(result.ok)
         self.assertEqual(result.error, "AGGREGATE_DEADLINE")
@@ -3285,7 +3285,7 @@ class SigningAdapterControllerTests(unittest.TestCase):
     def rig(self):
         rig = SigningMatrixControllerTests().rig()
         controller = rig.controller
-        rig.step = controller.Step("local-signing-adapter", kind="signing-adapter", seconds=900)
+        rig.step = controller.Step("local-signing-adapter", kind="signing-adapter", seconds=2500)
         rig.selection = controller.SigningAdapterSelection("example/mobile-release-kit", "1" * 40, "1234", 1,
                                                           "test-signing-adapter", "ubuntu-24.04")
         rig.scope = rig.contract.adapter_scope_from_metadata(rig.selection.metadata(), "ubuntu-24.04")
@@ -3319,7 +3319,7 @@ class SigningAdapterControllerTests(unittest.TestCase):
             return {"files": 0, "bytes": 0, "original_finality_before_read": True}
         with rig.scope_context(), patch.object(rig.controller, "finalized_adapter_output", side_effect=output):
             return rig.controller.perform_signing_adapter_gate(rig.step, rig.paths, rig.session, rig.checks,
-                                                               "linux", rig.selection, deadline=2000.0)
+                                                               "linux", rig.selection, deadline=3000.0)
 
     def test_finite_catalog_original_capture_pair_and_no_full_proof(self):
         rig = self.rig()
@@ -3339,7 +3339,7 @@ class SigningAdapterControllerTests(unittest.TestCase):
             self.assertNotIn("mobile_release._command_process", row["origins"]["parent"])
             self.assertIn("mobile_release._command_process", row["origins"]["commandWorker"])
         runs = [event for event in rig.events if event[0] == "run"]
-        self.assertEqual([event[3]["absolute_deadline"] for event in runs], [430.0, 431.0])
+        self.assertEqual([event[3]["absolute_deadline"] for event in runs], [1210.0, 1211.0])
         for _, phase, argv, options in runs:
             self.assertEqual(options["profile"], "ordinary")
             self.assertIs(options["dispose_retained_domain"], False)
@@ -3389,7 +3389,7 @@ class SigningAdapterControllerTests(unittest.TestCase):
         self.assertFalse(self.execute(rig).ok)
         self.assertEqual(len(rig.captures), 1)
         rig = self.rig()
-        rig.inspect_advance = 421.0
+        rig.inspect_advance = 1201.0
         self.assertFalse(self.execute(rig).ok)
         self.assertFalse(rig.captures)
 

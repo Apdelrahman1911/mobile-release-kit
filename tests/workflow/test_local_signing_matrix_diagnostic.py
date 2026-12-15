@@ -251,7 +251,7 @@ class MatrixDiagnosticTests(unittest.TestCase):
     def test_prelaunch_child_bindings_come_from_actual_case_modes_and_all_mac9_steps(self):
         with patch.object(contract, "time", SimpleNamespace(monotonic=lambda: 10.0)):
             catalog = contract.layered_catalog()
-            for operating_system, shard in (("ubuntu-24.04", 12), ("ubuntu-24.04", 11), ("macos-26", 12), ("macos-26", 7)):
+            for operating_system, shard in (("ubuntu-24.04", 0), ("ubuntu-24.04", 11), ("macos-26", 0)):
                 bindings = contract.diagnostic_child_bindings(operating_system, shard, deadline=20.0)
                 self.assertEqual(len({row[0] for row in bindings}), len(bindings))
                 for identifier, role, selectors in bindings:
@@ -264,9 +264,10 @@ class MatrixDiagnosticTests(unittest.TestCase):
                         self.assertEqual(item.kind, "semantic")
             # Original Mac9 failure keeps its identity, not its old cost packing.
             failed = "1b95d952a4fca459d9699aaf1173a4e0145a738a7a99b2fb13a77596760648b8"
-            shard, = (index for index in range(catalog.SHARDS) if failed in catalog.shard_ids("macos-26", index))
+            shard, = (index for index in range(catalog.shards_for("ubuntu-24.04"))
+                      if failed in catalog.shard_ids("ubuntu-24.04", index))
             bindings = dict((identifier, (role, selectors)) for identifier, role, selectors in
-                            contract.diagnostic_child_bindings("macos-26", shard, deadline=20.0))
+                            contract.diagnostic_child_bindings("ubuntu-24.04", shard, deadline=20.0))
             self.assertEqual(bindings[failed],
                              ("semantic-worker", ("seed", "semantic-main", "semantic-resolution")))
 
@@ -674,7 +675,7 @@ class MatrixDiagnosticTests(unittest.TestCase):
                     def expire(*, deadline):
                         original_idle(deadline=deadline)
                         if rig.captures:
-                            rig.clock = 910.0 if mode == "pair-expired" else deadline + 1.0
+                            rig.clock = 2510.0 if mode == "pair-expired" else deadline + 1.0
 
                     rig.session.ensure_idle = expire
                 parser = patch.object(rig.controller, "signing_matrix_failure", side_effect=RuntimeError("PRIVATE parser")) \
@@ -715,6 +716,6 @@ class MatrixDiagnosticTests(unittest.TestCase):
                 with self.subTest(argv=argv[-2:]), self.assertRaisesRegex(rig.controller.VerificationError,
                                                                           "SIGNING_MATRIX_DIAGNOSTIC_SCOPE"):
                     rig.controller.original_native_capture(rig.session, argv, rig.paths, [], "source",
-                        deadline=20.0, seconds=420, env={}, signing_matrix_diagnostic=scope,
+                        deadline=20.0, seconds=1200, env={}, signing_matrix_diagnostic=scope,
                         signing_matrix_pair_deadline=30.0)
         self.assertEqual(rig.events, [])

@@ -47,19 +47,44 @@ class ChangesTests(unittest.TestCase):
 
     def test_no_core_change_reports_explicit_false(self):
         value, _ = self.run_selection()
-        self.assertEqual(value, "core=false\n")
+        self.assertEqual(value, "core=false\nmacos_native=false\n")
 
     def test_rename_out_of_core_and_newline_filenames_cannot_hide_a_change(self):
         value, diff = self.run_selection(paths=b"docs/moved.py\0src/old.py\0desktop/line\nbreak.ts\0")
-        self.assertEqual(value, "core=true\n")
+        self.assertEqual(value, "core=true\nmacos_native=false\n")
         self.assertIn("--no-renames", diff.call_args.args[0])
         self.assertIn("-z", diff.call_args.args[0])
 
     def test_manual_and_new_branch_run_full_checks(self):
         for arguments in ({"event": "workflow_dispatch"}, {"event": "push", "base": "0" * 40}):
             value, diff = self.run_selection(**arguments)
-            self.assertEqual(value, "core=true\n")
+            self.assertEqual(value, "core=true\nmacos_native=true\n")
             diff.assert_not_called()
+
+    def test_macos_native_selection_gates_pure_portable_prs_and_keeps_darwin_and_push_coverage(self):
+        for path in (b"src/mobile_release/direct_store_delivery.py",
+                     b"tests/unit/test_direct_store_delivery.py",
+                     b"src/mobile_release/git_service.py",
+                     b"src/mobile_release/android.py",
+                     b"schemas/a.json"):
+            self.assertTrue(changes.affects_core(path), path)
+            self.assertFalse(changes.affects_macos_native(path), path)
+        for path in (b"src/mobile_release/ios_profile_auth.py",
+                     b"src/mobile_release/local_signing.py",
+                     b"src/mobile_release/macho.py",
+                     b"src/mobile_release/checked_files.py",
+                     b"fastlane/native_process_spawn.rb",
+                     b".github/workflows/ci.yml",
+                     b".github/scripts/verify_ci.py",
+                     b"tests/unit/test_macho_native.py",
+                     b"tests/workflow/local_signing_layered_catalog.py"):
+            self.assertTrue(changes.affects_macos_native(path), path)
+        pr_portable, _ = self.run_selection(paths=b"src/mobile_release/direct_store_delivery.py\0tests/unit/test_direct_store_delivery.py\0")
+        self.assertEqual(pr_portable, "core=true\nmacos_native=false\n")
+        pr_darwin, _ = self.run_selection(paths=b"src/mobile_release/local_signing.py\0")
+        self.assertEqual(pr_darwin, "core=true\nmacos_native=true\n")
+        push_portable, _ = self.run_selection(event="push", paths=b"src/mobile_release/direct_store_delivery.py\0")
+        self.assertEqual(push_portable, "core=true\nmacos_native=true\n")
 
     def test_diff_failure_never_authorizes_skipping_tests(self):
         self.run_selection(error=subprocess.CalledProcessError(128, ["git", "diff"]))

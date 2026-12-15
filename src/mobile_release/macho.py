@@ -203,12 +203,15 @@ def _thin(reader: _Reader, *, dsym: bool) -> MachOSlice:
                 _require(parent == name and alignment <= 30, "section owner/alignment is invalid")
                 # dsymutil preserves original virtual __TEXT/__DATA sections with
                 # no backed bytes; only __DWARF/actual file-backed sections count.
+                # On x86_64, __TEXT may retain a file-backed __eh_frame (filesize > 0)
+                # while keeping stripped sections like __text/__unwind_info at offset 0.
                 virtual_only = dsym and filesize == 0
+                unbacked_dsym_section = dsym and name != "__DWARF" and offset == 0
                 zero_fill = section_flags & 0xFF in {1, 0xC, 0x12}
                 if not dsym or not virtual_only:
                     _require(vmaddr <= address <= vmaddr + vmsize and length <= vmaddr + vmsize - address,
                              "section virtual range is outside its segment")
-                if length and not zero_fill and not virtual_only:
+                if length and not zero_fill and not virtual_only and not unbacked_dsym_section:
                     _require(fileoff <= offset <= fileoff + filesize and length <= fileoff + filesize - offset and
                              offset % (1 << alignment) == 0, "section file range is outside its segment")
                     extent(offset, length)

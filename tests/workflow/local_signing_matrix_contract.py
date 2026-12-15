@@ -17,8 +17,14 @@ import types
 from itertools import islice
 from pathlib import Path
 
-SHARDS = 48
+SHARDS = 12
+SHARDS_BY_OS = {"ubuntu-24.04": 12, "macos-26": 1}
 OPERATING_SYSTEMS = ("ubuntu-24.04", "macos-26")
+
+
+def shards_for(operating_system):
+    require(type(operating_system) is str and operating_system in OPERATING_SYSTEMS, "unsupported operating system")
+    return SHARDS_BY_OS[operating_system]
 MAX_CASES = 100_000
 MAX_PROOF_BYTES = 8 * 1024 * 1024
 MAX_PROOFS = 512
@@ -611,7 +617,7 @@ def scope_from_environment(environment, operating_system, *, producer):
 
 
 def artifact_name(scope, shard):
-    require(type(shard) is int and 0 <= shard < SHARDS, "invalid shard")
+    require(type(shard) is int and 0 <= shard < shards_for(scope["os"]), "invalid shard")
     return f"local-signing-matrix-proof-{scope['os']}-{shard}-attempt-{scope['attempt']}"
 
 
@@ -625,7 +631,7 @@ def _hash(value, label):
 
 def validate_phase(run, expected, shard, package_sha, definitions_sha, mode, *, operating_system):
     """Independently source-bound phase contract; producer IDs are not authority."""
-    require(mode in {"source", "wheel"} and type(shard) is int and 0 <= shard < SHARDS, "invalid phase selection")
+    require(mode in {"source", "wheel"} and type(shard) is int and 0 <= shard < shards_for(operating_system), "invalid phase selection")
     catalog = layered_catalog()
     validate_ids(expected, "expected cases")
     require(expected == list(catalog.expected_ids(operating_system)), "expected cases differ from source catalog")
@@ -656,7 +662,7 @@ def validate_proof(proof, name, expected_scope, package_sha, definitions_sha):
     for key in ("kind", "repository", "commit", "runId", "job"):
         require(scope[key] == expected_scope[key] and type(scope[key]) is type(expected_scope[key]), "wrong " + key + " scope")
     shard = proof["shard"]
-    require(type(shard) is int and 0 <= shard < SHARDS, "invalid producing shard")
+    require(type(shard) is int and 0 <= shard < shards_for(scope["os"]), "invalid producing shard")
     require(type(name) is str and ARTIFACT.fullmatch(name) and name == artifact_name(scope, shard), "artifact identity disagrees with proof")
     expected = validate_ids(proof["expectedCaseIds"], "expected cases")
     catalog = layered_catalog()
@@ -693,16 +699,16 @@ def reconcile(candidates, expected_scope, package_sha, definitions_sha, *, opera
         if key not in latest or scope["attempt"] > latest[key]["scope"]["attempt"]:
             latest[key] = {**proof, "expectedCaseIds": expected_by_os[operating_system]}
     require(count > 0, "missing execution proofs")
-    required = {(system, shard) for system in operating_systems for shard in range(SHARDS)}
+    required = {(system, shard) for system in operating_systems for shard in range(shards_for(system))}
     require(set(latest) == required, "incomplete OS/shard product")
     results = {}
     for operating_system in operating_systems:
         results[operating_system] = {}
-        obligations = catalog.REGRESSION.obligations(operating_system)
+        obligations = catalog.matrix_obligations(operating_system)
         required_parts = sorted(part for parts in obligations.values() for part in parts)
         for mode in ("source", "wheel"):
             union, parts = set(), set()
-            for shard in range(SHARDS):
+            for shard in range(shards_for(operating_system)):
                 row = latest[(operating_system, shard)][mode]
                 actual = row["executedCaseIds"]
                 contribution = row["coverage"]["regressionParts"]
@@ -719,7 +725,7 @@ def reconcile(candidates, expected_scope, package_sha, definitions_sha, *, opera
                 "originalRegressionParts": len(parts),
             }
     return {"schema": "mrk-signing-layered-reduction-v2", "status": "complete", "scope": expected_scope,
-            "shards": SHARDS, "operatingSystems": results,
+            "shards": {system: shards_for(system) for system in operating_systems}, "operatingSystems": results,
             "packageSha256": package_sha, "definitionsSha256": definitions_sha,
             "producingAttempts": {f"{system}/{shard}": latest[(system, shard)]["scope"]["attempt"]
                                   for system, shard in sorted(required)}}
