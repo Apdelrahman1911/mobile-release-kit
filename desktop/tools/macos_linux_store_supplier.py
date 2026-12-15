@@ -299,7 +299,7 @@ def write_cross_rbconfig_shim(shim_dir: Path, target_rbconfig: Path, prefix: Pat
 CROSS_COMPILING = "arm64-darwin25" unless defined? CROSS_COMPILING
 original = File.read({str(target_rbconfig)!r})
 # Point TOPDIR at the staged cross-built Ruby prefix rather than host Ruby's location.
-patched = original.sub(/TOPDIR = .*$/, "TOPDIR = " + {str(prefix)!r} + ".freeze")
+patched = original.sub(/TOPDIR = .*$/, "TOPDIR = " + {str(prefix)!r}.inspect + ".freeze")
 eval(patched, TOPLEVEL_BINDING, {str(target_rbconfig)!r}, 1)
 
 overrides = {{
