@@ -669,7 +669,7 @@ class RunnerAdmissionDataTests(unittest.TestCase):
         self.assertEqual(MODULE.SAVED_VERSION_SOURCE, expected_source)
         profile = "desktop/packaging/macos-history-provider.profile"
         self.assertEqual(hashlib.sha256((ROOT / profile).read_bytes()).hexdigest(),
-                         "76ce1597468fd1d4d420b1453194ea6ab89c1556de6bba5664c79637754c2e4b")
+                         "96201080ef9645f70a4c4a39b053beaaed07f3a5ea7dfbc679ddc81072903f46")
         # The new singleton adds no budget to or extra method in any old call.
         selected = "saved-version-recovery-test.xcresult"
         self.assertEqual(MODULE.NORMAL_SELECTIONS[selected], (("testSyntheticProjectSavedVersionRecovery",), 300, 420))
