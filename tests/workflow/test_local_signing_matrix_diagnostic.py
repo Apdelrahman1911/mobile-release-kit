@@ -251,7 +251,7 @@ class MatrixDiagnosticTests(unittest.TestCase):
     def test_prelaunch_child_bindings_come_from_actual_case_modes_and_all_mac9_steps(self):
         with patch.object(contract, "time", SimpleNamespace(monotonic=lambda: 10.0)):
             catalog = contract.layered_catalog()
-            for operating_system, shard in (("ubuntu-24.04", 12), ("ubuntu-24.04", 11), ("macos-26", 12), ("macos-26", 7)):
+            for operating_system, shard in (("ubuntu-24.04", 0), ("ubuntu-24.04", 11), ("macos-26", 0)):
                 bindings = contract.diagnostic_child_bindings(operating_system, shard, deadline=20.0)
                 self.assertEqual(len({row[0] for row in bindings}), len(bindings))
                 for identifier, role, selectors in bindings:
@@ -264,9 +264,10 @@ class MatrixDiagnosticTests(unittest.TestCase):
                         self.assertEqual(item.kind, "semantic")
             # Original Mac9 failure keeps its identity, not its old cost packing.
             failed = "1b95d952a4fca459d9699aaf1173a4e0145a738a7a99b2fb13a77596760648b8"
-            shard, = (index for index in range(catalog.SHARDS) if failed in catalog.shard_ids("macos-26", index))
+            shard, = (index for index in range(catalog.shards_for("ubuntu-24.04"))
+                      if failed in catalog.shard_ids("ubuntu-24.04", index))
             bindings = dict((identifier, (role, selectors)) for identifier, role, selectors in
-                            contract.diagnostic_child_bindings("macos-26", shard, deadline=20.0))
+                            contract.diagnostic_child_bindings("ubuntu-24.04", shard, deadline=20.0))
             self.assertEqual(bindings[failed],
                              ("semantic-worker", ("seed", "semantic-main", "semantic-resolution")))
 

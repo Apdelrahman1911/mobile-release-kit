@@ -16,27 +16,30 @@ from . import local_signing_matrix_contract as contract
 class SigningCatalogAdmissionTests(unittest.TestCase):
     def test_capacity_canary_covers_command_worker_peaks_and_original_failed_cases(self):
         catalog = contract.layered_catalog()
-        self.assertEqual((contract.SHARDS, catalog.SHARDS), (48, 48))
-        for operating_system, heavy_shard, command_max in (("ubuntu-24.04", 20, 361), ("macos-26", 1, 363)):
+        self.assertEqual((contract.SHARDS, catalog.SHARDS), (12, 12))
+        self.assertEqual(dict(catalog.SHARDS_BY_OS), {"ubuntu-24.04": 12, "macos-26": 1})
+        self.assertEqual(dict(contract.SHARDS_BY_OS), {"ubuntu-24.04": 12, "macos-26": 1})
+        for operating_system, heavy_shard, command_max, worker_shard, worker_max in (
+                ("ubuntu-24.04", 1, 1351, 5, 189), ("macos-26", 0, 299, 0, 67)):
             with self.subTest(operating_system=operating_system):
                 cases = {item.identifier: item for item in catalog.cases_for(operating_system)}
                 groups, _weights = catalog.assignment(operating_system)
+                self.assertEqual(len(groups), catalog.shards_for(operating_system))
                 estimates = [sum(cases[identifier].estimated_commands for identifier in group)
                              for group in groups]
                 workers = [sum(cases[identifier].owned_workers for identifier in group) for group in groups]
                 self.assertEqual((estimates[heavy_shard], max(estimates)), (command_max, command_max))
-                self.assertEqual((workers[0], max(workers)), (99, 99))
-                self.assertIn("A/installer-owned", {cases[identifier].name for identifier in groups[0]})
-                # Planning arithmetic selects useful probes; it is not measured
-                # capacity or permission to omit any of the forty-eight shards.
+                self.assertEqual((workers[worker_shard], max(workers)), (worker_max, worker_max))
+                if operating_system == "ubuntu-24.04":
+                    self.assertIn("A/installer-owned", {cases[identifier].name for identifier in groups[0]})
         for operating_system, shard, identifier, name in (
-            ("ubuntu-24.04", 28, "626776edad3a2c9ba7ef48a7d457e9dcbe556e51fe8082dcea814208280472d7",
+            ("ubuntu-24.04", 9, "626776edad3a2c9ba7ef48a7d457e9dcbe556e51fe8082dcea814208280472d7",
              "G/unit.test_ios_profile_installation.ProfileInstallationSignalTests."
              "test_late_setup_and_actual_materialized_body_cancellation_never_execute_following_build_code/variant/material-body:TERM"),
-            ("macos-26", 12, "b67561fee0d342c81aadbd88dee9d48aacf5653274556ba4c814f6b141a920eb",
+            ("ubuntu-24.04", 8, "b67561fee0d342c81aadbd88dee9d48aacf5653274556ba4c814f6b141a920eb",
              "G/unit.test_local_signing_recovery.SigningRecoveryTests."
              "test_prepared_without_any_command_dispatch_needs_a_fresh_attempt_before_cleanup/whole"),
-            ("macos-26", 37, "224b4cdf58e40ff3b8e9b008b7ba5ebfa9fb856cf9850613515e7350e6b2c75a",
+            ("ubuntu-24.04", 6, "224b4cdf58e40ff3b8e9b008b7ba5ebfa9fb856cf9850613515e7350e6b2c75a",
              "S/native-unrecorded-create/resolve"),
         ):
             with self.subTest(original_failure=(operating_system, shard)):

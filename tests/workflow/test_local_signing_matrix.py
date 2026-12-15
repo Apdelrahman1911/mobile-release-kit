@@ -532,7 +532,7 @@ class MatrixContractTests(unittest.TestCase):
         for operating_system in contract.OPERATING_SYSTEMS:
             expected = self.expected[operating_system]
             catalog_sha = contract.digest(self.catalog.definition(operating_system))
-            for shard in range(contract.SHARDS):
+            for shard in range(contract.shards_for(operating_system)):
                 scope = {**self.scope, "os": operating_system, "attempt": 1}
                 selected = list(self.catalog.shard_ids(operating_system, shard))
                 run = {"executedCaseIds": selected, "catalogSha256": catalog_sha,
@@ -649,7 +649,7 @@ class MatrixContractTests(unittest.TestCase):
                 row = result["operatingSystems"][operating_system][mode]
                 self.assertEqual(row["cases"], len(self.expected[operating_system]))
                 self.assertEqual(row["coverage"], self.catalog.coverage(operating_system, self.expected[operating_system]))
-                obligations = self.catalog.REGRESSION.obligations(operating_system)
+                obligations = self.catalog.matrix_obligations(operating_system)
                 self.assertEqual(row["originalRegressionMethods"], len(obligations))
                 self.assertEqual(row["originalRegressionParts"], sum(map(len, obligations.values())))
 
@@ -1174,7 +1174,7 @@ class MatrixContractTests(unittest.TestCase):
         reduced = contract.scope_from_metadata({**metadata, "job": "test"}, "ubuntu-24.04", producer=False)
         self.assertEqual(reduced, self.scope)
         with redirect_stderr(io.StringIO()):
-            for arguments in (("--shard", "-1"), ("--shard", "48"), ("--shard", "true"),
+            for arguments in (("--shard", "-1"), ("--shard", "12"), ("--shard", "true"),
                               ("--shard", "1", "--all"), ("--phase", "other"),
                               ("--phase", "source", "--reduce", "/data")):
                 with self.subTest(arguments=arguments), self.assertRaises(SystemExit):
@@ -1184,11 +1184,10 @@ class MatrixContractTests(unittest.TestCase):
         workflow = load_workflow(runner.ROOT / ".github/workflows/ci.yml")
         job, aggregate = workflow["jobs"]["test-signing-matrix"], workflow["jobs"]["test"]
         self.assertEqual(job["name"], "test-signing-matrix (${{ matrix.os }}, ${{ matrix.shard }})")
-        self.assertEqual(tuple(job["strategy"]["matrix"]), ("shard", "os", "include"))
-        self.assertEqual(job["strategy"]["matrix"], {"os": list(contract.OPERATING_SYSTEMS), "shard":
-            "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47]') }}",
-            "include": "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[{\"os\":\"ubuntu-24.04\",\"shard\":20},{\"os\":\"ubuntu-24.04\",\"shard\":28},{\"os\":\"macos-26\",\"shard\":1},{\"os\":\"macos-26\",\"shard\":12},{\"os\":\"macos-26\",\"shard\":37}]' || '[]') }}"})
-        self.assertEqual(job["strategy"]["max-parallel"], 20)
+        self.assertEqual(tuple(job["strategy"]["matrix"]), ("include",))
+        self.assertEqual(job["strategy"]["matrix"]["include"],
+            "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.verification_target == 'signing-matrix-canary' && '[{\"os\":\"ubuntu-24.04\",\"shard\":0},{\"os\":\"ubuntu-24.04\",\"shard\":5},{\"os\":\"macos-26\",\"shard\":0}]' || github.event_name != 'workflow_dispatch' && needs.changes.outputs.macos_native != 'true' && '[{\"os\":\"ubuntu-24.04\",\"shard\":0},{\"os\":\"ubuntu-24.04\",\"shard\":1},{\"os\":\"ubuntu-24.04\",\"shard\":2},{\"os\":\"ubuntu-24.04\",\"shard\":3},{\"os\":\"ubuntu-24.04\",\"shard\":4},{\"os\":\"ubuntu-24.04\",\"shard\":5},{\"os\":\"ubuntu-24.04\",\"shard\":6},{\"os\":\"ubuntu-24.04\",\"shard\":7},{\"os\":\"ubuntu-24.04\",\"shard\":8},{\"os\":\"ubuntu-24.04\",\"shard\":9},{\"os\":\"ubuntu-24.04\",\"shard\":10},{\"os\":\"ubuntu-24.04\",\"shard\":11}]' || '[{\"os\":\"ubuntu-24.04\",\"shard\":0},{\"os\":\"ubuntu-24.04\",\"shard\":1},{\"os\":\"ubuntu-24.04\",\"shard\":2},{\"os\":\"ubuntu-24.04\",\"shard\":3},{\"os\":\"ubuntu-24.04\",\"shard\":4},{\"os\":\"ubuntu-24.04\",\"shard\":5},{\"os\":\"ubuntu-24.04\",\"shard\":6},{\"os\":\"ubuntu-24.04\",\"shard\":7},{\"os\":\"ubuntu-24.04\",\"shard\":8},{\"os\":\"ubuntu-24.04\",\"shard\":9},{\"os\":\"ubuntu-24.04\",\"shard\":10},{\"os\":\"ubuntu-24.04\",\"shard\":11},{\"os\":\"macos-26\",\"shard\":0}]') }}")
+        self.assertEqual(job["strategy"]["max-parallel"], 13)
         self.assertIs(job["strategy"]["fail-fast"], False)
         self.assertEqual(job["timeout-minutes"], 60)
         self.assertEqual(job["permissions"], {"contents": "read"})
@@ -1215,7 +1214,7 @@ class MatrixContractTests(unittest.TestCase):
             self.assertNotIn("run_local_signing_matrix.py", command)
             self.assertNotIn("pip wheel", command)
             self.assertNotIn("Popen", command)
-        self.assertEqual(set(aggregate["needs"]), {"changes", "test-linux", "test-native-profiles",
+        self.assertEqual(set(aggregate["needs"]), {"changes", "test-linux", "test-darwinkit-linux", "test-native-profiles",
             "test-native-support", "test-signing-matrix", "test-signing-adapter"})
         # CIWorkflowIsolationTests executes the actual aggregate for each target
         # and failed prerequisite; here protect the separate artifact handoff.
@@ -1271,7 +1270,7 @@ class MatrixPhaseAdmissionTests(unittest.TestCase):
                 patch.object(runner, "time", SimpleNamespace(monotonic=lambda: 10.0)):
             with self.assertRaisesRegex(ValueError, "fixed phase roots"):
                 runner.phase(args, {})
-            for cutoff in (None, 9.0, 10.0, 431.0, float("nan"), float("inf")):
+            for cutoff in (None, 9.0, 10.0, 1211.0, float("nan"), float("inf")):
                 with self.subTest(cutoff=cutoff), self.assertRaisesRegex(ValueError, "original phase deadline"):
                     runner.phase(SimpleNamespace(**{**vars(args), "deadline": cutoff}), {})
             flags.no_site = 0

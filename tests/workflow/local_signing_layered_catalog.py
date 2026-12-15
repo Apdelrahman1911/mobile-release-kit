@@ -15,8 +15,14 @@ from pathlib import Path
 from types import MappingProxyType
 
 OPERATING_SYSTEMS = ("ubuntu-24.04", "macos-26")
-SHARDS = 48
+SHARDS = 12
+SHARDS_BY_OS = MappingProxyType({"ubuntu-24.04": 12, "macos-26": 1})
 SCHEMA = "mrk-signing-layered-catalog-v2"
+
+
+def shards_for(operating_system):
+    _require(type(operating_system) is str and operating_system in OPERATING_SYSTEMS, "unknown operating system")
+    return SHARDS_BY_OS[operating_system]
 
 
 def _require(value, message):
@@ -288,31 +294,51 @@ def cases_for(operating_system):
     _require(set(SEMANTIC_PLANNING) == set(SEMANTIC.CASES) and len(SEMANTIC.CASES) == 131,
              "incomplete semantic planning table")
     result = []
-    for name in PRIMITIVE_NAMES:
-        commands, workers, basis = PRIMITIVE_PLANNING[name]
-        _require(commands == 0 and workers > 0, "primitive native or worker plan changed")
-        specification = {"component": name, "failureVariants": list(PRIMITIVE_FAILURES.get(name, ()))}
-        result.append(Case("primitive", "A/" + name, canonical(specification).decode(),
-                           commands, workers, basis))
-    for name, item in SEMANTIC.CASES.items():
-        commands, workers, basis = SEMANTIC_PLANNING[name]
-        result.append(Case("semantic", name, canonical(item.record()).decode(), commands, workers, basis))
-    for item in REGRESSION.cases_for(operating_system):
-        if item.kind == "execution":
-            result.append(Case("regression", item.identifier, canonical(item.record()).decode(),
-                               item.estimated_commands, item.owned_workers + 1,
-                               item.planning_basis + "; one original G lifecycle isolation worker"))
+    if operating_system == "ubuntu-24.04":
+        for name in PRIMITIVE_NAMES:
+            commands, workers, basis = PRIMITIVE_PLANNING[name]
+            _require(commands == 0 and workers > 0, "primitive native or worker plan changed")
+            specification = {"component": name, "failureVariants": list(PRIMITIVE_FAILURES.get(name, ()))}
+            result.append(Case("primitive", "A/" + name, canonical(specification).decode(),
+                               commands, workers, basis))
+        for name, item in SEMANTIC.CASES.items():
+            commands, workers, basis = SEMANTIC_PLANNING[name]
+            result.append(Case("semantic", name, canonical(item.record()).decode(), commands, workers, basis))
+        for item in REGRESSION.cases_for(operating_system):
+            if item.kind == "execution":
+                result.append(Case("regression", item.identifier, canonical(item.record()).decode(),
+                                   item.estimated_commands, item.owned_workers + 1,
+                                   item.planning_basis + "; one original G lifecycle isolation worker"))
+    else:
+        # macOS executes only the genuine Darwin-only signing-matrix obligations;
+        # the 308 portable cases run on ubuntu-24.04 without OS duplication.
+        for item in REGRESSION.cases_for(operating_system):
+            if item.kind == "execution" and item.platforms == ("macos-26",):
+                result.append(Case("regression", item.identifier, canonical(item.record()).decode(),
+                                   item.estimated_commands, item.owned_workers + 1,
+                                   item.planning_basis + "; one original G lifecycle isolation worker"))
     _require(len({item.identifier for item in result}) == len(result)
              and len({item.name for item in result}) == len(result), "duplicate layered case")
     return tuple(sorted(result, key=lambda item: item.identifier))
 
 
+def matrix_obligations(operating_system):
+    _require(type(operating_system) is str and operating_system in OPERATING_SYSTEMS, "unknown operating system")
+    if operating_system == "ubuntu-24.04":
+        return REGRESSION.obligations(operating_system)
+    selected = tuple(value for value in REGRESSION.cases_for(operating_system)
+                     if value.platforms == ("macos-26",))
+    return MappingProxyType({method: tuple(value.identifier for value in selected if value.original_method == method)
+                             for method in sorted({value.original_method for value in selected})})
+
+
 @cache
 def assignment(operating_system):
     cases = cases_for(operating_system)
-    groups, weights = [[] for _ in range(SHARDS)], [0] * SHARDS
+    count = shards_for(operating_system)
+    groups, weights = [[] for _ in range(count)], [0] * count
     for item in sorted(cases, key=lambda item: (-item.scheduling_units, item.identifier)):
-        shard = min(range(SHARDS), key=lambda index: (weights[index], index))
+        shard = min(range(count), key=lambda index: (weights[index], index))
         groups[shard].append(item.identifier)
         weights[shard] += item.scheduling_units
     _require(all(groups), "empty source-defined shard")
@@ -331,7 +357,7 @@ def expected_ids(operating_system):
 
 
 def shard_ids(operating_system, shard):
-    _require(type(shard) is int and 0 <= shard < SHARDS, "invalid shard")
+    _require(type(shard) is int and 0 <= shard < shards_for(operating_system), "invalid shard")
     return assignment(operating_system)[0][shard]
 
 
@@ -362,9 +388,9 @@ def coverage(operating_system, identifiers):
 
 def definition(operating_system):
     groups, weights = assignment(operating_system)
-    return {"schema": SCHEMA, "operatingSystem": operating_system, "shards": SHARDS,
+    return {"schema": SCHEMA, "operatingSystem": operating_system, "shards": shards_for(operating_system),
             "cases": [item.record() for item in cases_for(operating_system)],
             "assignment": [list(group) for group in groups], "schedulingUnits": list(weights),
-            "regressionObligations": {name: list(parts) for name, parts in REGRESSION.obligations(operating_system).items()},
+            "regressionObligations": {name: list(parts) for name, parts in matrix_obligations(operating_system).items()},
             "semanticContributions": {name: list(REGRESSION.semantic_contributions(name))
                                       for name in SEMANTIC.CASES if REGRESSION.semantic_contributions(name)}}

@@ -1269,7 +1269,7 @@ def replay_shard(root, original, recovery, shard):
             counts["manual/" + outcome["manual"]] += 1
     assert actual == expected and actual, "incomplete assigned execution"
     assert package_manifest(package) == before_package and definitions_manifest(ROOT) == before_definitions, "source changed during execution"
-    return {"shard": shard, "scope": "partial; one of forty-eight required shards", "expectedCaseIds": list(cases),
+    return {"shard": shard, "scope": "partial; one of twelve required shards", "expectedCaseIds": list(cases),
             "executedCaseIds": actual, "inventorySha256": matrix_inventory_digest(cases, original, recovery),
             "packageSha256": digest(before_package), "definitionsSha256": digest(before_definitions),
             "counts": dict(counts), "productionRoot": str(package), "recoveryGroups": sorted(recovery["groups"]),
