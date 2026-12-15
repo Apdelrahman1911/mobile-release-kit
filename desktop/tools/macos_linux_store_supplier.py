@@ -33,7 +33,7 @@ RUBY_API = "3.3.0"
 RUBY_VERSION = "3.3.14"
 BUNDLER_VERSION = "4.0.16"
 MACOS_PLATFORM = "arm64-darwin-25"
-DARWIN_HOST = "arm64-apple-darwin25"
+DARWIN_HOST = "aarch64-apple-darwin25"
 LINUX_WORKFLOW = "Apdelrahman1911/mobile-release-kit/.github/workflows/macos-release-linux.yml"
 MAGICS = {
     b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
@@ -370,6 +370,8 @@ def cmd_build(args: argparse.Namespace) -> None:
         # 3. Cross-compile static OpenSSL 3.5.9 & static libyaml 0.2.5 for arm64-apple-macos26.0
         deps = work / "deps"
         deps.mkdir(mode=0o700)
+        cc_target = f"/usr/bin/clang-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+        cxx_target = f"/usr/bin/clang++-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
         cflags = f"-O2 -g0 -fPIC --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
         ldflags = f"--target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
         cross_env = dict(host_env)
@@ -385,6 +387,7 @@ def cmd_build(args: argparse.Namespace) -> None:
             "OBJDUMP": "llvm-objdump-18",
             "STRIP": "llvm-strip-18",
             "CFLAGS": cflags,
+            "ASFLAGS": cflags,
             "LDFLAGS": ldflags,
             "CONFIG_SITE": "/dev/null",
         })
@@ -418,6 +421,8 @@ def cmd_build(args: argparse.Namespace) -> None:
         ruby_build.mkdir(mode=0o700)
         ruby_env = dict(cross_env)
         ruby_env.update({
+            "CC": cc_target,
+            "CXX": cxx_target,
             "CPPFLAGS": f"-I{sdk}/usr/include/ffi",
             "DLDFLAGS": f"-Wl,-undefined,dynamic_lookup {ldflags}",
             "ac_cv_func_getpgrp_void": "yes",
@@ -429,6 +434,7 @@ def cmd_build(args: argparse.Namespace) -> None:
             "--build=x86_64-pc-linux-gnu",
             f"--host={DARWIN_HOST}",
             f"--with-baseruby={host_ruby}",
+            "--with-coroutine=arm64",
             f"--prefix={runtime_dir}",
             "--enable-load-relative",
             "--disable-shared",
