@@ -342,6 +342,12 @@ def cmd_build(args: argparse.Namespace) -> None:
         for p in (ruby_src, openssl_src, yaml_src, ca_pem, gems_cache):
             need(p.exists(), f"missing-input:{p.name}")
 
+        # Remove Ruby's internal C test-only extensions (never installed or shipped)
+        # so Apple macOS 26 libc++ C++23 headers are not compiled by ext/-test-/cxxanyargs.
+        test_exts = ruby_src / "ext/-test-"
+        if test_exts.is_dir():
+            shutil.rmtree(test_exts)
+
         # 2. Build matching host Ruby 3.3.14 on Linux (required as --with-baseruby & for gem installation)
         host_build = work / "host-ruby-build"
         host_prefix = work / "host-ruby"
@@ -442,7 +448,7 @@ def cmd_build(args: argparse.Namespace) -> None:
             "--disable-yjit",
             "--disable-rjit",
             "--without-git",
-            "--with-out-ext=-test-",
+            "--with-out-ext=-test-/*,-test-",
             f"--with-openssl-dir={deps}",
             f"--with-libyaml-dir={deps}",
             f"--with-zlib-dir={sdk}/usr",
