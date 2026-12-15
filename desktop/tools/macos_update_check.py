@@ -160,13 +160,21 @@ def load_selection(path):
     roles = selected_release_roles(data)
     if "recoveryInstall" in data:
         roles.insert(roles.index("next"), "recoveryInstall")
+    artifact_fields = {"runId", "artifactId", "carrierArtifactId", "packageSha256", "packageVersion", "release"}
+    release_fields = {"releaseTag", "imageName", "imageSha256", "packageSha256", "packageVersion", "release"}
     for role in roles:
         row = data[role]
-        need(set(row) == {"runId", "artifactId", "carrierArtifactId", "packageSha256", "packageVersion", "release"}, f"selection-{role}")
-        need(re.fullmatch(r"[1-9][0-9]{0,19}", row["runId"]) and re.fullmatch(r"[1-9][0-9]{0,19}", row["artifactId"])
-             and re.fullmatch(r"[1-9][0-9]{0,19}", row["carrierArtifactId"])
-             and hex_field(row["packageSha256"], 64) and re.fullmatch(r"\d+\.\d+\.\d+", row["packageVersion"])
+        keys = set(row)
+        need(keys in (artifact_fields, release_fields), f"selection-{role}")
+        need(hex_field(row["packageSha256"], 64) and re.fullmatch(r"\d+\.\d+\.\d+", row["packageVersion"])
              and re.fullmatch(r"macos26-arm64-desktop-[0-9]+", row["release"]), f"selection-{role}-fields")
+        if keys == artifact_fields:
+            need(re.fullmatch(r"[1-9][0-9]{0,19}", row["runId"]) and re.fullmatch(r"[1-9][0-9]{0,19}", row["artifactId"])
+                 and re.fullmatch(r"[1-9][0-9]{0,19}", row["carrierArtifactId"]), f"selection-{role}-fields")
+        else:
+            need(row["releaseTag"] == f"desktop-v{row['packageVersion']}"
+                 and row["imageName"] == f"MobileReleaseKit-{row['packageVersion']}-macos-arm64-Install.dmg"
+                 and hex_field(row["imageSha256"], 64), f"selection-{role}-fields")
     key = lambda v: tuple(int(x) for x in v.split("."))
     need(all(key(data[old]["packageVersion"]) < key(data[new]["packageVersion"])
              for old, new in zip(roles, roles[1:])), "selection-not-an-upgrade")
@@ -203,23 +211,68 @@ def fetch(role, row, work, steps):
             for name in members:
                 z.extract(name, target)
         archive.unlink()
-    download(row["artifactId"], ("MobileReleaseKit.pkg", "PREPARED.json"), "prepared")
-    # The signed producer descriptor and signature come from the carrier run
-    # that authenticated this exact package (the installer reads them beside it).
-    download(row["carrierArtifactId"], ("producer-root/producer.json", "producer-root/producer.sig"), "carrier")
-    producer = json.loads((target / "producer-root/producer.json").read_text())["releaseSet"]["current"]
-    need((producer["release"], producer["packageVersion"], producer["packageSha256"])
-         == (row["release"], row["packageVersion"], row["packageSha256"]), f"{role}-producer-identity")
-    # The bundled installer admits only the fixed package names "Install.pkg" or
-    # "MobileReleaseKit-Request-<32 hex>.pkg" (macos_install_transaction.rs), so
-    # each role's package is installed as Install.pkg from its own directory.
-    (target / "MobileReleaseKit.pkg").rename(target / "Install.pkg")
-    package, prepared = target / "Install.pkg", json.loads((target / "PREPARED.json").read_text())
-    need(digest(package) == row["packageSha256"], f"{role}-package-digest")
-    need(prepared.get("packageVersion") == row["packageVersion"] and prepared.get("release") == row["release"]
-         and prepared.get("origin", {}).get("runId") == row["runId"], f"{role}-prepared-identity")
-    listed = {m["name"]: m["sha256"] for m in prepared.get("members", [])}
-    need(listed.get("MobileReleaseKit.pkg") == row["packageSha256"], f"{role}-prepared-member")
+    if "releaseTag" in row:
+        dmg = target / row["imageName"]
+        deadline = time.monotonic() + 900
+        downloaded = False
+        for attempt in range(1, 4):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                p = subprocess.run(
+                    ["gh", "release", "download", row["releaseTag"], "--repo", REPOSITORY,
+                     "--pattern", row["imageName"], "--dir", str(target), "--clobber"],
+                    capture_output=True, text=True, timeout=remaining,
+                )
+            except subprocess.TimeoutExpired:
+                break
+            steps.append({"role": f"{role}-release-download", "attempt": attempt,
+                          "returncode": p.returncode, "releaseTag": row["releaseTag"]})
+            if p.returncode == 0 and dmg.is_file():
+                downloaded = True
+                break
+            if attempt < 3:
+                time.sleep(min(2 ** attempt, max(0, deadline - time.monotonic())))
+        need(downloaded, f"{role}-release-download")
+        need(digest(dmg) == row["imageSha256"], f"{role}-image-digest")
+        p, attach_row = run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-plist", str(dmg)], 300, check=True)
+        steps.append(dict(attach_row, role=f"{role}-release-attach"))
+        mounts = [e["mount-point"] for e in plistlib.loads(p.stdout.encode())["system-entities"] if e.get("mount-point")]
+        need(len(mounts) == 1 and Path(mounts[0]).parent == Path("/Volumes"), f"{role}-release-mount")
+        mount = Path(mounts[0])
+        try:
+            need({"Install.pkg", "producer.json", "producer.sig"} <= set(os.listdir(mount)), f"{role}-release-members")
+            (target / "producer-root").mkdir(mode=0o700)
+            shutil.copyfile(mount / "Install.pkg", target / "Install.pkg")
+            shutil.copyfile(mount / "producer.json", target / "producer-root/producer.json")
+            shutil.copyfile(mount / "producer.sig", target / "producer-root/producer.sig")
+        finally:
+            run(["/usr/bin/hdiutil", "detach", str(mount)], 45)
+            dmg.unlink(missing_ok=True)
+        producer = json.loads((target / "producer-root/producer.json").read_text())["releaseSet"]["current"]
+        need((producer["release"], producer["packageVersion"], producer["packageSha256"])
+             == (row["release"], row["packageVersion"], row["packageSha256"]), f"{role}-producer-identity")
+        package = target / "Install.pkg"
+        need(digest(package) == row["packageSha256"], f"{role}-package-digest")
+    else:
+        download(row["artifactId"], ("MobileReleaseKit.pkg", "PREPARED.json"), "prepared")
+        # The signed producer descriptor and signature come from the carrier run
+        # that authenticated this exact package (the installer reads them beside it).
+        download(row["carrierArtifactId"], ("producer-root/producer.json", "producer-root/producer.sig"), "carrier")
+        producer = json.loads((target / "producer-root/producer.json").read_text())["releaseSet"]["current"]
+        need((producer["release"], producer["packageVersion"], producer["packageSha256"])
+             == (row["release"], row["packageVersion"], row["packageSha256"]), f"{role}-producer-identity")
+        # The bundled installer admits only the fixed package names "Install.pkg" or
+        # "MobileReleaseKit-Request-<32 hex>.pkg" (macos_install_transaction.rs), so
+        # each role's package is installed as Install.pkg from its own directory.
+        (target / "MobileReleaseKit.pkg").rename(target / "Install.pkg")
+        package, prepared = target / "Install.pkg", json.loads((target / "PREPARED.json").read_text())
+        need(digest(package) == row["packageSha256"], f"{role}-package-digest")
+        need(prepared.get("packageVersion") == row["packageVersion"] and prepared.get("release") == row["release"]
+             and prepared.get("origin", {}).get("runId") == row["runId"], f"{role}-prepared-identity")
+        listed = {m["name"]: m["sha256"] for m in prepared.get("members", [])}
+        need(listed.get("MobileReleaseKit.pkg") == row["packageSha256"], f"{role}-prepared-member")
     signature, s1 = run(["/usr/sbin/pkgutil", "--check-signature", str(package)], 120)
     need(signature.returncode == 0 and "Developer ID Installer" in signature.stdout
          and "trusted by the Apple notary service" in signature.stdout, f"{role}-signature")

@@ -180,7 +180,10 @@ def prepare(work,commit,tree):
   command('python-build',['make','-j'+str(build_jobs()),*config['pythonMakeAssignments'],'python','platform','checksharedmods','build-details.json'],py,e,cenv,1800)
  runtime=work/'runtime';runtime.mkdir()
  copy(py/'python',runtime/'python/bin/python3');os.chmod(runtime/'python/bin/python3',0o755)
- for name in I.SOURCE_LIBRARIES:copy(deps/'lib'/name,runtime/'python/lib'/name)
+ for name in I.SOURCE_LIBRARIES:
+  copy(deps/'lib'/name,runtime/'python/lib'/name)
+  os.chmod(runtime/'python/lib'/name,0o755)
+ command('strip-runtime-elf',['/usr/bin/strip','--strip-unneeded','--remove-section=.comment','--remove-section=.note',str(runtime/'python/bin/python3'),*[str(runtime/'python/lib'/name) for name in I.SOURCE_LIBRARIES]],work,e,env)
  for p in sorted((py/'Lib').rglob('*')):
   if p.is_file():
    dest,_=I.source_stdlib_destination(p.relative_to(py/'Lib').as_posix())

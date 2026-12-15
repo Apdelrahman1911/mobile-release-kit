@@ -31,6 +31,30 @@ class UpdateCheckSelectionTests(unittest.TestCase):
     def test_valid_upgrade_selection(self):
         self.assertEqual(M.load_selection(write(VALID))["next"]["release"], "macos26-arm64-desktop-05")
 
+    def test_immutable_release_reference_selection_validated_strictly(self):
+        rel = copy.deepcopy(VALID)
+        rel["previous"] = {
+            "releaseTag": "desktop-v0.2.13",
+            "imageName": "MobileReleaseKit-0.2.13-macos-arm64-Install.dmg",
+            "imageSha256": "a" * 64,
+            "packageSha256": "b" * 64,
+            "packageVersion": "0.2.13",
+            "release": "macos26-arm64-desktop-19",
+        }
+        rel["next"]["packageVersion"] = "0.2.14"
+        rel["next"]["release"] = "macos26-arm64-desktop-20"
+        self.assertEqual(M.load_selection(write(rel))["previous"]["releaseTag"], "desktop-v0.2.13")
+        for mut in (
+            lambda r: r["previous"].update(releaseTag="desktop-v0.2.12"),
+            lambda r: r["previous"].update(imageName="Other-0.2.13.dmg"),
+            lambda r: r["previous"].update(imageSha256="A" * 64),
+            lambda r: r["previous"].update(runId="12345"),
+        ):
+            bad = copy.deepcopy(rel)
+            mut(bad)
+            with self.assertRaises(M.Failed):
+                M.load_selection(write(bad))
+
     def test_refuses_non_upgrade_and_malformed_rows(self):
         cases = []
         same = copy.deepcopy(VALID); same["next"]["packageVersion"] = "0.1.4"; cases.append(same)

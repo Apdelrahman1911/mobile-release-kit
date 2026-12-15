@@ -146,7 +146,8 @@ def main():
                                   capture_output=True, text=True, timeout=30).stdout
         if cli('--version').strip() != 'mrk application-observation protocol 1':
             raise RuntimeError('Installed CLI protocol version differs')
-        capabilities = json.loads(cli('capabilities', '--json'))
+        capabilities_text = cli('capabilities', '--json'); (ev / 'capabilities.json').write_text(capabilities_text)
+        capabilities = json.loads(capabilities_text)
         if capabilities['protocolVersion'] != 1 or capabilities['serviceTransportImplemented'] is not True:
             raise RuntimeError('Installed CLI transport capability differs')
         step('installed-cli', path='/usr/bin/mrk', protocolVersion=capabilities['protocolVersion'])

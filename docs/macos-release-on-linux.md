@@ -41,3 +41,8 @@ The stages chain inside one run. When a commit omits an earlier stage, a later s
 2. Append the previous published release to `producer-history.json` `acceptedPredecessors`. Take the row from that release's Install image `producer.json` (`releaseSet.current`); its sha256 must equal `descriptorSha256` in the release manifest.
 3. Push one commit with all of `[prepare] [build] [notarize] [package] [image] [remove] [live] [lint]`. Once it passes, pin the run ids.
 4. After the pull request is merged, dispatch the workflow on `main` with `stages` set to all of those plus `[release]`. Check the draft's asset digests against `RELEASE-MANIFEST.json`, then publish it. Published releases are never edited or replaced.
+
+## Permanent live-test reference & retired Mac-runner workflows
+
+- `live-media` / `live-install` (`update` and `fresh-published`) fetch the published `desktop-v0.2.13` `Install.dmg` directly from the immutable GitHub Release (`releaseTag` + pinned `imageSha256` + `packageSha256`) rather than expiring GitHub Actions build artifacts.
+- Legacy Mac-runner build, signing, and packaging workflows (`desktop-macos-installed.yml`, `desktop-macos-update-parts.yml`, `desktop-macos-update-check.yml`, `desktop-macos-release-ui.yml`, `desktop-macos-candidate-*.yml`, `desktop-macos-android-support-signing.yml`, `desktop-macos-github-seal.yml`, `desktop-macos-python-runtime-signing.yml`, `desktop-macos-store-runtime.yml`, `desktop-macos-local-signing.yml`, `desktop-macos-components.yml`, `desktop-macos-cpython-source-build*.yml`, and `desktop-macos-normal-compile.yml`) are disabled in GitHub Actions and superseded by `.github/workflows/macos-release-linux.yml`. Their historical YAML files remain in-tree only where read by legacy offline contract tests.

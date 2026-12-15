@@ -15,6 +15,12 @@ name: macOS release on Linux
 #   [prepare]   SOURCE selections, Python projection, signed tools, Store and runtime composition.
 #   [pysign]    sign that python3 with Developer ID Application (rcodesign); macos-26 only verifies and
 #               probes it; the capsule receipt is written and admitted on ubuntu.
+#   [tools]     build github-seal from source + extract immutable desktop-v0.2.14 history-provider on
+#               ubuntu-24.04, sign both with Developer ID Application (rcodesign), verify/probe on
+#               macos-26, and write the Linux-signed GitHub tools capsule on ubuntu.
+#   [store]     cross-build Ruby 3.3.14 + OpenSSL 3.5.9 + libyaml 0.2.5 + Bundler 4.0.16 + Fastlane
+#               2.235.0 on ubuntu-24.04, sign every Mach-O with Developer ID Application (rcodesign),
+#               verify/probe on macos-26, and write the Linux-signed Store capsule on ubuntu.
 #   [build]     (with [prepare]) cross-build every component, sign each with rcodesign in the Mac
 #               route's order, stage the app with the stager and seal it inside-out; macos-26 only
 #               runs Apple codesign --verify on the result.
@@ -34,7 +40,11 @@ on:
       - desktop/tools/macos_linux_suppliers.py
       - desktop/tools/macos_linux_release.py
       - desktop/tools/macos_linux_cpython_supplier.py
+      - desktop/tools/macos_linux_github_tools.py
+      - desktop/tools/macos_linux_store_supplier.py
       - desktop/tools/macos_linux_prepare.py
+      - desktop/tools/macos_store_component.py
+      - desktop/tools/macos_store_signing.py
       - desktop/macos-installed-inputs/**
       - desktop/tools/macos_cpython_source_*
       - desktop/tools/stage_macos_installed.py
@@ -621,6 +631,366 @@ jobs:
           path: |
             ${{ runner.temp }}/capsule/python3
             ${{ runner.temp }}/capsule/python-signed-receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  tools-build:
+    name: Build github-seal from source and extract immutable history-provider on ubuntu-24.04
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[tools]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'false'
+          install_packaging_tools: 'true'
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: ${{ env.MACOS_MIN }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - name: Install Rust toolchain for aarch64-apple-darwin
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          rustup default "$RUSTUP_TOOLCHAIN"
+      - name: Cross-build mrk-github-seal and extract immutable desktop-v0.2.14 history-provider
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_github_tools.py build-seal --out "$RUNNER_TEMP/tools-unsigned"
+          python3 -I desktop/tools/macos_linux_github_tools.py extract-history --out "$RUNNER_TEMP/tools-unsigned"
+          sha256sum -- "$RUNNER_TEMP/tools-unsigned/"*
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-github-tools-unsigned
+          path: ${{ runner.temp }}/tools-unsigned/
+          retention-days: 7
+          if-no-files-found: error
+
+  tools-sign:
+    name: Sign GitHub tool capsules with Developer ID Application on ubuntu-24.04 (rcodesign)
+    needs: tools-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-github-tools-unsigned
+          path: ${{ runner.temp }}/in
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Sign gh and mrk-github-seal with rcodesign
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_github_tools.py sign --input "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/signed"
+      - name: Wipe key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/signed
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-github-tools-unreceipted
+          path: ${{ runner.temp }}/signed/
+          retention-days: 7
+          if-no-files-found: error
+
+  tools-probe:
+    name: Live runtime only - codesign strict verify and probes for GitHub tools on macos-26
+    needs: tools-sign
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-github-tools-unreceipted
+          path: ${{ runner.temp }}/in
+      - name: Strict codesign verification and functional probes on macos-26
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_github_tools.py probe --input "$RUNNER_TEMP/in" --output "$RUNNER_TEMP/tools-native-probe.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-github-tools-probe
+          path: ${{ runner.temp }}/tools-native-probe.json
+          retention-days: 7
+          if-no-files-found: error
+
+  tools-receipt:
+    name: Write and validate Linux-signed GitHub tool capsules on ubuntu-24.04
+    needs: [tools-sign, tools-probe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-github-tools-unreceipted
+          path: ${{ runner.temp }}/in
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-github-tools-probe
+          path: ${{ runner.temp }}/probe
+      - name: Emit signed capsules and validate with tool_signed_receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_github_tools.py receipt --input "$RUNNER_TEMP/in" \
+            --native "$RUNNER_TEMP/probe/tools-native-probe.json" --out "$RUNNER_TEMP/capsules"
+          { echo "### Linux-signed GitHub tool capsules"; echo '```json'; cat "$RUNNER_TEMP/capsules/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-github-tools-linux
+          path: ${{ runner.temp }}/capsules/
+          retention-days: 90
+          if-no-files-found: error
+
+  store-build:
+    name: Cross-build macOS Store runtime (Ruby 3.3.14 + Fastlane) on ubuntu-24.04
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[store]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'false'
+          install_packaging_tools: 'false'
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: ${{ env.MACOS_MIN }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - name: Install host build headers for host Ruby 3.3.14
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends autoconf bison build-essential libssl-dev libyaml-dev zlib1g-dev libffi-dev
+      - name: Cross-build OpenSSL 3.5.9, libyaml 0.2.5, Ruby 3.3.14 and locked gems
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_store_supplier.py build --out "$RUNNER_TEMP/store-unsigned"
+          sha256sum -- "$RUNNER_TEMP/store-unsigned/"*
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-store-unsigned-linux
+          path: ${{ runner.temp }}/store-unsigned/
+          retention-days: 7
+          if-no-files-found: error
+
+  store-sign:
+    name: Sign every Mach-O in Store runtime with Developer ID Application on ubuntu-24.04 (rcodesign)
+    needs: store-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-store-unsigned-linux
+          path: ${{ runner.temp }}/in
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Sign every Mach-O in the Store runtime with rcodesign
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_store_supplier.py sign --input "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/signed"
+      - name: Wipe key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/signed
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-store-unreceipted-linux
+          path: ${{ runner.temp }}/signed/
+          retention-days: 7
+          if-no-files-found: error
+
+  store-probe:
+    name: Live runtime only - codesign strict verify and Store runtime probes on macos-26
+    needs: store-sign
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-store-unreceipted-linux
+          path: ${{ runner.temp }}/in
+      - name: Strict codesign verification and verify_macos_store_runtime.rb probes on macos-26
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_store_supplier.py probe --input "$RUNNER_TEMP/in" --output "$RUNNER_TEMP/store-native-probe.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-store-probe-linux
+          path: ${{ runner.temp }}/store-native-probe.json
+          retention-days: 7
+          if-no-files-found: error
+
+  store-receipt:
+    name: Store signing receipt (ubuntu-24.04)
+    needs: [store-sign, store-probe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-store-unreceipted-linux
+          path: ${{ runner.temp }}/in
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-store-probe-linux
+          path: ${{ runner.temp }}/probe
+      - name: Emit signed Store capsule and receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_store_supplier.py receipt --input "$RUNNER_TEMP/in" \
+            --native "$RUNNER_TEMP/probe/store-native-probe.json" --out "$RUNNER_TEMP/capsule" | tee "$RUNNER_TEMP/summary.json"
+          { echo "### Linux-signed Store runtime capsule"; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: store-signed-aarch64-apple-darwin-linux
+          path: |
+            ${{ runner.temp }}/capsule/store-signed.tar.gz
+            ${{ runner.temp }}/capsule/store-signed-receipt.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
@@ -2229,7 +2599,8 @@ jobs:
           import json, os, sys
           nxt = json.load(open(sys.argv[1]))
           nxt.update(artifactId=os.environ["PREPARED"], carrierArtifactId=os.environ["CARRIER"])
-          previous = {"runId": "47041354590", "artifactId": "15709214049", "carrierArtifactId": "15713705900",
+          previous = {"releaseTag": "desktop-v0.2.13", "imageName": "MobileReleaseKit-0.2.13-macos-arm64-Install.dmg",
+                      "imageSha256": "7126891a0112b3e96b6cdaecd9b7fcbb5506eee219e47756852f6da8443fb24b",
                       "packageSha256": "d0df7c173ffec354f77da65bc3799a4f8ad821e12349954fe9756a83d3a19cf3",
                       "packageVersion": "0.2.13", "release": "macos26-arm64-desktop-19"}
           print(json.dumps({"schemaVersion": 1, "previous": previous, "next": nxt,
@@ -2254,7 +2625,9 @@ jobs:
       matrix:
         # fresh-published runs the unchanged fresh mode on the published, Mac-built 0.2.13
         # (the selection's previous row) as the reference for the Linux-built first launch.
-        mode: [fresh, update, remove, uninstaller, delete-data, fresh-published]
+        # prepare-quit installs this media, runs Build tools > Prepare and quit, answers the
+        # ordinary quit sheet, checks no installed process remains, then reopens the app (#47).
+        mode: [fresh, update, remove, uninstaller, delete-data, fresh-published, prepare-quit]
     env:
       BASH_ENV: ''
       ENV: ''
@@ -2940,6 +3313,11 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-path: ${{ runner.temp }}/release/*
+      - name: Verify the attestation of every release file before anything is published
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: desktop/tools/verify_release_attestations.sh "$RUNNER_TEMP/release" "$GITHUB_SHA"
       - name: Create the draft release (new tag only; published releases stay immutable)
         if: github.ref == 'refs/heads/main'
         shell: bash
