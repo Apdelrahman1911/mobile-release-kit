@@ -285,47 +285,60 @@ puts "Installed #{locked.length} locked gems cleanly."
 '''
 
 
-def write_cross_rbconfig_shim(shim_dir: Path, target_rbconfig: Path, prefix: Path, sdk: str, macos_min: str) -> None:
+def write_cross_rbconfig_shim(shim_dir: Path, target_rbconfig: Path, prefix: Path, host_ruby: Path, sdk: str, macos_min: str) -> None:
     """Create an rbconfig.rb shim loaded by host Ruby to cross-compile Darwin arm64 gem C extensions."""
     shim_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cc_cmd = f"/usr/bin/clang-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+    cxx_cmd = f"/usr/bin/clang++-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
     cfl = f"-O2 -fPIC --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
     lfl = f"--target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
     ldshared = f"/usr/bin/clang-18 -dynamic -bundle -Wl,-undefined,dynamic_lookup {lfl}"
     ldsharedxx = f"/usr/bin/clang++-18 -dynamic -bundle -Wl,-undefined,dynamic_lookup {lfl}"
-    rb = f'''# frozen_string_literal: true
+    rb = f'''# frozen_string_literal: false
 # Cross-compilation RbConfig shim for building macOS arm64 Ruby C extensions on Linux.
+CROSS_COMPILING = "arm64-darwin25" unless defined? CROSS_COMPILING
 original = File.read({str(target_rbconfig)!r})
 # Point TOPDIR at the staged cross-built Ruby prefix rather than host Ruby's location.
 patched = original.sub(/TOPDIR = .*$/, "TOPDIR = " + {str(prefix)!r} + ".freeze")
-# Avoid cross-version mismatch check if patchlevel differs; we run matching Ruby 3.3.14.
 eval(patched, TOPLEVEL_BINDING, {str(target_rbconfig)!r}, 1)
 
-RbConfig::CONFIG["CC"] = "/usr/bin/clang-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-RbConfig::CONFIG["CXX"] = "/usr/bin/clang++-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-RbConfig::CONFIG["CPP"] = "/usr/bin/clang-18 -E --target=arm64-apple-macos{macos_min} -isysroot {sdk}"
-RbConfig::CONFIG["AR"] = "llvm-ar-18"
-RbConfig::CONFIG["RANLIB"] = "llvm-ranlib-18"
-RbConfig::CONFIG["NM"] = "llvm-nm-18"
-RbConfig::CONFIG["STRIP"] = "llvm-strip-18"
-RbConfig::CONFIG["CFLAGS"] = {cfl!r}
-RbConfig::CONFIG["CXXFLAGS"] = {cfl!r}
-RbConfig::CONFIG["CPPFLAGS"] = "-isysroot {sdk}"
-RbConfig::CONFIG["LDFLAGS"] = {lfl!r}
-RbConfig::CONFIG["DLDFLAGS"] = "-Wl,-undefined,dynamic_lookup {lfl}"
-RbConfig::CONFIG["LDSHARED"] = {ldshared!r}
-RbConfig::CONFIG["LDSHAREDXX"] = {ldsharedxx!r}
-RbConfig::CONFIG["LIBRUBYARG"] = ""
-RbConfig::CONFIG["LIBRUBYARG_STATIC"] = ""
-RbConfig::CONFIG["LIBRUBYARG_SHARED"] = ""
-RbConfig::CONFIG["LIBS"] = ""
-RbConfig::CONFIG["SOLIBS"] = ""
-RbConfig::CONFIG["DLDLIBS"] = ""
-RbConfig::CONFIG["MAINLIBS"] = ""
-RbConfig::CONFIG["optflags"] = "-O2"
-RbConfig::CONFIG["debugflags"] = ""
-RbConfig::CONFIG["warnflags"] = ""
-RbConfig::CONFIG["CCDLFLAGS"] = "-fPIC"
-RbConfig::MAKEFILE_CONFIG.merge!(RbConfig::CONFIG)
+overrides = {{
+  "CC" => {cc_cmd!r},
+  "CXX" => {cxx_cmd!r},
+  "CPP" => "/usr/bin/clang-18 -E --target=arm64-apple-macos{macos_min} -isysroot {sdk}",
+  "AR" => "llvm-ar-18",
+  "RANLIB" => "llvm-ranlib-18",
+  "NM" => "llvm-nm-18",
+  "STRIP" => "llvm-strip-18",
+  "CFLAGS" => {cfl!r},
+  "CXXFLAGS" => {cfl!r},
+  "CPPFLAGS" => "-isysroot {sdk}",
+  "LDFLAGS" => {lfl!r},
+  "DLDFLAGS" => "-Wl,-undefined,dynamic_lookup {lfl}",
+  "LDSHARED" => {ldshared!r},
+  "LDSHAREDXX" => {ldsharedxx!r},
+  "LIBRUBYARG" => "",
+  "LIBRUBYARG_STATIC" => "",
+  "LIBRUBYARG_SHARED" => "",
+  "LIBS" => "",
+  "SOLIBS" => "",
+  "DLDLIBS" => "",
+  "MAINLIBS" => "",
+  "optflags" => "-O2",
+  "debugflags" => "",
+  "warnflags" => "",
+  "CCDLFLAGS" => "-fPIC",
+}}
+overrides.each do |k, v|
+  RbConfig::CONFIG[k] = v.dup
+  RbConfig::MAKEFILE_CONFIG[k] = v.dup
+end
+
+module RbConfig
+  def self.ruby
+    {str(host_ruby)!r}
+  end
+end
 '''
     (shim_dir / "rbconfig.rb").write_text(rb)
 
@@ -484,18 +497,25 @@ def cmd_build(args: argparse.Namespace) -> None:
                     dst_hdr.chmod(0o644)
         need((hdr_dst / "ruby.h").is_file() and (hdr_dst / "ruby/version.h").is_file(), "common-ruby-headers")
 
-        # Locate cross-built rbconfig.rb and verify host_cpu == arm64 and host_os starts with darwin
+        # Locate cross-built rbconfig.rb and verify target_cpu == arm64 and target_os starts with darwin
         rbconfigs = list(runtime_dir.glob(f"lib/ruby/{RUBY_API}/*/rbconfig.rb"))
         need(len(rbconfigs) == 1, f"target-rbconfig-count:{len(rbconfigs)}")
         target_rbconfig = rbconfigs[0]
         rbc_text = target_rbconfig.read_text()
-        need('CONFIG["host_cpu"] = "arm64"' in rbc_text or 'CONFIG["host_cpu"] = "aarch64"' in rbc_text,
-             "target-rbconfig-cpu")
-        # Ensure host_cpu matches projected_smoke ("arm64") if GNU canonicalized it to aarch64
-        if 'CONFIG["host_cpu"] = "aarch64"' in rbc_text:
-            rbc_text = rbc_text.replace('CONFIG["host_cpu"] = "aarch64"', 'CONFIG["host_cpu"] = "arm64"')
-            target_rbconfig.write_text(rbc_text)
-        need('CONFIG["host_os"] = "darwin' in rbc_text, "target-rbconfig-os")
+        need(
+            re.search(r'CONFIG\["(?:target|host)_cpu"\]\s*=\s*"(?:arm64|aarch64)"', rbc_text) is not None,
+            "target-rbconfig-cpu",
+        )
+        # Ensure host_cpu / target_cpu matches projected_smoke ("arm64") if GNU canonicalized it to aarch64
+        updated_rbc = rbc_text.replace('CONFIG["target_cpu"] = "aarch64"', 'CONFIG["target_cpu"] = "arm64"')
+        updated_rbc = updated_rbc.replace('CONFIG["host_cpu"] = "aarch64"', 'CONFIG["host_cpu"] = "arm64"')
+        if updated_rbc != rbc_text:
+            target_rbconfig.write_text(updated_rbc)
+            rbc_text = updated_rbc
+        need(
+            re.search(r'CONFIG\["(?:target|host)_os"\]\s*=\s*"darwin', rbc_text) is not None,
+            "target-rbconfig-os",
+        )
 
         # 5. Copy first-party tooling, CA bundle, licenses, and relocatable bundle wrappers
         run_checked([
@@ -523,7 +543,7 @@ def cmd_build(args: argparse.Namespace) -> None:
 
         # 6. Cross-install Bundler 4.0.16 and all locked gems (cross-compiling the 5 native C gem extensions)
         shim_dir = work / "rbconfig-shim"
-        write_cross_rbconfig_shim(shim_dir, target_rbconfig, runtime_dir, sdk, macos_min)
+        write_cross_rbconfig_shim(shim_dir, target_rbconfig, runtime_dir, host_ruby, sdk, macos_min)
         installer_rb = work / "cross_install_gems.rb"
         installer_rb.write_text(CROSS_GEM_INSTALLER_RB)
         run_checked([
