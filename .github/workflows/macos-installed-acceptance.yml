@@ -1,0 +1,158 @@
+name: macOS Installed Acceptance (#17 & #62)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-installed-acceptance.yml'
+      - 'desktop/tools/verify_macos_installed_journeys.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-installed-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-acceptance:
+    name: "Installed desktop-v0.2.14 acceptance on macos-26 (#17 Git timing & #62 Android journey)"
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: desktop-v0.2.14
+      DMG_NAME: MobileReleaseKit-0.2.14-macos-arm64-Install.dmg
+      DMG_SHA256: 36ca7629f2ea6023d97688fac35c01c963ae44c8891c5519f9a63e08981256af
+      GRADLE_VERSION: 8.14.5
+      GRADLE_SHA256: 6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854
+      INSTALLED_RELEASE: macos26-arm64-desktop-20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download and verify published desktop-v0.2.14 Install DMG against SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/release-0214"
+          mkdir -p "$dl"
+          gh release download "$RELEASE_TAG" \
+            --repo Apdelrahman1911/mobile-release-kit \
+            --pattern "$DMG_NAME" \
+            --pattern SHA256SUMS \
+            --dir "$dl"
+          cd "$dl"
+          grep -F "  $DMG_NAME" SHA256SUMS > dmg.sha256
+          shasum -a 256 -c dmg.sha256
+          actual="$(shasum -a 256 "$DMG_NAME" | awk '{print $1}')"
+          [ "$actual" = "$DMG_SHA256" ]
+          echo "Verified $DMG_NAME sha256=$actual"
+
+      - name: Install desktop-v0.2.14 on macos-26 and verify installed CLI and GUI launch
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/evidence"
+          mkdir -p "$out"
+          sw_vers | tee "$out/host-env.txt"
+          uname -a | tee -a "$out/host-env.txt"
+          id | tee -a "$out/host-env.txt"
+
+          plist="$RUNNER_TEMP/attach.plist"
+          /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -plist \
+            "$RUNNER_TEMP/release-0214/$DMG_NAME" > "$plist"
+          mnt="$(python3 -c 'import plistlib, sys; d=plistlib.load(open(sys.argv[1], "rb")); print([e["mount-point"] for e in d["system-entities"] if e.get("mount-point")][0])' "$plist")"
+          echo "Mounted DMG at $mnt"
+          pkg="$mnt/Install.pkg"
+          [ -f "$pkg" ]
+          pkgutil --check-signature "$pkg" | tee "$out/pkg-signature.txt"
+          sudo /usr/sbin/installer -verboseR -pkg "$pkg" -target / | tee "$out/installer.log"
+          /usr/bin/hdiutil detach "$mnt" -force || true
+
+          mrk="/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app/Contents/MacOS/mrk"
+          [ -x "$mrk" ]
+          "$mrk" --version | tee "$out/mrk-version.txt"
+          "$mrk" capabilities | tee "$out/mrk-capabilities.json"
+
+          # Launch installed app briefly and capture a live window screenshot
+          open -a "/Applications/Mobile Release Kit.app"
+          sleep 6
+          pgrep -fl "mobile-release-kit-desktop" | tee "$out/app-process.txt"
+          screencapture -x "$out/macos26-installed-app-launch.png" || true
+          osascript -e 'tell application "Mobile Release Kit" to quit' || true
+          sleep 2
+
+      - name: "Issue #17 — Re-measure GitLocalRepository (GitCli Checked) timing using installed 0.2.14 runtime"
+        run: |
+          set -euo pipefail
+          rt="/Library/Application Support/MobileReleaseKit/versions/$INSTALLED_RELEASE/runtime"
+          "$rt/python/bin/python3" -I -B \
+            desktop/tools/verify_macos_installed_journeys.py \
+            --core-zip "$rt/core.zip" \
+            git-timing \
+            --out "$RUNNER_TEMP/evidence/git-timing-result.json"
+
+      - name: "Issue #62 — Prepare pinned Gradle 8.14.5 and run end-to-end Android project journey (no Store contact)"
+        run: |
+          set -euo pipefail
+          gdir="$RUNNER_TEMP/gradle"
+          mkdir -p "$gdir"
+          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o "$gdir/gradle.zip"
+          actual="$(shasum -a 256 "$gdir/gradle.zip" | awk '{print $1}')"
+          [ "$actual" = "$GRADLE_SHA256" ]
+          unzip -q "$gdir/gradle.zip" -d "$gdir"
+          gradle_bin="$gdir/gradle-${GRADLE_VERSION}/bin/gradle"
+          [ -x "$gradle_bin" ]
+
+          java_home="${JAVA_HOME_17_arm64:-${JAVA_HOME_21_arm64:-${JAVA_HOME:-}}}"
+          [ -n "$java_home" ] && [ -d "$java_home" ]
+          android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+          [ -d "$android_home" ]
+          echo "Using JAVA_HOME=$java_home ANDROID_HOME=$android_home"
+
+          # Ensure Android SDK platform 35 and build-tools 35.0.0 exist for the fixture
+          sdkmanager="$android_home/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$android_home/platforms/android-35" ] || [ ! -d "$android_home/build-tools/35.0.0" ]; then
+            if [ -x "$sdkmanager" ]; then
+              yes | JAVA_HOME="$java_home" "$sdkmanager" --sdk_root="$android_home" \
+                "platforms;android-35" "build-tools;35.0.0" >/dev/null || true
+            fi
+          fi
+
+          rt="/Library/Application Support/MobileReleaseKit/versions/$INSTALLED_RELEASE/runtime"
+          "$rt/python/bin/python3" -I -B \
+            desktop/tools/verify_macos_installed_journeys.py \
+            --core-zip "$rt/core.zip" \
+            android-journey \
+            --out "$RUNNER_TEMP/evidence/android-journey-result.json" \
+            --gradle "$gradle_bin" \
+            --java-home "$java_home" \
+            --android-home "$android_home"
+
+      - name: Write step summary
+        if: always()
+        run: |
+          {
+            echo "## macOS Installed Acceptance (desktop-v0.2.14 on macos-26)"
+            if [ -f "$RUNNER_TEMP/evidence/git-timing-result.json" ]; then
+              echo "### Issue #17 — Git timing"
+              echo '```json'
+              cat "$RUNNER_TEMP/evidence/git-timing-result.json"
+              echo '```'
+            fi
+            if [ -f "$RUNNER_TEMP/evidence/android-journey-result.json" ]; then
+              echo "### Issue #62 — Android Gradle journey"
+              echo '```json'
+              cat "$RUNNER_TEMP/evidence/android-journey-result.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: macos26-installed-acceptance-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 30
+          if-no-files-found: warn
