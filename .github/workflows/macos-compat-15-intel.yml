@@ -116,10 +116,10 @@ jobs:
           for bin in mrk-macos-entry mobile-release-kit-desktop mrk-android-register mrk-macos-launcher mrk-vault-keychain mrk mrk-macos-remove mrk-macos-install; do
             rcodesign sign "$out/$bin"
             # Static Mach-O verification on ubuntu-24.04 before handing off to macOS live execution
-            arches="$("$LLVM_LIPO" -archs "$out/$bin")"
-            [ "$arches" = "$CLANG_ARCH" ]
-            minos="$(llvm-objdump-18 --macho --private-headers "$out/$bin" | awk '/minos /{print $2; exit}')"
-            [ "$minos" = "$MACOS_MIN" ]
+            arches="$("$LLVM_LIPO" -archs "$out/$bin" | xargs)"
+            [ "$arches" = "$CLANG_ARCH" ] || { echo "UNEXPECTED ARCH in $bin: got '$arches', want '$CLANG_ARCH'"; exit 1; }
+            minos="$(llvm-objdump-18 --macho --private-headers "$out/$bin" | awk '/minos /{if (!v) v=$2} END{print v}')"
+            [ "$minos" = "$MACOS_MIN" ] || [ "$minos" = "${MACOS_MIN}.0" ] || { echo "UNEXPECTED MINOS in $bin: got '$minos', want '$MACOS_MIN'"; exit 1; }
             llvm-objdump-18 --macho --dylibs-used "$out/$bin" | tail -n +2 | while read -r lib _; do
               case "$lib" in
                 /usr/lib/*|/System/Library/*) ;;

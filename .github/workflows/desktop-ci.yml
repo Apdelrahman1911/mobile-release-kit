@@ -229,7 +229,7 @@ jobs:
           set -euo pipefail
           bin="desktop/.ci-target/${TARGET}/debug/mobile-release-kit-desktop"
           [ -f "$bin" ]
-          arches="$("$LLVM_LIPO" -archs "$bin")"
+          arches="$("$LLVM_LIPO" -archs "$bin" | xargs)"
           echo "Cross-compiled $bin arches=$arches"
           [ "$arches" = "$EXPECTED_ARCH" ]
           PYTHONPATH=src python3 -I -B - "$bin" <<'PY'
