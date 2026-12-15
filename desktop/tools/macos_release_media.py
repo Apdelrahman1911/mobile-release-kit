@@ -340,7 +340,9 @@ def preflight():
 
     tools = json_data(inputs / "github-tool-signing.json")["tools"]
     python = json_data(inputs / "python-signed-runtime-binding.json")["targets"][TARGET]
-    store = json_data(inputs / "store-signed-retained-transport.json")["targets"][TARGET]["transport"]
+    store_retained = json_data(inputs / "store-signed-retained-transport.json")["targets"][TARGET]
+    store = (store_retained["transport"] if store_retained is not None
+             else json_data(inputs / "store-signed-component.json")["targets"][TARGET])
     support = Path(".github/actions/macos-retained-android-support/action.yml").read_text()
     supplier = Path(".github/workflows/desktop-macos-update-parts.yml").read_text()
     support_id, = re.findall(r"artifact-ids: '([1-9][0-9]+)'", support)
