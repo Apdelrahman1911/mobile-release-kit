@@ -19,6 +19,8 @@ Each job runs only when its tag is in the head commit message (never put a tag i
 | Tag | Job | Runner |
 |---|---|---|
 | `[prepare]` | runtime/Store selection, signed Python projection, Store restore, runtime composition, packaging selection, Android support | ubuntu |
+| `[tools]` | cross-build `mrk-github-seal` + extract immutable `desktop-v0.2.14` `gh`, Developer ID sign both (`rcodesign`), strict `codesign` & probes on `macos-26`, emit Linux-signed GitHub tools capsule | ubuntu (+ macos-26 verify) |
+| `[store]` | cross-build Ruby 3.3.14 + OpenSSL 3.5.9 + libyaml 0.2.5 + Bundler 4.0.16 + Fastlane 2.235.0, Developer ID sign every Mach-O (`rcodesign`), strict `codesign` & `verify_macos_store_runtime.rb` probes on `macos-26`, emit Linux-signed Store capsule | ubuntu (+ macos-26 verify) |
 | `[build]` | cross-compile, Developer ID sign and stage the app (`build-verify`: Apple `codesign --verify`) | ubuntu (+ macos-26 verify) |
 | `[notarize]` | notarize and staple app, payload and launcher; final ticket-bound input (`notarize-verify`: stapler, spctl, syspolicy_check) | ubuntu (+ macos-26 verify) |
 | `[package]` | `mrk-macos-install`, scripts-only component, product, Installer sign, notarize, staple (`package-verify`) | ubuntu (+ macos-26 verify) |

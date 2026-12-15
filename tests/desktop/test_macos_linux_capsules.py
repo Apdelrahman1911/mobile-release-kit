@@ -110,6 +110,10 @@ class LinuxMacosCapsulesEnrollmentTests(unittest.TestCase):
                     "searchRestored": True,
                     "defaultUnchanged": True,
                 }],
+                "originalCalls": [
+                    {"role": "sign-github-seal", "entered": True, "returned": True, "capturesSettled": True, "returncode": 0},
+                    {"role": "sign-github-seal-verify", "entered": True, "returned": True, "capturesSettled": True, "returncode": 0},
+                ],
             }
             return HELPER.tool_canonical(payload) + b"\n"
 
