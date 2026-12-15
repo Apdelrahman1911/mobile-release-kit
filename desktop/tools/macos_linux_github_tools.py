@@ -31,6 +31,8 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -250,6 +252,44 @@ def cmd_build_seal(args: argparse.Namespace) -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _xar_extract_files(pkg: bytes) -> dict[str, bytes]:
+    """Read all regular file members from a xar v1 product archive in pure Python."""
+    need(len(pkg) >= 28 and pkg[:4] == b"xar!", "xar-magic")
+    _magic, hdr_size, _ver, toc_len_comp, _toc_len_uncomp, _cksum = struct.unpack(">4sHHQQI", pkg[:28])
+    heap_offset = hdr_size + toc_len_comp
+    need(heap_offset <= len(pkg), "xar-toc-bounds")
+    toc_xml = zlib.decompress(pkg[hdr_size:heap_offset])
+    root = ET.fromstring(toc_xml)
+    toc = root.find("toc")
+    need(toc is not None, "xar-toc-missing")
+    result: dict[str, bytes] = {}
+
+    def walk(node: ET.Element, prefix: str) -> None:
+        for child in node.findall("file"):
+            name = child.findtext("name") or ""
+            rel = f"{prefix}/{name}" if prefix else name
+            ftype = child.findtext("type")
+            if ftype == "directory":
+                walk(child, rel)
+            elif ftype == "file":
+                data = child.find("data")
+                if data is None:
+                    continue
+                offset = int(data.findtext("offset") or "0")
+                length = int(data.findtext("length") or "0")
+                enc = data.find("encoding")
+                style = enc.attrib.get("style", "") if enc is not None else ""
+                raw = pkg[heap_offset + offset:heap_offset + offset + length]
+                if "gzip" in style:
+                    raw = gzip.decompress(raw)
+                elif "zlib" in style:
+                    raw = zlib.decompress(raw)
+                result[rel] = raw
+
+    walk(toc, "")
+    return result
+
+
 def _extract_odc_cpio_member(raw: bytes, suffix: str) -> bytes | None:
     """Parse a POSIX odc (070707) cpio archive in pure Python and return the file ending with suffix."""
     pos = 0
@@ -304,7 +344,7 @@ def cmd_extract_history(args: argparse.Namespace) -> None:
         for pkg in pkgs:
             if not pkg.is_file():
                 continue
-            members = stager.xar_members(pkg.read_bytes())
+            members = _xar_extract_files(pkg.read_bytes())
             for member_name, member_bytes in members.items():
                 if not member_name.endswith(("Scripts", "Payload")):
                     continue
