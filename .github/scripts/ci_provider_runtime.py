@@ -458,10 +458,10 @@ def protect_selected_runtimes(prefixes, *, uid, gid, deadline, report):
                 or type(uid) is not int or type(gid) is not int or not 60000 <= uid < 65000 or gid != uid
                 or type(deadline) not in (int, float) or not math.isfinite(deadline)):
             preparation.refuse("root-linux-identity-or-deadline")
-        if (not isinstance(prefixes, (tuple, list)) or len(prefixes) not in (3, 6)
+        if (not isinstance(prefixes, (tuple, list)) or len(prefixes) not in (2, 3, 6)
                 or any(not isinstance(row, (tuple, list)) or len(row) != 2 for row in prefixes)
-                or tuple(row[0] for row in prefixes) != (
-                    ROLES if len(prefixes) == 3 else ROLES + COMPATIBILITY_ROLES)):
+                or tuple(row[0] for row in prefixes) not in (
+                    ("python", "jdk"), ROLES, ROLES + COMPATIBILITY_ROLES)):
             preparation.refuse("prefix-roles")
         # Extend only the closed, complete role set. The original transaction
         # inventories every selected prefix before its first permission effect;

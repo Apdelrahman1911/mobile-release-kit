@@ -161,8 +161,17 @@ def check_macho_fat_dsym_and_rcodesign(root: Path, clang: str, lipo: str, dsymut
     # 4. dSYM UUID correlation (when llvm-dsymutil / dsymutil is present)
     dsym_checked = False
     if dsymutil:
+        dsym_bin_dir = root / "tool-shims"
+        dsym_bin_dir.mkdir(exist_ok=True)
+        lipo_shim = dsym_bin_dir / "lipo"
+        if not lipo_shim.exists():
+            lipo_shim.symlink_to(lipo)
+        dsym_env = {**os.environ, "PATH": f"{dsym_bin_dir}:{os.environ.get('PATH', '')}"}
         dsym_dir = root / "universal-app.dSYM"
-        run_cmd([dsymutil, str(fat), "-o", str(dsym_dir)], cwd=root, label="dsymutil-universal")
+        done = subprocess.run([dsymutil, str(fat), "-o", str(dsym_dir)], cwd=str(root), env=dsym_env,
+                              capture_output=True, text=True, timeout=120, check=False)
+        if done.returncode != 0:
+            raise SystemExit(f"darwinkit-linux-check-failed: dsymutil-universal rc={done.returncode}\n{(done.stdout or '')}\n{(done.stderr or '')}")
         dwarf_bin = dsym_dir / "Contents/Resources/DWARF/universal-app"
         require(dwarf_bin.is_file(), f"missing DWARF output: {dwarf_bin}")
         dsym_slices = inspect_macho(dwarf_bin, dsym=True)
