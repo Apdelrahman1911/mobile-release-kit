@@ -3106,29 +3106,29 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Download the four live signed inputs by artifact id
+      - name: Download the Linux-built/signed macOS capsules by artifact id
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          artifact-ids: '14247431467,14248535358'
-          run-id: '43910187343'
+          artifact-ids: '16864612780'
+          run-id: '49511085096'
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/retained/run-43910187343
+          path: ${{ runner.temp }}/retained/run-49511085096
           merge-multiple: 'false'
           digest-mismatch: error
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          artifact-ids: '14694464701'
-          run-id: '44873784176'
+          artifact-ids: '16868298049'
+          run-id: '49519459286'
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/retained/run-44873784176
+          path: ${{ runner.temp }}/retained/run-49519459286
           merge-multiple: 'false'
           digest-mismatch: error
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          artifact-ids: '14694359352'
-          run-id: '44873570232'
+          artifact-ids: '16462032640'
+          run-id: '48660555838'
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/retained/run-44873570232
+          path: ${{ runner.temp }}/retained/run-48660555838
           merge-multiple: 'false'
           digest-mismatch: error
       - name: Record every file's SHA-256
