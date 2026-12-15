@@ -1,0 +1,204 @@
+name: "macOS 15 & Intel x86_64 Compatibility (#72 & #73)"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-compat-15-intel.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-compat-15-intel-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IOL_SHA: 96a30cf0fe7153ecda978078e67d8066f8467965
+  RUSTUP_TOOLCHAIN: 1.98.1
+  CARGO_INCREMENTAL: '0'
+  MACOS_MIN: '15.0'
+
+jobs:
+  cross-build:
+    name: "Cross-compile macOS 15.0 binaries on ubuntu-24.04 (${{ matrix.target }})"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            clang_arch: arm64
+            swift_flags_var: SWIFT_MACOS_ARM64_FLAGS
+            verify_runner: macos-15
+          - target: x86_64-apple-darwin
+            clang_arch: x86_64
+            swift_flags_var: SWIFT_MACOS_X86_64_FLAGS
+            verify_runner: macos-26-intel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/ios-on-linux
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: ${{ env.MACOS_MIN }}
+          install_swift: 'true'
+
+      - name: Set up Rust toolchain for ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "${{ matrix.target }}" --no-self-update
+          rustup default "$RUSTUP_TOOLCHAIN"
+          rustc -vV | sed -n '1,4p'
+
+      - name: Cross-compile C entry/facades, Swift launcher, CLI, remover, installer and vault helper (MACOS_MIN=15.0)
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          CLANG_ARCH: ${{ matrix.clang_arch }}
+          MACOSX_DEPLOYMENT_TARGET: ${{ env.MACOS_MIN }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out-${TARGET}"
+          mkdir -p "$out"
+          release="$(python3 -c 'import json;print(json.load(open("desktop/macos-installed-inputs/build-release.json"))["release"])')"
+
+          # 1. C entry and facades with native.m (__builtin_available(macOS 26.0, *) guard)
+          cc=(clang-18 --target="${CLANG_ARCH}-apple-macos${MACOS_MIN}" -isysroot "$SDKROOT" -fuse-ld=lld -x c -std=c11 -Wall -Wextra -Werror -O2 -DMRK_ENTRY_METADATA_ONLY=1)
+          e="desktop/native/macos-installed-entry"
+          "${cc[@]}" "$e/entry.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$out/mrk-macos-entry"
+          for role in desktop resident; do
+            name=$([ "$role" = desktop ] && echo mobile-release-kit-desktop || echo mrk-android-register)
+            "${cc[@]}" -DMRK_IMAGE_SOURCE_COMMIT="\"$GITHUB_SHA\"" -DMRK_IMAGE_RELEASE_ID="\"$release\"" \
+              "$e/${role}_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$out/$name"
+          done
+
+          # 2. Swift Applications launcher (macos 15.0 target)
+          swift_flags="-target ${CLANG_ARCH}-apple-macos${MACOS_MIN} -sdk $SDKROOT"
+          # shellcheck disable=SC2086
+          "$SWIFTC" $swift_flags -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
+            -framework AppKit -framework Security desktop/native/macos-applications-launcher/main.swift \
+            -o "$out/mrk-macos-launcher"
+
+          # 3. Rust helpers and CLI (vault helper, installed CLI, remover, root installer)
+          CARGO_TARGET_DIR="$RUNNER_TEMP/t-vault" cargo build --manifest-path desktop/helpers/macos-vault-helper/Cargo.toml \
+            --locked --release --target "$TARGET"
+          cp "$RUNNER_TEMP/t-vault/$TARGET/release/mrk-vault-keychain" "$out/"
+
+          (
+            cd desktop/src-tauri
+            CARGO_TARGET_DIR="$RUNNER_TEMP/t-cli" cargo build --locked --release --no-default-features --features installed-cli \
+              --bin mrk --target "$TARGET"
+            CARGO_TARGET_DIR="$RUNNER_TEMP/t-rem" cargo build --locked --release --no-default-features --features macos-installed-remover \
+              --bin mrk-macos-remove --target "$TARGET"
+            CARGO_TARGET_DIR="$RUNNER_TEMP/t-ins" cargo build --locked --release --no-default-features --features macos-installed-installer \
+              --bin mrk-macos-install --target "$TARGET"
+          )
+          cp "$RUNNER_TEMP/t-cli/$TARGET/release/mrk" "$out/"
+          cp "$RUNNER_TEMP/t-rem/$TARGET/release/mrk-macos-remove" "$out/"
+          cp "$RUNNER_TEMP/t-ins/$TARGET/release/mrk-macos-install" "$out/"
+
+          # Ad-hoc sign on Linux (rcodesign, no cert) so arm64 macos-15 kernel allows unsigned verification execution
+          for bin in mrk-macos-entry mobile-release-kit-desktop mrk-android-register mrk-macos-launcher mrk-vault-keychain mrk mrk-macos-remove mrk-macos-install; do
+            rcodesign sign "$out/$bin"
+          done
+
+          # Record exact binary sizes and SHA-256 inventory for #72 / #73 sizing analysis
+          python3 - "$out" "$TARGET" "$MACOS_MIN" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          rows = []
+          total = 0
+          for p in sorted(root.iterdir()):
+              if not p.is_file():
+                  continue
+              data = p.read_bytes()
+              total += len(data)
+              rows.append({"name": p.name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+          report = {"target": sys.argv[2], "macosMin": sys.argv[3], "totalBytes": total, "binaries": rows}
+          (root / "inventory.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          PY
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos15-compat-${{ matrix.target }}
+          path: ${{ runner.temp }}/out-${{ matrix.target }}/
+          retention-days: 7
+          if-no-files-found: error
+
+  verify-native:
+    name: "Verify Linux-built macOS 15.0 binaries on ${{ matrix.verify_runner }} (${{ matrix.target }})"
+    needs: cross-build
+    runs-on: ${{ matrix.verify_runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+            verify_runner: macos-15
+          - target: x86_64-apple-darwin
+            arch: x86_64
+            verify_runner: macos-26-intel
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos15-compat-${{ matrix.target }}
+          path: ${{ runner.temp }}/bins
+
+      - name: Verify Mach-O minos 15.0, architecture, system-only linkage, and live execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          [ "$(uname -m)" = "${{ matrix.arch }}" ]
+          cd "$RUNNER_TEMP/bins"
+          cat inventory.json
+
+          for bin in mrk-macos-entry mobile-release-kit-desktop mrk-android-register mrk-macos-launcher mrk-vault-keychain mrk mrk-macos-remove mrk-macos-install; do
+            [ -f "$bin" ]
+            chmod +x "$bin"
+            /usr/bin/codesign --verify --strict "$bin"
+            arches="$(/usr/bin/lipo -archs "$bin")"
+            echo "=== $bin (arches=$arches) ==="
+            [ "$arches" = "${{ matrix.arch }}" ]
+            minos="$(/usr/bin/otool -l "$bin" | awk '/minos /{print $2; exit}')"
+            echo "  minos=$minos"
+            [ "$minos" = "15.0" ]
+            /usr/bin/otool -L "$bin" | tail -n +2 | while read -r lib _; do
+              case "$lib" in
+                /usr/lib/*|/System/Library/*) ;;
+                *) echo "UNEXPECTED DYLIB: $lib"; exit 1 ;;
+              esac
+            done
+          done
+
+          # Execute the Linux cross-compiled macOS 15.0 mrk CLI directly on this host OS/arch
+          ./mrk --version
+          ./mrk capabilities
+          echo "PASS: all 8 binaries verified minos=15.0, arch=${{ matrix.arch }}, system-only dylibs, and mrk CLI ran cleanly on $(sw_vers -productVersion) ($(uname -m))."
