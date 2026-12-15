@@ -167,7 +167,7 @@ def run_git_timing(out_path: Path) -> dict:
         run_cmd(["/usr/bin/git", "-C", str(repo_dir), "add", "."], env=git_env, label="git-add-initial")
         run_cmd(["/usr/bin/git", "-C", str(repo_dir), "commit", "-m", "initial 40 files"], env=git_env, label="git-commit-initial")
 
-        identity = git_core.GitIdentity("MRK Acceptance", "acceptance@mobile-release-kit.invalid")
+        identity = git_core.CommitIdentity("MRK Acceptance", "acceptance@mobile-release-kit.invalid")
 
         def new_repo() -> local_git.GitLocalRepository:
             return local_git.GitLocalRepository(
@@ -472,7 +472,7 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
         })
 
         # Step 7: History commit + dirty-edit recovery via installed GitLocalRepository
-        identity = git_core.GitIdentity("MRK Acceptance", "acceptance@mobile-release-kit.invalid")
+        identity = git_core.CommitIdentity("MRK Acceptance", "acceptance@mobile-release-kit.invalid")
 
         def new_repo() -> local_git.GitLocalRepository:
             return local_git.GitLocalRepository(
