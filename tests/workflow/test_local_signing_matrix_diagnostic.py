@@ -675,7 +675,7 @@ class MatrixDiagnosticTests(unittest.TestCase):
                     def expire(*, deadline):
                         original_idle(deadline=deadline)
                         if rig.captures:
-                            rig.clock = 910.0 if mode == "pair-expired" else deadline + 1.0
+                            rig.clock = 2510.0 if mode == "pair-expired" else deadline + 1.0
 
                     rig.session.ensure_idle = expire
                 parser = patch.object(rig.controller, "signing_matrix_failure", side_effect=RuntimeError("PRIVATE parser")) \
@@ -716,6 +716,6 @@ class MatrixDiagnosticTests(unittest.TestCase):
                 with self.subTest(argv=argv[-2:]), self.assertRaisesRegex(rig.controller.VerificationError,
                                                                           "SIGNING_MATRIX_DIAGNOSTIC_SCOPE"):
                     rig.controller.original_native_capture(rig.session, argv, rig.paths, [], "source",
-                        deadline=20.0, seconds=420, env={}, signing_matrix_diagnostic=scope,
+                        deadline=20.0, seconds=1200, env={}, signing_matrix_diagnostic=scope,
                         signing_matrix_pair_deadline=30.0)
         self.assertEqual(rig.events, [])
