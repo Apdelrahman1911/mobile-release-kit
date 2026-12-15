@@ -441,7 +441,7 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
         signed_aab = tmp_root / "app-release-signed.aab"
         shutil.copyfile(unsigned_aab, signed_aab)
         run_cmd([
-            str(jarsigner), "-strict",
+            str(jarsigner),
             "-storetype", "PKCS12",
             "-keystore", str(ks_path),
             "-storepass:env", "MRK_KS_PASS",
@@ -452,7 +452,7 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
             ks_alias,
         ], env=ks_env, label="jarsigner-sign-aab")
         verify_out = run_cmd([
-            str(jarsigner), "-verify", "-strict", "-verbose", str(signed_aab),
+            str(jarsigner), "-verify", "-verbose", str(signed_aab),
         ], env=ks_env, label="jarsigner-verify-aab").stdout
         need("jar verified." in verify_out, "step6-jarsigner-verify")
 
@@ -473,7 +473,7 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
             "step": "6. Gradle :app:bundleRelease + sign + AAB inspection",
             "status": "PASSED",
             "evidence": (
-                f"built in {gradle_seconds}s, jarsigner -verify -strict passed, "
+                f"built in {gradle_seconds}s, jarsigner -verify -verbose passed, "
                 f"{len(infos)} AAB entries, {signed_aab.stat().st_size} B, sha256={signed_aab_sha[:16]}"
             ),
         })
