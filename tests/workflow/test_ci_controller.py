@@ -2806,7 +2806,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
 
                 def run(*args, **kwargs):
                     value = original_run(*args, **kwargs)
-                    rig.clock = 910.0 if mode == "pair-expired" else 431.0
+                    rig.clock = 2510.0 if mode == "pair-expired" else 1211.0
                     return value
 
                 def idle(*, deadline):
@@ -2897,7 +2897,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
         self.assertTrue(all(event[1] == tuple(rig.selected) and event[3] == rig.selection.operating_system
                             for event in rig.events if event[0] == "actual"))
         first_read = next(index for index, event in enumerate(rig.events) if event[0] == "read")
-        self.assertEqual(rig.events[first_read - 2], ("idle", 430.0))
+        self.assertEqual(rig.events[first_read - 2], ("idle", 1210.0))
         self.assertTrue(result.details["proof"]["private_raw_outputs_published"] is False)
 
     def test_original_failure_or_unknown_cannot_read_outputs_or_dispatch_wheel(self):
@@ -2922,7 +2922,7 @@ class SigningMatrixControllerTests(unittest.TestCase):
                         {"executedCaseIds": []}, {"shard": True}, {"extra": True},
                         {"schemaVersion": 1}, {"schemaVersion": 2.0}, {"catalogSha256": "f" * 64},
                         {"coverage": {}}, {"expectedCaseIds": []}, {"elapsed": True}, {"elapsed": -1},
-                        {"elapsed": 421}, {"scope": "legacy-partial"}):
+                        {"elapsed": 1201}, {"scope": "legacy-partial"}):
             with self.subTest(changes=changes):
                 rig = self.rig()
                 rig.changes["source"] = changes
@@ -2983,13 +2983,13 @@ class SigningMatrixControllerTests(unittest.TestCase):
 
     def test_preparation_and_final_proof_publication_consume_original_cutoffs(self):
         rig = self.rig()
-        rig.inspect_advance = 421.0
+        rig.inspect_advance = 1201.0
         result = self.execute(rig)
         self.assertFalse(result.ok)
         self.assertEqual(result.error, "AGGREGATE_DEADLINE")
         self.assertFalse(rig.captures)
         rig = self.rig()
-        rig.publish_advance = 899.0
+        rig.publish_advance = 2499.0
         result = self.execute(rig)
         self.assertFalse(result.ok)
         self.assertEqual(result.error, "AGGREGATE_DEADLINE")
@@ -3319,7 +3319,7 @@ class SigningAdapterControllerTests(unittest.TestCase):
             return {"files": 0, "bytes": 0, "original_finality_before_read": True}
         with rig.scope_context(), patch.object(rig.controller, "finalized_adapter_output", side_effect=output):
             return rig.controller.perform_signing_adapter_gate(rig.step, rig.paths, rig.session, rig.checks,
-                                                               "linux", rig.selection, deadline=2000.0)
+                                                               "linux", rig.selection, deadline=3000.0)
 
     def test_finite_catalog_original_capture_pair_and_no_full_proof(self):
         rig = self.rig()
@@ -3389,7 +3389,7 @@ class SigningAdapterControllerTests(unittest.TestCase):
         self.assertFalse(self.execute(rig).ok)
         self.assertEqual(len(rig.captures), 1)
         rig = self.rig()
-        rig.inspect_advance = 421.0
+        rig.inspect_advance = 1201.0
         self.assertFalse(self.execute(rig).ok)
         self.assertFalse(rig.captures)
 

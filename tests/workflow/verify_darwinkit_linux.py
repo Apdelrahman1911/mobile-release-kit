@@ -158,7 +158,22 @@ def check_macho_fat_dsym_and_rcodesign(root: Path, clang: str, lipo: str, dsymut
                                       cwd=str(root), capture_output=True, text=True, timeout=60, check=False)
                 detail = f"\n--- llvm-objdump --macho --private-headers ---\n{(dump.stdout or '')[:6000]}"
             raise SystemExit(f"darwinkit-linux-check-failed: inspect_macho(dsym=True) failed: {exc}{detail}") from exc
-        require({s.key for s in dsym_slices} == {s.key for s in orig_fat}, "dSYM slice keys differ from universal app")
+        require(len(dsym_slices) == 2, f"expected 2 dSYM slices, got {len(dsym_slices)}: {dsym_slices!r}")
+        # On x86_64 MH_EXECUTE, lld sets CPU_SUBTYPE_LIB64 (0x80000000) while
+        # dsymutil clears capability bits on MH_DSYM; mask caps for universal
+        # executable comparison and also assert exact unmasked key match on arm64.
+        norm_dsym = {(s.cpu, s.subtype & 0x00FFFFFF, s.uuid) for s in dsym_slices}
+        norm_app = {(s.cpu, s.subtype & 0x00FFFFFF, s.uuid) for s in orig_fat}
+        require(norm_dsym == norm_app, f"dSYM slice keys differ from universal app: dsym={dsym_slices!r} app={orig_fat!r}")
+        arm_orig = inspect_macho(arm_bin)
+        arm_dsym_dir = root / "fat-arm64.dSYM"
+        arm_done = subprocess.run([dsymutil, str(arm_bin), "-o", str(arm_dsym_dir)], cwd=str(root), env=dsym_env,
+                                  capture_output=True, text=True, timeout=120, check=False)
+        if arm_done.returncode != 0:
+            raise SystemExit(f"darwinkit-linux-check-failed: dsymutil-arm64 rc={arm_done.returncode}\n{(arm_done.stdout or '')}\n{(arm_done.stderr or '')}")
+        arm_dsym_slices = inspect_macho(arm_dsym_dir / "Contents/Resources/DWARF/fat-arm64", dsym=True)
+        require({s.key for s in arm_dsym_slices} == {s.key for s in arm_orig},
+                f"arm64 dSYM slice keys differ: dsym={arm_dsym_slices!r} app={arm_orig!r}")
         dsym_checked = True
 
     sign(fat, "com.example." + "large" * 200)

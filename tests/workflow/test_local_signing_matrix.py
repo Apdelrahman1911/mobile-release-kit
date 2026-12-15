@@ -1382,7 +1382,7 @@ class SigningAdapterAdmissionTests(unittest.TestCase):
                 patch.object(runner, "time", SimpleNamespace(monotonic=lambda: 10.0)):
             with self.assertRaisesRegex(ValueError, "fixed adapter roots"):
                 runner.adapter_phase(args, {})
-            for cutoff in (None, True, 10.0, 431.0, float("nan")):
+            for cutoff in (None, True, 10.0, 1211.0, float("nan")):
                 with self.subTest(cutoff=cutoff), self.assertRaisesRegex(ValueError, "original adapter deadline"):
                     runner.adapter_phase(SimpleNamespace(**{**vars(args), "deadline": cutoff}), {})
             flags.no_site = 0
