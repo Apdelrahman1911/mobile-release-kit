@@ -5,8 +5,8 @@
       "aarch64-apple-darwin": {
         "build": {
           "artifactId": "14246183743",
-          "binaryBytes": 37471938,
-          "binarySha256": "a704813e4e64f8814e5fa21677f7dab51d9b77d045ded75dd11bcdc1a53d5516",
+          "binaryBytes": 37272832,
+          "binarySha256": "4e9ceeb4dc32d5eceee93184a607b5f4db8ae16206e0a07772a659310c21895d",
           "buildReceiptSha256": "eb65b08e8f16995740f042b91e54f9a46ea54e7a5b8c0054ff927c8015118077",
           "notices": {
             "contentSha256": "3dc7d2cd021d654387e5be71603869a039a3d2adf8b97a6fd0dda4ef3743a44d",
@@ -22,14 +22,14 @@
         },
         "signed": {
           "state": "configured",
-          "buildSha256": "72fb75e58710d7d6998b07a0f4cd7384aa2205a541bee5e783c54503242b1906",
-          "signingSourceCommit": "4f3cdb3d8f810018c6f372c122a3cb83c0338c77",
-          "signedSha256": "4e9ceeb4dc32d5eceee93184a607b5f4db8ae16206e0a07772a659310c21895d",
-          "signedBytes": 37272832,
-          "receiptSha256": "9b1c2093f49bb113485a15b5b5ff373c05205e30755440dfb0b9c4425a73ed9d",
-          "runId": "43910187343",
+          "buildSha256": "34264dd1ca5555fac1b8114cc0d36637fa61b3ca6c1a9cb8a9cb670fab9d74fc",
+          "signingSourceCommit": "948995879982f31e0d45956ddea8b37ce35ae496",
+          "signedSha256": "4351437255a2485ce292a9e9c02bbfca64d783fed7d0055f816459b45e2266aa",
+          "signedBytes": 37488528,
+          "receiptSha256": "08475f12dc45990ef0e944492169617a2f6a9cfac32a1c2b7cdc34d1400defd8",
+          "runId": "49511085096",
           "runAttempt": "1",
-          "artifactId": "14247431467",
+          "artifactId": "16864612780",
           "producerProfileSha256": "2f42e8e333ceb5dd96089c3dd7c38fbe4aaa1c79b6ae7369157c06179f0c08f2",
           "serviceProfileSha256": "7f1a96c30d75d915e84f1a45095170ba6e4b2870203efda199515c7260e98663",
           "entitlementsSha256": "0132721aff0bd52a1201ded4ea0234f622715d418d78b05917a191d8fe569e85"
@@ -72,27 +72,27 @@
     "github-seal": {
       "aarch64-apple-darwin": {
         "build": {
-          "artifactId": "14247430951",
-          "binaryBytes": 555088,
-          "binarySha256": "958186e16edf1af21f54cd617bcc696730ed79406c9ad1b175a852ec66b3a78b",
-          "buildReceiptSha256": "1c3772a6edf5ebecee9dce9a053eb2db4385d1b7b011e19e8059dbc64d01ceee",
+          "artifactId": "49511085096",
+          "binaryBytes": 520560,
+          "binarySha256": "c5ffe1205a5389c9ff311851066671906e4ecde491f8652cf4ba2a17648256a0",
+          "buildReceiptSha256": "8f7d2b3969792f687c79a410305e87b0d5a8fe6083f63f5bb248a48c367c74d9",
           "notices": null,
           "runAttempt": "1",
-          "runId": "43909367320",
-          "sourceCommit": "dc26d86814c5a602f754f3d4e90137539163d8f8",
+          "runId": "49511085096",
+          "sourceCommit": "948995879982f31e0d45956ddea8b37ce35ae496",
           "sourceManifestSha256": "6ed49424dde4e89e829d725bd7b3087ebcf25c662c257df7f64ff5b71bde8397",
           "state": "configured"
         },
         "signed": {
           "state": "configured",
-          "buildSha256": "193b59b294e849e584c23ef7aca25a0f207dbdfd8110d4e7af5374db513079dc",
-          "signingSourceCommit": "4f3cdb3d8f810018c6f372c122a3cb83c0338c77",
-          "signedSha256": "38ac874503f626c1040d2e2368c6a4423b76f7b406c40be21d600a2c1859b607",
-          "signedBytes": 570544,
-          "receiptSha256": "c853a7a342695af08330b99cc03ce4b09cc17ceda86af6e181c6494afc92d7ff",
-          "runId": "43910187343",
+          "buildSha256": "4f7326fc5b71efa3fc6c8bfe88afe0929ccd6fe490f914f50e6cdec540e42a27",
+          "signingSourceCommit": "948995879982f31e0d45956ddea8b37ce35ae496",
+          "signedSha256": "4efdd04b588e4877d4796fd8bcfe19cca3ee8c16b391037e023692159a7b8eda",
+          "signedBytes": 536816,
+          "receiptSha256": "ac3cef515add29e3b2499fcbf0a84e659cc1f724dcd4d2996692d9c149a1ad87",
+          "runId": "49511085096",
           "runAttempt": "1",
-          "artifactId": "14248535358",
+          "artifactId": "16864612780",
           "producerProfileSha256": "2f42e8e333ceb5dd96089c3dd7c38fbe4aaa1c79b6ae7369157c06179f0c08f2",
           "serviceProfileSha256": "7f1a96c30d75d915e84f1a45095170ba6e4b2870203efda199515c7260e98663",
           "entitlementsSha256": "0132721aff0bd52a1201ded4ea0234f622715d418d78b05917a191d8fe569e85"
