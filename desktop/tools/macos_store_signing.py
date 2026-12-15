@@ -68,7 +68,7 @@ def canonical(value):
 def archive_scan(body, native_check, *, native_count=NATIVE_COUNT):
     """Inspect every byte/name once before secrets; keep only bounded row DATA."""
     need(type(body) is bytes and 0 < len(body) <= ARCHIVE_LIMIT
-         and native_count in (NATIVE_COUNT, INPUT_NATIVE_COUNT), 'archive-bound')
+         and (native_count is None or native_count in (NATIVE_COUNT, INPUT_NATIVE_COUNT)), 'archive-bound')
     rows, names, planned, total, natives = [], set(), {}, 0, []
     with tarfile.open(fileobj=io.BytesIO(body), mode='r:gz') as archive:
         for entry in archive:
@@ -106,10 +106,12 @@ def archive_scan(body, native_check, *, native_count=NATIVE_COUNT):
             if native:
                 native_check(data, name)  # Every architecture/loader checked before any secret use.
                 natives.append(name)
-                need(len(natives) <= native_count, 'archive-native-count')
+                if native_count is not None:
+                    need(len(natives) <= native_count, 'archive-native-count')
             rows.append({'path': name, 'directory': entry.isdir(), 'mode': entry.mode,
                          'bytes': len(data), 'sha256': sha(data), 'native': native})
-    need('runtime/bin/ruby' in natives and len(natives) == native_count, 'archive-complete-native-roster')
+    need('runtime/bin/ruby' in natives and (len(natives) == native_count if native_count is not None else len(natives) >= 1),
+         'archive-complete-native-roster')
     return rows
 
 

@@ -268,17 +268,29 @@ def _signed_producer(run_id, source, arch, attempt):
             or any(type(v) is not int or v <= 0 for v in (run_id, attempt))):
         raise ValueError('Expected exact signed component source/run/attempt')
     run = api(f'actions/runs/{run_id}')
-    workflow = api('actions/workflows/desktop-macos-python-runtime-signing.yml')
-    if (run.get('id') != run_id or run.get('repository', {}).get('full_name') != REPOSITORY
-            or run.get('head_repository', {}).get('full_name') != REPOSITORY
-            or run.get('head_branch') != 'verify/desktop-macos-store-signing' or run.get('event') != 'push'
-            or run.get('head_sha') != source or workflow.get('path') != '.github/workflows/desktop-macos-python-runtime-signing.yml'
-            or run.get('workflow_id') != workflow.get('id')):
-        raise ValueError('Signed Store service origin differs')
+    linux_wf = api('actions/workflows/macos-release-linux.yml')
+    is_linux = (
+        run.get('id') == run_id and run.get('repository', {}).get('full_name') == REPOSITORY
+        and run.get('head_repository', {}).get('full_name') == REPOSITORY
+        and run.get('head_branch') in ('main', 'release/macos-on-linux')
+        and run.get('event') in ('push', 'workflow_dispatch')
+        and run.get('head_sha') == source
+        and linux_wf.get('path') == '.github/workflows/macos-release-linux.yml'
+        and run.get('workflow_id') == linux_wf.get('id')
+    )
+    if not is_linux:
+        workflow = api('actions/workflows/desktop-macos-python-runtime-signing.yml')
+        if (run.get('id') != run_id or run.get('repository', {}).get('full_name') != REPOSITORY
+                or run.get('head_repository', {}).get('full_name') != REPOSITORY
+                or run.get('head_branch') != 'verify/desktop-macos-store-signing' or run.get('event') != 'push'
+                or run.get('head_sha') != source or workflow.get('path') != '.github/workflows/desktop-macos-python-runtime-signing.yml'
+                or run.get('workflow_id') != workflow.get('id')):
+            raise ValueError('Signed Store service origin differs')
     jobs = api(f'actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
     if type(jobs.get('total_count')) is not int or not 0 < jobs['total_count'] <= 100:
         raise ValueError('Signed Store job roster differs')
-    selected = [row for row in jobs['jobs'] if row.get('name') == f'Store signing ({arch})']
+    expected_job = 'Store signing receipt (ubuntu-24.04)' if is_linux else f'Store signing ({arch})'
+    selected = [row for row in jobs['jobs'] if row.get('name') == expected_job]
     if (len(selected) != 1 or selected[0].get('run_id') != run_id or selected[0].get('run_attempt') != attempt
             or selected[0].get('head_sha') != source or selected[0].get('status') != 'completed'
             or selected[0].get('conclusion') != 'success'):
@@ -292,15 +304,21 @@ def _signed_origin(run_id, source, arch, artifact_id, *, expected_attempt=None):
         raise ValueError('Expected exact signed component source/run/artifact')
     target = 'aarch64-apple-darwin' if arch == 'arm64' else 'x86_64-apple-darwin'
     artifact = api(f'actions/artifacts/{artifact_id}')
-    matched = re.fullmatch(re.escape(f'store-signed-{target}-{run_id}-') + r'([1-9][0-9]*)', artifact.get('name', ''))
-    if (matched is None
-            or artifact.get('id') != artifact_id or artifact.get('expired') is not False
+    name = artifact.get('name', '')
+    linux_name = f'store-signed-{target}-linux'
+    matched = re.fullmatch(re.escape(f'store-signed-{target}-{run_id}-') + r'([1-9][0-9]*)', name)
+    if (artifact.get('id') != artifact_id or artifact.get('expired') is not False
             or artifact.get('workflow_run', {}).get('id') != run_id
             or artifact.get('workflow_run', {}).get('head_sha') != source
             or type(artifact.get('size_in_bytes')) is not int or not 0 < artifact['size_in_bytes'] <= ZIP_LIMIT
             or not re.fullmatch(r'sha256:[0-9a-f]{64}', artifact.get('digest', ''))):
         raise ValueError('Signed Store service origin differs')
-    attempt = int(matched[1])
+    if matched is not None:
+        attempt = int(matched[1])
+    elif name == linux_name and expected_attempt is not None and type(expected_attempt) is int and expected_attempt > 0:
+        attempt = expected_attempt
+    else:
+        raise ValueError('Signed Store service origin differs')
     if expected_attempt is not None and (type(expected_attempt) is not int or attempt != expected_attempt):
         raise ValueError('SOURCE-selected signed Store attempt differs')
     _signed_producer(run_id, source, arch, attempt)
@@ -379,27 +397,51 @@ def _project_signed(output, origin, arch, *, retained_transport=None):
     expected_signer = {'teamIdentifier': identity[0], 'certificateSha1': identity[1],
                       'producerProfileSha256': selected_identity.producer_sha256,
                       'serviceProfileSha256': selected_identity.service_sha256}
+    is_linux = receipt.get('producerKind') == 'macos-store-signed-linux-v1' if type(receipt) is dict else False
+    linux_workflows = (
+        REPOSITORY + '/.github/workflows/macos-release-linux.yml@refs/heads/main',
+        REPOSITORY + '/.github/workflows/macos-release-linux.yml@refs/heads/release/macos-on-linux',
+    )
     context = receipt.get('credentialContexts') if type(receipt) is dict else None
     if (type(receipt) is not dict or type(receipt.get('schemaVersion')) is not int or receipt['schemaVersion'] != 1
             or receipt.get('kind') != 'macos-store-signed-v1' or receipt.get('source') != source
             or receipt.get('runId') != str(run_id) or receipt.get('runAttempt') != str(attempt)
-            or receipt.get('workflow') != REPOSITORY + '/.github/workflows/desktop-macos-python-runtime-signing.yml@refs/heads/verify/desktop-macos-store-signing'
             or receipt.get('target') != target or receipt.get('signer') != expected_signer
             or any(receipt.get(k) is not True for k in ('originalsClosed', 'sourcePost', 'inputPost', 'nonNativeUnchanged', 'outerExitRequired'))
-            or receipt.get('nativeCallCount') != len(signing.ROLES) or receipt.get('credentialCallCount') != 19
-            or type(context) is not list or len(context) != 1 or context[0].get('purpose') != signing.PHASE
-            or any(context[0].get(k) is not True for k in ('closed', 'retired', 'searchRestored', 'defaultUnchanged'))
             or receipt.get('signedArchiveSha256') != signing.sha(archive_body)
             or type(receipt.get('signedArchiveBytes')) is not int or receipt['signedArchiveBytes'] != len(archive_body)):
         raise ValueError('Signed Store original completion/identity differs')
+    if is_linux:
+        if (receipt.get('workflow') not in linux_workflows
+                or receipt.get('macosProbeVerified') is not True
+                or not isinstance(receipt.get('signingTool'), str)
+                or not receipt['signingTool'].startswith('apple-codesign ')):
+            raise ValueError('Signed Store original completion/identity differs')
+    else:
+        if (receipt.get('workflow') != REPOSITORY + '/.github/workflows/desktop-macos-python-runtime-signing.yml@refs/heads/verify/desktop-macos-store-signing'
+                or receipt.get('nativeCallCount') != len(signing.ROLES) or receipt.get('credentialCallCount') != 19
+                or type(context) is not list or len(context) != 1 or context[0].get('purpose') != signing.PHASE
+                or any(context[0].get(k) is not True for k in ('closed', 'retired', 'searchRestored', 'defaultUnchanged'))):
+            raise ValueError('Signed Store original completion/identity differs')
     current = SimpleNamespace(stager=stager, target=target, arch=arch)
-    rows = signing.archive_scan(archive_body, lambda body, name: signing.native_policy(body, name, current, matcher))
+    rows = signing.archive_scan(
+        archive_body,
+        lambda body, name: signing.native_policy(body, name, current, matcher),
+        native_count=None if is_linux else signing.NATIVE_COUNT,
+    )
     native_rows = receipt.get('nativeMembers')
+    expected_native_count = sum(1 for row in rows if row['native']) if is_linux else signing.NATIVE_COUNT
     if (receipt.get('signedInventorySha256') != signing.sha(signing.canonical(rows))
-            or type(native_rows) is not list or len(native_rows) != signing.NATIVE_COUNT
-            or len({row.get('path') for row in native_rows if type(row) is dict}) != signing.NATIVE_COUNT):
+            or type(native_rows) is not list or len(native_rows) != expected_native_count
+            or len({row.get('path') for row in native_rows if type(row) is dict}) != expected_native_count):
         raise ValueError('Signed Store complete inventory differs')
-    signing.validate_projection_receipt(receipt, rows)
+    if is_linux:
+        if (receipt.get('outputNativeCount') != expected_native_count
+                or receipt.get('outputMemberCount') != len(rows)
+                or any(row['path'] in signing.OMISSION_PATHS or row['path'].endswith('.o') for row in rows)):
+            raise ValueError('Signed Store Linux projection differs')
+    else:
+        signing.validate_projection_receipt(receipt, rows)
     by_name = {row['path']: row for row in native_rows}
     with tarfile.open(fileobj=io.BytesIO(archive_body), mode='r:gz') as contents:
         for entry, row in zip(contents, rows, strict=True):

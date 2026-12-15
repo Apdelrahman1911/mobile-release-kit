@@ -318,7 +318,11 @@ def tool_signed_receipt(body, row, purpose, target, producer, service, entitleme
     need(value.get("schemaVersion") == 1 and type(value.get("schemaVersion")) is int
          and value.get("phase") == "sign-" + purpose and value.get("target") == target
          and value.get("source") == value.get("workflowSource") == signed["signingSourceCommit"]
-         and value.get("workflow") == "Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-python-runtime-signing.yml@" + TOOL_REF
+         and value.get("workflow") in (
+             "Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-python-runtime-signing.yml@" + TOOL_REF,
+             "Apdelrahman1911/mobile-release-kit/.github/workflows/macos-release-linux.yml@refs/heads/main",
+             "Apdelrahman1911/mobile-release-kit/.github/workflows/macos-release-linux.yml@refs/heads/release/macos-on-linux",
+         )
          and value.get("outerFinalityRequired") is True and value.get("productReady") is False
          and value.get("runId") == signed["runId"]
          and value.get("runAttempt") == signed["runAttempt"]
