@@ -93,14 +93,14 @@ def run_cmd(argv: list[str], *, cwd: Path | None = None, env: dict[str, str] | N
 class _AcceptanceOwner:
     def __init__(self, op_id: str, root: Path, action: str, expected_rev: str) -> None:
         self.operation_id = op_id
-        self._root = root
+        self._root = root.resolve()
         self._action = action
         self._expected_rev = expected_rev
         self.intents: list[object] = []
 
     def check_current(self, root: Path, action: str, expected_revision: str) -> None:
         need(
-            root == self._root and action == self._action and expected_revision == self._expected_rev,
+            root.resolve() == self._root and action == self._action and expected_revision == self._expected_rev,
             f"owner-mismatch:{action}",
         )
 
@@ -146,7 +146,7 @@ def run_git_timing(out_path: Path) -> dict:
     has_scan_names = hasattr(git_read._ReadSession, "_scan_names")
     need(has_scan_names, "installed-core-missing-pr118-scan-names")
 
-    tmp_root = Path(tempfile.mkdtemp(prefix="mrk-git-timing-"))
+    tmp_root = Path(tempfile.mkdtemp(prefix="mrk-git-timing-")).resolve()
     try:
         repo_dir = tmp_root / "repo"
         repo_dir.mkdir(mode=0o700)
@@ -291,7 +291,7 @@ def materialize_android_project(project_dir: Path) -> None:
 
 def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, android_home: Path) -> dict:
     """Issue #62: End-to-end Android Gradle project journey on installed macOS 0.2.14 (no Store contact)."""
-    tmp_root = Path(tempfile.mkdtemp(prefix="mrk-android-journey-"))
+    tmp_root = Path(tempfile.mkdtemp(prefix="mrk-android-journey-")).resolve()
     steps_report: list[dict] = []
     try:
         project_dir = tmp_root / "android-project"
