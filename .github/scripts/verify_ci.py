@@ -5669,7 +5669,7 @@ def perform_matrix_gate(step: Step, paths: Paths, session, checks, platform: str
                                                  tuple(selected), regression_ids, diagnostic_files, child_bindings)
             capture = original_native_capture(session, matrix_phase_argv(paths, selection, phase, deadline=phase_deadline),
                 paths, rows, phase, deadline=phase_deadline, seconds=MATRIX_PHASE_SECONDS,
-                env=env, output_limit=65536, cpu_seconds=900,
+                env=env, output_limit=65536, cpu_seconds=300,
                 signing_matrix_diagnostic=diagnostic, signing_matrix_pair_deadline=pair_deadline)
             captures.append(capture)  # Retain originals through pair acceptance/publication.
             progress = parse_matrix_phase(capture, phase, scope, package, selection.shard,
