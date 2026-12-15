@@ -36,7 +36,7 @@ from .workflow_harness import evaluate_condition, load_workflow, simulate_steps
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github/workflows/ci.yml"
-EXPECTED_PACKAGE_MODULES = 399
+EXPECTED_PACKAGE_MODULES = 400
 _G_LINUX_METHODS = (
     "unit.test_signing_fixture.DelegatedTests.test_alias",
     "unit.test_signing_fixture.DelegatedTests.test_variants",
