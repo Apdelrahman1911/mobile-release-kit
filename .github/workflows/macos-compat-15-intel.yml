@@ -79,6 +79,7 @@ jobs:
           CLANG_ARCH: ${{ matrix.clang_arch }}
           SWIFT_FLAGS_VAR: ${{ matrix.swift_flags_var }}
           MACOSX_DEPLOYMENT_TARGET: ${{ env.MACOS_MIN }}
+          MRK_MACOS_INSTALL_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out-${TARGET}"
