@@ -100,17 +100,14 @@ def valid_observed_source(git: GitContext) -> bool:
 
 
 def _run(root: Path, argv: list[str], *, execution_source=None, cancellation=None) -> str | None:
-    # Local import keeps credentials' static project-selection dependency acyclic.
-    from .credentials import scrub_credential_capabilities
     from .owned_process import OUTPUT_LIMIT as default_output_limit, ProcessError
 
-    environment = scrub_credential_capabilities(os.environ)
     if argv and argv[0] == "git":
         # cwd alone does not bind Git to this checkout when inherited GIT_DIR,
         # worktree/index/object/config overrides can redirect its observations.
         # Keep the admitted tool PATH, not ambient Git, home or cloud settings.
         environment = {
-            "PATH": environment.get("PATH", os.defpath),
+            "PATH": os.environ.get("PATH", os.defpath),
             "LANG": "C",
             "LC_ALL": "C",
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -128,6 +125,10 @@ def _run(root: Path, argv: list[str], *, execution_source=None, cancellation=Non
             "-c", "core.untrackedCache=false", "-c", "protocol.allow=never",
             *argv[1:],
         ]
+    else:
+        # Local import keeps credentials' static project-selection dependency acyclic.
+        from .credentials import scrub_credential_capabilities
+        environment = scrub_credential_capabilities(os.environ)
     try:
         result = run_owned(
             argv,
@@ -196,16 +197,60 @@ def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_
     )
 
 
-def _candidate_files(root: Path, names: set[str], suffixes: tuple[str, ...] = (), *, cancellation=None) -> Iterable[Path]:
-    budget = _budget(cancellation)
-    paths = root.rglob("*") if budget is None else budget.walk(root, discovery=True)
-    for path in paths:
+def _is_private_prefix(parts: tuple[str, ...]) -> bool:
+    return any(parts[: len(prefix)] == prefix for prefix in PRIVATE_PREFIXES)
+
+
+def _walk_project(root: Path, *, cancellation=None) -> Iterable[tuple[Path, tuple[str, ...], list[Path], list[Path]]]:
+    """Top-down walk that prunes ignored, state, private, and symlinked directories before descent."""
+    root_str = str(root)
+    for dirpath, dirnames, filenames in os.walk(root_str, topdown=True, followlinks=False):
         if cancellation is not None:
             cancellation.check()
-        if path.name not in names and not path.name.endswith(suffixes):
-            continue
-        if not _ignored_path(root, path) and path.is_file():
-            yield path
+        current = Path(dirpath)
+        rel_parts = () if current == root else current.relative_to(root).parts
+        kept_dirs: list[str] = []
+        admitted_dirs: list[Path] = []
+        for name in dirnames:
+            if name in IGNORED_PARTS or is_state_name(name):
+                continue
+            if _is_private_prefix((*rel_parts, name)):
+                continue
+            child = current / name
+            if child.is_symlink():
+                continue
+            kept_dirs.append(name)
+            admitted_dirs.append(child)
+        dirnames[:] = kept_dirs
+        admitted_files: list[Path] = []
+        for name in filenames:
+            if name in IGNORED_PARTS or is_state_name(name):
+                continue
+            if _is_private_prefix((*rel_parts, name)):
+                continue
+            child = current / name
+            if not child.is_symlink() and child.is_file():
+                admitted_files.append(child)
+        yield current, rel_parts, admitted_dirs, admitted_files
+
+
+def _candidate_files(root: Path, names: set[str], suffixes: tuple[str, ...] = (), *, cancellation=None) -> Iterable[Path]:
+    budget = _budget(cancellation)
+    if budget is not None:
+        for path in budget.walk(root, discovery=True):
+            if cancellation is not None:
+                cancellation.check()
+            if path.name not in names and not path.name.endswith(suffixes):
+                continue
+            if not _ignored_path(root, path) and path.is_file():
+                yield path
+        return
+    for _current, _rel_parts, _dirs, files in _walk_project(root, cancellation=cancellation):
+        for path in files:
+            if cancellation is not None:
+                cancellation.check()
+            if path.name in names or (suffixes and path.name.endswith(suffixes)):
+                yield path
 
 
 def _ignored_path(root: Path, path: Path) -> bool:
@@ -395,31 +440,35 @@ def discover_ios(root: Path, *, cancellation=None) -> dict[str, Any] | None:
             texts=(_read_small(path, cancellation=cancellation) for path in paths
                    if path.is_file() and (path.name in {"project.pbxproj", "project.yml"} or path.suffix == ".xcconfig")),
             budget=budget)
-    workspaces = sorted(
-        path
-        for path in root.rglob("*.xcworkspace")
-        if not _ignored_path(root, path)
-        and not any(parent.suffix == ".xcodeproj" for parent in path.parents)
-    )
-    projects = sorted(
-        path for path in root.rglob("*.xcodeproj") if not _ignored_path(root, path)
-    )
-    schemes = sorted(
-        path
-        for path in root.rglob("*.xcscheme")
-        if "xcshareddata" in path.parts and not _ignored_path(root, path)
-    )
-    project_yml = sorted(
-        path
-        for path in root.rglob("project.yml")
-        if not _ignored_path(root, path)
-    )
+    workspaces: list[Path] = []
+    projects: list[Path] = []
+    schemes: list[Path] = []
+    project_yml: list[Path] = []
+    text_paths: list[Path] = []
+    for _current, rel_parts, dirs, files in _walk_project(root, cancellation=cancellation):
+        in_shared_data = "xcshareddata" in rel_parts
+        for path in dirs:
+            if path.suffix == ".xcworkspace" and not any(parent.suffix == ".xcodeproj" for parent in path.parents):
+                workspaces.append(path)
+            elif path.suffix == ".xcodeproj":
+                projects.append(path)
+        for path in files:
+            name = path.name
+            if name.endswith(".xcscheme") and in_shared_data:
+                schemes.append(path)
+            elif name == "project.yml":
+                project_yml.append(path)
+                text_paths.append(path)
+            elif name == "project.pbxproj" or name.endswith(".xcconfig"):
+                text_paths.append(path)
+    workspaces.sort()
+    projects.sort()
+    schemes.sort()
+    project_yml.sort()
     if not workspaces and not projects and not project_yml:
         return None
 
-    texts: list[str] = []
-    for path in _candidate_files(root, {"project.pbxproj", "project.yml"}, (".xcconfig",)):
-        texts.append(_read_small(path))
+    texts = [_read_small(path) for path in text_paths]
     return parse_ios_sources(
         projects=[str(path.relative_to(root)) for path in projects],
         workspaces=[str(path.relative_to(root)) for path in workspaces],
@@ -620,22 +669,92 @@ def discover_project(root: Path, *, include_git: bool = True, execution_source=N
         budget.checkpoint()
         if root != budget.root:
             raise ValueError("Discovery root differs from original preflight admission")
-    else:
-        root = root.resolve()
-    result: dict[str, Any] = {} if budget is None else budget.mapping()
-    _put_hint(result, "root", str(root), budget)
-    for key, value in discover_version_source(root, cancellation=cancellation).items():
-        _put_hint(result, key, value, budget)
-    android = discover_android(root, cancellation=cancellation)
-    ios = discover_ios(root, cancellation=cancellation)
-    if android:
-        _put_hint(result, "android", android, budget)
-    if ios:
-        _put_hint(result, "ios", ios, budget)
-    if include_git:
-        _put_hint(result, "git", git_context(root, execution_source=execution_source, cancellation=cancellation).as_dict(), budget)
-    if budget is not None:
+        result: dict[str, Any] = budget.mapping()
+        _put_hint(result, "root", str(root), budget)
+        for key, value in discover_version_source(root, cancellation=cancellation).items():
+            _put_hint(result, key, value, budget)
+        android = discover_android(root, cancellation=cancellation)
+        ios = discover_ios(root, cancellation=cancellation)
+        if android:
+            _put_hint(result, "android", android, budget)
+        if ios:
+            _put_hint(result, "ios", ios, budget)
+        if include_git:
+            _put_hint(result, "git", git_context(root, execution_source=execution_source, cancellation=cancellation).as_dict(), budget)
         budget.checkpoint()
+        return result
+
+    root = root.resolve()
+    common_version_paths = (
+        root / "release/version.properties",
+        root / "config/version.xcconfig",
+        root / "version.properties",
+    )
+    common_version_set = set(common_version_paths)
+    extra_version_paths: list[Path] = []
+    android_build_files: list[Path] = []
+    workspaces: list[Path] = []
+    projects: list[Path] = []
+    schemes: list[Path] = []
+    project_yml: list[Path] = []
+    ios_text_paths: list[Path] = []
+    for _current, rel_parts, dirs, files in _walk_project(root, cancellation=cancellation):
+        in_shared_data = "xcshareddata" in rel_parts
+        for path in dirs:
+            if path.suffix == ".xcworkspace" and not any(parent.suffix == ".xcodeproj" for parent in path.parents):
+                workspaces.append(path)
+            elif path.suffix == ".xcodeproj":
+                projects.append(path)
+        for path in files:
+            name = path.name
+            if name in {"build.gradle", "build.gradle.kts"}:
+                android_build_files.append(path)
+            if name.endswith((".properties", ".xcconfig")) and "version" in name.lower() and path not in common_version_set:
+                extra_version_paths.append(path)
+            if name.endswith(".xcscheme") and in_shared_data:
+                schemes.append(path)
+            elif name == "project.yml":
+                project_yml.append(path)
+                ios_text_paths.append(path)
+            elif name == "project.pbxproj" or name.endswith(".xcconfig"):
+                ios_text_paths.append(path)
+    extra_version_paths.sort()
+    workspaces.sort()
+    projects.sort()
+    schemes.sort()
+    project_yml.sort()
+
+    preferred_version = (
+        path for path in common_version_paths
+        if not _has_project_symlink(root, path) and path.is_file() and not _ignored_path(root, path)
+    )
+    result = {"root": str(root)}
+    result.update(parse_version_sources(
+        (path.relative_to(root).as_posix(), _read_small(path))
+        for group in (preferred_version, extra_version_paths)
+        for path in group
+    ))
+    android = parse_android_sources(
+        ((path.relative_to(root).as_posix(), _read_small(path)) for path in android_build_files),
+        catalog_aliases=_gradle_application_aliases(root),
+    ) if android_build_files else None
+    ios = (
+        parse_ios_sources(
+            projects=[str(path.relative_to(root)) for path in projects],
+            workspaces=[str(path.relative_to(root)) for path in workspaces],
+            scheme_names=[path.stem for path in schemes],
+            generated_sources=[str(path.relative_to(root)) for path in project_yml],
+            texts=[_read_small(path) for path in ios_text_paths],
+        )
+        if (workspaces or projects or project_yml)
+        else None
+    )
+    if android:
+        result["android"] = android
+    if ios:
+        result["ios"] = ios
+    if include_git:
+        result["git"] = git_context(root, execution_source=execution_source, cancellation=cancellation).as_dict()
     return result
 
 
