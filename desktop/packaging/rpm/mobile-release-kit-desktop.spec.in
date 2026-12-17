@@ -2,17 +2,38 @@ Name:           mobile-release-kit-desktop
 Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        Guided desktop interface for Mobile Release Kit
-# Project license. Review the complete bundled payload before enabling a build.
 License:        MIT
 URL:            https://github.com/Apdelrahman1911/mobile-release-kit
 ExclusiveArch:  x86_64
 
+# Built from pre-staged, verified release binaries and runtime assets.
+%global debug_package %{nil}
+AutoReqProv:    no
+
 %description
-Desktop tools for configuring and preparing mobile releases.
+Desktop tools for configuring and preparing mobile releases on Linux (Android local build & signing, direct Google Play & App Store Connect delivery, GitHub automation, and Secret Service credential vault).
 
 %install
-echo "Fedora/RHEL runtime, dependency and notice qualification pending" >&2
-exit 1
+set -eu
+test -n "%{?mrk_stage_root}"
+test -d "%{mrk_stage_root}/usr"
+mkdir -p "%{buildroot}%{_bindir}" \
+         "%{buildroot}%{_prefix}/lib/mobile-release-kit" \
+         "%{buildroot}%{_datadir}/applications" \
+         "%{buildroot}%{_datadir}/metainfo" \
+         "%{buildroot}%{_docdir}/mobile-release-kit" \
+         "%{buildroot}%{_licensedir}/%{name}"
+cp -a "%{mrk_stage_root}/usr/bin/mobile-release-kit-desktop" "%{buildroot}%{_bindir}/mobile-release-kit-desktop"
+cp -a "%{mrk_stage_root}/usr/bin/mrk" "%{buildroot}%{_bindir}/mrk"
+cp -a "%{mrk_stage_root}/usr/lib/mobile-release-kit/." "%{buildroot}%{_prefix}/lib/mobile-release-kit/"
+cp -a "%{mrk_stage_root}/usr/share/applications/mobile-release-kit.desktop" "%{buildroot}%{_datadir}/applications/mobile-release-kit.desktop"
+cp -a "%{mrk_stage_root}/usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml" "%{buildroot}%{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml"
+cp -a "%{mrk_stage_root}/usr/share/doc/mobile-release-kit/." "%{buildroot}%{_docdir}/mobile-release-kit/"
+cp -a "%{mrk_stage_root}/LICENSE" "%{buildroot}%{_licensedir}/%{name}/LICENSE"
+
+%postun
+# Never delete per-user retained application data on upgrade or removal (OD-05c, #83).
+exit 0
 
 %files
 %{_bindir}/mobile-release-kit-desktop

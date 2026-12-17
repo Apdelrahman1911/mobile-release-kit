@@ -1803,7 +1803,7 @@ impl OriginalDescriptorBook {
         let size = self.records[release.0].identity.ok_or(AdmissionFailure::LedgerInvariant)?.size;
         let size = u64::try_from(size).map_err(|_| AdmissionFailure::Bounds)?;
         self.read_original(release, Some(size), OS_RELEASE_LIMIT as u64, true, end, stop)?;
-        ubuntu_2404(&self.work.data)?;
+        supported_linux_os_release(&self.work.data)?;
         self.inspect_protected(release, FileType::RegularFile, Some(size), end, stop)?;
         self.close_finished(release)?;
         self.inspect_protected(lib, FileType::Directory, None, end, stop)?;

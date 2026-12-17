@@ -431,12 +431,19 @@ fn release_value(value: &str) -> AdmissionResult<&str> {
     } else { Ok(value) }
 }
 
+#[allow(dead_code)]
 pub(crate) fn ubuntu_2404(bytes: &[u8]) -> AdmissionResult<()> {
+    let (id, version, _codename) = parse_os_release(bytes)?;
+    if id != Some("ubuntu") || version != Some("24.04") { return Err(AdmissionFailure::UnsupportedPlatform); }
+    Ok(())
+}
+
+fn parse_os_release(bytes: &[u8]) -> AdmissionResult<(Option<&str>, Option<&str>, Option<&str>)> {
     if bytes.len() > OS_RELEASE_LIMIT { return Err(AdmissionFailure::Bounds); }
     let text = std::str::from_utf8(bytes).map_err(|_| AdmissionFailure::UnsupportedPlatform)?;
     if text.contains('\0') { return Err(AdmissionFailure::UnsupportedPlatform); }
     let mut keys = BTreeSet::new();
-    let (mut id, mut version) = (None, None);
+    let (mut id, mut version, mut codename) = (None, None, None);
     for (index, line) in text.lines().enumerate() {
         if index >= 1024 { return Err(AdmissionFailure::Bounds); }
         let line = line.trim();
@@ -447,10 +454,39 @@ pub(crate) fn ubuntu_2404(bytes: &[u8]) -> AdmissionResult<()> {
         match key {
             "ID" => id = Some(release_value(value)?),
             "VERSION_ID" => version = Some(release_value(value)?),
+            "VERSION_CODENAME" => codename = Some(release_value(value)?),
             _ => {}
         }
     }
-    if id != Some("ubuntu") || version != Some("24.04") { return Err(AdmissionFailure::UnsupportedPlatform); }
+    Ok((id, version, codename))
+}
+
+fn parse_major(version: &str) -> Option<u32> {
+    let head = version.split('.').next()?;
+    if head.is_empty() || head.len() > 4 || !head.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    head.parse::<u32>().ok()
+}
+
+/// Portable Linux distribution admission (#77, #89, OD-21).
+/// Preserves strict os-release syntax/uniqueness/bounds validation while
+/// admitting supported Debian/Ubuntu, Fedora/RHEL, openSUSE, and Arch families.
+pub(crate) fn supported_linux_os_release(bytes: &[u8]) -> AdmissionResult<()> {
+    let (id, version, codename) = parse_os_release(bytes)?;
+    let Some(distro) = id else { return Err(AdmissionFailure::UnsupportedPlatform); };
+    let admitted = match distro {
+        "ubuntu" => matches!(
+            version,
+            Some("22.04" | "24.04" | "24.10" | "25.04" | "25.10" | "26.04")
+        ),
+        "debian" => version.and_then(parse_major).is_some_and(|m| m >= 12)
+            || matches!(codename, Some("bookworm" | "trixie" | "forky" | "sid")),
+        "fedora" => version.and_then(parse_major).is_some_and(|m| m >= 40),
+        "rhel" | "almalinux" | "rocky" | "centos" => version.and_then(parse_major).is_some_and(|m| m >= 9),
+        "opensuse-tumbleweed" | "opensuse-leap" => true,
+        "arch" | "endeavouros" | "cachyos" | "manjaro" => true,
+        _ => false,
+    };
+    if !admitted { return Err(AdmissionFailure::UnsupportedPlatform); }
     Ok(())
 }
 
@@ -466,6 +502,36 @@ mod kernel_profile_tests {
             b"6.12.31+deb13-amd64", b"7.0.1-300.fc45.x86_64", b"6.12.0-55.2.1.el10_1.x86_64",
             b"6.12.8-160000.3-default", b"6.14.4-arch1-1", b"6.8.0-91-generic"] {
             assert!(supported_kernel(b"Linux", b"x86_64", release), "{release:?}");
+        }
+    }
+
+    #[test]
+    fn supported_linux_os_release_accepts_od21_distros_and_refuses_tampering() {
+        for good in [
+            b"NAME=Ubuntu\nID=ubuntu\nVERSION_ID=\"22.04\"\n".as_slice(),
+            b"NAME=Ubuntu\nID=ubuntu\nVERSION_ID=\"24.04\"\n",
+            b"NAME=Ubuntu\nID=ubuntu\nVERSION_ID=\"26.04\"\n",
+            b"ID=debian\nVERSION_ID=\"12\"\nVERSION_CODENAME=bookworm\n",
+            b"ID=debian\nVERSION_ID=\"13\"\nVERSION_CODENAME=trixie\n",
+            b"ID=debian\nVERSION_CODENAME=trixie\n",
+            b"ID=fedora\nVERSION_ID=42\n",
+            b"ID=almalinux\nVERSION_ID=\"10.0\"\n",
+            b"ID=rhel\nVERSION_ID=\"9.5\"\n",
+            b"ID=\"opensuse-tumbleweed\"\nVERSION_ID=\"20261201\"\n",
+            b"ID=arch\nNAME=\"Arch Linux\"\n",
+        ] {
+            assert_eq!(super::supported_linux_os_release(good), Ok(()), "{good:?}");
+        }
+        for bad in [
+            b"ID=ubuntu\nVERSION_ID=\"20.04\"\n".as_slice(),
+            b"ID=debian\nVERSION_ID=\"11\"\n",
+            b"ID=fedora\nVERSION_ID=38\n",
+            b"ID=almalinux\nVERSION_ID=\"8.9\"\n",
+            b"ID=unknown-os\nVERSION_ID=\"1.0\"\n",
+            b"ID=ubuntu\nID=ubuntu\nVERSION_ID=\"24.04\"\n",
+            b"ID=ubuntu\nVERSION_ID=\"24.04\n",
+        ] {
+            assert!(super::supported_linux_os_release(bad).is_err(), "{bad:?}");
         }
     }
 

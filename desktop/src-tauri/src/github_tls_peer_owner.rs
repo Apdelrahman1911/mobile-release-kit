@@ -850,8 +850,8 @@ pub(crate) mod installed {
     // receipt or action selection. Read-only parser/profile/limits stay exact.
     pub(in crate::supervisor) fn domain_environment(root: &Path, end: Instant) -> Check<BTreeMap<String, String>> {
         let uname=rustix::system::uname();
-        require(uname.sysname().to_bytes()==b"Linux" && uname.machine().to_bytes()==b"x86_64"
-            && uname.release().to_bytes()==b"6.17.0-1022-azure","installed_peer_domain")?;
+        require(crate::installed_runtime::supported_kernel(uname.sysname().to_bytes(),
+            uname.machine().to_bytes(), uname.release().to_bytes()),"installed_peer_domain")?;
         let uid=rustix::process::getuid().as_raw();let gid=rustix::process::getgid().as_raw();
         require(uid!=0 && gid!=0 && rustix::process::geteuid().as_raw()==uid && rustix::process::getegid().as_raw()==gid,
             "installed_peer_identity")?;
