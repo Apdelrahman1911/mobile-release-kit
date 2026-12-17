@@ -10,8 +10,10 @@ on:
     paths:
       - .github/workflows/desktop-linux-installer-candidate.yml
       - desktop/packaging/debian/**
+      - desktop/packaging/rpm/**
       - desktop/packaging/linux/**
       - desktop/tools/*ubuntu*
+      - desktop/tools/build_linux_*.py
       - desktop/tools/linux_package_metadata.py
       - desktop/src-tauri/**
       - desktop/src/**
@@ -23,8 +25,10 @@ on:
     paths:
       - .github/workflows/desktop-linux-installer-candidate.yml
       - desktop/packaging/debian/**
+      - desktop/packaging/rpm/**
       - desktop/packaging/linux/**
       - desktop/tools/*ubuntu*
+      - desktop/tools/build_linux_*.py
       - desktop/tools/linux_package_metadata.py
       - desktop/src-tauri/**
       - desktop/src/**
@@ -35,6 +39,8 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
+  attestations: write
 concurrency:
   group: linux-installer-candidate-${{ github.ref }}
   cancel-in-progress: false
@@ -80,8 +86,22 @@ jobs:
           grep -E '/usr/share/doc/' "$evidence/dpkg-deb-contents.txt" > "$evidence/notices-listing.txt"
           echo "notice files: $(wc -l < "$evidence/notices-listing.txt")"
           { grep -i -E 'python' "$evidence/notices-listing.txt" || true; } | tee "$evidence/cpython-notices.txt"
-          sudo apt-get install -y --no-install-recommends lintian
+          sudo apt-get install -y --no-install-recommends lintian rpm
           lintian --fail-on error "$archive" 2>&1 | tee "$evidence/lintian.txt"
+      - name: Build Fedora/RHEL RPM (#75) and portable Linux tarball (#76) from verified payload
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/candidate/assembly/$(python3 desktop/tools/linux_package_metadata.py deb-filename)"
+          python3 -B desktop/tools/build_linux_rpm.py --deb "$archive" --output "$RUNNER_TEMP/candidate/assembly" --commit "$CANDIDATE_COMMIT" --tree "$CANDIDATE_TREE"
+          python3 -B desktop/tools/build_linux_portable.py --deb "$archive" --output "$RUNNER_TEMP/candidate/assembly" --commit "$CANDIDATE_COMMIT" --tree "$CANDIDATE_TREE"
+      - name: Attest Linux release packages (#55)
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            ${{ runner.temp }}/candidate/assembly/*.deb
+            ${{ runner.temp }}/candidate/assembly/*.rpm
+            ${{ runner.temp }}/candidate/assembly/*.tar.gz
       - name: Retain candidate and original evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -97,6 +117,8 @@ jobs:
             ${{ runner.temp }}/candidate/*.json
             ${{ runner.temp }}/candidate/assembly/*.json
             ${{ runner.temp }}/candidate/assembly/*.deb
+            ${{ runner.temp }}/candidate/assembly/*.rpm
+            ${{ runner.temp }}/candidate/assembly/*.tar.gz
             ${{ runner.temp }}/candidate/assembly/*original
           if-no-files-found: error
           retention-days: 14
@@ -194,3 +216,111 @@ jobs:
           path: ${{ runner.temp }}/upgrade
           if-no-files-found: warn
           retention-days: 14
+  multi-distro-packages:
+    name: Multi-distro package verification (${{ matrix.label }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Ubuntu 24.04 (.deb)
+            image: ubuntu:24.04
+            format: deb
+            exec_cli: 'true'
+          - label: Debian 13 Trixie (.deb)
+            image: debian:trixie
+            format: deb
+            exec_cli: 'true'
+          - label: Ubuntu 22.04 (.deb package layout)
+            image: ubuntu:22.04
+            format: deb
+            exec_cli: 'false'
+          - label: Debian 12 Bookworm (.deb package layout)
+            image: debian:bookworm
+            format: deb
+            exec_cli: 'false'
+          - label: Fedora latest (.rpm)
+            image: fedora:latest
+            format: rpm
+            exec_cli: 'true'
+          - label: AlmaLinux 10 (.rpm)
+            image: almalinux:10
+            format: rpm
+            exec_cli: 'true'
+          - label: Arch Linux (portable .tar.gz)
+            image: archlinux:latest
+            format: portable
+            exec_cli: 'true'
+          - label: openSUSE Tumbleweed (portable .tar.gz)
+            image: opensuse/tumbleweed:latest
+            format: portable
+            exec_cli: 'true'
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-candidate-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/download
+      - name: Install, verify mrk CLI & files, and remove inside ${{ matrix.image }}
+        env:
+          DISTRO_IMAGE: ${{ matrix.image }}
+          PKG_FORMAT: ${{ matrix.format }}
+          EXEC_CLI: ${{ matrix.exec_cli }}
+        run: |
+          set -euo pipefail
+          PKG_DIR="$RUNNER_TEMP/download/candidate/assembly"
+          ls -la "$PKG_DIR"
+          if [ "$PKG_FORMAT" = "deb" ]; then
+            docker run --rm -e EXEC_CLI="$EXEC_CLI" -v "$PKG_DIR:/pkgs:ro" "$DISTRO_IMAGE" bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              DEB="$(ls /pkgs/*.deb | head -n 1)"
+              dpkg --unpack "$DEB" || true
+              test -x /usr/bin/mobile-release-kit-desktop
+              test -x /usr/bin/mrk
+              test -f /usr/share/applications/mobile-release-kit.desktop
+              test -f /usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
+              test -d /usr/share/doc/mobile-release-kit
+              if [ "$EXEC_CLI" = "true" ]; then
+                /usr/bin/mrk --version
+                /usr/bin/mrk capabilities --json | grep -q "\"protocolVersion\":1"
+              else
+                echo "Host glibc: $(ldd --version | head -n 1) (runtime binary targets glibc >= 2.39; package layout verified)"
+              fi
+              dpkg --remove mobile-release-kit-desktop
+              test ! -e /usr/bin/mrk
+              echo "PASS: .deb verified on $(grep ^PRETTY_NAME= /etc/os-release)"
+            '
+          elif [ "$PKG_FORMAT" = "rpm" ]; then
+            docker run --rm -v "$PKG_DIR:/pkgs:ro" "$DISTRO_IMAGE" bash -euo pipefail -c '
+              RPM="$(ls /pkgs/*.rpm | head -n 1)"
+              rpm -ivh --nodeps --nosignature "$RPM"
+              test -x /usr/bin/mobile-release-kit-desktop
+              test -x /usr/bin/mrk
+              test -f /usr/share/applications/mobile-release-kit.desktop
+              test -f /usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
+              test -d /usr/share/doc/mobile-release-kit
+              /usr/bin/mrk --version
+              /usr/bin/mrk capabilities --json | grep -q "\"protocolVersion\":1"
+              rpm -e mobile-release-kit-desktop
+              test ! -e /usr/bin/mrk
+              echo "PASS: .rpm verified on $(grep ^PRETTY_NAME= /etc/os-release)"
+            '
+          else
+            docker run --rm -v "$PKG_DIR:/pkgs:ro" "$DISTRO_IMAGE" bash -euo pipefail -c '
+              TAR="$(ls /pkgs/*-linux-x86_64.tar.gz | head -n 1)"
+              mkdir -p /tmp/mrk-test /tmp/mrk-prefix
+              tar -xzf "$TAR" -C /tmp/mrk-test
+              DIR=""
+              for d in /tmp/mrk-test/*; do [ -d "$d" ] && DIR="$d" && break; done
+              test -n "$DIR"
+              "$DIR/install.sh" /tmp/mrk-prefix
+              test -x /tmp/mrk-prefix/bin/mobile-release-kit-desktop
+              test -x /tmp/mrk-prefix/bin/mrk
+              /tmp/mrk-prefix/bin/mrk --version
+              /tmp/mrk-prefix/bin/mrk capabilities --json | grep -q "\"protocolVersion\":1"
+              "$DIR/uninstall.sh" /tmp/mrk-prefix
+              test ! -e /tmp/mrk-prefix/bin/mrk
+              echo "PASS: portable .tar.gz verified on $(grep ^PRETTY_NAME= /etc/os-release)"
+            '
+          fi

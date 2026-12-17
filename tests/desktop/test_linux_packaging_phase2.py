@@ -109,10 +109,10 @@ class LinuxPackaging(unittest.TestCase):
                 self.assertEqual(set(patterns.split("|")), actions)
                 self.assertEqual(body.strip(), "exit 0 ;;")
 
-    def test_rpm_metadata_and_build_refusal(self):
+    def test_rpm_metadata_and_build_spec(self):
         spec = metadata.rpm_spec()
         preamble, sections = spec.split("%description\n")
-        fields = dict(line.split(":", 1) for line in preamble.splitlines() if line and not line.startswith("#"))
+        fields = dict(line.split(":", 1) for line in preamble.splitlines() if line and not line.startswith("#") and ":" in line)
         self.assertEqual(fields["Name"].strip(), metadata.PACKAGE)
         self.assertEqual(fields["Version"].strip(), metadata.desktop_version())
         self.assertEqual(fields["License"].strip(), "MIT")
@@ -120,11 +120,44 @@ class LinuxPackaging(unittest.TestCase):
         self.assertEqual(fields["ExclusiveArch"].strip(), "x86_64")
         self.assertEqual(fields["URL"].strip(), "https://github.com/Apdelrahman1911/mobile-release-kit")
         scriptlets, files = sections.split("%files\n")
-        self.assertEqual([line for line in scriptlets.splitlines() if line.startswith("%")], ["%install"])
-        self.assertEqual(scriptlets.strip().splitlines()[-1], "exit 1")
+        self.assertEqual([line for line in scriptlets.splitlines() if line.startswith("%")], ["%install", "%postun"])
+        self.assertIn("%{mrk_stage_root}", scriptlets)
+        self.assertNotIn("exit 1", scriptlets)
         self.assertEqual(set(files.splitlines()), {
             "%{_bindir}/mrk", "%{_bindir}/mobile-release-kit-desktop", "%{_prefix}/lib/mobile-release-kit/",
             "%{_datadir}/applications/mobile-release-kit.desktop",
             "%{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml",
             "%{_docdir}/mobile-release-kit/", "%license %{_licensedir}/%{name}/LICENSE",
         })
+
+    def test_portable_tarball_assembly_and_scripts(self):
+        import tarfile
+        from desktop.tools import build_linux_portable as portable
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            usr = root / "usr"
+            (usr / "bin").mkdir(parents=True)
+            (usr / "lib/mobile-release-kit").mkdir(parents=True)
+            (usr / "share/applications").mkdir(parents=True)
+            (usr / "share/metainfo").mkdir(parents=True)
+            (usr / "share/doc/mobile-release-kit").mkdir(parents=True)
+            (usr / "bin/mobile-release-kit-desktop").write_bytes(b"#!/bin/sh\n")
+            (usr / "bin/mrk").write_bytes(b"#!/bin/sh\n")
+            (usr / "lib/mobile-release-kit/runtime.txt").write_text("ok")
+            (usr / "share/applications/mobile-release-kit.desktop").write_text("[Desktop Entry]\nExec=/usr/bin/mobile-release-kit-desktop\n")
+            (usr / "share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml").write_text("<component/>")
+            (usr / "share/doc/mobile-release-kit/copyright").write_text("MIT")
+
+            out = root / "out"
+            receipt = portable.build_portable_from_dir(usr, out, version="0.2.14", source_commit="a" * 40, source_tree="b" * 40)
+            self.assertEqual(receipt["format"], "portable-tar-gz")
+            self.assertEqual(receipt["artifact"], "mobile-release-kit-desktop-0.2.14-linux-x86_64.tar.gz")
+            tar_path = out / receipt["artifact"]
+            self.assertTrue(tar_path.is_file())
+            with tarfile.open(tar_path, "r:gz") as tf:
+                names = set(tf.getnames())
+            self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/install.sh", names)
+            self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/uninstall.sh", names)
+            self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/bin/mrk", names)
+            self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/LICENSE", names)

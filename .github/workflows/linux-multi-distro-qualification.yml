@@ -12,6 +12,7 @@ on:
       - 'desktop/packaging/linux/**'
       - 'desktop/tools/verify_linux_distro_env.py'
       - 'desktop/tools/live_secret_service_probe.py'
+      - 'desktop/tools/build_linux_*.py'
       - '.github/workflows/linux-multi-distro-qualification.yml'
   push:
     branches: [main]
@@ -22,6 +23,7 @@ on:
       - 'desktop/vendor/secret-service-5.2.0/**'
       - 'desktop/tools/verify_linux_distro_env.py'
       - 'desktop/tools/live_secret_service_probe.py'
+      - 'desktop/tools/build_linux_*.py'
       - '.github/workflows/linux-multi-distro-qualification.yml'
   workflow_dispatch:
 
@@ -54,7 +56,8 @@ jobs:
             portable_secret_service_provider_allowlist_and_executable_checks_refuse_tampering \
             sdk_checked_persistent_provider_wire_contract \
             mountinfo_admits_fedora_opensuse_btrfs_subvolumes_and_refuses_tampering \
-            supported_kernel
+            supported_kernel \
+            supported_linux_os_release
       - name: Test the vendored secret-service provider policy (checked_lookup / bounded_reply)
         working-directory: desktop/vendor/secret-service-5.2.0
         run: |

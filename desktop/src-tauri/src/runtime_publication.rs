@@ -614,7 +614,7 @@ impl Publisher {
         let os_release = self.open(Some(lib), "os-release", read_flags(false), beneath())?;
         let os_stat = self.protected(os_release, FileType::RegularFile, None)?;
         let os_size = u64::try_from(os_stat.st_size).map_err(|_| PublicationError::Bounds)?;
-        policy::ubuntu_2404(&self.read_bytes(os_release, STATUS_LIMIT, Some(os_size))?).map_err(|_| PublicationError::Profile)?;
+        policy::supported_linux_os_release(&self.read_bytes(os_release, STATUS_LIMIT, Some(os_size))?).map_err(|_| PublicationError::Profile)?;
         self.originals.close(os_release)?;
         Ok((root, lib))
     }
