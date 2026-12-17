@@ -145,6 +145,9 @@ jobs:
           # Own subprocess per target preserves private-input/stdio failure fixture
           # isolation while utilizing all 4 runner cores in parallel.
           python -B desktop/tools/parallel_unittest.py --workers 4 \
+            --split test_local_beta_readiness \
+            --split test_local_ios_store_execute \
+            --split test_local_store_stage_execute \
             unit.test_desktop_store_preflight \
             test_local_store_stage_wire test_local_store_stage_prepare test_local_store_stage_execute test_local_store_stage_history \
             test_local_beta_readiness test_local_beta_readiness_data \
