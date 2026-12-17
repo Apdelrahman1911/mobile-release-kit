@@ -26,7 +26,8 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: '1.98.0'
       CARGO_INCREMENTAL: '0'
-      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-win-sec-target
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
@@ -38,6 +39,12 @@ jobs:
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+      - name: Cache Cargo registry and compiled Windows native security test dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/native/windows-installed-native
+          key: win-sec-native-${{ env.RUSTUP_TOOLCHAIN }}-dbg0
+          shared-key: win-sec-native-dbg0
       - name: Run Windows token, ACL, and credential boundary tests
         shell: bash
         run: cargo test --manifest-path desktop/native/windows-installed-native/Cargo.toml --lib -- --nocapture
@@ -55,7 +62,8 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: '1.98.0'
       CARGO_INCREMENTAL: '0'
-      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-win-ui-target
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
@@ -84,12 +92,19 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+      - name: Cache Cargo registry and compiled Windows UI shell dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+          key: desktop-ci-windows-2025-${{ env.RUSTUP_TOOLCHAIN }}-dbg0
+          shared-key: desktop-ci-windows-2025-dbg0
       - name: Build Windows desktop shell
         shell: bash
         working-directory: desktop/src-tauri
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc --no-self-update
-          cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
+        run: cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
       - name: Start loopback Windows UI security observer
         id: observer
         shell: bash
@@ -115,7 +130,7 @@ jobs:
             python -I -B desktop/tools/windows_security_ui_check.py \
               --work "$work" \
               --action "$GITHUB_WORKSPACE/ui-action-source" \
-              --desktop-exe "$CARGO_TARGET_DIR/debug/mobile-release-kit-desktop.exe"
+              --desktop-exe "$GITHUB_WORKSPACE/desktop/src-tauri/target/debug/mobile-release-kit-desktop.exe"
             printf '%s\n' "$?" > "$work/observer-status"
           ) > "$work/evidence/observer.log" 2>&1 &
       - uses: ui-test-actions/ui-test-actions@8d1fdc28f271bcc12778255d803723ab76a0c033 # v4.4.2

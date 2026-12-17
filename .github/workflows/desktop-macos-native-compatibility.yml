@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-macos-native-compat-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lifecycle:
     runs-on: ${{ matrix.host }}

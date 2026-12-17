@@ -91,7 +91,7 @@ env:
 jobs:
   compile:
     name: Cross-compile all shipping macOS components (aarch64, unsigned) on ubuntu-24.04
-    if: github.event_name == 'workflow_dispatch' || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[compile]')
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[compile]')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -2887,7 +2887,7 @@ jobs:
     if: >-
       github.repository == 'Apdelrahman1911/mobile-release-kit'
       && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
-      && (github.event_name == 'workflow_dispatch' || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[suppliers]'))
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[suppliers]')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: macos-developer-id

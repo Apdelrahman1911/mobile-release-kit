@@ -46,11 +46,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend:
-    name: Fast desktop checks
+  frontend-build:
+    name: Build desktop frontend and select native scope
     runs-on: ubuntu-24.04
-    # The complete suite can approach 10 minutes before Actions post-job cleanup.
-    timeout-minutes: 15
+    timeout-minutes: 10
     outputs:
       artifact-id: ${{ steps.frontend.outputs.artifact-id }}
       native: ${{ steps.changed.outputs.native }}
@@ -73,6 +72,42 @@ jobs:
           CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
           CI_HEAD: ${{ github.sha }}
         run: python3 -I -B .github/scripts/ci_changes.py
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.changed.outputs.native == 'true'
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Build embedded desktop frontend for native jobs
+        if: steps.changed.outputs.native == 'true'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Share this run's frontend with native builds
+        id: frontend
+        if: steps.changed.outputs.native == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-frontend-${{ github.sha }}-${{ github.run_attempt }}
+          path: desktop/dist/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove disposable frontend outputs after the artifact handoff
+        if: always() && steps.checkout.outcome == 'success'
+        run: rm -rf -- node_modules dist
+
+  frontend:
+    name: Fast desktop checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -89,7 +124,7 @@ jobs:
         env:
           PYTHONPATH: src:tests:tests/desktop
         run: |
-          python -B -m unittest \
+          python -B desktop/tools/parallel_unittest.py --workers 4 \
             test_desktop_version_and_capabilities test_macos_third_party_notices \
             test_api test_config_edit test_credential_guide test_credential_policy test_environment \
             test_github_connection test_github_connection_transport \
@@ -107,9 +142,9 @@ jobs:
         env:
           PYTHONPATH: src:tests:tests/desktop
         run: |
-          # Own process for the finite private-input/stdio failure fixtures;
-          # explicit module names avoid the historical native/package suite.
-          python -B -m unittest \
+          # Own subprocess per target preserves private-input/stdio failure fixture
+          # isolation while utilizing all 4 runner cores in parallel.
+          python -B desktop/tools/parallel_unittest.py --workers 4 \
             unit.test_desktop_store_preflight \
             test_local_store_stage_wire test_local_store_stage_prepare test_local_store_stage_execute test_local_store_stage_history \
             test_local_beta_readiness test_local_beta_readiness_data \
@@ -140,31 +175,15 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run build
-      - name: Share this run's frontend with native builds
-        id: frontend
-        if: steps.changed.outputs.native == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: desktop-frontend-${{ github.sha }}-${{ github.run_attempt }}
-          path: desktop/dist/
-          if-no-files-found: error
-          retention-days: 1
-      - name: Remove disposable frontend outputs after the artifact handoff
+      - name: Remove disposable frontend outputs
         if: always() && steps.checkout.outcome == 'success'
-        env:
-          FRONTEND_UPLOADED: ${{ steps.frontend.outcome == 'success' }}
-          NATIVE_REQUIRED: ${{ steps.changed.outputs.native }}
-        run: |
-          rm -rf -- node_modules
-          if [ "$FRONTEND_UPLOADED" = true ] || [ "$NATIVE_REQUIRED" = false ]; then
-            rm -rf -- dist
-          fi
+        run: rm -rf -- node_modules dist
 
   macos-cross-build-linux:
     name: macOS cross-build on ubuntu-24.04 (${{ matrix.target }})
-    needs: frontend
+    needs: frontend-build
     if: >-
-      needs.frontend.outputs.native == 'true'
+      needs.frontend-build.outputs.native == 'true'
       && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos'
           || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel')
     runs-on: ubuntu-24.04
@@ -180,7 +199,8 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: '1.98.1'
       CARGO_INCREMENTAL: '0'
-      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-target
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
       MACOSX_DEPLOYMENT_TARGET: '26.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,7 +214,7 @@ jobs:
       - name: Download only the frontend artifact produced by this run
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          artifact-ids: ${{ needs.frontend.outputs.artifact-id }}
+          artifact-ids: ${{ needs.frontend-build.outputs.artifact-id }}
           path: desktop/dist
           merge-multiple: true
       - name: Set up darwinkit cross-compilation toolchain
@@ -214,6 +234,12 @@ jobs:
           install_swift: 'false'
       - name: Install Rust toolchain and Apple target
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "${{ matrix.target }}" --no-self-update
+      - name: Cache Cargo registry and compiled macOS cross-build dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+          key: desktop-ci-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0
+          shared-key: desktop-ci-${{ matrix.target }}-dbg0
       - name: Compile macOS library unit-test harness on Linux
         run: cargo test --locked --lib --no-default-features --no-run --target "${{ matrix.target }}"
       - name: Typecheck macOS development-runtime desktop shell on Linux
@@ -227,7 +253,7 @@ jobs:
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          bin="desktop/.ci-target/${TARGET}/debug/mobile-release-kit-desktop"
+          bin="desktop/src-tauri/target/${TARGET}/debug/mobile-release-kit-desktop"
           [ -f "$bin" ]
           arches="$("$LLVM_LIPO" -archs "$bin" | xargs)"
           echo "Cross-compiled $bin arches=$arches"
@@ -241,14 +267,14 @@ jobs:
           assert len(slices) == 1, f"expected 1 Mach-O slice, got {len(slices)}"
           print(f"Mach-O verified: cpu={slices[0].cpu:#x} subtype={slices[0].subtype:#x} uuid={slices[0].uuid}")
           PY
-      - name: Remove only this job's build and downloaded frontend outputs
+      - name: Remove downloaded frontend outputs
         if: always() && steps.checkout.outcome == 'success'
-        run: rm -rf -- ../.ci-target ../dist
+        run: rm -rf -- ../dist
 
   native:
     name: Native tests and build (${{ matrix.os }})
-    needs: frontend
-    if: needs.frontend.outputs.native == 'true'
+    needs: frontend-build
+    if: needs.frontend-build.outputs.native == 'true'
     runs-on: ${{ matrix.os }}
     # macos-26 runs only live kernel/APFS tests (arm64 & x86_64 desktop shells
     # are cross-built on ubuntu-24.04 via darwinkit). macos-26-intel is manual-only.
@@ -256,7 +282,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.platform == 'macos-intel' && '["macos-26-intel"]' || (inputs.platform == 'macos' || inputs.platform == 'macos-arm') && '["macos-26"]' || inputs.platform == 'linux' && '["ubuntu-24.04"]' || inputs.platform == 'windows' && '["windows-2025"]' || (inputs.platform == 'all' || needs.frontend.outputs.macos_native == 'true') && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04","windows-2025"]') }}
+        os: ${{ fromJSON(inputs.platform == 'macos-intel' && '["macos-26-intel"]' || (inputs.platform == 'macos' || inputs.platform == 'macos-arm') && '["macos-26"]' || inputs.platform == 'linux' && '["ubuntu-24.04"]' || inputs.platform == 'windows' && '["windows-2025"]' || (inputs.platform == 'all' || needs.frontend-build.outputs.macos_native == 'true') && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04","windows-2025"]') }}
     defaults:
       run:
         shell: bash
@@ -265,7 +291,8 @@ jobs:
       # Mac app/helpers share the reviewed CLOCK_UPTIME_RAW compiler tuple.
       RUSTUP_TOOLCHAIN: ${{ startsWith(matrix.os, 'macos-') && '1.98.1' || '1.98.0' }}
       CARGO_INCREMENTAL: '0'
-      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/.ci-target
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -279,7 +306,7 @@ jobs:
       - name: Download only the frontend artifact produced by this run
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          artifact-ids: ${{ needs.frontend.outputs.artifact-id }}
+          artifact-ids: ${{ needs.frontend-build.outputs.artifact-id }}
           path: desktop/dist
           merge-multiple: true
       - name: Install Linux native libraries
@@ -292,6 +319,12 @@ jobs:
         run: echo 'MACOSX_DEPLOYMENT_TARGET=26.0' >> "$GITHUB_ENV"
       - name: Install the Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - name: Cache Cargo registry and compiled native dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+          key: desktop-ci-${{ matrix.os }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0
+          shared-key: desktop-ci-${{ matrix.os }}-dbg0
       - name: Reproduce both third-party notice inventories from locked sources
         if: runner.os == 'Linux'
         working-directory: desktop
@@ -383,6 +416,6 @@ jobs:
       - name: Build the embedded-frontend shell
         if: runner.os != 'macOS'
         run: cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
-      - name: Remove only this job's build and downloaded frontend outputs
+      - name: Remove downloaded frontend outputs
         if: always() && steps.checkout.outcome == 'success'
-        run: rm -rf -- ../.ci-target ../dist
+        run: rm -rf -- ../dist

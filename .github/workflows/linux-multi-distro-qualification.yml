@@ -39,6 +39,10 @@ jobs:
     name: Ubuntu 24.04 live Btrfs, Secret Service, and Rust tests
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +54,14 @@ jobs:
             btrfs-progs dbus dbus-x11 gnome-keyring libsecret-tools \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             librsvg2-dev patchelf
+      - name: Cache Cargo registry and compiled Linux qualification dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            desktop/src-tauri
+            desktop/vendor/secret-service-5.2.0
+          key: linux-multidistro-dbg0
+          shared-key: linux-multidistro-dbg0
       - name: Test Linux Btrfs, kernel floor, and portable Secret Service Rust units (#89)
         run: |
           cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --no-default-features -- \

@@ -83,7 +83,9 @@ def execute(plan, work, lock):
             rootReleaseOverride=root_override,devDebug=0,testDebug=0,
             releaseCfg='unchanged',dependencyReleaseOptimization='unchanged',
             jobs=jobs,defaultGroupRssLimitBytes=group_rss_limit(),hostedShellGroupRssLimitBytes=5*1024**3),indent=2)+'\n')
-        env['CARGO_TARGET_DIR']=str(work/'publisher-target')
+        # Share one ephemeral per-run target directory across publisher, shell, and CLI
+        # so compiled release dependencies (serde, sha2, libc, etc.) are not built twice.
+        env['CARGO_TARGET_DIR']=str(work/'cargo-target')
         run([('publisher-build',[cargo,'build',*shared,'--release','--features','ubuntu-runtime-publisher','--bin','mrk-runtime-publish'],1800),
              ('publisher-tests',[cargo,'test',*shared,'--features','ubuntu-runtime-publisher','--lib','runtime_publication::','--','--test-threads=1'],1800),
              ('publisher-kernel-profile-tests',[cargo,'test',*shared,'--features','ubuntu-runtime-publisher','--lib','installed_runtime::kernel_profile_tests::','--','--test-threads=1'],300)],source/'desktop/src-tauri',evidence,env)
@@ -96,11 +98,10 @@ def execute(plan, work, lock):
         assert 'helper_completion_identity_survives_reopen_after_rename ... ok' in native_log
         assert 'helper_completion_same_bytes_replacement_refuses_identity ... ok' in native_log
         del env['MRK_RUNTIME_PUBLICATION_HELPER_TESTS']
-        env['CARGO_TARGET_DIR']=str(work/'shell-target')
         run([('shell-build',[cargo,'build',*shared,'--release','--features','desktop-shell,custom-protocol','--bin','mobile-release-kit-desktop'],3600)],source/'desktop/src-tauri',evidence,env,hosted_shell=True)
         run([('cli-build',[cargo,'build',*shared,'--release','--features','installed-cli','--bin','mrk'],3600)],source/'desktop/src-tauri',evidence,env)
-        for target,name in [('publisher','mrk-runtime-publish'),('shell','mobile-release-kit-desktop'),('shell','mrk')]:
-            shutil.copyfile(work/(target+'-target')/'x86_64-unknown-linux-gnu/release'/name,work/'compiled'/name)
+        for name in ('mrk-runtime-publish','mobile-release-kit-desktop','mrk'):
+            shutil.copyfile(work/'cargo-target/x86_64-unknown-linux-gnu/release'/name,work/'compiled'/name)
         run([('strip-compiled',['/usr/bin/strip','--strip-unneeded','--remove-section=.comment','--remove-section=.note',
               *[str(work/'compiled'/name) for name in ('mrk-runtime-publish','mobile-release-kit-desktop','mrk')]],120)],work,evidence,env)
     binaries=[dict(path=p.name,size=p.stat().st_size,sha256=sha(p)) for p in sorted((work/'compiled').iterdir())]
