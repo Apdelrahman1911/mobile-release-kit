@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verify that every file in DIR has a GitHub build-provenance attestation that was
-# signed by the macOS release workflow on a GitHub-hosted runner, from main at
+# Verify that every file in DIR has a GitHub build-provenance attestation signed
+# by its platform producer workflow on a GitHub-hosted runner, from main at
 # SOURCE_SHA, and whose subject digest is the file's own SHA-256. Also checks the
 # files against DIR/SHA256SUMS when it is present. Exits non-zero on the first gap.
 # Usage: verify_release_attestations.sh DIR SOURCE_SHA   (GH_TOKEN and GITHUB_REPOSITORY set)
@@ -11,11 +11,46 @@ repo=${GITHUB_REPOSITORY:?}
 out=$(mktemp -d)
 cd "$dir"
 if [[ -f SHA256SUMS ]]; then sha256sum --strict -c SHA256SUMS; fi
+
+multi_platform=false
+for probe in *.deb *.rpm *-linux-*.tar.gz *.msi *.msix; do
+  if [[ -f "$probe" ]]; then
+    multi_platform=true
+    break
+  fi
+done
+
+signer_for() {
+  case "$1" in
+    *.dmg|*.pkg|RELEASE-MANIFEST.json)
+      echo "$repo/.github/workflows/macos-release-linux.yml"
+      ;;
+    *.deb|*.rpm|*-linux-*.tar.gz)
+      echo "$repo/.github/workflows/desktop-linux-installer-candidate.yml"
+      ;;
+    *.msi|*.msix)
+      echo "$repo/.github/workflows/windows-production-qualification.yml"
+      ;;
+    SHA256SUMS|SHA256SUMS.*)
+      if [[ "$multi_platform" = true ]]; then
+        echo "$repo/.github/workflows/desktop-draft-release.yml"
+      else
+        echo "$repo/.github/workflows/macos-release-linux.yml"
+      fi
+      ;;
+    *)
+      echo "unrecognized release asset for attestation routing: $1" >&2
+      return 2
+      ;;
+  esac
+}
+
 count=0
 for f in *; do
   [[ -f $f ]] || continue
+  signer="$(signer_for "$f")"
   gh attestation verify "$f" --repo "$repo" \
-    --signer-workflow "$repo/.github/workflows/macos-release-linux.yml" \
+    --signer-workflow "$signer" \
     --source-ref refs/heads/main --source-digest "$source_sha" \
     --deny-self-hosted-runners --format json > "$out/attestation.json"
   python3 -I - "$out/attestation.json" "$f" "$(sha256sum "$f" | cut -c1-64)" <<'PY'

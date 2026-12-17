@@ -1,13 +1,34 @@
-# Mobile Release Kit on Ubuntu
+# Mobile Release Kit on Linux
 
-The Debian package targets Ubuntu 24.04 on x86_64 (amd64), kernel 6.8 or newer. The current candidate is a development package. Production metadata and release provenance await [Linux package qualification](https://github.com/Apdelrahman1911/mobile-release-kit/issues/44). Other distributions and architectures require separate qualification.
+Mobile Release Kit Desktop `0.2.15` ships three attested Linux x86_64 packages verified across an 8-distribution matrix (Ubuntu 24.04/22.04, Debian 13/12, Fedora, AlmaLinux 10, Arch Linux, and openSUSE Tumbleweed) with portable OS-release admission, Btrfs root support, and D-Bus Secret Service (`gnome-keyring`, `oo7`, `kwallet6`) integration.
 
-When a published desktop release lists a qualified Ubuntu package, download its DEB and [verify its checksum and provenance](verification.md). In the download directory, substitute its actual filename below.
+Download the matching package for your distribution and [verify its checksum and GitHub Build Provenance attestation](verification.md) before installing.
+
+### Debian & Ubuntu (`.deb`)
 
 ```sh
 sudo apt install ./mobile-release-kit-desktop_VERSION-1_amd64.deb
 ```
 
-Launch **Mobile Release Kit** as your regular user from the applications menu. Before upgrading, save work, quit the app and check the release's supported predecessor versions. Install the new verified DEB using the same command. The package retains published runtime versions. Installing the same version again can be refused.
+### Fedora & RHEL-compatible (`.rpm`)
 
-To uninstall, run `sudo apt remove mobile-release-kit-desktop`. Both remove and purge preserve per-user data and the previously published system runtime versions. Use [Retained data](retained-data.md) to remove your own data separately. The [package lifecycle notes](../../desktop/packaging/debian/README.md) describe retained versions and interrupted installation.
+```sh
+sudo dnf install ./mobile-release-kit-desktop-VERSION-1.x86_64.rpm
+```
+
+### Arch Linux, openSUSE, and other distributions (portable `.tar.gz`)
+
+```sh
+tar -xzf mobile-release-kit-desktop-VERSION-linux-x86_64.tar.gz
+cd mobile-release-kit-desktop-VERSION-linux-x86_64
+./install.sh ~/.local
+```
+
+Launch **Mobile Release Kit** as your regular user from your applications menu (or run `mrk --version` / `mrk capabilities --json`). Before upgrading, save work and quit the app, then install the newer verified package.
+
+To uninstall:
+- Debian/Ubuntu: `sudo apt remove mobile-release-kit-desktop`
+- Fedora/RHEL: `sudo dnf remove mobile-release-kit-desktop`
+- Portable archive: `./uninstall.sh ~/.local`
+
+Package removal preserves per-user data and previously published system runtime versions. To remove retained user data explicitly, use **Settings → Remove app data**, `mrk remove-data`, or see [Retained data](retained-data.md). The [Debian package lifecycle notes](../../desktop/packaging/debian/README.md) describe retained versions and interrupted installation.

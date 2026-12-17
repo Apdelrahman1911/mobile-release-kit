@@ -204,8 +204,8 @@ jobs:
         with:
           name: windows-real-msi-qualification-${{ github.run_id }}
           path: |
+            ${{ runner.temp }}/mrk-msi-build/binding.json
             ${{ runner.temp }}/mrk-msi-build/msi/*.msi
-            ${{ runner.temp }}/mrk-msi-build/msi/binding.json
             ${{ runner.temp }}/mrk-msi-build/msi/native-build-result.json
             ${{ runner.temp }}/mrk-msi-build/msi/authenticode-report.json
             ${{ runner.temp }}/mrk-msi-qualification

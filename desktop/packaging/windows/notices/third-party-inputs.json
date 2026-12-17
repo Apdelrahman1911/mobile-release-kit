@@ -5431,8 +5431,8 @@
   }
  ],
  "lockfiles": {
-  "desktop/package-lock.json": "24d921b622515426d8144063e9ecf89bedd1022b23b45ab137afc769edda9b2d",
-  "desktop/src-tauri/Cargo.lock": "5ab1bbe88c6c497a6e5c0b57164986b2dde2e873f2f66259b550802a4c68c7c1"
+  "desktop/package-lock.json": "e6e6e0989c4271106ef51503af474b37c2114282e0f13087c0b635dc8b0ce7fa",
+  "desktop/src-tauri/Cargo.lock": "1ade6deaa34f4310bd3ce01c959f40f332ffcfa471ffe9d8d0863bf795f220fb"
  },
  "noticeBytes": 794569,
  "noticeSha256": "5c4af01c035aae9af4ea7bc0e62341788da530234fdb5dc36d24db07b298df51",

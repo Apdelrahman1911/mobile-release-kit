@@ -7,7 +7,12 @@ gh attestation verify SHA256SUMS -R Apdelrahman1911/mobile-release-kit --source-
 gh attestation verify FILE -R Apdelrahman1911/mobile-release-kit --source-ref refs/heads/main --source-digest SOURCE_SHA --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/WORKFLOW
 ```
 
-Replace WORKFLOW with `desktop-macos-installed.yml` for either DMG, `windows-installer-native-transaction.yml` for the MSI or `desktop-linux-installer-candidate.yml` for the DEB. Use GitHub CLI with attestation support. For older macOS-only releases, use the signer and instructions in that release's notes.
+Replace WORKFLOW with:
+- `macos-release-linux.yml` for macOS `.dmg`, `.pkg`, or `RELEASE-MANIFEST.json`
+- `windows-production-qualification.yml` for Windows `.msi` or `.msix`
+- `desktop-linux-installer-candidate.yml` for Linux `.deb`, `.rpm`, or portable `.tar.gz`
+
+Use GitHub CLI with attestation support. For older macOS-only releases (`desktop-v0.2.13`), use the signer and instructions in that release's notes. You can also verify an entire download directory automatically with `desktop/tools/verify_release_attestations.sh DIR SOURCE_SHA`.
 
 Compare the entire 64-character SHA-256 digest with the line for the exact filename in the verified SHA256SUMS.
 
