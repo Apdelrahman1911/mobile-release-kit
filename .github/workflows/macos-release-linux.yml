@@ -2196,9 +2196,139 @@ jobs:
           for name in producer.json producer.sig; do [ "$(stat -f %Sf "$mnt/$name")" = hidden ] || { echo "::error::$name not hidden"; exit 1; }; done
           hdiutil detach "$mnt"
 
+  remove-package:
+    name: Remove package on ubuntu-24.04 (scripts-only Remove.pkg, Installer sign, notarize, staple — parallel with Install package/image)
+    needs: [build, notarize]
+    if: >-
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/macos-on-linux')
+      && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[remove]')
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: macos-developer-id
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MRK_MACOS_TARGET: aarch64-apple-darwin
+      MRK_MACOS_NATIVE_SCOPE: disabled
+      MRK_MACOS_PACKAGE_ROLE: ordinary-image
+      MRK_MACOS_STORE_RUNTIME: signed-component
+      MACOSX_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/darwinkit
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - name: Download the prepared work from the pinned build run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ needs.build.result == 'success' && github.run_id || env.MRK_LINUX_BUILD_RUN }}
+          name: macos-prepared-work
+          path: ${{ runner.temp }}/in/macos-prepared-work
+      - name: Download the stapled app from the pinned notarize run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ needs.notarize.result == 'success' && github.run_id || env.MRK_LINUX_NOTARIZE_RUN }}
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/in/macos-notarized-app-linux
+      - name: Restore the work tree and the stapled app, latch the build and notarize bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          in="$RUNNER_TEMP/in"
+          (cd "$in/macos-notarized-app-linux" && sha256sum -c SHA256SUMS)
+          name=$(cat "$in/macos-prepared-work/work-name.txt")
+          [[ "$name" =~ ^mrk-macos-installed\.[A-Za-z0-9]{8}$ ]]
+          tar -C "$RUNNER_TEMP" -xpf "$in/macos-prepared-work/prepared-work.tar"
+          W="$RUNNER_TEMP/$name"
+          mkdir -m 700 "$W/app"
+          tar -C "$W/app" -xpf "$in/macos-notarized-app-linux/stapled-app.tar"
+          cp "$in/macos-notarized-app-linux/payload-notarization.json" "$W/"
+          grep -E '^MRK_(MACOS|BUNDLED|IMAGE)_[A-Z0-9_]*=[A-Za-z0-9._-]*$' "$in/macos-notarized-app-linux/notarize-env.txt" \
+            | grep -v '^MRK_MACOS_WORK=' >> "$GITHUB_ENV"
+          grep -qE '^MRK_MACOS_INSTALL_SOURCE_COMMIT=[0-9a-f]{40}$' "$in/macos-notarized-app-linux/notarize-env.txt"
+          echo "MRK_MACOS_WORK=$W" >> "$GITHUB_ENV"
+          rm -rf "$in/macos-prepared-work"
+      - name: Rebuild the final ticket-bound input from the stapled app (same inventory)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_release.py final-input --work "$MRK_MACOS_WORK"
+      - uses: ./.github/actions/macos-linux-identities
+        with:
+          app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
+          app-p12-password: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
+          installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
+          notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
+      - name: Build, Installer-sign, notarize and staple the scripts-only Remove package, auditing it after each change
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$W/remove-package-final"; mkdir -m 700 "$out"
+          [[ "$MRK_MACOS_REMOVER_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          python3 -I desktop/tools/macos_linux_package.py remove-component --work "$W" --expected-remover "$MRK_MACOS_REMOVER_SHA256" \
+            > "$W/remove-component.json"
+          cat "$W/remove-component.json"
+          rcodesign sign --p12-file "$MRK_KEYS/inst.p12" --p12-password-file "$MRK_KEYS/inst.pw" \
+            "$W/remove-package-unsigned/Remove.pkg" "$out/Remove.pkg"
+          python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$out/Remove.pkg" \
+            --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > /dev/null
+          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --wait --max-wait-seconds 3600 "$out/Remove.pkg" \
+            > "$W/remove-package-notary.log" 2>&1 || { grep -v -i key "$W/remove-package-notary.log" | tail -60; exit 1; }
+          grep -E 'poll state after|"status"' "$W/remove-package-notary.log" | tail -2
+          grep -q Accepted "$W/remove-package-notary.log" && ! grep -q Invalid "$W/remove-package-notary.log"
+          rcodesign staple "$out/Remove.pkg"
+          python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$out/Remove.pkg" \
+            --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > "$W/remove-package-audit.json"
+          cat "$W/remove-package-audit.json"
+      - name: Wipe the signing key material
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - name: Keep the stapled Remove package with its audit and bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$MRK_MACOS_WORK"; out="$RUNNER_TEMP/remove-pkg-out"; mkdir -p "$out"
+          cp "$W/remove-package-final/Remove.pkg" "$W/remove-component.json" "$W/remove-package-audit.json" "$out/"
+          grep -E '^MRK_' "$RUNNER_TEMP/in/macos-notarized-app-linux/notarize-env.txt" > "$out/remove-package-env.txt"
+          (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/remove-pkg-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-remove-package-linux
+          path: ${{ runner.temp }}/remove-pkg-out/
+          retention-days: 14
+
   remove:
-    name: Remove package and image on ubuntu-24.04 (remove component, Installer sign, notarize, staple, remove descriptor and signature, uninstaller app, HFS+ UDZO dmg)
-    needs: [build, notarize, package, image]
+    name: Remove image on ubuntu-24.04 (remove descriptor and signature, uninstaller app, HFS+ UDZO dmg)
+    needs: [build, notarize, package, image, remove-package]
     if: >-
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
@@ -2208,6 +2338,7 @@ jobs:
       && (needs.notarize.result == 'success' || needs.notarize.result == 'skipped')
       && (needs.package.result == 'success' || needs.package.result == 'skipped')
       && (needs.image.result == 'success' || needs.image.result == 'skipped')
+      && needs.remove-package.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: macos-developer-id
@@ -2279,7 +2410,12 @@ jobs:
           run-id: ${{ needs.image.result == 'success' && github.run_id || env.MRK_LINUX_IMAGE_RUN }}
           name: macos-install-image-linux
           path: ${{ runner.temp }}/in/macos-install-image-linux
-      - name: Restore the work tree and the stapled app, latch the build, notarize and package bindings
+      - name: Download the stapled Remove package produced in parallel by this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-remove-package-linux
+          path: ${{ runner.temp }}/in/macos-remove-package-linux
+      - name: Restore the work tree and the stapled app, latch the build, notarize, package and remove-package bindings
         shell: bash
         run: |
           set -euo pipefail
@@ -2288,25 +2424,34 @@ jobs:
           (cd "$in/macos-notarized-app-linux" && sha256sum -c SHA256SUMS)
           (cd "$in/macos-install-package-linux" && sha256sum -c SHA256SUMS)
           (cd "$in/macos-install-image-linux" && sha256sum -c SHA256SUMS)
+          (cd "$in/macos-remove-package-linux" && sha256sum -c SHA256SUMS)
           cmp "$in/macos-install-image-linux/image-env.txt" "$in/macos-install-package-linux/package-env.txt"
           cmp <(grep -E '^MRK_' "$in/macos-notarized-app-linux/notarize-env.txt") "$in/macos-install-package-linux/package-env.txt"
+          cmp "$in/macos-remove-package-linux/remove-package-env.txt" "$in/macos-install-package-linux/package-env.txt"
           name=$(cat "$in/macos-prepared-work/work-name.txt")
           [[ "$name" =~ ^mrk-macos-installed\.[A-Za-z0-9]{8}$ ]]
           tar -C "$RUNNER_TEMP" -xpf "$in/macos-prepared-work/prepared-work.tar"
           W="$RUNNER_TEMP/$name"
-          mkdir -m 700 "$W/app"
+          mkdir -m 700 "$W/app" "$W/remove-package-final"
           tar -C "$W/app" -xpf "$in/macos-notarized-app-linux/stapled-app.tar"
           cp "$in/macos-notarized-app-linux/payload-notarization.json" "$W/"
+          cp "$in/macos-remove-package-linux/Remove.pkg" "$W/remove-package-final/Remove.pkg"
+          cp "$in/macos-remove-package-linux/remove-component.json" "$in/macos-remove-package-linux/remove-package-audit.json" "$W/"
           grep -E '^MRK_(MACOS|BUNDLED|IMAGE)_[A-Z0-9_]*=[A-Za-z0-9._-]*$' "$in/macos-notarized-app-linux/notarize-env.txt" \
             | grep -v '^MRK_MACOS_WORK=' >> "$GITHUB_ENV"
           grep -qE '^MRK_MACOS_INSTALL_SOURCE_COMMIT=[0-9a-f]{40}$' "$in/macos-notarized-app-linux/notarize-env.txt"
           echo "MRK_MACOS_WORK=$W" >> "$GITHUB_ENV"
           rm -rf "$in/macos-prepared-work"
-      - name: Rebuild the final ticket-bound input from the stapled app (same inventory)
+      - name: Rebuild the final ticket-bound input and re-audit the parallel-notarized Remove package
         shell: bash
         run: |
           set -euo pipefail
-          python3 -I desktop/tools/macos_linux_release.py final-input --work "$MRK_MACOS_WORK"
+          W="$MRK_MACOS_WORK"
+          [[ "$MRK_MACOS_REMOVER_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          python3 -I desktop/tools/macos_linux_release.py final-input --work "$W"
+          python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$W/remove-package-final/Remove.pkg" \
+            --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > "$W/remove-package-audit.json"
+          cat "$W/remove-package-audit.json"
       - uses: ./.github/actions/macos-linux-identities
         with:
           app-p12: ${{ secrets.MRK_MACOS_DEVELOPER_ID_P12_BASE64 }}
@@ -2314,27 +2459,6 @@ jobs:
           installer-p12: ${{ secrets.MRK_MACOS_INSTALLER_P12_BASE64 }}
           installer-p12-password: ${{ secrets.MRK_MACOS_INSTALLER_P12_PASSWORD }}
           notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
-      - name: Build, Installer-sign, notarize and staple the scripts-only Remove package, auditing it after each change
-        shell: bash
-        run: |
-          set -euo pipefail
-          W="$MRK_MACOS_WORK"; out="$W/remove-package-final"; mkdir -m 700 "$out"
-          [[ "$MRK_MACOS_REMOVER_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          python3 -I desktop/tools/macos_linux_package.py remove-component --work "$W" --expected-remover "$MRK_MACOS_REMOVER_SHA256" \
-            > "$W/remove-component.json"
-          cat "$W/remove-component.json"
-          rcodesign sign --p12-file "$MRK_KEYS/inst.p12" --p12-password-file "$MRK_KEYS/inst.pw" \
-            "$W/remove-package-unsigned/Remove.pkg" "$out/Remove.pkg"
-          python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$out/Remove.pkg" \
-            --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > /dev/null
-          rcodesign notary-submit --api-key-file "$MRK_KEYS/notary.json" --wait --max-wait-seconds 3600 "$out/Remove.pkg" \
-            > "$W/remove-package-notary.log" 2>&1 || { grep -v -i key "$W/remove-package-notary.log" | tail -60; exit 1; }
-          grep -E 'poll state after|"status"' "$W/remove-package-notary.log" | tail -2
-          grep -q Accepted "$W/remove-package-notary.log" && ! grep -q Invalid "$W/remove-package-notary.log"
-          rcodesign staple "$out/Remove.pkg"
-          python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$out/Remove.pkg" \
-            --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > "$W/remove-package-audit.json"
-          cat "$W/remove-package-audit.json"
       - name: Remove descriptor and its Developer ID Application signature, checked against the committed leaf
         shell: bash
         run: |
@@ -3196,7 +3320,7 @@ jobs:
 
   release:
     name: Draft the macOS release from this run's verified Linux-built media (main only)
-    needs: [build, build-verify, notarize, notarize-verify, package, package-verify, image, image-verify, remove, remove-verify, live-media, live-install]
+    needs: [build, build-verify, notarize, notarize-verify, package, package-verify, image, image-verify, remove-package, remove, remove-verify, live-media, live-install]
     # On protected main: one full run where every stage built here and every macos-26 check and
     # live install mode passed on these exact bytes; it attests and creates a draft release.
     # On release/macos-on-linux: a dry run of the same assembly and checks on the pinned runs'
@@ -3210,6 +3334,7 @@ jobs:
            && needs.notarize.result == 'success' && needs.notarize-verify.result == 'success'
            && needs.package.result == 'success' && needs.package-verify.result == 'success'
            && needs.image.result == 'success' && needs.image-verify.result == 'success'
+           && needs.remove-package.result == 'success'
            && needs.remove.result == 'success' && needs.remove-verify.result == 'success'
            && needs.live-media.result == 'success' && needs.live-install.result == 'success')
           || (github.ref == 'refs/heads/release/macos-on-linux'

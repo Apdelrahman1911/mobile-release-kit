@@ -33,10 +33,10 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: Native checks to run (automatic product checks use all platforms)
+        description: Native checks to run (routine PR/main runs use Linux + Windows + Linux macOS cross-build; choose macos/all-with-macos for pre-release macOS live verification)
         type: choice
         default: macos
-        options: [macos, macos-arm, macos-intel, linux, windows, all]
+        options: [macos, macos-arm, macos-intel, linux, windows, all, all-with-macos]
 
 permissions:
   contents: read
@@ -96,10 +96,10 @@ jobs:
         if: always() && steps.checkout.outcome == 'success'
         run: rm -rf -- node_modules dist
 
-  frontend:
-    name: Fast desktop checks
+  fast-desktop-api:
+    name: Fast desktop checks (API, policy, and JS)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: desktop
@@ -138,8 +138,40 @@ jobs:
             test_offline_preflight test_project_recovery test_macos_workflow_admission \
             test_local_release_intent test_local_store_intent test_local_ios_store_data test_local_ios_prepared_intent_data test_local_store_receipt test_local_release_source test_local_release_candidate \
             test_local_candidate_composition test_local_candidate_create test_local_ios_candidate test_local_ios_candidate_protocol test_local_ios_candidate_facts test_local_output_freshness test_local_release_metadata test_local_release_journal test_local_store_stages
-      - name: Test Store workflow and macOS packaging contracts
+      - name: Set up the pinned macOS DATA compiler
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - name: Test signed Store composition with the production bytecode compiler
         working-directory: .
+        env:
+          PYTHONPATH: src:tests:tests/desktop
+        run: python -B -m unittest test_macos_store_composition test_macos_store_consumer
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: Remove disposable frontend outputs
+        if: always() && steps.checkout.outcome == 'success'
+        run: rm -rf -- node_modules dist
+
+  fast-desktop-store:
+    name: Fast desktop checks (Store workflow and macOS contracts)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Install Python test dependencies
+        run: python -m pip install --disable-pip-version-check -e '.[test]'
+      - name: Test Store workflow and macOS packaging contracts
         env:
           PYTHONPATH: src:tests:tests/desktop
         run: |
@@ -164,40 +196,21 @@ jobs:
             test_macos_installed_staging.MacAndroidHelperPackagingData.test_fixed_workflow_signing_roles_use_original_inputs_and_identity \
             test_macos_installed_staging.MacAndroidHelperPackagingData.test_separate_producer_and_removal_graphs_preserve_their_own_bindings \
             test_macos_release_media test_macos_linux_capsules
-      - name: Set up the pinned macOS DATA compiler
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.14.7'
-      - name: Test signed Store composition with the production bytecode compiler
-        working-directory: .
-        env:
-          PYTHONPATH: src:tests:tests/desktop
-        run: python -B -m unittest test_macos_store_composition test_macos_store_consumer
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.20.0'
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - run: npm run build
-      - name: Remove disposable frontend outputs
-        if: always() && steps.checkout.outcome == 'success'
-        run: rm -rf -- node_modules dist
 
   macos-cross-build-linux:
-    name: macOS cross-build on ubuntu-24.04 (${{ matrix.target }})
+    name: macOS cross-build on ubuntu-24.04 (${{ matrix.target }}, ${{ matrix.mode }})
     needs: frontend-build
     if: >-
       needs.frontend-build.outputs.native == 'true'
-      && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos'
-          || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel')
+      && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'all-with-macos'
+          || inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.platform == 'macos-arm' && '[{"target":"aarch64-apple-darwin","arch":"arm64"}]' || inputs.platform == 'macos-intel' && '[{"target":"x86_64-apple-darwin","arch":"x86_64"}]' || '[{"target":"aarch64-apple-darwin","arch":"arm64"},{"target":"x86_64-apple-darwin","arch":"x86_64"}]') }}
+        target: ${{ fromJSON((inputs.platform == 'macos' || inputs.platform == 'macos-arm') && '["aarch64-apple-darwin"]' || inputs.platform == 'macos-intel' && '["x86_64-apple-darwin"]' || '["aarch64-apple-darwin","x86_64-apple-darwin"]') }}
+        mode: [libtest, dev-check, shell-build]
     defaults:
       run:
         shell: bash
@@ -208,6 +221,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       MACOSX_DEPLOYMENT_TARGET: '26.0'
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -218,6 +233,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Download only the frontend artifact produced by this run
+        if: matrix.mode != 'libtest'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           artifact-ids: ${{ needs.frontend-build.outputs.artifact-id }}
@@ -228,7 +244,7 @@ jobs:
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
-          install_rcodesign: 'false'
+          install_rcodesign: ${{ matrix.mode == 'libtest' && github.event_name == 'workflow_dispatch' && (inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel' || inputs.platform == 'all-with-macos') }}
           install_packaging_tools: 'false'
       - name: Set up Apple MacOSX SDK (apple-clt)
         uses: ios-linux/darwinkit/actions/setup-apple-sdk@61057972bd5902ac729ff5a2c4093a34e79119e8 # v1.1.6
@@ -238,6 +254,10 @@ jobs:
           accept_apple_clt_license: 'true'
           macos_deployment_target: '26.0'
           install_swift: 'false'
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: 'v0.21.0'
       - name: Install Rust toolchain and Apple target
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "${{ matrix.target }}" --no-self-update
       - name: Normalize local Rust path-dependency mtimes for cache reuse
@@ -247,19 +267,85 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          key: desktop-ci-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt3
-          shared-key: desktop-ci-${{ matrix.target }}-dbg0-mt3
+          key: desktop-ci-${{ matrix.target }}-${{ matrix.mode }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt4
+          shared-key: desktop-ci-${{ matrix.target }}-${{ matrix.mode }}-dbg0-mt4
+      - name: Bind-mount workspace at macOS runner path for libtest CARGO_MANIFEST_DIR parity
+        if: matrix.mode == 'libtest'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /Users/runner/work/mobile-release-kit/mobile-release-kit
+          sudo mount --bind "$GITHUB_WORKSPACE" /Users/runner/work/mobile-release-kit/mobile-release-kit
       - name: Compile macOS library unit-test harness on Linux
-        run: cargo test --locked --lib --no-default-features --no-run --target "${{ matrix.target }}"
+        if: matrix.mode == 'libtest'
+        working-directory: /Users/runner/work/mobile-release-kit/mobile-release-kit/desktop/src-tauri
+        env:
+          TARGET: ${{ matrix.target }}
+          EXPECTED_ARCH: ${{ matrix.target == 'aarch64-apple-darwin' && 'arm64' || 'x86_64' }}
+          UPLOAD_FOR_MACOS: ${{ github.event_name == 'workflow_dispatch' && ((matrix.target == 'aarch64-apple-darwin' && (inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'all-with-macos')) || (matrix.target == 'x86_64-apple-darwin' && inputs.platform == 'macos-intel')) }}
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib --no-default-features --no-run --target "$TARGET" --message-format=json \
+            > "$RUNNER_TEMP/cargo-libtest.jsonl"
+          bin="$(python3 -I -B - "$RUNNER_TEMP/cargo-libtest.jsonl" <<'PY'
+          import json, sys
+          exe = None
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              for line in fh:
+                  line = line.strip()
+                  if not line.startswith("{"):
+                      continue
+                  msg = json.loads(line)
+                  if (
+                      msg.get("reason") == "compiler-artifact"
+                      and msg.get("target", {}).get("name") == "mobile_release_desktop"
+                      and msg.get("profile", {}).get("test") is True
+                      and msg.get("executable")
+                  ):
+                      exe = msg["executable"]
+          if not exe:
+              raise SystemExit("Failed to locate compiled mobile_release_desktop libtest binary")
+          print(exe)
+          PY
+          )"
+          [ -f "$bin" ]
+          arches="$("$LLVM_LIPO" -archs "$bin" | xargs)"
+          echo "Cross-compiled libtest $bin arches=$arches"
+          [ "$arches" = "$EXPECTED_ARCH" ]
+          if [ "$UPLOAD_FOR_MACOS" = "true" ]; then
+            stage="$RUNNER_TEMP/macos-libtest"
+            mkdir -p "$stage"
+            cp "$bin" "$stage/mobile_release_desktop"
+            rcodesign sign "$stage/mobile_release_desktop"
+            chmod +x "$stage/mobile_release_desktop"
+          fi
+      - name: Unmount macOS path bind-mount
+        if: always() && matrix.mode == 'libtest'
+        working-directory: .
+        run: |
+          if mountpoint -q /Users/runner/work/mobile-release-kit/mobile-release-kit; then
+            sudo umount /Users/runner/work/mobile-release-kit/mobile-release-kit
+          fi
+      - name: Upload ad-hoc signed macOS libtest binary for manual macOS verification
+        if: matrix.mode == 'libtest' && github.event_name == 'workflow_dispatch' && ((matrix.target == 'aarch64-apple-darwin' && (inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'all-with-macos')) || (matrix.target == 'x86_64-apple-darwin' && inputs.platform == 'macos-intel'))
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-${{ matrix.target == 'aarch64-apple-darwin' && 'arm64' || 'x86_64' }}-libtest-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-libtest/mobile_release_desktop
+          if-no-files-found: error
+          retention-days: 1
       - name: Typecheck macOS development-runtime desktop shell on Linux
+        if: matrix.mode == 'dev-check'
         run: cargo check --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,development-runtime --target "${{ matrix.target }}"
       - name: Build macOS embedded-frontend desktop shell on Linux
+        if: matrix.mode == 'shell-build'
         run: cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol --target "${{ matrix.target }}"
       - name: Verify cross-compiled Mach-O architecture and structure on Linux
+        if: matrix.mode == 'shell-build'
         working-directory: .
         env:
           TARGET: ${{ matrix.target }}
-          EXPECTED_ARCH: ${{ matrix.arch }}
+          EXPECTED_ARCH: ${{ matrix.target == 'aarch64-apple-darwin' && 'arm64' || 'x86_64' }}
         run: |
           set -euo pipefail
           bin="desktop/src-tauri/target/${TARGET}/debug/mobile-release-kit-desktop"
@@ -277,31 +363,34 @@ jobs:
           print(f"Mach-O verified: cpu={slices[0].cpu:#x} subtype={slices[0].subtype:#x} uuid={slices[0].uuid}")
           PY
       - name: Remove downloaded frontend outputs
-        if: always() && steps.checkout.outcome == 'success'
+        if: always() && steps.checkout.outcome == 'success' && matrix.mode != 'libtest'
         run: rm -rf -- ../dist
 
   native:
-    name: Native tests and build (${{ matrix.os }})
+    name: Native (${{ matrix.os }}, ${{ matrix.mode }})
     needs: frontend-build
-    if: needs.frontend-build.outputs.native == 'true'
+    if: >-
+      needs.frontend-build.outputs.native == 'true'
+      && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'all-with-macos'
+          || inputs.platform == 'linux' || inputs.platform == 'windows')
     runs-on: ${{ matrix.os }}
-    # macos-26 runs only live kernel/APFS tests (arm64 & x86_64 desktop shells
-    # are cross-built on ubuntu-24.04 via darwinkit). macos-26-intel is manual-only.
-    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 65 || matrix.os == 'macos-26' && 25 || 45 }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.platform == 'macos-intel' && '["macos-26-intel"]' || (inputs.platform == 'macos' || inputs.platform == 'macos-arm') && '["macos-26"]' || inputs.platform == 'linux' && '["ubuntu-24.04"]' || inputs.platform == 'windows' && '["windows-2025"]' || (inputs.platform == 'all' || needs.frontend-build.outputs.macos_native == 'true') && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04","windows-2025"]') }}
+        os: ${{ fromJSON(inputs.platform == 'linux' && '["ubuntu-24.04"]' || inputs.platform == 'windows' && '["windows-2025"]' || '["ubuntu-24.04","windows-2025"]') }}
+        mode: [libtest, dev-check, shell-build]
     defaults:
       run:
         shell: bash
         working-directory: desktop/src-tauri
     env:
-      # Mac app/helpers share the reviewed CLOCK_UPTIME_RAW compiler tuple.
-      RUSTUP_TOOLCHAIN: ${{ startsWith(matrix.os, 'macos-') && '1.98.1' || '1.98.0' }}
+      RUSTUP_TOOLCHAIN: '1.98.0'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -313,19 +402,33 @@ jobs:
         with:
           persist-credentials: false
       - name: Download only the frontend artifact produced by this run
+        if: matrix.mode != 'libtest'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           artifact-ids: ${{ needs.frontend-build.outputs.artifact-id }}
           path: desktop/dist
           merge-multiple: true
-      - name: Install Linux native libraries
+      - name: Install Linux fast linker (lld) and desktop libraries
         if: runner.os == 'Linux'
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
-      - name: Set the supported macOS deployment target
-        if: runner.os == 'macOS'
-        run: echo 'MACOSX_DEPLOYMENT_TARGET=26.0' >> "$GITHUB_ENV"
+          if [ "${{ matrix.mode }}" = "libtest" ]; then
+            sudo apt-get install -y --no-install-recommends lld
+          else
+            sudo apt-get install -y --no-install-recommends lld libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
+          fi
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+      - name: Enable fast lld-link on Windows when available
+        if: runner.os == 'Windows'
+        run: |
+          if command -v lld-link >/dev/null 2>&1; then
+            echo 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link' >> "$GITHUB_ENV"
+          fi
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: 'v0.21.0'
       - name: Install the Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       - name: Normalize local Rust path-dependency mtimes for cache reuse
@@ -340,10 +443,10 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          key: desktop-ci-${{ matrix.os }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt3
-          shared-key: desktop-ci-${{ matrix.os }}-dbg0-mt3
+          key: desktop-ci-${{ matrix.os }}-${{ matrix.mode }}-${{ env.RUSTUP_TOOLCHAIN }}-lld-mt4
+          shared-key: desktop-ci-${{ matrix.os }}-${{ matrix.mode }}-lld-mt4
       - name: Reproduce both third-party notice inventories from locked sources
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.mode == 'libtest'
         working-directory: desktop
         run: |
           set -euo pipefail
@@ -352,14 +455,55 @@ jobs:
           done
           git diff --exit-code -- macos-installed-inputs/notices packaging/windows/notices
       - name: Run native library tests
+        if: matrix.mode == 'libtest'
+        run: cargo test --locked --lib --no-default-features
+      - name: Typecheck the distinct development-runtime configuration without a second link
+        if: matrix.mode == 'dev-check'
+        run: cargo check --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,development-runtime
+      - name: Build the embedded-frontend shell
+        if: matrix.mode == 'shell-build'
+        run: cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
+      - name: Remove downloaded frontend outputs
+        if: always() && steps.checkout.outcome == 'success' && matrix.mode != 'libtest'
+        run: rm -rf -- ../dist
+
+  macos-verify:
+    name: Pre-release macOS live test verification (${{ inputs.platform == 'macos-intel' && 'macos-26-intel' || 'macos-26' }}, Linux-built binary)
+    needs: [frontend-build, macos-cross-build-linux]
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      && (inputs.platform == 'macos' || inputs.platform == 'macos-arm'
+          || inputs.platform == 'macos-intel' || inputs.platform == 'all-with-macos')
+    runs-on: ${{ inputs.platform == 'macos-intel' && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - name: Download prebuilt ad-hoc signed macOS libtest binary from Linux
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-${{ inputs.platform == 'macos-intel' && 'x86_64' || 'arm64' }}-libtest-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-libtest
+      - name: Execute Linux-built macOS library tests directly (no macOS compilation)
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" != macOS ]]; then
-            exec cargo test --locked --lib --no-default-features
-          fi
           [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(/usr/bin/id -u)" != 0 ]] || exit 1
+          bin="$RUNNER_TEMP/macos-libtest/mobile_release_desktop"
+          chmod +x "$bin"
+          /usr/bin/codesign --verify --strict "$bin"
+          export CARGO_MANIFEST_DIR="$PWD"
+          export CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
 
           # The hosted Xcode may be under a group-writable /Applications or
           # owned by the runner. Stage just the directory originals inspected
@@ -391,17 +535,19 @@ jobs:
             created=$((created+1))
             [[ ! -L "$path" && "${identities[created-1]}" == *:0:755 ]] || exit 1
           done
-          cargo test --locked --lib --no-default-features
+          "$bin"
       - name: Test the credential-free private APFS vault lifecycle (ARM)
-        if: matrix.os == 'macos-26'
+        if: inputs.platform != 'macos-intel'
         timeout-minutes: 3
         run: |
           set -euo pipefail
           umask 077
+          bin="$RUNNER_TEMP/macos-libtest/mobile_release_desktop"
+          export CARGO_MANIFEST_DIR="$PWD"
+          export CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
           test_name=vault_store::macos::tests::native_apfs_storage_lifecycle
           # Prove this exact ignored test exists; do not accept a zero-test pass.
-          cargo test --locked --lib --no-default-features "$test_name" -- --exact --ignored --list |
-            grep -Fx "$test_name: test"
+          "$bin" "$test_name" --exact --ignored --list | grep -Fx "$test_name: test"
           temp_root="$(cd -P -- "$RUNNER_TEMP" && pwd -P)"
           fixture="$(mktemp -d "$temp_root/mrk-vault-storage.XXXXXX")"
           fixture_identity=''
@@ -425,14 +571,4 @@ jobs:
           [[ "$(/usr/bin/stat -f '%u:%Lp' "$fixture")" == "$(id -u):700" ]]
           fixture_identity="$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$fixture")"
           # Only this empty private tree is used; no Keychain or real credential input.
-          MRK_MACOS_VAULT_FIXTURE_ROOT="$fixture" cargo test --locked --lib --no-default-features \
-            "$test_name" -- --exact --ignored --test-threads=1
-      - name: Typecheck the distinct development-runtime configuration without a second link
-        if: runner.os != 'macOS'
-        run: cargo check --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,development-runtime
-      - name: Build the embedded-frontend shell
-        if: runner.os != 'macOS'
-        run: cargo build --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,custom-protocol
-      - name: Remove downloaded frontend outputs
-        if: always() && steps.checkout.outcome == 'success'
-        run: rm -rf -- ../dist
+          MRK_MACOS_VAULT_FIXTURE_ROOT="$fixture" "$bin" "$test_name" --exact --ignored --test-threads=1
