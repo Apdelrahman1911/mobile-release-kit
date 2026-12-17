@@ -2,6 +2,30 @@
 
 All notable changes to Mobile Release Kit are documented here. The project follows Semantic Versioning after the initial `0.x` pilot series.
 
+## Desktop 0.2.15 (Draft Release Candidate)
+
+### Added
+
+- **Unified 3-platform release pipeline and provenance attestations** (`#26`, `#53`, `#54`, `#55`, `#57`):
+  - macOS Apple Silicon (ARM64) Install & Remove `.dmg`s + `RELEASE-MANIFEST.json`, built, Developer ID signed, notarized, stapled, and attested on `ubuntu-24.04` via `macos-release-linux.yml` and live-verified on `macos-26`.
+  - Windows x64 production `.msi` (plus Store-ready unsigned `.msix`, Store submission disabled) built, attested, and E2E-verified on `windows-2025` via `windows-production-qualification.yml`, including N-1 upgrade from `0.2.13`, downgrade refusal, repair, CLI, UI smoke, bundled Python engine + Android `jarsigner` E2E, and abrupt-kill crash recovery (`#33`, `#36`, `#38`, `#39`, `#62`, `#65`, `#66`).
+  - Linux x86_64 `.deb`, `.rpm` (`#75`), and portable `.tar.gz` (`#76`) packages built once and attested via `desktop-linux-installer-candidate.yml`, verified across 8 Linux distro containers (Ubuntu 24.04/22.04, Debian 13/12, Fedora, AlmaLinux 10, Arch Linux, openSUSE Tumbleweed) and E2E-verified on an installed Ubuntu desktop session (cold/warm launch, bundled Python engine, Android signing, live GNOME Secret Service D-Bus vault, `SIGKILL` crash recovery, N-1 upgrade, purge) (`#77`, `#89`).
+- **Native Windows DPAPI secret vault** (`#37`): per-user `CryptProtectData` / `CryptUnprotectData` encrypted credential storage with atomic writes and Windows Credential Manager cleanup.
+- **Windows Authenticode signing hook** (`#32`): production-ready hook (`Invoke-WindowsAuthenticodeSign.ps1`) supporting Azure Trusted Signing and PFX certificates once owner credentials are provisioned.
+- **Direct Store Delivery** (`#79`): end-to-end Google Play and App Store Connect direct delivery preflight & upload flow across Python core (`mobile-release deliver`), Rust IPC (`direct_store_delivery.rs`), and Desktop UI (`DirectDeliveryPanel.tsx`) with `Capability::StoreUploads` (`#82`) and manual-public-release guardrails.
+- **Safe in-app and CLI retained-data removal** (`#83`): `Settings → Remove app data` and `mrk remove-data` preview and delete account-scoped data and credential entries across macOS, Linux, and Windows.
+- **Darwinkit `v1.1.6` & macOS 15 Intel verification** (`#29`, `#41`, `#42`, `#43`, `#90`): upgraded all macOS-on-Linux workflows to `darwinkit@v1.1.6` and added macOS 15 Intel compatibility CI.
+- **Desktop version single source of truth & security review** (`#27`, `#28`, `#30`, `#81`): unified `desktop/tools/desktop_version.py`, zero pre-release wording in shipping UI/packaging, `#81` elevated allowlist tests, and `docs/security-review-0.2.15.md`.
+
+### Performance
+
+- **Core, IPC, artifact, and Build Tools UI optimization campaign** (`PR #141`, tracked by `perf-benchmark.yml`):
+  - Mach-O zero-padding verification (`macho.py`): **31.90 ms → 0.62 ms (51.5× faster)** via `memoryview` `memcmp`.
+  - Python API cold boot (`api/__init__.py`): **152.76 ms → 38.71–47.36 ms (3.2×–3.95× faster)** via lazy PEP 562 exports.
+  - Project discovery walk (`discovery.py`): single-pass pruned `os.walk` (**0.79 ms** across 12,000 ignored files).
+  - Build Tools panel (`ProgressiveDisclosure.tsx`): latched lazy-mount reduced initial DOM nodes **562 → 82 (-85.4%)**, interactive accessibility nodes **71 → 14 (-80.3%)**, and initial HTML payload **40,045 → 7,708 bytes (-80.8%)**.
+  - Streaming SHA-256 (`hashlib.file_digest`), buffered ZIP central-directory reads, 128 KiB Android integrity reads, and stack hex encoding in `installed_runtime_macos.rs`.
+
 ## Unreleased
 
 ### Added

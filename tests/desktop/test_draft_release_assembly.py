@@ -63,6 +63,25 @@ class AssemblyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.package("windows")
 
+    def test_windows_production_qualification_layout_and_msix(self):
+        name = "MobileReleaseKit-1.2.3-windows-x64.msi"
+        msix_name = "MobileReleaseKit-1.2.3-windows-x64.msix"
+        self.receipt("mrk-msi-build/binding.json", dict(version=VERSION, sourceCommit=SHA, sourceTree=TREE,
+                                                        target="x86_64-pc-windows-msvc"))
+        receipt = dict(
+            artifacts={name: hashlib.sha256(b"ordinary").hexdigest()},
+            launchCondition0Removed=True,
+            transformRequired=False,
+        )
+        self.receipt("mrk-msi-build/msi/native-build-result.json", receipt)
+        msi_file = self.root / "mrk-msi-build/msi" / name
+        msi_file.write_bytes(b"ordinary")
+        msix_dir = self.root / "msix"
+        msix_dir.mkdir()
+        msix_file = msix_dir / msix_name
+        msix_file.write_bytes(b"msix-bytes")
+        self.assertEqual(self.package("windows"), [msi_file, msix_file])
+
     def test_mac_frozen_carrier(self):
         names = assembly.mac.image_names(VERSION)
         for name in names:
@@ -102,7 +121,8 @@ class AssemblyTests(unittest.TestCase):
         with patch.object(assembly, "gh") as gh:
             assembly.attested(Path("FILE"), assembly.WORKFLOWS["macos"], SHA)
         gh.assert_called_once_with("attestation", "verify", "FILE", "-R", assembly.REPO, "--signer-workflow",
-                                   assembly.mac.SIGNER_WORKFLOW, "--source-ref", "refs/heads/main",
+                                   f"{assembly.REPO}/.github/workflows/{assembly.WORKFLOWS['macos']}",
+                                   "--source-ref", "refs/heads/main",
                                    "--source-digest", SHA, "--deny-self-hosted-runners")
 
     def test_collect_only_verified_assets(self):
@@ -110,6 +130,8 @@ class AssemblyTests(unittest.TestCase):
         names = []
         def download(*args):
             dest = Path(args[-1])
+            if dest.name == "msix":
+                return
             dest.mkdir()
             name = dest.name + ".example"
             names.append(name)

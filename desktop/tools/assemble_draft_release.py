@@ -13,9 +13,9 @@ import macos_release_media as mac
 REPO = mac.REPOSITORY
 API = f"repos/{REPO}"
 WORKFLOWS = {
-    "macos": "desktop-macos-installed.yml",
+    "macos": "macos-release-linux.yml",
     "linux": "desktop-linux-installer-candidate.yml",
-    "windows": "windows-installer-native-transaction.yml",
+    "windows": "windows-production-qualification.yml",
 }
 PROTECTED_DRAFT = 460076477
 
@@ -74,16 +74,46 @@ def packages(platform, root, version, sha, tree, run_id, attempt):
                 "Wrong Debian package or source")
         file = directory / name
         require(mac.record(file) == {"bytes": receipt["size"], "sha256": receipt["sha256"]}, "Debian digest mismatch")
-    else:
-        binding = mac.json_data(root / "binding.json", 2**20)
-        receipt = mac.json_data(root / "msi/native-build-result.json")
-        name = f"MobileReleaseKit-{version}-windows-x64.msi"
-        require(binding["sourceCommit"] == sha and binding["sourceTree"] == tree
-                and binding["version"] == version and binding["target"] == "x86_64-pc-windows-msvc"
-                and receipt["shippingGate"] is True, "MSI is not a shipping build of this source")
-        file = root / "msi" / name
-        require(mac.record(file)["sha256"] == receipt["artifacts"][name], "MSI digest mismatch")
-    return [file]
+        files = [file]
+        for meta_name, expected_name in (
+            ("rpm-assembly.json", f"mobile-release-kit-desktop-{version}-1.x86_64.rpm"),
+            ("portable-assembly.json", f"mobile-release-kit-desktop-{version}-linux-x86_64.tar.gz"),
+        ):
+            meta_path = directory / meta_name
+            if meta_path.is_file():
+                meta = mac.json_data(meta_path)
+                pkg = directory / expected_name
+                require(meta["artifact"] == expected_name and mac.record(pkg) == {"bytes": meta["size"], "sha256": meta["sha256"]},
+                        f"Linux secondary package mismatch: {expected_name}")
+                files.append(pkg)
+        return files
+    msi_dir = root / "mrk-msi-build/msi" if (root / "mrk-msi-build/msi").is_dir() else root / "msi"
+    binding_path = next(
+        (p for p in (root / "mrk-msi-build/binding.json", msi_dir / "binding.json", root / "binding.json") if p.is_file()),
+        root / "binding.json",
+    )
+    binding = mac.json_data(binding_path, 2**20)
+    receipt = mac.json_data(msi_dir / "native-build-result.json")
+    name = f"MobileReleaseKit-{version}-windows-x64.msi"
+    shipping_ok = (
+        receipt.get("shippingGate") is True
+        or (receipt.get("launchCondition0Removed") is True
+            and receipt.get("transformRequired") is False
+            and receipt.get("shippingGate") is not False)
+    )
+    require(binding["sourceCommit"] == sha and binding["sourceTree"] == tree
+            and binding["version"] == version and binding["target"] == "x86_64-pc-windows-msvc"
+            and shipping_ok, "MSI is not a shipping build of this source")
+    file = msi_dir / name
+    require(mac.record(file)["sha256"] == receipt["artifacts"][name], "MSI digest mismatch")
+    files = [file]
+    msix_name = f"MobileReleaseKit-{version}-windows-x64.msix"
+    msix_candidates = [root / "msix" / msix_name, root / msix_name]
+    for msix_file in msix_candidates:
+        if msix_file.is_file():
+            files.append(msix_file)
+            break
+    return files
 
 
 def collect(work):
@@ -97,11 +127,16 @@ def collect(work):
         attempt = admit_run(platform, run_id, sha)
         name = {"macos": f"macos-release-frozen-{sha}-{run_id}-{attempt}",
                 "linux": f"linux-candidate-{run_id}-attempt-{attempt}",
-                "windows": "windows-native-transaction-build"}[platform]
+                "windows": f"windows-real-msi-qualification-{run_id}"}[platform]
         # The Windows producer's artifact name omits the attempt.
         require(platform != "windows" or attempt == "1", "Ambiguous MSI artifact attempt")
         root = work / platform
         gh("run", "download", run_id, "-R", REPO, "-n", name, "-D", str(root))
+        if platform == "windows":
+            try:
+                gh("run", "download", run_id, "-R", REPO, "-n", f"windows-real-msix-{run_id}", "-D", str(root / "msix"))
+            except subprocess.CalledProcessError:
+                pass
         for file in packages(platform, root, version, sha, tree, run_id, attempt):
             attested(file, workflow, sha)
             file.rename(out / file.name)

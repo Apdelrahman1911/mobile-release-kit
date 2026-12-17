@@ -5,10 +5,23 @@ Ordinary uninstall keeps your data. Optional cleanup permanently removes the app
 | Platform | Private locations and credential entries |
 | --- | --- |
 | macOS | Under your Library, the app domains in Application Support, Caches, WebKit, HTTPStorages (including binarycookies), Saved Application State, Logs and Preferences. Domains are `dev.mobile-release-kit.desktop` and its `.entry` and `.launcher` variants. Keychain generic-password services under `dev.mobile-release-kit.desktop/` are `vault/wrapping-key/v1`, `local-release/key/v1` and `local-release/checkpoint/v1`. |
-| Ubuntu | The `dev.mobile-release-kit.desktop` subdirectory in each of the XDG data, config and cache directories (defaults under your home are `.local/share`, `.config` and `.cache`). Includes the encrypted private vault. Its GNOME Secret Service wrapping keys have application `dev.mobile-release-kit.desktop`, purpose `vault-wrapping-key-v1`, vault ID and generation ID in the login collection. |
-| Windows | The `dev.mobile-release-kit.desktop` directory in the signed-in user's Local AppData known folder. This build has no supported Windows vault writer. Cleanup leaves Credential Manager entries alone. Windows also creates per-session `mrk-webview2-<random-id>` directories directly under Local AppData. The app owns their shutdown cleanup. This utility cannot authenticate orphaned session directories by name and leaves them in place. |
+| Linux | The `dev.mobile-release-kit.desktop` subdirectory in each of the XDG data, config and cache directories (defaults under your home are `.local/share`, `.config` and `.cache`). Includes the encrypted private vault. Its GNOME Secret Service wrapping keys have application `dev.mobile-release-kit.desktop`, purpose `vault-wrapping-key-v1`, vault ID and generation ID in the login collection. |
+| Windows | The `dev.mobile-release-kit.desktop` directory in the signed-in user's Local AppData known folder, including the native DPAPI-encrypted private vault (`vault/vault.dpapi`) and app-owned Windows Credential Manager entries under `MobileReleaseKit/*`. Windows also creates per-session `mrk-webview2-<random-id>` directories directly under Local AppData; the app owns their shutdown cleanup, and `retained_data_cleanup.py` leaves unauthenticated orphaned session directories in place. |
 
-On macOS, the matching signed Remove image offers **Uninstall App & Delete All Data**. For a separate cleanup, use the [cleanup utility](../../desktop/tools/retained_data_cleanup.py) from the release's matching source checkout, with the app uninstalled. On macOS it requires the remover's protected completion record. On Ubuntu use the desktop session with the login keyring unlocked and the system Python with `python3-secretstorage` installed. On Windows use Python 3.13 or newer and replace `python3` with `py -3`. Run as your ordinary account, from the checkout root.
+### In-app and CLI cleanup (recommended)
+
+While the app is installed, open **Settings → Remove app data** to inspect the exact account-scoped paths and credential entries, confirm deletion, and remove retained settings, caches, operation history, and stored credentials safely without touching your project folders.
+
+You can also run the installed CLI directly:
+
+```sh
+mrk remove-data --dry-run
+mrk remove-data --confirm DELETE-MY-MOBILE-RELEASE-KIT-DATA
+```
+
+### Post-uninstall cleanup utility
+
+On macOS, the matching signed Remove image offers **Uninstall App & Delete All Data**. For a separate cleanup after uninstall, use the [cleanup utility](../../desktop/tools/retained_data_cleanup.py) from the release's matching source checkout, with the app uninstalled. On macOS it requires the remover's protected completion record. On Linux use the desktop session with the login keyring unlocked and the system Python with `python3-secretstorage` installed. On Windows use Python 3.13 or newer and replace `python3` with `py -3`. Run as your ordinary account, from the checkout root.
 
 ```sh
 python3 desktop/tools/retained_data_cleanup.py --dry-run
