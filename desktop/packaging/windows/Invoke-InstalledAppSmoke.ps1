@@ -264,17 +264,33 @@ function TestElevatedRefusal($exe) {
 }
 function Session($label) {
   $exe = $result.installedExecutable
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
   $p = StartOrdinary $exe $label
   $deadline = [DateTime]::UtcNow.AddSeconds(60)
   do { Start-Sleep -Milliseconds 500; $p.Refresh() } while (!$p.HasExited -and $p.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
   if ($p.HasExited) { $e = StderrText $label; Step "$label-launch" @{ exited = $true; exitCode = $p.ExitCode; stderr = $e }; throw "$label exited before showing a window: $e" }
   if ($p.MainWindowHandle -eq 0) { Shot "$label-no-window"; throw "$label showed no window within 60 s" }
+  $firstWindowMs = $sw.ElapsedMilliseconds
   Start-Sleep -Seconds 25; $p.Refresh()   # let the bundled runtime start and the UI render
   if ($p.HasExited) { $e = StderrText $label; Step "$label-after-start" @{ exitCode = $p.ExitCode; stderr = $e }; throw "$label exited during startup: $e" }
   Shot "$label-running"
   $text = UiText $p
   $text | Set-Content (Join-Path $Evidence "$label-ui-text.txt") -Encoding utf8
-  Step "$label-running" @{ pid = $p.Id; title = $p.MainWindowTitle; uiTextCount = $text.Count; workingSetBytes = $p.WorkingSet64 }
+  $joinedUi = $text -join "`n"
+  $preReleaseHits = @()
+  foreach ($marker in @('not a completed release product', 'Native Android execution on Windows is not supported in this release')) {
+    if ($joinedUi.IndexOf($marker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $preReleaseHits += $marker }
+  }
+  if ($preReleaseHits.Count -gt 0) { throw "$label UI contained pre-release wording: $($preReleaseHits -join ', ')" }
+  Step "$label-running" @{
+    pid = $p.Id
+    title = $p.MainWindowTitle
+    firstWindowMs = $firstWindowMs
+    uiTextCount = $text.Count
+    workingSetBytes = $p.WorkingSet64
+    workingSetMiB = [Math]::Round($p.WorkingSet64 / 1MB, 2)
+    preReleaseWordingHits = $preReleaseHits
+  }
   $closed = $p.CloseMainWindow()
   $answered = AnswerQuit $p $label
   Step "$label-quit-confirmation" @{ shown = $answered; clickedOk = $answered; method = $script:QuitNotes }
@@ -285,6 +301,185 @@ function Session($label) {
   if ($p.ExitCode -ne 0) { throw "$label exited with $($p.ExitCode) after quit" }
   $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Split-Path $exe), [StringComparison]::OrdinalIgnoreCase) })
   Step "$label-after-exit" @{ remainingProductProcesses = $left.Count }
+}
+
+function Invoke-InstalledBundledEngineE2E($appDir) {
+  # Locate the MSI-installed bundled Python runtime + core.zip (zero ambient Python required).
+  $versionsRoot = Join-Path $appDir 'versions\x86_64-pc-windows-msvc'
+  $pyExe = Get-ChildItem -Path $versionsRoot -Filter 'python.exe' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+  $coreZip = Get-ChildItem -Path $versionsRoot -Filter 'core.zip' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+  if (!$pyExe -or !$coreZip) {
+    throw "Installed bundled Python runtime or core.zip missing under $versionsRoot"
+  }
+  $fixtureDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mrk-win-e2e-" + [Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $fixtureDir | Out-Null
+  try {
+    function WriteUtf8NoBom($path, $text) {
+      [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
+    }
+    # 1. Create a real Android Gradle fixture project with release config, version, and Store metadata (#33, #36, #38, #39, #62).
+    New-Item -ItemType Directory -Path (Join-Path $fixtureDir 'android\app\src\main') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $fixtureDir 'release\metadata\android\en-US') -Force | Out-Null
+    WriteUtf8NoBom (Join-Path $fixtureDir 'android\app\build.gradle.kts') @'
+plugins { id("com.android.application") }
+android {
+    namespace = "com.example.mrkwin"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "com.example.mrkwin"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 14
+        versionName = "1.2.14"
+    }
+}
+'@
+    WriteUtf8NoBom (Join-Path $fixtureDir 'android\settings.gradle.kts') 'rootProject.name = "mrkwin"'
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\version.properties') @'
+VERSION_NAME=1.2.14
+VERSION_CODE=14
+'@
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\metadata\android\en-US\title.txt') 'Northstar Windows E2E'
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\metadata\android\en-US\short_description.txt') 'Compact release validation fixture.'
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\metadata\android\en-US\full_description.txt') 'Full description for Windows installed E2E verification.'
+
+    $cfgPath = Join-Path $fixtureDir 'release\mobile-release.json'
+    WriteUtf8NoBom $cfgPath @'
+{
+  "schemaVersion": 1,
+  "version": {
+    "source": "release/version.properties",
+    "nameKey": "VERSION_NAME",
+    "buildKey": "VERSION_CODE"
+  },
+  "source": {
+    "candidateBranch": "main",
+    "productionBranch": "main"
+  },
+  "android": {
+    "enabled": true,
+    "applicationId": "com.example.mrkwin",
+    "identityStatus": "unverified",
+    "module": ":android:app",
+    "variant": "release"
+  },
+  "ios": {
+    "enabled": false
+  },
+  "metadata": {
+    "root": "release/metadata",
+    "androidLocales": ["en-US"],
+    "iosLocales": []
+  },
+  "services": {
+    "androidFirebase": "disabled",
+    "iosFirebase": "disabled"
+  },
+  "projectChecks": {
+    "preflight": [],
+    "androidArtifact": [],
+    "iosArtifact": []
+  }
+}
+'@
+
+    # Initialize git repo for discovery & GitHub proposal checks (#38)
+    & git init -q $fixtureDir
+    & git -C $fixtureDir config user.email 'e2e@example.invalid'
+    & git -C $fixtureDir config user.name 'MRK Windows E2E'
+    & git -C $fixtureDir add -A
+    & git -C $fixtureDir commit -q -m 'fixture initial commit'
+
+    # 2. Run bundled Python engine passive & core checks: capabilities, catalog, discovery, config.validate, config.preview, environment.requirements, direct store delivery (#33, #36, #38, #79)
+    $pyDriver = @'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+root = Path(sys.argv[2])
+from mobile_release import api
+from mobile_release.config import parse_key_value_text, release_version_from_values
+from mobile_release.discovery import discover_project, discover_version_source
+from mobile_release.direct_store_delivery import CapabilityContext, PlayDirectDelivery
+
+caps = api.execute("capabilities", {})
+assert caps["apiVersion"] == 1 and caps["hostPlatform"] == "windows", caps
+cat = api.execute("catalog", {})
+assert isinstance(cat, dict) and cat, "catalog empty"
+disc = discover_project(root)
+assert disc.get("android", {}).get("applicationId") == "com.example.mrkwin", disc
+vs = discover_version_source(root)
+assert vs.get("versionSource") == "release/version.properties", vs
+raw_ver = (root / vs["versionSource"]).read_text(encoding="utf-8-sig")
+ver = release_version_from_values(
+    parse_key_value_text(raw_ver),
+    name_key=vs["versionNameKey"],
+    build_key=vs["versionBuildKey"],
+    ios_enabled=False,
+    source_label="release/version.properties",
+)
+assert ver.name == "1.2.14" and ver.build == 14, ver
+cfg = json.loads((root / "release/mobile-release.json").read_text(encoding="utf-8-sig"))
+val = api.execute("config.validate", {"draft": cfg})
+assert val["valid"] is True, val
+prev = api.execute("config.preview", {"base": cfg, "draft": cfg})
+assert isinstance(prev, dict), prev
+env_req = api.execute("environment.requirements", {"draft": cfg, "platform": "android", "operation": "build"})
+assert isinstance(env_req, dict) and "requirements" in env_req, env_req
+# Verify #79 cross-platform direct store delivery guardrails on Windows
+play = PlayDirectDelivery(token_provider=lambda: "unused-in-preflight")
+pf_ok = play.preflight(capability=CapabilityContext(store_uploads_enabled=True, platform_os="win32"), package_name="com.example.mrkwin", track="internal", release_status="draft")
+assert pf_ok.ready is True, pf_ok
+pf_prod = play.preflight(capability=CapabilityContext(store_uploads_enabled=True, platform_os="win32"), package_name="com.example.mrkwin", track="production", release_status="completed")
+assert pf_prod.ready is False and "production-requires-draft-only" in pf_prod.blockers, pf_prod
+print(json.dumps({"ok": True, "apiVersion": caps["apiVersion"], "versionName": ver.name, "versionCode": ver.build, "configValid": val["valid"], "directDeliveryPreflight": pf_ok.ready}))
+'@
+    $driverPath = Join-Path $fixtureDir 'run_e2e.py'
+    WriteUtf8NoBom $driverPath $pyDriver
+    $pyOut = & $pyExe -I -S -B $driverPath $coreZip $fixtureDir
+    if ($LASTEXITCODE -ne 0) { throw "Installed bundled engine E2E failed ($LASTEXITCODE): $pyOut" }
+    $e2eSummary = $pyOut | ConvertFrom-Json
+    Step 'installed-engine-e2e' $e2eSummary
+
+    # 3. Local Android keystore generation, bundle signing, and jarsigner verification on Windows (#39, #62)
+    $keytool = (Get-Command keytool.exe -ErrorAction SilentlyContinue).Source
+    $jarsigner = (Get-Command jarsigner.exe -ErrorAction SilentlyContinue).Source
+    if ($keytool -and $jarsigner) {
+      $ksPath = Join-Path $fixtureDir 'upload-keystore.jks'
+      $aabPath = Join-Path $fixtureDir 'app-release.aab'
+      $ksPass = 'MrkWinE2ePass123!'
+      & $keytool -genkeypair -v -keystore $ksPath -storepass $ksPass -keypass $ksPass -alias upload -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=MRK Windows E2E, O=MRK, C=US' 2>&1 | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "keytool failed ($LASTEXITCODE)" }
+      # Build a valid ZIP-structured .aab bundle and sign it with jarsigner
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      $aabStage = Join-Path $fixtureDir 'aab-stage'
+      New-Item -ItemType Directory -Path (Join-Path $aabStage 'base\manifest') -Force | Out-Null
+      '<manifest package="com.example.mrkwin"/>' | Set-Content -LiteralPath (Join-Path $aabStage 'base\manifest\AndroidManifest.xml') -Encoding utf8
+      [System.IO.Compression.ZipFile]::CreateFromDirectory($aabStage, $aabPath)
+      & $jarsigner -keystore $ksPath -storepass $ksPass -keypass $ksPass -sigalg SHA256withRSA -digestalg SHA-256 $aabPath upload 2>&1 | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "jarsigner sign failed ($LASTEXITCODE)" }
+      $verifyOut = & $jarsigner -verify -certs -keystore $ksPath $aabPath 2>&1
+      $verifyText = ($verifyOut | Out-String)
+      if ($LASTEXITCODE -ne 0 -or $verifyText -notmatch 'jar verified') { throw "jarsigner verify failed ($LASTEXITCODE): $verifyText" }
+      Step 'windows-android-signing-e2e' @{ keytool = $true; jarsignerVerified = $true; aabSha256 = (Get-FileHash -LiteralPath $aabPath -Algorithm SHA256).Hash }
+    } else {
+      Step 'windows-android-signing-e2e' @{ keytool = [bool]$keytool; jarsigner = [bool]$jarsigner; skipped = $true }
+    }
+
+    # 4. Abrupt-kill recovery check on installed Windows app (#65)
+    $exe = $result.installedExecutable
+    $kp = StartOrdinary $exe 'crash-recovery'
+    $dl = [DateTime]::UtcNow.AddSeconds(45)
+    do { Start-Sleep -Milliseconds 400; $kp.Refresh() } while (!$kp.HasExited -and $kp.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $dl)
+    if ($kp.HasExited -or $kp.MainWindowHandle -eq 0) { throw 'crash-recovery: window did not appear before simulated kill' }
+    Start-Sleep -Seconds 5
+    $kp.Kill()
+    $null = $kp.WaitForExit(15000)
+    # Relaunch and confirm clean recovery & normal quit
+    Session 'post-crash-relaunch'
+    Step 'crash-recovery-e2e' @{ abruptKillRecovered = $true; fixtureIntact = (Test-Path -LiteralPath $cfgPath) }
+  } finally {
+    Remove-Item -LiteralPath $fixtureDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
 try {
   $binding = Get-Content (Join-Path $Stage 'binding.json') -Raw | ConvertFrom-Json
@@ -325,6 +520,7 @@ try {
   TestElevatedRefusal $exe
   Session 'first-launch'
   Session 'reopen'
+  Invoke-InstalledBundledEngineE2E $appDir
   $u = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$(Join-Path $Evidence 'uninstall.log')`"") -Wait -PassThru
   Step 'uninstall' @{ exitCode = $u.ExitCode; executableRemains = (Test-Path $exe) }
   if ((Test-Path $cli) -or $appDir -in (MachinePathEntries)) { throw 'MSI left CLI executable or PATH entry after uninstall' }
