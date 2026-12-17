@@ -75,13 +75,33 @@ function makeProps() {
     },
     resultBinding: { projectId: 'p1', mode: 'native', draftRevision: 1 },
   };
+  const agentToolSetupState = {
+    selected: 'doctor',
+    acknowledged: false,
+    access: null,
+    review: null,
+    pending: false,
+    revoking: false,
+    issue: null,
+    stale: false,
+    nativeReadJoined: false,
+  };
   const agentToolSetup = {
     subscribe: () => noop,
-    snapshot: () => ({ mode: 'native', status: null, error: null, pending: null, stale: false }),
+    getSnapshot: () => agentToolSetupState,
+    remainingSeconds: () => null,
     ownerReason: () => null,
+    prepareReason: () => null,
+    consentReason: () => null,
+    allowReason: () => null,
+    checkReason: () => null,
+    revokeReason: () => null,
+    choose: noop,
+    acknowledge: noop,
+    prepareRequirements: async () => {},
     allow: async () => {},
+    check: async () => {},
     revoke: async () => {},
-    refresh: async () => {},
   };
   return {
     info,
