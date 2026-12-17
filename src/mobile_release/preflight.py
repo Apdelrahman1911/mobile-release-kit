@@ -116,11 +116,9 @@ def _identity_query_environment(config: ReleaseConfig, *, project_read_token: st
 
 def _effective_android_identity_finding(config: ReleaseConfig, *, project_read_token: str | None = None,
                                        execution_source=None,
-                                       cancellation: DefaultCancellation | None = None,
-                                       discovered: dict[str, Any] | None = None) -> Finding:
-    if discovered is None:
-        discovered = discover_project(config.root, include_git=False, cancellation=cancellation,
-                                      execution_source=execution_source)
+                                       cancellation: DefaultCancellation | None = None) -> Finding:
+    discovered = discover_project(config.root, include_git=False, cancellation=cancellation,
+                                  execution_source=execution_source)
     module = selected_android_module(config, discovered)
     wrapper = config.root / "gradlew"
     if not module or wrapper.is_symlink() or not wrapper.is_file():
@@ -239,11 +237,9 @@ gradle.projectsEvaluated {
 def _xcode_application_identities(
     config: ReleaseConfig, *, configuration: str, project_read_token: str | None = None, execution_source=None,
     cancellation: DefaultCancellation | None = None,
-    discovered: dict[str, Any] | None = None,
 ) -> tuple[set[str], str | None]:
-    if discovered is None:
-        discovered = discover_project(config.root, include_git=False, cancellation=cancellation,
-                                      execution_source=execution_source)
+    discovered = discover_project(config.root, include_git=False, cancellation=cancellation,
+                                  execution_source=execution_source)
     container = selected_ios_container(config, discovered)
     scheme = selected_ios_scheme(config, discovered)
     if not container or not scheme:
@@ -302,8 +298,7 @@ def _xcode_application_identities(
 
 def _effective_ios_identity_finding(config: ReleaseConfig, *, project_read_token: str | None = None,
                                   execution_source=None,
-                                  cancellation: DefaultCancellation | None = None,
-                                  discovered: dict[str, Any] | None = None) -> Finding:
+                                  cancellation: DefaultCancellation | None = None) -> Finding:
     if sys.platform != "darwin" or not shutil.which("xcodebuild"):
         return Finding(
             "ios.debug-identity.effective",
@@ -345,20 +340,15 @@ def _effective_ios_identity_finding(config: ReleaseConfig, *, project_read_token
                 "The configured Xcode preparation command failed before identity proof.",
                 category="identity",
             )
-        # Preparation may have generated an Xcode project/workspace.
-        discovered = None
-    if discovered is None:
-        discovered = discover_project(config.root, include_git=False, cancellation=cancellation,
-                                      execution_source=execution_source)
     debug_ids, debug_error = _xcode_application_identities(config, configuration="Debug",
                                 project_read_token=project_read_token, execution_source=execution_source,
-                                cancellation=cancellation, discovered=discovered)
+                                cancellation=cancellation)
     archive_ids, archive_error = (set(), "Debug identity proof failed")
     if not debug_error and len(debug_ids) == 1:
         archive_ids, archive_error = _xcode_application_identities(
             config, configuration=ios.get("archiveConfiguration", "Release"),
             project_read_token=project_read_token, execution_source=execution_source,
-            cancellation=cancellation, discovered=discovered,
+            cancellation=cancellation,
         )
     store_identity = ios.get("bundleId")
     if debug_error or archive_error or len(debug_ids) != 1 or len(archive_ids) != 1:
@@ -390,18 +380,15 @@ def _effective_ios_identity_finding(config: ReleaseConfig, *, project_read_token
 def effective_identity_findings(
     config: ReleaseConfig, platforms: Iterable[str], *, project_read_token: str | None = None, execution_source=None,
     cancellation: DefaultCancellation | None = None,
-    discovered: dict[str, Any] | None = None,
 ) -> list[Finding]:
     findings: list[Finding] = []
     for platform in platforms:
         if platform == "android" and config.platform_enabled("android"):
             findings.append(_effective_android_identity_finding(config, project_read_token=project_read_token,
-                                                                 execution_source=execution_source, cancellation=cancellation,
-                                                                 discovered=discovered))
+                                                                 execution_source=execution_source, cancellation=cancellation))
         elif platform == "ios" and config.platform_enabled("ios"):
             findings.append(_effective_ios_identity_finding(config, project_read_token=project_read_token,
-                                                             execution_source=execution_source, cancellation=cancellation,
-                                                             discovered=discovered))
+                                                             execution_source=execution_source, cancellation=cancellation))
         if findings and findings[-1].status in FAILING_STATUSES:
             break
     return findings
@@ -1200,8 +1187,7 @@ def _preflight(
         with _credential_environment(identity_values, invocation=invocation):
             report.extend(effective_identity_findings(config, selected, project_read_token=project_read_token,
                                                       execution_source=execution_source,
-                                                      cancellation=cancellation,
-                                                      discovered=report.context.get("discovery")))
+                                                      cancellation=cancellation))
     if not report.ok:
         report.add(
             "preflight.early-exit",
