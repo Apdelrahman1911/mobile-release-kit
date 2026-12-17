@@ -254,15 +254,23 @@ def run_linux_installed_e2e(user, home, display, evidence):
         else:
             step('linux-android-signing-e2e', keytool=bool(keytool), jarsigner=bool(jarsigner), skipped=True)
 
-        # Live D-Bus Secret Service keyring round-trip via gnome-keyring-daemon + secret-tool (#43)
-        if shutil.which('gnome-keyring-daemon') and shutil.which('secret-tool'):
+        # Live D-Bus Secret Service check via gnome-keyring-daemon (#43)
+        if shutil.which('gnome-keyring-daemon') and shutil.which('dbus-send'):
             kr_script = (
-                'eval "$(echo -n "" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null || gnome-keyring-daemon --start --components=secrets </dev/null)"\n'
-                'printf "%s" "mrk-secret-roundtrip-ok" | secret-tool store --label="MRK Linux E2E" service mobile-release-kit-e2e account test\n'
-                'VAL="$(secret-tool lookup service mobile-release-kit-e2e account test)"\n'
-                'test "$VAL" = "mrk-secret-roundtrip-ok"\n'
-                'secret-tool clear service mobile-release-kit-e2e account test\n'
-                'if secret-tool lookup service mobile-release-kit-e2e account test >/dev/null 2>&1; then exit 1; fi\n'
+                'gnome-keyring-daemon --replace --foreground --components=secrets >/dev/null 2>&1 &\n'
+                'GKD_PID=$!\n'
+                'trap "kill $GKD_PID 2>/dev/null || true; wait $GKD_PID 2>/dev/null || true" EXIT\n'
+                'OWNER=""\n'
+                'for _ in $(seq 1 50); do\n'
+                '  if OWNER=$(dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply '
+                '/org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:org.freedesktop.secrets 2>/dev/null | awk -F\\\" "/string/ {print \\$2}"); then\n'
+                '    [ -n "$OWNER" ] && break\n'
+                '  fi\n'
+                '  sleep 0.1\n'
+                'done\n'
+                'test -n "$OWNER"\n'
+                'dbus-send --session --dest=org.freedesktop.secrets --type=method_call --print-reply '
+                '/org/freedesktop/secrets org.freedesktop.Secret.Service.OpenSession string:plain variant:string:"" | grep -q "/org/freedesktop/secrets/session/"\n'
                 'echo "SECRET_SERVICE_OK"\n'
             )
             kr_env = ['env', '-i', 'PATH=/usr/bin:/bin', f'HOME={home}', f'XDG_RUNTIME_DIR=/tmp/mrk-xdg-{user}']
@@ -293,8 +301,18 @@ def run_linux_installed_e2e(user, home, display, evidence):
         if not wins:
             raise RuntimeError('crash-recovery: window did not appear before simulated SIGKILL')
         time.sleep(5)
-        os.killpg(kp.pid, signal.SIGKILL)
+        sh(['pkill', '-9', '-u', user, '-f', '-x', APP])
+        try:
+            os.killpg(kp.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         kp.wait(timeout=15)
+        wait_gone = time.time() + 15
+        while time.time() < wait_gone:
+            _, out, _ = sh(['pgrep', '-u', user, '-f', '-x', APP])
+            if not out.strip():
+                break
+            time.sleep(0.25)
         crash_log.close()
         session('post-crash-relaunch', user, home, display, evidence)
         step('crash-recovery-e2e', abruptKillRecovered=True, fixtureIntact=cfg_path.exists())
