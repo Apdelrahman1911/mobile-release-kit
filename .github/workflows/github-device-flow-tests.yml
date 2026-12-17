@@ -35,6 +35,10 @@ jobs:
     name: GitHub Device Flow and account unit tests (desktop-shell)
     runs-on: windows-2025
     timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     defaults:
       run:
         shell: bash
@@ -52,6 +56,12 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
+      - name: Cache Cargo registry and compiled desktop-shell test dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+          key: win-device-flow-dbg0
+          shared-key: win-device-flow-dbg0
       - name: Run github_account and Device Flow protocol tests
         run: |
           set -euo pipefail

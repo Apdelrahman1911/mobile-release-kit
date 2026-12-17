@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: microsoft-store-msix-check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   msix-fixture:
     runs-on: windows-2025

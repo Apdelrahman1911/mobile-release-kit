@@ -43,7 +43,7 @@ permissions:
   attestations: write
 concurrency:
   group: linux-installer-candidate-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -141,7 +141,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 11
       matrix:
         case: [ordinary, unknown-final, unknown-stage, pending-record, orphan-record, changed-record, changed-inode, extra-member, record-owner, aliased-record, same-inode-restored]
     steps:
