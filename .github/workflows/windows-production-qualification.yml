@@ -28,6 +28,8 @@ on:
 
 permissions:
   contents: read
+  id-token: write
+  attestations: write
 
 concurrency:
   group: windows-production-qual-${{ github.ref }}
@@ -102,6 +104,11 @@ jobs:
           if ((@($r.knownGaps) -join ',') -cne 'desktop-shell-not-runnable-inside-msix') { throw "Unexpected knownGaps: $(@($r.knownGaps) -join ',')" }
           Write-Output 'MSIX qualification assertion passed (one recorded KNOWN-GAP: desktop shell inside MSIX).'
           exit 0
+      - name: Attest Windows MSIX package (#55)
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ${{ runner.temp }}/mrk-real-msix/*.msix
       - name: Upload Store-ready unsigned MSIX and qualification report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -164,11 +171,20 @@ jobs:
             --source-tree $tree `
             --output "$env:RUNNER_TEMP\mrk-msi-build"
           if ($LASTEXITCODE) { throw 'Real MSI build failed' }
-      - name: Test the #81 four-operation elevated allowlist boundaries (native)
+      - name: Test #81 elevated allowlist and #37 native Windows DPAPI vault
         shell: pwsh
         run: |
           cargo test --locked --manifest-path desktop/native/windows-installed-native/Cargo.toml --lib -- elevated_policy --nocapture
           if ($LASTEXITCODE) { throw 'Elevated allowlist boundary tests failed' }
+          cargo test --locked --manifest-path desktop/native/windows-installed-native/Cargo.toml --lib -- windows_vault --nocapture
+          if ($LASTEXITCODE) { throw 'Windows DPAPI vault tests failed' }
+      - name: Run Authenticode signing hook (#32; skips cleanly when unsigned)
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Path "$env:RUNNER_TEMP\mrk-msi-build\msi" -Filter '*.msi' | Select-Object -First 1 -ExpandProperty FullName
+          ./desktop/packaging/windows/Invoke-WindowsAuthenticodeSign.ps1 `
+            -Targets @($msi) `
+            -ReportPath "$env:RUNNER_TEMP\mrk-msi-build\msi\authenticode-report.json"
       - name: Run full MSI lifecycle, ACL, CLI, repair, upgrade, and standard-user UI smoke
         shell: pwsh
         env:
@@ -177,6 +193,11 @@ jobs:
           ./desktop/packaging/windows/Invoke-ProductionMsiQualification.ps1 `
             -Stage "$env:RUNNER_TEMP\mrk-msi-build\msi" `
             -Evidence "$env:RUNNER_TEMP\mrk-msi-qualification"
+      - name: Attest Windows MSI package (#55)
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ${{ runner.temp }}/mrk-msi-build/msi/*.msi
       - name: Upload real MSI and qualification evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -185,6 +206,8 @@ jobs:
           path: |
             ${{ runner.temp }}/mrk-msi-build/msi/*.msi
             ${{ runner.temp }}/mrk-msi-build/msi/binding.json
+            ${{ runner.temp }}/mrk-msi-build/msi/native-build-result.json
+            ${{ runner.temp }}/mrk-msi-build/msi/authenticode-report.json
             ${{ runner.temp }}/mrk-msi-qualification
           retention-days: 14
 
