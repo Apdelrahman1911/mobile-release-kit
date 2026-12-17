@@ -107,7 +107,7 @@ def bench_macho_zero_padding() -> dict[str, float]:
         fd = f.fileno()
 
         def run():
-            reader = _Reader(fd, 0, size, InspectionDeadline(30.0))
+            reader = _Reader(fd, 0, size, InspectionDeadline())
             reader.zero(0, size)
 
         return _median_ms(run, runs=5, warmup=1)
@@ -123,7 +123,7 @@ def bench_zip_central_dir() -> dict[str, float]:
                 zf.writestr(f"Payload/App.app/assets/item_{i:04d}.txt", f"payload-{i}")
 
         def run():
-            count = _zip_directory_bound(archive, deadline=InspectionDeadline(30.0))
+            count = _zip_directory_bound(archive, deadline=InspectionDeadline())
             assert count == 3000
 
         return _median_ms(run, runs=5, warmup=1)
