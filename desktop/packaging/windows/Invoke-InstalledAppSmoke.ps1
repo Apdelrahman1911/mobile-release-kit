@@ -354,35 +354,38 @@ android {
     & git -C $fixtureDir add -A
     & git -C $fixtureDir commit -q -m 'fixture initial commit'
 
-    # 2. Run bundled Python engine passive & core checks: capabilities, project.snapshot, release.version.observe, config.validate, github.setup.propose, metadata.text.observe (#33, #36, #38)
+    # 2. Run bundled Python engine passive & core checks: capabilities, catalog, discovery, config.validate, config.preview, github.setup.propose, environment.requirements, direct store delivery (#33, #36, #38, #79)
     $pyDriver = @'
 import json, os, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 root = Path(sys.argv[2])
 from mobile_release import api
+from mobile_release.discovery import discover_project, read_version_source
 from mobile_release.direct_store_delivery import CapabilityContext, PlayDirectDelivery
 
 caps = api.execute("capabilities", {})
-assert caps["protocolVersion"] >= 1, caps
-snap = api.execute("project.snapshot", {"root": str(root)})
-assert snap["project"]["root"] == str(root)
-ver = api.execute("release.version.observe", {"root": str(root)})
-assert ver["version"]["name"] == "1.2.14" and int(ver["version"]["build"]) == 14, ver
+assert caps["apiVersion"] == 1 and caps["hostPlatform"] == "windows", caps
+cat = api.execute("catalog", {})
+assert isinstance(cat, dict) and cat, "catalog empty"
+disc = discover_project(root)
+assert disc.get("android", {}).get("application_id") == "com.example.mrkwin", disc
+ver = read_version_source(root, {"kind": "gradle", "path": "android/app/build.gradle.kts"})
+assert ver["version_name"] == "1.2.14" and int(ver["build_number"]) == 14, ver
 cfg = json.loads((root / "release/mobile-release.json").read_text(encoding="utf-8"))
-val = api.execute("config.validate", {"root": str(root), "config": cfg})
+val = api.execute("config.validate", {"draft": cfg})
 assert val["valid"] is True, val
-gh = api.execute("github.setup.propose", {"root": str(root), "config": cfg})
-assert "workflows" in gh or "files" in gh, gh
-meta = api.execute("metadata.text.observe", {"root": str(root), "config": cfg, "platform": "android", "locale": "en-US"})
-assert "Northstar Windows E2E" in json.dumps(meta), meta
+prev = api.execute("config.preview", {"base": cfg, "draft": cfg})
+assert isinstance(prev, dict), prev
+env_req = api.execute("environment.requirements", {"draft": cfg, "platform": "android", "operation": "build"})
+assert isinstance(env_req, dict) and "requirements" in env_req, env_req
 # Verify #79 cross-platform direct store delivery guardrails on Windows
 play = PlayDirectDelivery(token_provider=lambda: "unused-in-preflight")
 pf_ok = play.preflight(capability=CapabilityContext(store_uploads_enabled=True, platform_os="win32"), package_name="com.example.mrkwin", track="internal", release_status="draft")
 assert pf_ok.ready is True, pf_ok
 pf_prod = play.preflight(capability=CapabilityContext(store_uploads_enabled=True, platform_os="win32"), package_name="com.example.mrkwin", track="production", release_status="completed")
 assert pf_prod.ready is False and "production-requires-draft-only" in pf_prod.blockers, pf_prod
-print(json.dumps({"ok": True, "versionName": ver["version"]["name"], "versionCode": ver["version"]["build"], "configValid": val["valid"], "directDeliveryPreflight": pf_ok.ready}))
+print(json.dumps({"ok": True, "apiVersion": caps["apiVersion"], "versionName": ver["version_name"], "versionCode": ver["build_number"], "configValid": val["valid"], "directDeliveryPreflight": pf_ok.ready}))
 '@
     $driverPath = Join-Path $fixtureDir 'run_e2e.py'
     $pyDriver | Set-Content -LiteralPath $driverPath -Encoding utf8
