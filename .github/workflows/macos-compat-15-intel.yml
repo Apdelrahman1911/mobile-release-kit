@@ -72,8 +72,8 @@ jobs:
           workspaces: |
             desktop/helpers/macos-vault-helper
             desktop/src-tauri
-          key: macos15-compat-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-mt1
-          shared-key: macos15-compat-${{ matrix.target }}-mt1
+          key: macos15-compat-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-mt2
+          shared-key: macos15-compat-${{ matrix.target }}-mt2
 
       - name: Cross-compile C entry/facades, Swift launcher, CLI, remover, installer and vault helper (MACOS_MIN=15.0)
         shell: bash

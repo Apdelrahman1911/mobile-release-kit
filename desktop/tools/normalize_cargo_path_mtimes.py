@@ -30,9 +30,13 @@ TARGET_PATHS = (
     "desktop/vendor",
     "desktop/native",
     "desktop/macos-installed-inputs",
+    "desktop/macos-xcode-setup-inputs",
     "desktop/packaging/macos-install-producer-signing.profile",
     "desktop/packaging/macos-android-service-signing.profile",
     "desktop/packaging/macos-install-producer-certificates",
+    "desktop/src-tauri/tauri.conf.json",
+    "desktop/src-tauri/src/android_supplier_macos_catalogue.rs",
+    "desktop/src-tauri/src/android_supplier_macos_intel_catalogue.rs",
     "desktop/src-tauri/src/macos_install_fixed_paths.rs",
     "desktop/src-tauri/src/macos_build_release.rs",
 )
