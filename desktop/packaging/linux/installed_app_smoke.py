@@ -109,14 +109,23 @@ def session(label, user, home, display, evidence):
         step(f'{label}-after-start', exitCode=p.returncode); raise RuntimeError(f'{label}: app exited during startup')
     sh(['import', '-display', display, '-window', 'root', str(evidence / f'{label}-running.png')])
     app_pid = int(sh(['pgrep', '-u', user, '-f', '-x', APP])[1].split()[0])
+    live_wins = windows_for(display, app_pid) or wins
     rss_kib = _proc_rss_kib(app_pid)
-    step(f'{label}-running', windows=[{'id': w, 'title': t} for w, t in wins],
+    step(f'{label}-running', windows=[{'id': w, 'title': t} for w, t in live_wins],
          firstWindowMs=first_window_ms, rssKiB=rss_kib,
          rssMiB=(round(rss_kib / 1024.0, 2) if rss_kib is not None else None))
-    close_window(display, wins[0][0])
-    # The shipped app always asks before quitting. Answer it like a user: OK.
-    dialog = None; deadline = time.time() + 15
+    # The shipped app always asks before quitting. Refresh active windows and retry
+    # WM_DELETE_WINDOW every 5 s in case Xvfb/GTK drops the first ClientMessage.
+    dialog = None
+    deadline = time.time() + 30
+    last_close_at = 0.0
     while dialog is None and time.time() < deadline and p.poll() is None:
+        now = time.time()
+        if now - last_close_at >= 5.0:
+            targets = [w for w, t in (windows_for(display, app_pid) or live_wins) if t != QUIT_TITLE]
+            for wid in targets:
+                close_window(display, wid)
+            last_close_at = now
         time.sleep(0.5)
         dialog = next(((w, t) for w, t in windows_for(display, app_pid) if t == QUIT_TITLE), None)
     clicked = None
@@ -125,10 +134,18 @@ def session(label, user, home, display, evidence):
         sh(['import', '-display', display, '-window', 'root', str(evidence / f'{label}-quit-confirmation.png')])
         clicked = click_ok(display, dialog[0])
     step(f'{label}-quit-confirmation', shown=dialog is not None, clickedOk=clicked)
-    try:
-        p.wait(timeout=60); exited = True
-    except subprocess.TimeoutExpired:
-        exited = False
+    exited = False
+    for attempt in range(2):
+        try:
+            p.wait(timeout=30)
+            exited = True
+            break
+        except subprocess.TimeoutExpired:
+            if attempt == 0:
+                still_dialog = next(((w, t) for w, t in windows_for(display, app_pid) if t == QUIT_TITLE), None)
+                if still_dialog:
+                    click_ok(display, still_dialog[0])
+    if not exited:
         sh(['import', '-display', display, '-window', 'root', str(evidence / f'{label}-close-pending.png')])
     rc, out, _ = sh(['pgrep', '-u', user, '-f', '-x', APP])
     step(f'{label}-close', exitedWithin60s=exited, exitCode=p.returncode if exited else None, remainingAppProcesses=len(out.split()))
