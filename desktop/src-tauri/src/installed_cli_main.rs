@@ -8,6 +8,7 @@
 
 mod capabilities;
 mod capability_preferences;
+mod retained_data;
 mod service_protocol;
 mod service_upload_key_protocol;
 mod service_upload_key_requests;
