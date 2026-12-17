@@ -1462,7 +1462,7 @@ class GitHubSetupTests(unittest.TestCase):
                  patch.object(subprocess, "Popen", side_effect=AssertionError("process creation")), \
                  patch.object(socket, "socket", side_effect=AssertionError("network")):
                 fresh = importlib.import_module("mobile_release.api")
-                service = sys.modules["mobile_release.api._github_setup"]
+                service = importlib.import_module("mobile_release.api._github_setup")
                 with patch.object(service, "_read_resource_bytes", return_value=raw):
                     self.assertEqual(fresh.execute("github.setup.propose", params())["state"], "proposed")
                 self.assertFalse(forbidden & set(sys.modules))

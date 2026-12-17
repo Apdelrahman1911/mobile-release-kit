@@ -57,6 +57,10 @@ class MachOSlice:
         return self.cpu, self.subtype, self.uuid
 
 
+_ZERO_CHUNK = b"\0" * (1024 * 1024)
+_ZERO_VIEW = memoryview(_ZERO_CHUNK)
+
+
 class _Reader:
     def __init__(self, fd: int, base: int, size: int, deadline: InspectionDeadline):
         self.fd, self.base, self.size = fd, base, size
@@ -73,7 +77,8 @@ class _Reader:
     def zero(self, begin: int, end: int, *, maximum: int = MAX_PADDING) -> None:
         _require(0 <= end - begin <= maximum, "padding exceeds its bound")
         for offset in range(begin, end, 1024 * 1024):
-            _require(not self.read(offset, min(1024 * 1024, end - offset)).lstrip(b"\0"), "contains nonzero unaccounted padding")
+            chunk = self.read(offset, min(1024 * 1024, end - offset))
+            _require(chunk == (_ZERO_CHUNK if len(chunk) == 1024 * 1024 else _ZERO_VIEW[:len(chunk)]), "contains nonzero unaccounted padding")
 
     def hash_range(self, digest: object, begin: int, end: int) -> None:
         _require(0 <= begin <= end <= self.size, "hash range exceeds its slice")

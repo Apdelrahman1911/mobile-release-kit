@@ -79,7 +79,7 @@ def bench_discover_project() -> dict[str, float]:
                 for f in range(files_per_dir):
                     (sub / f"file_{f}.js").write_bytes(b"x")
 
-        return _median_ms(lambda: discover_project(repo), runs=5, warmup=1)
+        return _median_ms(lambda: discover_project(repo, include_git=False), runs=5, warmup=1)
 
 
 def bench_git_context() -> dict[str, float]:

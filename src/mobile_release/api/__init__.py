@@ -186,3 +186,34 @@ def execute(method: str, params: dict[str, Any]) -> dict[str, Any]:
         return propose_github_setup(params["draft"], params["toolingRepository"], params["toolingSha"], params["suppliedSnapshot"])
     from ._snapshot import project_snapshot
     return project_snapshot(params["root"], params.get("configPath", "release/mobile-release.json"))
+
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "parse_config_text": ("..config", "parse_config_text"),
+    "ConfigurationError": ("..errors", "ConfigurationError"),
+    "observe_candidate_evidence": ("._candidate_evidence", "observe_candidate_evidence"),
+    "observe_lifecycle_evidence": ("._lifecycle_evidence", "observe_lifecycle_evidence"),
+    "catalog": ("._catalog", "catalog"),
+    "requirement_descriptors": ("._catalog", "requirement_descriptors"),
+    "assess_credentials": ("._credential_assessment", "assess_credentials"),
+    "environment_requirements": ("._environment", "environment_requirements"),
+    "bounded_json_text": ("._json", "bounded_json_text"),
+    "preview_config": ("._preview", "preview_config"),
+    "suggest_config": ("._preview", "suggest_config"),
+    "propose_github_setup": ("._github_setup", "propose_github_setup"),
+    "observe_metadata_text": ("._metadata_text", "observe_metadata_text"),
+    "validate_metadata_text": ("._metadata_text", "validate_metadata_text"),
+    "observe_release_version": ("._release_version", "observe_release_version"),
+    "project_snapshot": ("._snapshot", "project_snapshot"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+    module = import_module(target[0], __name__)
+    value = getattr(module, target[1])
+    globals()[name] = value
+    return value
