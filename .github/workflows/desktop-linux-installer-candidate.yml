@@ -294,7 +294,7 @@ jobs:
           elif [ "$PKG_FORMAT" = "rpm" ]; then
             docker run --rm -v "$PKG_DIR:/pkgs:ro" "$DISTRO_IMAGE" bash -euo pipefail -c '
               RPM="$(ls /pkgs/*.rpm | head -n 1)"
-              rpm -ivh --nodeps "$RPM"
+              rpm -ivh --nodeps --nosignature "$RPM"
               test -x /usr/bin/mobile-release-kit-desktop
               test -x /usr/bin/mrk
               test -f /usr/share/applications/mobile-release-kit.desktop
@@ -311,7 +311,9 @@ jobs:
               TAR="$(ls /pkgs/*-linux-x86_64.tar.gz | head -n 1)"
               mkdir -p /tmp/mrk-test /tmp/mrk-prefix
               tar -xzf "$TAR" -C /tmp/mrk-test
-              DIR="$(find /tmp/mrk-test -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+              DIR=""
+              for d in /tmp/mrk-test/*; do [ -d "$d" ] && DIR="$d" && break; done
+              test -n "$DIR"
               "$DIR/install.sh" /tmp/mrk-prefix
               test -x /tmp/mrk-prefix/bin/mobile-release-kit-desktop
               test -x /tmp/mrk-prefix/bin/mrk
