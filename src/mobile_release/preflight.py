@@ -1201,7 +1201,7 @@ def _preflight(
             report.extend(effective_identity_findings(config, selected, project_read_token=project_read_token,
                                                       execution_source=execution_source,
                                                       cancellation=cancellation,
-                                                      discovered=discovered))
+                                                      discovered=report.context.get("discovery")))
     if not report.ok:
         report.add(
             "preflight.early-exit",
