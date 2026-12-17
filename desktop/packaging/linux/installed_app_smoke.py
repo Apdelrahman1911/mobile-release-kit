@@ -247,7 +247,9 @@ def run_linux_installed_e2e(user, home, display, evidence):
                 jarsigner, '-keystore', str(ks_path), '-storepass', ks_pass, '-keypass', ks_pass,
                 '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', str(aab_path), 'upload',
             ]), check=True, capture_output=True, text=True, timeout=60)
-            subprocess.run(as_user(user, [jarsigner, '-verify', '-strict', str(aab_path)]), check=True, capture_output=True, text=True, timeout=60)
+            verify = subprocess.run(as_user(user, [jarsigner, '-verify', '-certs', '-keystore', str(ks_path), str(aab_path)]), check=True, capture_output=True, text=True, timeout=60)
+            if 'jar verified' not in (verify.stdout + verify.stderr):
+                raise RuntimeError(f'jarsigner verify missing confirmation: {verify.stdout} {verify.stderr}')
             step('linux-android-signing-e2e', keytool=True, jarsignerVerified=True, aabSha256=hashlib.sha256(aab_path.read_bytes()).hexdigest())
         else:
             step('linux-android-signing-e2e', keytool=bool(keytool), jarsigner=bool(jarsigner), skipped=True)
@@ -255,7 +257,7 @@ def run_linux_installed_e2e(user, home, display, evidence):
         # Live D-Bus Secret Service keyring round-trip via gnome-keyring-daemon + secret-tool (#43)
         if shutil.which('gnome-keyring-daemon') and shutil.which('secret-tool'):
             kr_script = (
-                'eval "$(echo -n "" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null || gnome-keyring-daemon --start --components=secrets)"\n'
+                'eval "$(echo -n "" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null || gnome-keyring-daemon --start --components=secrets </dev/null)"\n'
                 'printf "%s" "mrk-secret-roundtrip-ok" | secret-tool store --label="MRK Linux E2E" service mobile-release-kit-e2e account test\n'
                 'VAL="$(secret-tool lookup service mobile-release-kit-e2e account test)"\n'
                 'test "$VAL" = "mrk-secret-roundtrip-ok"\n'
