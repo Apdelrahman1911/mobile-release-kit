@@ -314,10 +314,13 @@ function Invoke-InstalledBundledEngineE2E($appDir) {
   $fixtureDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mrk-win-e2e-" + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $fixtureDir | Out-Null
   try {
+    function WriteUtf8NoBom($path, $text) {
+      [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
+    }
     # 1. Create a real Android Gradle fixture project with release config, version, and Store metadata (#33, #36, #38, #39, #62).
     New-Item -ItemType Directory -Path (Join-Path $fixtureDir 'android\app\src\main') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $fixtureDir 'release\metadata\android\en-US') -Force | Out-Null
-    @'
+    WriteUtf8NoBom (Join-Path $fixtureDir 'android\app\build.gradle.kts') @'
 plugins { id("com.android.application") }
 android {
     namespace = "com.example.mrkwin"
@@ -330,22 +333,55 @@ android {
         versionName = "1.2.14"
     }
 }
-'@ | Set-Content -LiteralPath (Join-Path $fixtureDir 'android\app\build.gradle.kts') -Encoding utf8
-    'rootProject.name = "mrkwin"' | Set-Content -LiteralPath (Join-Path $fixtureDir 'android\settings.gradle.kts') -Encoding utf8
-    'Northstar Windows E2E' | Set-Content -LiteralPath (Join-Path $fixtureDir 'release\metadata\android\en-US\title.txt') -Encoding utf8
-    'Compact release validation fixture.' | Set-Content -LiteralPath (Join-Path $fixtureDir 'release\metadata\android\en-US\short_description.txt') -Encoding utf8
-    'Full description for Windows installed E2E verification.' | Set-Content -LiteralPath (Join-Path $fixtureDir 'release\metadata\android\en-US\full_description.txt') -Encoding utf8
+'@
+    WriteUtf8NoBom (Join-Path $fixtureDir 'android\settings.gradle.kts') 'rootProject.name = "mrkwin"'
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\version.properties') @'
+VERSION_NAME=1.2.14
+VERSION_CODE=14
+'@
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\metadata\android\en-US\title.txt') 'Northstar Windows E2E'
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\metadata\android\en-US\short_description.txt') 'Compact release validation fixture.'
+    WriteUtf8NoBom (Join-Path $fixtureDir 'release\metadata\android\en-US\full_description.txt') 'Full description for Windows installed E2E verification.'
 
     $cfgPath = Join-Path $fixtureDir 'release\mobile-release.json'
-    $cfgObj = @{
-      schema_version = 1
-      app = @{ name = 'Northstar Windows E2E'; version_source = @{ kind = 'gradle'; path = 'android/app/build.gradle.kts' } }
-      android = @{ enabled = $true; application_id = 'com.example.mrkwin'; gradle_project_dir = 'android'; module = 'app'; build_task = ':app:bundleRelease'; artifact_glob = 'android/app/build/outputs/bundle/release/*.aab' }
-      ios = @{ enabled = $false }
-      metadata = @{ root = 'release/metadata'; android_locales = @('en-US') }
-      github = @{ repository = 'example/northstar-win'; default_branch = 'main' }
-    }
-    $cfgObj | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cfgPath -Encoding utf8
+    WriteUtf8NoBom $cfgPath @'
+{
+  "schemaVersion": 1,
+  "version": {
+    "source": "release/version.properties",
+    "nameKey": "VERSION_NAME",
+    "buildKey": "VERSION_CODE"
+  },
+  "source": {
+    "candidateBranch": "main",
+    "productionBranch": "main"
+  },
+  "android": {
+    "enabled": true,
+    "applicationId": "com.example.mrkwin",
+    "identityStatus": "unverified",
+    "module": ":android:app",
+    "variant": "release"
+  },
+  "ios": {
+    "enabled": false
+  },
+  "metadata": {
+    "root": "release/metadata",
+    "androidLocales": ["en-US"],
+    "iosLocales": []
+  },
+  "services": {
+    "androidFirebase": "disabled",
+    "iosFirebase": "disabled"
+  },
+  "projectChecks": {
+    "preflight": [],
+    "androidArtifact": [],
+    "iosArtifact": []
+  }
+}
+'@
 
     # Initialize git repo for discovery & GitHub proposal checks (#38)
     & git init -q $fixtureDir
@@ -354,14 +390,15 @@ android {
     & git -C $fixtureDir add -A
     & git -C $fixtureDir commit -q -m 'fixture initial commit'
 
-    # 2. Run bundled Python engine passive & core checks: capabilities, catalog, discovery, config.validate, config.preview, github.setup.propose, environment.requirements, direct store delivery (#33, #36, #38, #79)
+    # 2. Run bundled Python engine passive & core checks: capabilities, catalog, discovery, config.validate, config.preview, environment.requirements, direct store delivery (#33, #36, #38, #79)
     $pyDriver = @'
-import json, os, sys
+import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 root = Path(sys.argv[2])
 from mobile_release import api
-from mobile_release.discovery import discover_project, read_version_source
+from mobile_release.config import parse_key_value_text, release_version_from_values
+from mobile_release.discovery import discover_project, discover_version_source
 from mobile_release.direct_store_delivery import CapabilityContext, PlayDirectDelivery
 
 caps = api.execute("capabilities", {})
@@ -369,10 +406,19 @@ assert caps["apiVersion"] == 1 and caps["hostPlatform"] == "windows", caps
 cat = api.execute("catalog", {})
 assert isinstance(cat, dict) and cat, "catalog empty"
 disc = discover_project(root)
-assert disc.get("android", {}).get("application_id") == "com.example.mrkwin", disc
-ver = read_version_source(root, {"kind": "gradle", "path": "android/app/build.gradle.kts"})
-assert ver["version_name"] == "1.2.14" and int(ver["build_number"]) == 14, ver
-cfg = json.loads((root / "release/mobile-release.json").read_text(encoding="utf-8"))
+assert disc.get("android", {}).get("applicationId") == "com.example.mrkwin", disc
+vs = discover_version_source(root)
+assert vs.get("versionSource") == "release/version.properties", vs
+raw_ver = (root / vs["versionSource"]).read_text(encoding="utf-8-sig")
+ver = release_version_from_values(
+    parse_key_value_text(raw_ver),
+    name_key=vs["versionNameKey"],
+    build_key=vs["versionBuildKey"],
+    ios_enabled=False,
+    source_label="release/version.properties",
+)
+assert ver.name == "1.2.14" and ver.build == 14, ver
+cfg = json.loads((root / "release/mobile-release.json").read_text(encoding="utf-8-sig"))
 val = api.execute("config.validate", {"draft": cfg})
 assert val["valid"] is True, val
 prev = api.execute("config.preview", {"base": cfg, "draft": cfg})
@@ -385,10 +431,10 @@ pf_ok = play.preflight(capability=CapabilityContext(store_uploads_enabled=True, 
 assert pf_ok.ready is True, pf_ok
 pf_prod = play.preflight(capability=CapabilityContext(store_uploads_enabled=True, platform_os="win32"), package_name="com.example.mrkwin", track="production", release_status="completed")
 assert pf_prod.ready is False and "production-requires-draft-only" in pf_prod.blockers, pf_prod
-print(json.dumps({"ok": True, "apiVersion": caps["apiVersion"], "versionName": ver["version_name"], "versionCode": ver["build_number"], "configValid": val["valid"], "directDeliveryPreflight": pf_ok.ready}))
+print(json.dumps({"ok": True, "apiVersion": caps["apiVersion"], "versionName": ver.name, "versionCode": ver.build, "configValid": val["valid"], "directDeliveryPreflight": pf_ok.ready}))
 '@
     $driverPath = Join-Path $fixtureDir 'run_e2e.py'
-    $pyDriver | Set-Content -LiteralPath $driverPath -Encoding utf8
+    WriteUtf8NoBom $driverPath $pyDriver
     $pyOut = & $pyExe -I -S -B $driverPath $coreZip $fixtureDir
     if ($LASTEXITCODE -ne 0) { throw "Installed bundled engine E2E failed ($LASTEXITCODE): $pyOut" }
     $e2eSummary = $pyOut | ConvertFrom-Json
