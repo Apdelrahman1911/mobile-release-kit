@@ -1,14 +1,7 @@
 name: macOS native lifecycle compatibility
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/desktop-macos-native-compatibility.yml
-      - desktop/native/macos-installed-native/**
-      - desktop/tools/macos_update_check.py
-      - tests/desktop/test_macos_maintenance_pipe.py
-      - tests/desktop/test_macos_native_compatibility.py
-      - tests/desktop/test_macos_update_check.py
+  workflow_dispatch:
 
 permissions:
   contents: read

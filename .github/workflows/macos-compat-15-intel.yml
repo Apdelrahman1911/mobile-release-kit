@@ -16,6 +16,12 @@ concurrency:
 env:
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
+  # Non-shipping compatibility verification only (validates minos=15.0, arch,
+  # system-only dylib linkage, and CLI execution). Avoid full -O3 LLVM time.
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: 'true'
   MACOS_MIN: '15.0'
 
 jobs:
@@ -55,6 +61,11 @@ jobs:
           macos_deployment_target: ${{ env.MACOS_MIN }}
           install_swift: 'true'
 
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: 'v0.21.0'
+
       - name: Set up Rust toolchain for ${{ matrix.target }}
         shell: bash
         run: |
@@ -72,8 +83,8 @@ jobs:
           workspaces: |
             desktop/helpers/macos-vault-helper
             desktop/src-tauri
-          key: macos15-compat-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-mt3
-          shared-key: macos15-compat-${{ matrix.target }}-mt3
+          key: macos15-compat-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-opt1-mt3
+          shared-key: macos15-compat-${{ matrix.target }}-opt1-mt3
 
       - name: Cross-compile C entry/facades, Swift launcher, CLI, remover, installer and vault helper (MACOS_MIN=15.0)
         shell: bash
