@@ -207,7 +207,7 @@ pub(crate) fn handle_request(
             }));
         }
         if !blockers.is_empty() {
-            return Err(BridgeError::new("direct_delivery_blocked", blockers.join(", ")));
+            return Err(BridgeError::new("direct_delivery_blocked", &blockers.join(", ")));
         }
 
         if phase == "prepare" {
@@ -285,7 +285,7 @@ pub(crate) fn handle_request(
             }));
         }
         if !blockers.is_empty() {
-            return Err(BridgeError::new("direct_delivery_blocked", blockers.join(", ")));
+            return Err(BridgeError::new("direct_delivery_blocked", &blockers.join(", ")));
         }
 
         if phase == "prepare" {
