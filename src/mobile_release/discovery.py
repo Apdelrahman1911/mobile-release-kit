@@ -201,7 +201,7 @@ def _is_private_prefix(parts: tuple[str, ...]) -> bool:
     return any(parts[: len(prefix)] == prefix for prefix in PRIVATE_PREFIXES)
 
 
-def _walk_project(root: Path, *, cancellation=None) -> Iterable[tuple[Path, tuple[str, ...], list[Path], list[Path]]]:
+def _walk_project(root: Path, *, cancellation=None) -> Iterable[tuple[Path, tuple[str, ...], list[Path], list[str]]]:
     """Top-down walk that prunes ignored, state, private, and symlinked directories before descent."""
     root_str = str(root)
     for dirpath, dirnames, filenames in os.walk(root_str, topdown=True, followlinks=False):
@@ -222,16 +222,14 @@ def _walk_project(root: Path, *, cancellation=None) -> Iterable[tuple[Path, tupl
             kept_dirs.append(name)
             admitted_dirs.append(child)
         dirnames[:] = kept_dirs
-        admitted_files: list[Path] = []
+        admitted_names: list[str] = []
         for name in filenames:
             if name in IGNORED_PARTS or is_state_name(name):
                 continue
             if _is_private_prefix((*rel_parts, name)):
                 continue
-            child = current / name
-            if not child.is_symlink() and child.is_file():
-                admitted_files.append(child)
-        yield current, rel_parts, admitted_dirs, admitted_files
+            admitted_names.append(name)
+        yield current, rel_parts, admitted_dirs, admitted_names
 
 
 def _candidate_files(root: Path, names: set[str], suffixes: tuple[str, ...] = (), *, cancellation=None) -> Iterable[Path]:
@@ -245,11 +243,20 @@ def _candidate_files(root: Path, names: set[str], suffixes: tuple[str, ...] = ()
             if not _ignored_path(root, path) and path.is_file():
                 yield path
         return
-    for _current, _rel_parts, _dirs, files in _walk_project(root, cancellation=cancellation):
-        for path in files:
+    for current, _rel_parts, dirs, file_names in _walk_project(root, cancellation=cancellation):
+        for path in dirs:
             if cancellation is not None:
                 cancellation.check()
             if path.name in names or (suffixes and path.name.endswith(suffixes)):
+                if path.is_file():
+                    yield path
+        for name in file_names:
+            if cancellation is not None:
+                cancellation.check()
+            if name not in names and not (suffixes and name.endswith(suffixes)):
+                continue
+            path = current / name
+            if not path.is_symlink() and path.is_file():
                 yield path
 
 
@@ -445,21 +452,28 @@ def discover_ios(root: Path, *, cancellation=None) -> dict[str, Any] | None:
     schemes: list[Path] = []
     project_yml: list[Path] = []
     text_paths: list[Path] = []
-    for _current, rel_parts, dirs, files in _walk_project(root, cancellation=cancellation):
+    for current, rel_parts, dirs, file_names in _walk_project(root, cancellation=cancellation):
         in_shared_data = "xcshareddata" in rel_parts
         for path in dirs:
             if path.suffix == ".xcworkspace" and not any(parent.suffix == ".xcodeproj" for parent in path.parents):
                 workspaces.append(path)
             elif path.suffix == ".xcodeproj":
                 projects.append(path)
-        for path in files:
-            name = path.name
-            if name.endswith(".xcscheme") and in_shared_data:
+        for name in file_names:
+            is_scheme = name.endswith(".xcscheme") and in_shared_data
+            is_yml = name == "project.yml"
+            is_ios_text = name == "project.pbxproj" or name.endswith(".xcconfig")
+            if not (is_scheme or is_yml or is_ios_text):
+                continue
+            path = current / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            if is_scheme:
                 schemes.append(path)
-            elif name == "project.yml":
+            elif is_yml:
                 project_yml.append(path)
                 text_paths.append(path)
-            elif name == "project.pbxproj" or name.endswith(".xcconfig"):
+            elif is_ios_text:
                 text_paths.append(path)
     workspaces.sort()
     projects.sort()
@@ -698,25 +712,34 @@ def discover_project(root: Path, *, include_git: bool = True, execution_source=N
     schemes: list[Path] = []
     project_yml: list[Path] = []
     ios_text_paths: list[Path] = []
-    for _current, rel_parts, dirs, files in _walk_project(root, cancellation=cancellation):
+    for current, rel_parts, dirs, file_names in _walk_project(root, cancellation=cancellation):
         in_shared_data = "xcshareddata" in rel_parts
         for path in dirs:
             if path.suffix == ".xcworkspace" and not any(parent.suffix == ".xcodeproj" for parent in path.parents):
                 workspaces.append(path)
             elif path.suffix == ".xcodeproj":
                 projects.append(path)
-        for path in files:
-            name = path.name
-            if name in {"build.gradle", "build.gradle.kts"}:
+        for name in file_names:
+            is_gradle = name in {"build.gradle", "build.gradle.kts"}
+            is_version = name.endswith((".properties", ".xcconfig")) and "version" in name.lower()
+            is_scheme = name.endswith(".xcscheme") and in_shared_data
+            is_yml = name == "project.yml"
+            is_ios_text = name == "project.pbxproj" or name.endswith(".xcconfig")
+            if not (is_gradle or is_version or is_scheme or is_yml or is_ios_text):
+                continue
+            path = current / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            if is_gradle:
                 android_build_files.append(path)
-            if name.endswith((".properties", ".xcconfig")) and "version" in name.lower() and path not in common_version_set:
+            if is_version and path not in common_version_set:
                 extra_version_paths.append(path)
-            if name.endswith(".xcscheme") and in_shared_data:
+            if is_scheme:
                 schemes.append(path)
-            elif name == "project.yml":
+            elif is_yml:
                 project_yml.append(path)
                 ios_text_paths.append(path)
-            elif name == "project.pbxproj" or name.endswith(".xcconfig"):
+            elif is_ios_text:
                 ios_text_paths.append(path)
     extra_version_paths.sort()
     workspaces.sort()
