@@ -50,6 +50,7 @@ function makeProps() {
         help: { label: `Tool ${i}`, requiredness: 'required', requiredWhen: 'Build', what: `Tool description ${i}`, why: 'Required', where: 'Install path', format: 'bin', failure: 'Missing' },
         baseline: { kind: 'exact-pin', version: '17.0.1', build: '1', sha256: 'a'.repeat(64), maxBytes: 1024000 },
       })),
+      limitations: ['Requirements only; tools not checked.'],
     },
     resultBinding: { projectId: 'p1', mode: 'native', draftRevision: 1 },
   };
