@@ -44,7 +44,7 @@ def bench_python_api_cold_boot() -> dict[str, float]:
         "import sys; sys.path.insert(0, sys.argv[1]); "
         "from mobile_release import api; "
         "res = api.execute('capabilities', {}); "
-        "assert res['protocolVersion'] >= 1",
+        "assert res['apiVersion'] == 1",
         str(ROOT / "src"),
     ]
 
