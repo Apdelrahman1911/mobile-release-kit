@@ -11,10 +11,26 @@ const labels = {
 type Capability = keyof typeof labels;
 type Settings = Record<Capability, boolean>;
 
+const CONFIRM_TOKEN = 'DELETE-MY-MOBILE-RELEASE-KIT-DATA';
+
+interface RetainedDataReport {
+  mode: string;
+  status: string;
+  credentialStore: string;
+  present: string[];
+  removed: string[];
+  credentialsChecked: boolean;
+  error?: string;
+}
+
 export function PermissionSettings() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [dataReport, setDataReport] = useState<RetainedDataReport | null>(null);
+  const [confirmText, setConfirmText] = useState('');
+  const [dataBusy, setDataBusy] = useState(false);
+  const [dataError, setDataError] = useState('');
   useEffect(() => {
     if (!isTauri()) return;
     let current = true;
@@ -30,12 +46,52 @@ export function PermissionSettings() {
     catch { setError('The change could not be confirmed. Reopen Settings to check.'); setSettings(null); }
     finally { setBusy(false); }
   }
-  return <fieldset className="panel" disabled={!settings || busy}>
-    <legend>Allowed capabilities</legend>
-    <p>These settings apply to all projects on this computer. Each action still requires its usual permissions.</p>
-    {(Object.keys(labels) as Capability[]).map(key => <label key={key}>
-      <input type="checkbox" checked={settings?.[key] ?? false} onChange={e => void change(key, e.target.checked)} /> {labels[key]}
-    </label>)}
-    {error && <p role="alert">{error}</p>}
-  </fieldset>;
+  async function previewData() {
+    setDataBusy(true);
+    setDataError('');
+    try { setDataReport(await invoke<RetainedDataReport>('retained_data_preview')); }
+    catch { setDataError('Retained data scope could not be inspected.'); }
+    finally { setDataBusy(false); }
+  }
+  async function removeData() {
+    setDataBusy(true);
+    setDataError('');
+    try {
+      const report = await invoke<RetainedDataReport>('retained_data_remove', { confirmToken: confirmText.trim() });
+      setDataReport(report);
+      if (report.status === 'complete') setConfirmText('');
+    } catch { setDataError('Retained data removal could not be completed.'); }
+    finally { setDataBusy(false); }
+  }
+  return <>
+    <fieldset className="panel" disabled={!settings || busy}>
+      <legend>Allowed capabilities</legend>
+      <p>These settings apply to all projects on this computer. Each action still requires its usual permissions.</p>
+      {(Object.keys(labels) as Capability[]).map(key => <label key={key}>
+        <input type="checkbox" checked={settings?.[key] ?? false} onChange={e => void change(key, e.target.checked)} /> {labels[key]}
+      </label>)}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
+    <fieldset className="panel" disabled={dataBusy}>
+      <legend>Retained application data</legend>
+      <p>Uninstalling keeps your local app settings and caches by default. Use this tool to inspect or permanently remove Mobile Release Kit&apos;s own app data and saved GitHub token without touching any project repository.</p>
+      <div className="button-row">
+        <button type="button" className="button secondary small" onClick={() => void previewData()}>Preview retained data</button>
+      </div>
+      {dataReport && <div role="status" style={{ marginTop: '0.5rem' }}>
+        <p className="save-note">Mode: {dataReport.mode} · Status: {dataReport.status} · Credential store: {dataReport.credentialStore}</p>
+        <p className="save-note">{dataReport.present.length ? `Present: ${dataReport.present.join(', ')}` : 'No retained app directories found.'}</p>
+        {dataReport.removed.length > 0 && <p className="save-note">Removed: {dataReport.removed.join(', ')}</p>}
+        {dataReport.error && <p role="alert">{dataReport.error}</p>}
+      </div>}
+      <label style={{ display: 'block', marginTop: '0.5rem' }}>
+        Type <code>{CONFIRM_TOKEN}</code> to permanently remove retained app data:
+        <input type="text" value={confirmText} onChange={e => setConfirmText(e.target.value)} placeholder={CONFIRM_TOKEN} />
+      </label>
+      <div className="button-row" style={{ marginTop: '0.4rem' }}>
+        <button type="button" className="button secondary small" disabled={confirmText.trim() !== CONFIRM_TOKEN} onClick={() => void removeData()}>Remove retained app data</button>
+      </div>
+      {dataError && <p role="alert">{dataError}</p>}
+    </fieldset>
+  </>;
 }

@@ -29,7 +29,8 @@ SOURCE=Path(__file__).resolve().parents[2]
 # Workflows whose own push/pull_request triggers also fire for main and PRs into main.
 CO_TRIGGERED=frozenset('.github/workflows/'+name for name in (
  'ci.yml','desktop-ci.yml','desktop-macos-native-compatibility.yml','github-device-flow-tests.yml',
- 'linux-multi-distro-qualification.yml','microsoft-store-msix-check.yml','release-attestation-verify.yml',
+ 'linux-multi-distro-qualification.yml','macos-compat-15-intel.yml','macos-installed-acceptance.yml',
+ 'microsoft-store-msix-check.yml','release-attestation-verify.yml',
  'rust-security-audit.yml','windows-production-qualification.yml','windows-security-and-ui-checks.yml'))
 
 def source_identity(commit,tree):

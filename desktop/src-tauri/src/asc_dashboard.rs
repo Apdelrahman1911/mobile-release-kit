@@ -146,6 +146,7 @@ impl SealedRuntime {
 pub(crate) trait Owner: Send + Sync {
     fn material(&self) -> Result<Material, BridgeError>;
     fn runtime(&self) -> Result<SealedRuntime, BridgeError>;
+    fn store_uploads_enabled(&self) -> bool { true }
 }
 
 pub(crate) struct NativeState {
@@ -728,6 +729,9 @@ pub(crate) async fn handle_request(state: &NativeState, input: RequestInput<'_>)
         Err(error) => return error_value(&error),
     };
     let mutation = matches!(parsed.operation.as_str(), "prepareResponse" | "submitResponse" | "prepareDelete" | "deleteResponse");
+    if matches!(parsed.operation.as_str(), "submitResponse" | "deleteResponse") && !state.owner.store_uploads_enabled() {
+        return error_value(&BridgeError::new("capability_disabled", "This action is restricted in Settings."));
+    }
     let mut approval = if mutation {
         match state.approval.try_lock() {
             Ok(slot) => Some(slot),

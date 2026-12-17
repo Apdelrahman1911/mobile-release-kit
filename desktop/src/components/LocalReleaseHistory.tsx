@@ -8,7 +8,7 @@ const hints: Partial<Record<LocalHistoryReason, string>> = {
   'journal-unavailable': 'History could not be verified. Keep the original project and its Keychain items intact. Do not enroll again to replace missing or damaged history.',
   'recovery-required': 'An earlier operation needs reconciliation. Preserve its files and inspect the original operation before attempting another release.',
   'project-busy': 'Another operation holds this project. Finish or cancel that operation, then refresh status.',
-  'runtime-unavailable': 'Repair or update the installed Mac application before trying again.',
+  'runtime-unavailable': 'Repair or update the installed desktop application before trying again.',
   'cleanup-unknown': 'The original operation has not confirmed cleanup. Keep this application open and use Refresh status or Cancel original operation.',
 };
 

@@ -50,7 +50,27 @@ def project(desktop, sync=False):
         raise ValueError("Desktop version drift in " + ", ".join(str(p.relative_to(desktop)) for p in changes))
     for file, data in changes.items():
         file.write_bytes(data)
+    msix = desktop.parent / "packaging/microsoft-store/AppxManifest.xml"
+    if msix.is_file():
+        project_msix_manifest(msix, version, sync=sync)
     return version
+
+
+def project_msix_manifest(manifest_path: Path, version: str, *, sync: bool = False) -> str:
+    # Microsoft Store requires MSIX major version >= 1 ending in .0. Pre-1.0
+    # Desktop releases pin 1.0.0.0; 1.x.y+ projects directly to <version>.0.
+    major = int(version.split(".", 1)[0])
+    msix_version = "1.0.0.0" if major == 0 else f"{version}.0"
+    body = manifest_path.read_bytes()
+    matches = list(re.finditer(rb'(<Identity\b[^>]*\bVersion=")([^"]+)(")', body, re.MULTILINE))
+    if len(matches) != 1:
+        raise ValueError(f"Expected one Identity Version field in {manifest_path.name}")
+    match, = matches
+    if match.group(2) != msix_version.encode():
+        if not sync:
+            raise ValueError(f"Desktop version drift in {manifest_path.name}")
+        manifest_path.write_bytes(body[:match.start(2)] + msix_version.encode() + body[match.end(2):])
+    return msix_version
 
 
 if __name__ == "__main__":

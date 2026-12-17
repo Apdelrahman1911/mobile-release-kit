@@ -248,6 +248,41 @@ def build_parser() -> argparse.ArgumentParser:
     local_recover = local_commands.add_parser("recover", help="Reconcile original owned resources after all account signing work is idle.")
     local_recover.add_argument("--session", required=True)
     local_recover.add_argument("--confirm", required=True)
+
+    deliver_parser = commands.add_parser(
+        "deliver",
+        help="Run cross-platform direct Google Play or App Store Connect delivery phases (#79).",
+    )
+    deliver_parser.add_argument("--provider", choices=("google-play", "app-store-connect"), required=True)
+    deliver_parser.add_argument("--phase", choices=("preflight", "prepare", "execute", "reconcile"), required=True)
+    deliver_parser.add_argument("--package-name", help="Google Play Android package name.")
+    deliver_parser.add_argument("--track", default="internal", help="Google Play track (default: internal).")
+    deliver_parser.add_argument("--release-status", default="draft", help="Google Play release status (production allows draft only).")
+    deliver_parser.add_argument("--artifact", type=Path, help="Path to local .aab/.apk/.ipa artifact.")
+    deliver_parser.add_argument("--artifact-kind", choices=("aab", "apk"), default="aab")
+    deliver_parser.add_argument("--mapping", type=Path, help="Optional ProGuard/R8 mapping.txt file.")
+    deliver_parser.add_argument("--app-id", help="App Store Connect numeric/opaque app ID.")
+    deliver_parser.add_argument(
+        "--operation",
+        choices=("testflight-beta-notes", "testflight-group-assign", "app-store-version-manual-draft", "ipa-build-upload"),
+        help="App Store Connect delivery operation.",
+    )
+    deliver_parser.add_argument("--version-string", help="App Store version string (e.g., 1.2.3).")
+    deliver_parser.add_argument("--platform-name", default="IOS", help="App Store platform (IOS, MAC_OS, TV_OS, VISION_OS).")
+    deliver_parser.add_argument("--beta-localization-id", help="TestFlight betaBuildLocalization ID.")
+    deliver_parser.add_argument("--whats-new", help="TestFlight beta testing notes.")
+    deliver_parser.add_argument("--beta-group-id", help="TestFlight betaGroup ID.")
+    deliver_parser.add_argument("--build-id", help="App Store Connect build ID.")
+    deliver_parser.add_argument("--app-store-version-id", help="App Store Connect version ID (for reconcile).")
+    deliver_parser.add_argument("--expected-version-code", type=int, help="Expected Google Play versionCode (for reconcile).")
+    deliver_parser.add_argument("--allow-store-uploads", action="store_true", help="Explicit #82 storeUploads capability opt-in.")
+    deliver_parser.add_argument("--confirm-digest", help="Exact SHA-256 confirmation digest returned by prepare.")
+    deliver_parser.add_argument("--explicit-confirm", action="store_true", help="Confirm live Store execution.")
+    deliver_parser.add_argument("--production-confirm", action="store_true", help="Separate confirmation for production draft targets.")
+    deliver_parser.add_argument("--production-target-echo", help="Exact target echo required for production confirmation.")
+    deliver_parser.add_argument("--allow-unverified-ipa-upload", action="store_true", help="Explicit opt-in for unverified_until_live_64 ASC IPA upload API.")
+    deliver_parser.add_argument("--credentials-stdin", action="store_true", help="Read JSON {\"accessToken\": \"...\"} strictly from stdin.")
+    deliver_parser.add_argument("--format", choices=("human", "json"), default="json")
     local_recover.add_argument("--manual", action="store_true", help="Hold the lease during exceptional owner inspection; requires an interactive TTY.")
 
     inputs_parser = commands.add_parser(
@@ -1398,6 +1433,62 @@ def _build_inputs(args: argparse.Namespace) -> int:
     return 0 if result["status"] in {"idle", "absent", "recovered"} else 1
 
 
+def _deliver(args: argparse.Namespace) -> int:
+    from ._desktop_direct_store_delivery_engine import dispatch
+
+    access_token: str | None = None
+    if args.credentials_stdin:
+        raw = sys.stdin.read(16 * 1024)
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            raise ValidationError("deliver: --credentials-stdin must be a JSON object with accessToken") from None
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("accessToken"), str) or not parsed["accessToken"].strip():
+            raise ValidationError("deliver: --credentials-stdin must supply non-empty string accessToken")
+        access_token = parsed["accessToken"]
+
+    envelope: dict[str, Any] = {
+        "provider": args.provider,
+        "phase": args.phase,
+        "storeUploadsEnabled": bool(args.allow_store_uploads),
+        "platformOs": sys.platform,
+        "packageName": args.package_name or "",
+        "track": args.track,
+        "releaseStatus": args.release_status,
+        "artifactPath": str(args.artifact.resolve()) if args.artifact else None,
+        "artifactKind": args.artifact_kind,
+        "mappingPath": str(args.mapping.resolve()) if args.mapping else None,
+        "appId": args.app_id or "",
+        "operation": args.operation or "",
+        "versionString": args.version_string,
+        "platformName": args.platform_name,
+        "betaLocalizationId": args.beta_localization_id,
+        "whatsNew": args.whats_new,
+        "betaGroupId": args.beta_group_id,
+        "buildId": args.build_id,
+        "appStoreVersionId": args.app_store_version_id,
+        "expectedVersionString": args.version_string,
+        "expectedVersionCode": args.expected_version_code,
+        "confirmationDigest": args.confirm_digest or "",
+        "explicitConfirm": bool(args.explicit_confirm),
+        "productionConfirm": bool(args.production_confirm),
+        "productionTargetEcho": args.production_target_echo,
+        "allowUnverifiedBuildUploadsApi": bool(args.allow_unverified_ipa_upload),
+        "accessToken": access_token,
+    }
+    result = dispatch(envelope)
+    if args.format == "json":
+        print(json.dumps(result, sort_keys=True))
+    else:
+        if result.get("ok"):
+            print(f"deliver {args.provider} {args.phase}: OK")
+            print(json.dumps(result.get("data", {}), indent=2, sort_keys=True))
+        else:
+            err = result.get("error", {})
+            print(f"deliver {args.provider} {args.phase}: FAILED ({err.get('code')}): {err.get('message')}", file=sys.stderr)
+    return 0 if result.get("ok") else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     if argv is None:
@@ -1413,6 +1504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "preflight": _preflight,
             "local-signing": _local_signing,
             "build-inputs": _build_inputs,
+            "deliver": _deliver,
             "status": _status,
             "explain": _explain,
             "ci": _ci,

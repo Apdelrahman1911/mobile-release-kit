@@ -51,6 +51,16 @@ jobs:
       - name: Audit shipping desktop npm dependencies
         working-directory: desktop
         run: npm audit --omit=dev --audit-level=moderate
+      - name: Verify Python core zero-external-runtime-dependency boundary (#30)
+        run: |
+          python3 -I -B -c '
+          import tomllib
+          from pathlib import Path
+          data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          deps = data.get("project", {}).get("dependencies", [])
+          assert deps == [], f"Unexpected runtime Python dependencies in pyproject.toml: {deps!r}"
+          print("Verified: mobile-release-kit core has zero third-party runtime Python dependencies.")
+          '
 
   cargo-audit:
     name: Rust dependency security audit (cargo-audit)

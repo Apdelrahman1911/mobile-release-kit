@@ -172,7 +172,7 @@ export class AppleProvisioningController {
     active(this.status?.operation) || this.attempt && (!this.attempt.terminalRead || this.attempt.delegated?.checking) ?
     'An Apple setup intent, request or original cleanup is retained. Finish or cancel it before other work.' : null;
   private baseReason(family: InputFamily = 'bundle', preparation?: PreparationOriginal): string | null {
-    if (!this.original || this.connectionRetired) return 'Use the installed Mac app. Browser preview cannot run Apple setup.';
+    if (!this.original || this.connectionRetired) return 'Use the installed macOS app. Browser preview cannot run Apple setup.';
     if (this.issue) return attention;
     if (this.preparation && !this.preparation.ready && this.preparation !== preparation) return 'Withdraw the exact CLI preparation scope before using ordinary Prepare.';
     if (this.operationOwnerReason() || this.read) return this.operationOwnerReason() ?? 'Wait for the current original status response.';

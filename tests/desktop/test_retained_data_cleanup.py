@@ -139,19 +139,24 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(target.exists())
 
     def test_linux_keyring_filter(self):
-        item = Mock()
-        item.get_attributes.return_value = dict(clean.ATTRIBUTES, **{"vault-id": "a"*32, "generation-id": "b"*32})
+        vault_item = Mock()
+        vault_item.get_attributes.return_value = dict(clean.ATTRIBUTES, **{"vault-id": "a"*32, "generation-id": "b"*32})
+        github_item = Mock()
+        github_item.get_attributes.return_value = dict(clean.GITHUB_ATTRIBUTES)
         store = Mock()
-        store.Collection.return_value.search_items.side_effect = [[item], []]
+        store.Collection.return_value.search_items.side_effect = [[vault_item], [], [github_item], []]
         with patch.dict(sys.modules, secretstorage=store):
             clean.credentials("linux")
         self.assertEqual(store.Collection.call_args.args[1], "/org/freedesktop/secrets/collection/login")
-        item.delete.assert_called_once()
-        item.get_secret.assert_not_called()
-        self.assertEqual(store.Collection.return_value.search_items.call_args.args, (clean.ATTRIBUTES,))
+        vault_item.delete.assert_called_once()
+        vault_item.get_secret.assert_not_called()
+        github_item.delete.assert_called_once()
+        github_item.get_secret.assert_not_called()
+        self.assertEqual([c.args for c in store.Collection.return_value.search_items.call_args_list],
+                         [(clean.ATTRIBUTES,), (clean.ATTRIBUTES,), (clean.GITHUB_ATTRIBUTES,), (clean.GITHUB_ATTRIBUTES,)])
 
     def test_mac_keychain_only_exact_services_and_propagates_refusal(self):
-        returns = [SimpleNamespace(returncode=n) for n in (0, 44, 44, 1)]
+        returns = [SimpleNamespace(returncode=n) for n in (0, 44, 44, 44, 1)]
         with patch.object(clean.subprocess, "run", side_effect=returns) as run, self.assertRaises(ValueError):
             clean.credentials("darwin")
         self.assertEqual([c.args[0][-1] for c in run.call_args_list], [clean.SERVICES[0], *clean.SERVICES])

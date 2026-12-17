@@ -107,7 +107,7 @@ export class LocalReleaseHistoryController {
   }finally{this.returnedGuiSubmission();}
  }
 
- prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed Mac app; browser preview cannot access project history or Keychain.';if(localHistoryOwnerReason(this.state))return localHistoryOwnerReason(this.state);if(!this.feed?.listening||!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local release history.';if(!this.state.request)return'Select a project and finish any pending project selection. No Store credentials or saved version are required.';return this.source.delegationReason?.()??this.source.otherOperationReason();}
+ prepareReason():string|null{if(this.state.mode!=='native')return'Use the installed desktop app; browser preview cannot access project history or the OS credential vault.';if(localHistoryOwnerReason(this.state))return localHistoryOwnerReason(this.state);if(!this.feed?.listening||!this.state.status||this.state.status.availability!=='available')return'This installed runtime is not ready for local release history.';if(!this.state.request)return'Select a project and finish any pending project selection. No Store credentials or saved version are required.';return this.source.delegationReason?.()??this.source.otherOperationReason();}
  private invocationCurrent(api:Port,a:NonNullable<LocalReleaseHistoryController['attempt']>):boolean{
   const owned=()=>!this.disposed&&this.api===api&&api.mode==='native'&&this.attempt===a&&!a.retired&&a.epoch===this.epoch&&!this.state.blocked&&!this.selectionPending;
   if(!owned())return false;const project=this.source.projectId(),peer=this.source.otherOperationReason();

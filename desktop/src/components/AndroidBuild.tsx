@@ -264,7 +264,7 @@ export function AndroidToolService({ state, controller, onHelp }: {
   if (status?.availability === 'unsupported-platform' || !state.serviceListening && !status) return null;
   return <section className="session-review" aria-label="Android system service setup">
     <div className="inline-heading"><h3>Set up the Android system service</h3>{onHelp && <HelpButton content={serviceHelp} onHelp={onHelp} />}</div>
-    <p>Check the helper included with the installed Mac app. You can do this before choosing Java, SDK or Gradle folders. Nothing is registered automatically.</p>
+    <p>Check the helper included with the installed desktop app. You can do this before choosing Java, SDK or Gradle folders. Nothing is registered automatically.</p>
     <div className="button-row">
       <button type="button" className="button secondary small" disabled={reason !== null}
         onClick={() => void controller.checkAndroidToolService()}>Check installed service</button>

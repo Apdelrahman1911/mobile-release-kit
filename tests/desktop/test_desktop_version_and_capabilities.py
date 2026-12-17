@@ -35,6 +35,12 @@ class DesktopVersionAndCapabilities(unittest.TestCase):
             self.assertEqual(npm["version"], npm["packages"][""]["version"])
             self.assertEqual(npm["packages"]["node_modules/react"],
                              json.loads((DESKTOP / "package-lock.json").read_bytes())["packages"]["node_modules/react"])
+            msix = Path(tmp) / "AppxManifest.xml"
+            msix.write_bytes((ROOT / "packaging/microsoft-store/AppxManifest.xml").read_bytes())
+            with self.assertRaisesRegex(ValueError, "Desktop version drift"):
+                desktop_version.project_msix_manifest(msix, "1.23.456")
+            desktop_version.project_msix_manifest(msix, "1.23.456", sync=True)
+            self.assertEqual(desktop_version.project_msix_manifest(msix, "1.23.456"), "1.23.456.0")
 
     def test_desktop_embeds_current_core_version(self):
         core = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]

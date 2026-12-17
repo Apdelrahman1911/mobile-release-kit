@@ -1,4 +1,7 @@
 mod capability_preferences;
+mod retained_data;
+#[cfg(any(test, feature = "desktop-shell"))]
+mod direct_store_delivery;
 #[cfg(feature = "desktop-shell")]
 mod github_account;
 pub mod protocol;
