@@ -1,0 +1,62 @@
+name: Performance Benchmark Suite (Phase 3)
+
+on:
+  pull_request:
+    paths:
+      - 'tests/perf/**'
+      - 'desktop/scripts/bench_*.mjs'
+      - '.github/workflows/perf-benchmark.yml'
+      - 'desktop/src/components/ProgressiveDisclosure.tsx'
+      - 'desktop/src/pages/Environment.tsx'
+      - 'desktop/src/App.tsx'
+      - 'src/mobile_release/discovery.py'
+      - 'src/mobile_release/macho.py'
+      - 'src/mobile_release/ios_artifacts.py'
+      - 'src/mobile_release/android_zip_integrity.py'
+      - 'src/mobile_release/provenance.py'
+      - 'src/mobile_release/api/__init__.py'
+      - 'src/mobile_release/_desktop_engine.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    name: Core & UI Performance Benchmarks (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Run Python core & artifact hot-path benchmarks
+        run: |
+          python3 -B tests/perf/benchmark_suite.py | tee "$RUNNER_TEMP/perf-python.json"
+      - name: Install desktop JS dependencies
+        working-directory: desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run Build tools UI DOM/AX & render latency benchmark
+        working-directory: desktop
+        run: |
+          node --experimental-strip-types --import ./tests/helpers/workspace-jsx-loader.mjs ./scripts/bench_build_tools_ui.mjs | tee "$RUNNER_TEMP/perf-ui.json"
+      - name: Upload benchmark JSON report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: perf-benchmark-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/perf-python.json
+            ${{ runner.temp }}/perf-ui.json
+          retention-days: 14
