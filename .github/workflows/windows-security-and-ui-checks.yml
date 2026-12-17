@@ -95,12 +95,15 @@ jobs:
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+      - name: Normalize local Rust path-dependency mtimes for cache reuse
+        shell: bash
+        run: python -B desktop/tools/normalize_cargo_path_mtimes.py
       - name: Cache Cargo registry and compiled Windows UI shell dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          key: desktop-ci-windows-2025-${{ env.RUSTUP_TOOLCHAIN }}-dbg0
-          shared-key: desktop-ci-windows-2025-dbg0
+          key: desktop-ci-windows-2025-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt1
+          shared-key: desktop-ci-windows-2025-dbg0-mt1
       - name: Build Windows desktop shell
         shell: bash
         working-directory: desktop/src-tauri
