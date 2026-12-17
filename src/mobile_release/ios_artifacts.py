@@ -1386,26 +1386,27 @@ def _zip_directory_bound(archive: Path, *, deadline: InspectionDeadline, owner=N
         _require(0 < directory_offset < directory_end and directory_offset + directory_size == directory_end, "artifact ZIP central directory extent is invalid")
         source.seek(0)
         _require(source.read(4) == b"PK\x03\x04", "artifact ZIP prefixes are unsupported")
-        position, actual_count, first_local = directory_offset, 0, directory_offset
-        while position < directory_end:
+        source.seek(directory_offset)
+        directory_bytes = source.read(directory_size)
+        _require(len(directory_bytes) == directory_size, "artifact ZIP central directory is truncated")
+        directory_view = memoryview(directory_bytes)
+        rel_pos, actual_count, first_local = 0, 0, directory_offset
+        while rel_pos < directory_size:
             deadline.check()
-            _require(actual_count < MAX_FILES and position + 46 <= directory_end, "artifact ZIP central directory has excess or truncated entries")
-            source.seek(position)
-            fixed = source.read(46)
-            _require(len(fixed) == 46 and fixed[:4] == b"PK\x01\x02", "artifact ZIP central directory record is invalid")
-            header = struct.unpack("<4s6H3I5H2I", fixed)
+            _require(actual_count < MAX_FILES and rel_pos + 46 <= directory_size, "artifact ZIP central directory has excess or truncated entries")
+            _require(directory_view[rel_pos : rel_pos + 4] == b"PK\x01\x02", "artifact ZIP central directory record is invalid")
+            header = struct.unpack_from("<4s6H3I5H2I", directory_bytes, rel_pos)
             name_size, extra_size, comment_size = header[10:13]
             _require(0 < name_size <= 2048, "artifact ZIP filename exceeds its bounded size")
-            following = position + 46 + name_size + extra_size + comment_size
-            _require(following <= directory_end, "artifact ZIP central directory record exceeds its extent")
-            source.seek(position + 46 + name_size)
-            extra = source.read(extra_size)
-            _require(len(extra) == extra_size, "artifact ZIP central directory extra field is truncated")
+            following = rel_pos + 46 + name_size + extra_size + comment_size
+            _require(following <= directory_size, "artifact ZIP central directory record exceeds its extent")
+            extra_start = rel_pos + 46 + name_size
+            extra = directory_bytes[extra_start : extra_start + extra_size]
             local_offset = _zip_entry_offset(header, extra, deadline=deadline)
             _require(0 <= local_offset < directory_offset, "artifact ZIP local header offset is outside the payload")
             first_local = min(first_local, local_offset)
             actual_count += 1
-            position = following
+            rel_pos = following
         _require(actual_count == count and first_local == 0, "artifact ZIP directory count or first header disagrees")
         deadline.check()
         return count

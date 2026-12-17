@@ -828,7 +828,16 @@ fn checkpoint(end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
     if *stop.borrow() || stop.has_changed().is_err() { return Err(AdmissionFailure::Stopped); }
     if Instant::now() >= end { return Err(AdmissionFailure::Deadline); } Ok(())
 }
-fn digest(bytes: &[u8]) -> String { Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect() }
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+fn digest(bytes: &[u8]) -> String { hex_encode(&Sha256::digest(bytes)) }
 fn sha(value: &str) -> bool { value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
 fn metadata(s: &FileStat, directory: bool) -> Result<Identity> {
     let kind = if directory { SFlag::S_IFDIR } else { SFlag::S_IFREG };
@@ -1255,7 +1264,7 @@ impl Book {
         }
         if count != size { return Err(AdmissionFailure::Inventory); }
         self.check_name(index, end, stop)?;
-        Ok((hash.finalize().iter().map(|b| format!("{b:02x}")).collect(), bytes))
+        Ok((hex_encode(&hash.finalize()), bytes))
     }
     fn close(&mut self, index: usize, expired:&mut dyn FnMut(&Self)->bool) -> bool {
         // A failed final metadata POST vetoes success but never skips the one
@@ -2795,7 +2804,7 @@ impl VaultHelperSlots{
             if !sha(expected) || size==0 || size>32*1024*1024{return Err(AdmissionFailure::Inventory);}
             self.acquire_for_command(stop)?;
             if self.original.helper_bytes()!=Some(size){return Err(AdmissionFailure::Inventory);}
-            let mut hash=Sha256::new();let mut count=0u64;let mut block=[0u8;4096];
+            let mut hash=Sha256::new();let mut count=0u64;let mut block=[0u8;65536];
             loop{
                 if stop(){return Err(AdmissionFailure::Stopped);}
                 let n=unistd::read(self.original.helper_fd().map_err(|_|AdmissionFailure::Unknown)?,&mut block).map_err(native_error)?;
@@ -2803,7 +2812,7 @@ impl VaultHelperSlots{
                 count=count.checked_add(n as u64).ok_or(AdmissionFailure::Bounds)?;
                 if count>size{return Err(AdmissionFailure::Inventory);}hash.update(&block[..n]);
             }
-            if count!=size || format!("{:x}",hash.finalize())!=expected{return Err(AdmissionFailure::Inventory);}
+            if count!=size || hex_encode(&hash.finalize())!=expected{return Err(AdmissionFailure::Inventory);}
             self.original.recheck(stop).map_err(|_|AdmissionFailure::Identity)?;Ok(())
         })();
         if let Err(p)=result{self.fail(p);}else{self.inspected=true;}result

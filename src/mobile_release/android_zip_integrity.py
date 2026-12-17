@@ -35,8 +35,8 @@ from .android_zip import (
     zip_tail_range,
 )
 
-READ_CHUNK_BYTES = 64 * 1024
-EXPANDED_CHUNK_BYTES = 64 * 1024
+READ_CHUNK_BYTES = 128 * 1024
+EXPANDED_CHUNK_BYTES = 128 * 1024
 _LOCAL = b"PK\x03\x04"
 _DESCRIPTOR = b"PK\x07\x08"
 _DATA_MESSAGES = {
@@ -162,7 +162,18 @@ def _local_payload(
     start = entry.local_header_offset
     if start + LOCAL_HEADER_BYTES > boundary:
         _reject("layout")
-    data = _read_range(reader, ZipReadRange(start, LOCAL_HEADER_BYTES), archive_bytes, check)
+    expected_name_len = len(entry.raw_name)
+    prefetched_name: bytes | None = None
+    if (
+        expected_name_len > 0
+        and start + LOCAL_HEADER_BYTES + expected_name_len <= boundary
+        and LOCAL_HEADER_BYTES + expected_name_len <= READ_CHUNK_BYTES
+    ):
+        combined = _read_range(reader, ZipReadRange(start, LOCAL_HEADER_BYTES + expected_name_len), archive_bytes, check)
+        data = combined[:LOCAL_HEADER_BYTES]
+        prefetched_name = combined[LOCAL_HEADER_BYTES:]
+    else:
+        data = _read_range(reader, ZipReadRange(start, LOCAL_HEADER_BYTES), archive_bytes, check)
     check()
     header = struct.unpack("<4s5H3I2H", data)
     check()
@@ -179,7 +190,7 @@ def _local_payload(
         _reject("layout")
     if name_size > MAX_ENTRY_NAME_BYTES:
         _reject("limit")
-    if name_size != len(entry.raw_name):
+    if name_size != expected_name_len:
         _reject("layout")
     expected = (entry.crc32, entry.compressed_size, entry.file_size)
     if flags & 0x0008:
@@ -198,20 +209,21 @@ def _local_payload(
     descriptor_size = boundary - payload_end
     if (flags & 0x0008 and descriptor_size not in (12, 16)) or (not flags & 0x0008 and descriptor_size != 0):
         _reject("layout")  # No gaps, unlisted locals, overlaps, prefixes or ZIP64 descriptors.
-    raw_name = _read_range(reader, ZipReadRange(name_start, name_size), archive_bytes, check)
+    raw_name = prefetched_name if prefetched_name is not None else _read_range(reader, ZipReadRange(name_start, name_size), archive_bytes, check)
     if raw_name != entry.raw_name:
         _reject("name")  # No second decoding/normalization or local-only name view.
-    extra = _read_range(reader, ZipReadRange(extra_start, extra_size), archive_bytes, check)
-    check()
-    try:
-        # Reuse the FROZEN central policy for local TLV framing and critical
-        # ZIP64/Unicode-path/encryption refusals; opaque local/CD extras may
-        # legitimately differ. No second extra-field interpretation is added.
-        _check_extra(extra, 0, len(extra))
-    except AndroidZipError as error:
-        if type(error) is AndroidZipError and error.reason == "directory":
-            _reject("layout")
-        raise
+    if extra_size:
+        extra = _read_range(reader, ZipReadRange(extra_start, extra_size), archive_bytes, check)
+        check()
+        try:
+            # Reuse the FROZEN central policy for local TLV framing and critical
+            # ZIP64/Unicode-path/encryption refusals; opaque local/CD extras may
+            # legitimately differ. No second extra-field interpretation is added.
+            _check_extra(extra, 0, len(extra))
+        except AndroidZipError as error:
+            if type(error) is AndroidZipError and error.reason == "directory":
+                _reject("layout")
+            raise
     check()
     if flags & 0x0008:
         descriptor = _read_range(reader, ZipReadRange(payload_end, descriptor_size), archive_bytes, check)

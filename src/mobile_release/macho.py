@@ -57,6 +57,10 @@ class MachOSlice:
         return self.cpu, self.subtype, self.uuid
 
 
+_ZERO_CHUNK = b"\0" * (1024 * 1024)
+_ZERO_VIEW = memoryview(_ZERO_CHUNK)
+
+
 class _Reader:
     def __init__(self, fd: int, base: int, size: int, deadline: InspectionDeadline):
         self.fd, self.base, self.size = fd, base, size
@@ -73,7 +77,8 @@ class _Reader:
     def zero(self, begin: int, end: int, *, maximum: int = MAX_PADDING) -> None:
         _require(0 <= end - begin <= maximum, "padding exceeds its bound")
         for offset in range(begin, end, 1024 * 1024):
-            _require(not any(self.read(offset, min(1024 * 1024, end - offset))), "contains nonzero unaccounted padding")
+            chunk = self.read(offset, min(1024 * 1024, end - offset))
+            _require(chunk == (_ZERO_CHUNK if len(chunk) == 1024 * 1024 else _ZERO_VIEW[:len(chunk)]), "contains nonzero unaccounted padding")
 
     def hash_range(self, digest: object, begin: int, end: int) -> None:
         _require(0 <= begin <= end <= self.size, "hash range exceeds its slice")
@@ -83,7 +88,7 @@ class _Reader:
 
 def _name(raw: bytes) -> str:
     value, _, padding = raw.partition(b"\0")
-    _require(bool(value) and not any(padding) and all(32 < byte < 127 for byte in value), "segment/section name is invalid")
+    _require(bool(value) and not padding.lstrip(b"\0") and all(32 < byte < 127 for byte in value), "segment/section name is invalid")
     return value.decode("ascii")
 
 
@@ -124,9 +129,9 @@ def _signature(reader: _Reader, offset: int, size: int) -> None:
     _require(directory, "signature lacks a primary CodeDirectory")
     cursor = 12 + count * 8
     for begin, end in sorted(spans):
-        _require(begin >= cursor and not any(data[cursor:begin]), "signature blobs overlap or hide unindexed data")
+        _require(begin >= cursor and not data[cursor:begin].lstrip(b"\0"), "signature blobs overlap or hide unindexed data")
         cursor = end
-    _require(not any(data[cursor:length]), "signature has nonzero unindexed envelope data")
+    _require(not data[cursor:length].lstrip(b"\0"), "signature has nonzero unindexed envelope data")
     # codesign can leave old signature bytes after a shrinking SuperBlob. Only
     # this bounded allocation slack is excluded, not gaps within the envelope.
     # It lies beyond every declared image/data range. Native codesign need not
@@ -285,7 +290,7 @@ def _thin(reader: _Reader, *, dsym: bool) -> MachOSlice:
             for _index in range(strings):
                 _require(b"\0" in tail, "linker option is unterminated")
                 _value, _separator, tail = tail.partition(b"\0")
-            _require(not any(tail), "linker options contain unaccounted data")
+            _require(not tail.lstrip(b"\0"), "linker options contain unaccounted data")
         else:
             raise ValidationError(f"Mach-O load command 0x{cmd:x} is unsupported for exact artifact correspondence")
         if cmd != 0x1D:
