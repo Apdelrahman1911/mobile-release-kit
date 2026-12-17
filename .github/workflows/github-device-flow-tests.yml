@@ -56,12 +56,14 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
+      - name: Normalize local Rust path-dependency mtimes for cache reuse
+        run: python -B desktop/tools/normalize_cargo_path_mtimes.py
       - name: Cache Cargo registry and compiled desktop-shell test dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          key: win-device-flow-dbg0
-          shared-key: win-device-flow-dbg0
+          key: win-device-flow-dbg0-mt1
+          shared-key: win-device-flow-dbg0-mt1
       - name: Run github_account and Device Flow protocol tests
         run: |
           set -euo pipefail
