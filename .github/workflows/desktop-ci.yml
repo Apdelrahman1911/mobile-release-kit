@@ -247,8 +247,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          key: desktop-ci-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt2
-          shared-key: desktop-ci-${{ matrix.target }}-dbg0-mt2
+          key: desktop-ci-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt3
+          shared-key: desktop-ci-${{ matrix.target }}-dbg0-mt3
       - name: Compile macOS library unit-test harness on Linux
         run: cargo test --locked --lib --no-default-features --no-run --target "${{ matrix.target }}"
       - name: Typecheck macOS development-runtime desktop shell on Linux
@@ -340,8 +340,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          key: desktop-ci-${{ matrix.os }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt2
-          shared-key: desktop-ci-${{ matrix.os }}-dbg0-mt2
+          key: desktop-ci-${{ matrix.os }}-${{ env.RUSTUP_TOOLCHAIN }}-dbg0-mt3
+          shared-key: desktop-ci-${{ matrix.os }}-dbg0-mt3
       - name: Reproduce both third-party notice inventories from locked sources
         if: runner.os == 'Linux'
         working-directory: desktop

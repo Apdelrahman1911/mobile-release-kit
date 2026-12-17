@@ -36,6 +36,8 @@ TARGET_PATHS = (
     "desktop/packaging/macos-install-producer-certificates",
     "desktop/src-tauri/tauri.conf.json",
     "desktop/src-tauri/src/android_supplier_macos_catalogue.rs",
+    "desktop/src-tauri/src/android_supplier_macos_catalogue_assets",
+    "desktop/src-tauri/src/android_supplier_macos_catalogue_binary.rs",
     "desktop/src-tauri/src/android_supplier_macos_intel_catalogue.rs",
     "desktop/src-tauri/src/macos_install_fixed_paths.rs",
     "desktop/src-tauri/src/macos_build_release.rs",
