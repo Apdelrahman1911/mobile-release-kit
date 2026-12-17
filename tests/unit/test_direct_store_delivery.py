@@ -444,7 +444,7 @@ class DirectStoreDeliveryEngineAndCliTests(unittest.TestCase):
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["phase"], "prepare")
             self.assertEqual(len(payload["data"]["confirmationDigest"]), 64)
-            self.assertEqual(payload["data"]["target"], "track:internal")
+            self.assertEqual(payload["data"]["target"], "internal")
 
         buf2 = StringIO()
         with redirect_stdout(buf2):
