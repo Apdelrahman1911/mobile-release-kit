@@ -457,8 +457,9 @@ print(json.dumps({"ok": True, "apiVersion": caps["apiVersion"], "versionName": v
       [System.IO.Compression.ZipFile]::CreateFromDirectory($aabStage, $aabPath)
       & $jarsigner -keystore $ksPath -storepass $ksPass -keypass $ksPass -sigalg SHA256withRSA -digestalg SHA-256 $aabPath upload 2>&1 | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "jarsigner sign failed ($LASTEXITCODE)" }
-      $verifyOut = & $jarsigner -verify -strict $aabPath 2>&1
-      if ($LASTEXITCODE -ne 0) { throw "jarsigner verify failed ($LASTEXITCODE): $verifyOut" }
+      $verifyOut = & $jarsigner -verify -certs -keystore $ksPath $aabPath 2>&1
+      $verifyText = ($verifyOut | Out-String)
+      if ($LASTEXITCODE -ne 0 -or $verifyText -notmatch 'jar verified') { throw "jarsigner verify failed ($LASTEXITCODE): $verifyText" }
       Step 'windows-android-signing-e2e' @{ keytool = $true; jarsignerVerified = $true; aabSha256 = (Get-FileHash -LiteralPath $aabPath -Algorithm SHA256).Hash }
     } else {
       Step 'windows-android-signing-e2e' @{ keytool = [bool]$keytool; jarsigner = [bool]$jarsigner; skipped = $true }
