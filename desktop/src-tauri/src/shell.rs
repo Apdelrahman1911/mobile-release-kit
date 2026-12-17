@@ -243,6 +243,32 @@ fn set_capability(webview: Webview, capability: String, enabled: bool) -> Result
 }
 
 #[tauri::command]
+fn retained_data_preview(webview: Webview) -> Result<crate::retained_data::RetainedDataReport, BridgeError> {
+    edit_window(&webview)?;
+    Ok(crate::retained_data::preview())
+}
+
+#[tauri::command]
+fn retained_data_remove(webview: Webview, confirm_token: String) -> Result<crate::retained_data::RetainedDataReport, BridgeError> {
+    edit_window(&webview)?;
+    Ok(crate::retained_data::remove(&confirm_token))
+}
+
+#[tauri::command]
+async fn direct_store_delivery(
+    webview: Webview,
+    request: Value,
+    delivery_state: State<'_, crate::direct_store_delivery::DirectDeliveryState>,
+) -> Result<Value, BridgeError> {
+    if webview.label() != MAIN_WINDOW { return Err(BridgeError::invalid()); }
+    let root = preferences_root(&webview)?;
+    let store_uploads_enabled = crate::capability_preferences::Capability::StoreUploads
+        .enabled(&root)
+        .unwrap_or(false);
+    crate::direct_store_delivery::handle_request(&delivery_state, &request, store_uploads_enabled)
+}
+
+#[tauri::command]
 async fn app_info(state: State<'_, ShellState>) -> Result<AppInfo, BridgeError> {
     diagnostic(b"MRKDBG_DESKTOP_BOOTSTRAP=app-info-enter\n");
     fixture_command!(state, AppInfo, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
@@ -1063,6 +1089,7 @@ async fn project_snapshot(project_id: String, state: State<'_, ShellState>) -> R
 struct ShellAscDashboardOwner {
     bridge: Arc<DesktopBridge>,
     document: DocumentBinding,
+    app_local_data_dir: Option<std::path::PathBuf>,
 }
 
 impl crate::asc_dashboard::Owner for ShellAscDashboardOwner {
@@ -1076,12 +1103,25 @@ impl crate::asc_dashboard::Owner for ShellAscDashboardOwner {
     fn runtime(&self) -> Result<crate::asc_dashboard::SealedRuntime, BridgeError> {
         self.bridge.asc_dashboard_runtime()
     }
+
+    fn store_uploads_enabled(&self) -> bool {
+        self.app_local_data_dir
+            .as_deref()
+            .and_then(|dir| crate::capability_preferences::Capability::StoreUploads.enabled(dir).ok())
+            .unwrap_or(false)
+    }
 }
 
 #[tauri::command]
 async fn play_dashboard(webview: Webview, request: Value, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     if webview.label() != MAIN_WINDOW { return Err(BridgeError::invalid()); }
     let input = crate::play_dashboard::Request::parse(&request)?;
+    if input.action == crate::play_dashboard::Action::SubmitReply {
+        let root = preferences_root(&webview)?;
+        if !crate::capability_preferences::Capability::StoreUploads.enabled(&root).unwrap_or(false) {
+            return Err(BridgeError::new("capability_disabled", "This action is restricted in Settings."));
+        }
+    }
     let bridge = state.bridge.clone();
     let document = state.document.clone();
     // The guard is held across the blocking child lifetime so two dashboard
@@ -6165,7 +6205,9 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             app.manage(crate::asc_dashboard::NativeState::new(Arc::new(ShellAscDashboardOwner {
                 bridge: bridge.clone(),
                 document: document.clone(),
+                app_local_data_dir: app.path().app_local_data_dir().ok(),
             })));
+            app.manage(crate::direct_store_delivery::DirectDeliveryState::default());
             app.manage(ShellState {
                 #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
                 fixture: fixture.clone(),
@@ -6388,7 +6430,9 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             }
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
                 tauri::generate_handler![
-            github_account_action, github_account_connect, capability_settings, set_capability, app_info, application_read_status, allow_application_read, revoke_application_read,
+            github_account_action, github_account_connect, capability_settings, set_capability,
+            retained_data_preview, retained_data_remove, direct_store_delivery,
+            app_info, application_read_status, allow_application_read, revoke_application_read,
             allow_agent_identity_action, agent_identity_action_status, revoke_agent_identity_action,
             agent_identity_status, allow_agent_identity, revoke_agent_identity, decline_agent_identity, review_agent_identity, prepare_agent_identity, apply_agent_identity,
             agent_local_check_access, allow_agent_local_check, revoke_agent_local_check,

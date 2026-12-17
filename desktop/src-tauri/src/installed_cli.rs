@@ -64,6 +64,7 @@ mod upload_key;
 const HELP: &str = "Mobile Release Kit agent CLI\n\n\
 Usage:\n\
   mrk capabilities [--json]\n\
+  mrk remove-data [--dry-run | --confirm DELETE-MY-MOBILE-RELEASE-KIT-DATA] [--json]\n\
   mrk version-tag-submit PROJECT_ID SERVICE_INSTANCE CONSENT_ID --reviewed [--json]\n\
   mrk version-tag-status PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
   mrk version-tag-cancel PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
@@ -204,7 +205,7 @@ Apple key-recover verifies only the selected original durably saved key and may 
 There is no public-release command.\n";
 
 struct Options { request: p::Request, json: bool }
-enum Parsed { Help, Version, Capabilities { json: bool }, Request(Options) }
+enum Parsed { Help, Version, Capabilities { json: bool }, RemoveData { confirm: Option<String>, json: bool }, Request(Options) }
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, Error> {
     let args: Vec<OsString> = args.into_iter().take(8).collect();
     if args.len() > 5 { return Err(Error::InvalidRequest); }
@@ -216,6 +217,12 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, Error> {
     // Capability inspection is local static DATA, not an authenticated service
     // request. In particular it needs no request ID, state path or runtime.
     if words == ["capabilities"] { return Ok(Parsed::Capabilities { json }); }
+    if words == ["remove-data"] || words == ["remove-data", "--dry-run"] {
+        return Ok(Parsed::RemoveData { confirm: None, json });
+    }
+    if words.len() == 3 && words[0] == "remove-data" && words[1] == "--confirm" {
+        return Ok(Parsed::RemoveData { confirm: Some(words[2].to_owned()), json });
+    }
     let request = match words.as_slice() {
         ["status"] => p::RequestBody::Info(p::Empty {}),
         ["projects"] => p::RequestBody::Projects(p::Empty {}),
@@ -643,6 +650,29 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
         Ok(Parsed::Help) => { let _ = std::io::stdout().write_all(HELP.as_bytes()); return 0; }
         Ok(Parsed::Version) => { let _ = std::io::stdout().write_all(b"mrk application-observation protocol 1\n"); return 0; }
         Ok(Parsed::Capabilities { json }) => capabilities(json).map(|bytes| (0, bytes)),
+        Ok(Parsed::RemoveData { confirm, json }) => {
+            let report = match confirm {
+                Some(token) => crate::retained_data::remove(&token),
+                None => crate::retained_data::preview(),
+            };
+            let code = if report.status == "complete" { 0 } else if report.status == "refused" { 2 } else { 1 };
+            let bytes = if json {
+                let mut v = serde_json::to_vec(&report).unwrap_or_else(|_| b"{\"status\":\"incomplete\"}".to_vec());
+                v.push(b'\n');
+                v
+            } else {
+                format!(
+                    "mode: {}\nstatus: {}\ncredential_store: {}\npresent: {}\nremoved: {}\n{}",
+                    report.mode,
+                    report.status,
+                    report.credential_store,
+                    report.present.join(", "),
+                    report.removed.join(", "),
+                    report.error.as_deref().map(|e| format!("error: {e}\n")).unwrap_or_default(),
+                ).into_bytes()
+            };
+            Ok((code, bytes))
+        }
         Ok(Parsed::Request(options)) => execute(options),
         Err(error) => Err(error),
     };

@@ -150,7 +150,8 @@ done
 # The app's own login-keychain items, matched by their exact fixed service.
 for service in 'dev.mobile-release-kit.desktop/vault/wrapping-key/v1' \
     'dev.mobile-release-kit.desktop/local-release/key/v1' \
-    'dev.mobile-release-kit.desktop/local-release/checkpoint/v1'; do
+    'dev.mobile-release-kit.desktop/local-release/checkpoint/v1' \
+    'dev.mobile-release-kit.desktop.github'; do
     count=0
     while [ "$count" -lt 16 ] && security find-generic-password -s "$service" >/dev/null 2>&1; do
         if security delete-generic-password -s "$service" >/dev/null 2>&1; then

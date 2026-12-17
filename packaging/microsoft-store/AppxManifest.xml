@@ -6,7 +6,7 @@
          IgnorableNamespaces="uap uap5 rescap">
   <Identity Name="Abdelrahmanfahmyawad.MobileReleaseKit"
             Publisher="CN=74DFB773-1FB1-493B-BA9C-ED9AE11519E5"
-            Version="1.0.0.0" ProcessorArchitecture="x64" />
+            Version="0.2.14.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Mobile Release Kit</DisplayName>
     <PublisherDisplayName>Abdelrahman fahmy awad</PublisherDisplayName>

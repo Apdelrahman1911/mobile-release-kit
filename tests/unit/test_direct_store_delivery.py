@@ -401,5 +401,68 @@ class DirectDeliverySecurityBoundaryTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "invalid-artifact-magic")
 
 
+class DirectStoreDeliveryEngineAndCliTests(unittest.TestCase):
+    def test_engine_dispatch_preflight_prepare_and_execute(self):
+        from mobile_release._desktop_direct_store_delivery_engine import dispatch
+        from mobile_release import cli
+        import tempfile
+        from pathlib import Path
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        out = dispatch({
+            "provider": "google-play",
+            "phase": "preflight",
+            "storeUploadsEnabled": False,
+            "packageName": "com.example.demo",
+            "track": "production",
+            "releaseStatus": "completed",
+        })
+        self.assertTrue(out["ok"])
+        self.assertFalse(out["data"]["ready"])
+        self.assertIn("capability-disabled:storeUploads", out["data"]["blockers"])
+        self.assertIn("production-requires-draft-only", out["data"]["blockers"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            aab = Path(tmp) / "app-release.aab"
+            aab.write_bytes(VALID_ZIP)
+            buf = StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main([
+                    "deliver",
+                    "--provider", "google-play",
+                    "--phase", "prepare",
+                    "--package-name", "com.example.demo",
+                    "--track", "internal",
+                    "--release-status", "draft",
+                    "--artifact", str(aab),
+                    "--allow-store-uploads",
+                    "--format", "json",
+                ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["phase"], "prepare")
+            self.assertEqual(len(payload["data"]["confirmationDigest"]), 64)
+            self.assertEqual(payload["data"]["target"], "track:internal")
+
+        buf2 = StringIO()
+        with redirect_stdout(buf2):
+            rc2 = cli.main([
+                "deliver",
+                "--provider", "app-store-connect",
+                "--phase", "preflight",
+                "--operation", "ipa-build-upload",
+                "--app-id", "123456789",
+                "--allow-store-uploads",
+                "--format", "json",
+            ])
+        self.assertEqual(rc2, 0)
+        payload2 = json.loads(buf2.getvalue())
+        self.assertFalse(payload2["data"]["ready"])
+        self.assertEqual(payload2["data"]["verificationStatus"], ASC_BUILD_UPLOAD_VERIFICATION_STATUS)
+        self.assertIn("unverified-build-uploads-api-opt-in-required", payload2["data"]["blockers"])
+
+
 if __name__ == "__main__":
     unittest.main()

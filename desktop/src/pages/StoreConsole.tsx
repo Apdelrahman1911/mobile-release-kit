@@ -13,6 +13,7 @@ import type { StoreProvider, UnifiedStoreApp } from '../storeConsole/unifiedStor
 import { AppleStoreDashboard } from '../components/store-console/AppleStoreDashboard.tsx';
 import { GooglePlayDashboard } from '../components/store-console/GooglePlayDashboard.tsx';
 import { UnifiedStorePortfolio } from '../components/store-console/UnifiedStorePortfolio.tsx';
+import { DirectDeliveryPanel } from '../components/store-console/DirectDeliveryPanel.tsx';
 import { createPreviewAscInvoker, createPreviewPlayInvoke } from '../storeConsole/previewFixtures.ts';
 
 export interface StoreConsoleProps {
@@ -40,7 +41,7 @@ function mapPlayTarget(target: PlayNavigationTarget): Page {
 
 export function StoreConsole(props: StoreConsoleProps) {
   const { projectName, androidApplicationId, iosBundleId, preview, onNavigate } = props;
-  const [activeTab, setActiveTab] = useState<'portfolio' | 'app-store' | 'google-play'>('portfolio');
+  const [activeTab, setActiveTab] = useState<'portfolio' | 'app-store' | 'google-play' | 'direct-delivery'>('portfolio');
   const [playAuthMode, setPlayAuthMode] = useState<PlayAuthMode>('vault');
 
   const accountId = useMemo(
@@ -167,13 +168,14 @@ export function StoreConsole(props: StoreConsoleProps) {
         defaultValue="portfolio"
         value={activeTab}
         onValueChange={(next) => {
-          if (next === 'portfolio' || next === 'app-store' || next === 'google-play') setActiveTab(next);
+          if (next === 'portfolio' || next === 'app-store' || next === 'google-play' || next === 'direct-delivery') setActiveTab(next);
         }}
       >
         <TabsList aria-label="Store console views">
           <TabsTrigger value="portfolio"><Icon name="dashboard" size={16} />Portfolio</TabsTrigger>
           <TabsTrigger value="app-store"><Icon name="apple" size={16} />App Store Connect</TabsTrigger>
           <TabsTrigger value="google-play"><Icon name="play" size={16} />Google Play</TabsTrigger>
+          <TabsTrigger value="direct-delivery"><Icon name="rocket" size={16} />Direct Delivery</TabsTrigger>
         </TabsList>
 
         <TabsContent value="portfolio">
@@ -201,6 +203,15 @@ export function StoreConsole(props: StoreConsoleProps) {
               onNavigate={(target) => onNavigate(mapPlayTarget(target))}
             />
           )}
+        </TabsContent>
+
+        <TabsContent value="direct-delivery">
+          <DirectDeliveryPanel
+            androidApplicationId={effectiveAndroidId}
+            iosBundleId={effectiveIosBundleId}
+            preview={preview}
+            onOpenAccounts={() => onNavigate('credentials')}
+          />
         </TabsContent>
       </Tabs>
     </div>

@@ -40,12 +40,12 @@ export function InstallationDetails({ info, api, preparationController, preview,
     <h3 id="installation-location-heading">Where the app lives <HelpButton content={installationLocationHelp} onHelp={onHelp} /></h3>
     {description && !preview ? <>
       <Badge>Location policy · not an installation check</Badge>
-      <dl className="environment-baseline"><dt>Expected macOS app location</dt><dd><code>{description.expectedLocation}</code></dd>
+      <dl className="environment-baseline"><dt>Expected installed app location</dt><dd><code>{description.expectedLocation}</code></dd>
         <dt>Bundled runtime release</dt><dd><code>{description.runtimeRelease}</code></dd></dl>
-      <p>The standard macOS Installer uses this protected folder. Keep the app here; a moved or copied app cannot use this installed runtime.</p>
-      <div className="button-row"><button type="button" className="button secondary" disabled={!available || pending} onClick={() => void reveal()}>{pending ? 'Requesting Finder…' : 'Show in Finder'}</button></div>
-      {!available && <p className="save-note">{loading ? 'Wait for the current connection to finish loading.' : 'Finder requests are unavailable in the current native runtime profile.'}</p>}
-      <p>To open the app, choose Finder → Applications → Mobile Release Kit. Show in Finder reveals the protected app location for troubleshooting; do not move or copy that app.</p>
+      <p>The platform installer places the application in this protected folder. Keep the app here; a moved or copied app cannot use this installed runtime.</p>
+      <div className="button-row"><button type="button" className="button secondary" disabled={!available || pending} onClick={() => void reveal()}>{pending ? 'Opening file manager…' : 'Show install folder'}</button></div>
+      {!available && <p className="save-note">{loading ? 'Wait for the current connection to finish loading.' : 'Install folder reveal is unavailable in the current native runtime profile.'}</p>}
+      <p>Launch the app from your standard application menu or launcher. Revealing the install folder is for troubleshooting only; do not move or copy installed files.</p>
       <p><strong>A verified Installer package is required.</strong> The package checks whether it can install, leave the same installation unchanged, restore the missing app at its fixed location, or apply an explicitly authorized update. This screen does not select or authorize those actions. Keep partial-installation evidence and unknown files; do not delete the protected tree to bypass a refusal. This screen does not uninstall the app; removal requires a separately supplied, matching verified removal image and its guide. If your download has no matching removal image and guide, do not delete the protected files manually.</p>
       <p className="save-note">Your projects, signing originals and credential data are separate from this location card. The location description alone does not check files. The separate read-only check below performs no maintenance and does not verify signing, notarization or release readiness.</p>
     </> : <p>{preview ? 'Browser preview cannot observe an installation or request Finder.' : 'Installation location information is not available in this runtime profile. This does not mean the application is missing.'}</p>}
@@ -89,7 +89,7 @@ function InstallationCheckPanel({ api, enabled, onHelp }: {
       <button type="button" className="button secondary small" disabled={!enabled || view.refreshing}
         onClick={() => void controller?.refresh()}>{view.refreshing ? 'Checking status…' : 'Refresh status'}</button>
     </div>
-    {!enabled && <p className="save-note">This check requires the normal installed macOS app, not browser preview or another runtime profile. Unavailable does not mean missing.</p>}
+    {!enabled && <p className="save-note">This check requires an installed desktop app with installation inspection support, not browser preview. Unavailable does not mean missing.</p>}
     {status && <div role="status" aria-live="polite">
       <Badge>{status.phase === 'observed' ? 'Read-only correspondence observed' : status.phase.replaceAll('-', ' ')}</Badge>
       <p>{INSTALLATION_CHECK_GUIDANCE[status.reason]}</p>
@@ -134,7 +134,7 @@ function InstallationPreparationPanel({ controller, enabled, onHelp }: {
       <button type="button" className="button secondary small" disabled={!enabled || !controller || view.refreshing || view.starting}
         onClick={() => void controller?.refresh()}>{view.refreshing ? 'Checking status…' : 'Refresh preparation status'}</button>
     </div>
-    {!enabled && <p className="save-note">Preparation is available only in a supported normal installed macOS app, not browser preview.</p>}
+    {!enabled && <p className="save-note">Preparation is available only in a supported installed desktop app, not browser preview.</p>}
     {status && <div role="status" aria-live="polite">
       <Badge>{status.phase === 'prepared' ? 'Preparation settled · exit unconfirmed' : status.phase.replaceAll('-', ' ')}</Badge>
       <p>{INSTALLATION_PREPARATION_GUIDANCE[status.reason]}</p>

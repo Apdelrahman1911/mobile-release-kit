@@ -333,7 +333,7 @@ export const ASSET_REASON_HELP: Record<AssetReason, string> = {
   none: 'The last observed step has no reported refusal. This is not release or Store verification.',
   closed: 'Choose memory-only storage or an available encrypted vault before providing private inputs. No mode is selected automatically.',
   unqualified: 'The requested native capability has not completed its required qualification. This action is unavailable; check the separately listed storage modes before providing private inputs.',
-  'unsupported-platform': 'Session import needs its separately admitted native profile: Linux x86_64 or Apple-silicon macOS. Apple P12/profile collection is macOS-only. Windows and browser previews cannot collect these inputs; format support does not enable a native profile.',
+  'unsupported-platform': 'Session import requires an installed desktop runtime on macOS, Linux, or Windows. Apple P12/profile collection is macOS-only; browser previews cannot collect these inputs.',
   'unsupported-filesystem': 'The native profile requires its admitted local filesystem: ext-family on Linux or APFS on macOS. Network, overlay and FUSE sources are refused. Your original file was not changed.',
   'unsupported-format': 'Supported observations are JKS headers, Android Firebase JSON, iOS Firebase XML plist, unencrypted P8 PKCS#8 envelopes and, on admitted macOS, P12 and DER CMS profile envelopes. P8 assessment checks envelope/EC-P256 identifiers only, not mathematical key validity or account access. Passwords and Apple authenticity are not tested. Binary plist is not enabled.',
   'invalid-request': 'The submitted input does not fit the supported interface. Review the field guide; no repair or retry was performed.',

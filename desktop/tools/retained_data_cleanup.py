@@ -13,9 +13,19 @@ import sys
 APP = "dev.mobile-release-kit.desktop"
 TOKEN = "DELETE-MY-MOBILE-RELEASE-KIT-DATA"
 MAC_GATE = Path(__file__).resolve().parents[1] / "macos-installed-inputs/uninstaller/removal-data-v1.sh"
-SERVICES = tuple(APP + suffix for suffix in (
-    "/vault/wrapping-key/v1", "/local-release/key/v1", "/local-release/checkpoint/v1"))
+SERVICES = (
+    APP + "/vault/wrapping-key/v1",
+    APP + "/local-release/key/v1",
+    APP + "/local-release/checkpoint/v1",
+    APP + ".github",
+)
 ATTRIBUTES = {"application": APP, "purpose": "vault-wrapping-key-v1"}
+GITHUB_ATTRIBUTES = {"service": APP + ".github"}
+WIN_CRED_PREFIXES = (
+    APP + "/vault/",
+    APP + "/local-release/",
+    APP + ".github",
+)
 
 
 def require(value, message):
@@ -203,6 +213,73 @@ def credentials(platform):
                         and attrs["vault-id"] != attrs["generation-id"], "Unrecognized keyring item")
                 item.delete()
             require(not list(collection.search_items(ATTRIBUTES)), "Keyring cleanup incomplete")
+            for item in collection.search_items(GITHUB_ATTRIBUTES):
+                attrs = item.get_attributes()
+                require(attrs.get("service") == APP + ".github", "Unrecognized GitHub keyring item")
+                item.delete()
+            require(not list(collection.search_items(GITHUB_ATTRIBUTES)), "GitHub keyring cleanup incomplete")
+    elif platform == "win32":
+        _delete_windows_credentials()
+
+
+def _delete_windows_credentials():
+    """Delete only Mobile Release Kit generic credentials from Windows Credential Manager.
+
+    Enumerates target names via CredEnumerateW (never reading CredentialBlob bytes)
+    and deletes entries whose TargetName strictly matches WIN_CRED_PREFIXES.
+    """
+    from ctypes import POINTER, Structure, byref, c_void_p, wintypes
+
+    CRED_TYPE_GENERIC = 1
+    ERROR_NOT_FOUND = 1168
+
+    class CREDENTIALW(Structure):
+        _fields_ = [
+            ("Flags", wintypes.DWORD),
+            ("Type", wintypes.DWORD),
+            ("TargetName", wintypes.LPWSTR),
+            ("Comment", wintypes.LPWSTR),
+            ("LastWritten", wintypes.FILETIME),
+            ("CredentialBlobSize", wintypes.DWORD),
+            ("CredentialBlob", c_void_p),
+            ("Persist", wintypes.DWORD),
+            ("AttributeCount", wintypes.DWORD),
+            ("Attributes", c_void_p),
+            ("TargetAlias", wintypes.LPWSTR),
+            ("UserName", wintypes.LPWSTR),
+        ]
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi.CredEnumerateW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, POINTER(wintypes.DWORD), POINTER(POINTER(POINTER(CREDENTIALW)))]
+    advapi.CredEnumerateW.restype = wintypes.BOOL
+    advapi.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    advapi.CredDeleteW.restype = wintypes.BOOL
+    advapi.CredFree.argtypes = [c_void_p]
+    advapi.CredFree.restype = None
+
+    count = wintypes.DWORD(0)
+    creds = POINTER(POINTER(CREDENTIALW))()
+    targets = []
+    if advapi.CredEnumerateW(APP + "*", 0, byref(count), byref(creds)):
+        try:
+            for index in range(count.value):
+                entry = creds[index].contents
+                if entry.Type == CRED_TYPE_GENERIC and entry.TargetName:
+                    name = str(entry.TargetName)
+                    if any(name == prefix or name.startswith(prefix) for prefix in WIN_CRED_PREFIXES):
+                        targets.append(name)
+        finally:
+            advapi.CredFree(creds)
+    else:
+        err = ctypes.get_last_error()
+        if err != ERROR_NOT_FOUND:
+            raise ctypes.WinError(err)
+
+    for target in targets:
+        if not advapi.CredDeleteW(target, CRED_TYPE_GENERIC, 0):
+            err = ctypes.get_last_error()
+            if err != ERROR_NOT_FOUND:
+                raise ctypes.WinError(err)
 
 
 def cleanup(apply, report, platform=None):
@@ -216,7 +293,7 @@ def cleanup(apply, report, platform=None):
             found[path] = original
     report["present"] = [str(p.relative_to(home)) for p in found]
     report["credential_store"] = {"darwin": "Keychain", "linux": "Secret Service login collection",
-                                  "win32": "No supported app vault writer"}[platform]
+                                  "win32": "Windows Credential Manager"}[platform]
     if apply:
         if platform == "darwin":
             subprocess.run(["/bin/sh", str(MAC_GATE), "--check-removal"], check=True,
