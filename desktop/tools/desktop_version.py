@@ -57,7 +57,10 @@ def project(desktop, sync=False):
 
 
 def project_msix_manifest(manifest_path: Path, version: str, *, sync: bool = False) -> str:
-    msix_version = f"{version}.0"
+    # Microsoft Store requires MSIX major version >= 1 ending in .0. Pre-1.0
+    # Desktop releases pin 1.0.0.0; 1.x.y+ projects directly to <version>.0.
+    major = int(version.split(".", 1)[0])
+    msix_version = "1.0.0.0" if major == 0 else f"{version}.0"
     body = manifest_path.read_bytes()
     matches = list(re.finditer(rb'(<Identity\b[^>]*\bVersion=")([^"]+)(")', body, re.MULTILINE))
     if len(matches) != 1:
