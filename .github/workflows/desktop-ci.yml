@@ -503,7 +503,8 @@ jobs:
           chmod +x "$bin"
           /usr/bin/codesign --verify --strict "$bin"
           export CARGO_MANIFEST_DIR="$PWD"
-          export CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          export CARGO_PKG_VERSION
 
           # The hosted Xcode may be under a group-writable /Applications or
           # owned by the runner. Stage just the directory originals inspected
@@ -544,7 +545,8 @@ jobs:
           umask 077
           bin="$RUNNER_TEMP/macos-libtest/mobile_release_desktop"
           export CARGO_MANIFEST_DIR="$PWD"
-          export CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          export CARGO_PKG_VERSION
           test_name=vault_store::macos::tests::native_apfs_storage_lifecycle
           # Prove this exact ignored test exists; do not accept a zero-test pass.
           "$bin" "$test_name" --exact --ignored --list | grep -Fx "$test_name: test"
