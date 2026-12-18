@@ -8,7 +8,9 @@ on:
       - '.github/workflows/perf-benchmark.yml'
       - 'desktop/src/components/ProgressiveDisclosure.tsx'
       - 'desktop/src/pages/Environment.tsx'
+      - 'desktop/src/pages/StoreConsole.tsx'
       - 'desktop/src/App.tsx'
+      - 'desktop/src/shell.css'
       - 'src/mobile_release/discovery.py'
       - 'src/mobile_release/macho.py'
       - 'src/mobile_release/ios_artifacts.py'
@@ -49,11 +51,33 @@ jobs:
       - name: Install desktop JS dependencies
         working-directory: desktop
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run Build tools UI DOM/AX & render latency benchmark
+      - name: Run Build tools & Store Console UI DOM/AX and render latency benchmark
         working-directory: desktop
         run: |
           set -euo pipefail
           node --experimental-strip-types --import ./tests/helpers/workspace-jsx-loader.mjs ./scripts/bench_build_tools_ui.mjs | tee "$RUNNER_TEMP/perf-ui.json"
+      - name: Measure production Vite frontend bundle sizes
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          npm run build
+          python3 - <<'PY' | tee "$RUNNER_TEMP/perf-bundle.json"
+          import json
+          from pathlib import Path
+          assets = Path("dist/assets")
+          js_files = sorted(assets.glob("*.js"))
+          css_files = sorted(assets.glob("*.css"))
+          entry_js = sum(f.stat().st_size for f in js_files if f.name.startswith("index-"))
+          sc_js = sum(f.stat().st_size for f in js_files if "store-console" in f.name)
+          print(json.dumps({
+              "jsChunkCount": len(js_files),
+              "cssChunkCount": len(css_files),
+              "totalJsBytes": sum(f.stat().st_size for f in js_files),
+              "totalCssBytes": sum(f.stat().st_size for f in css_files),
+              "entryJsBytes": entry_js,
+              "storeConsoleJsBytes": sc_js,
+          }, indent=2, sort_keys=True))
+          PY
       - name: Upload benchmark JSON report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -61,4 +85,5 @@ jobs:
           path: |
             ${{ runner.temp }}/perf-python.json
             ${{ runner.temp }}/perf-ui.json
+            ${{ runner.temp }}/perf-bundle.json
           retention-days: 14

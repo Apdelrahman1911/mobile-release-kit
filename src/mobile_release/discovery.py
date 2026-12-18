@@ -149,10 +149,28 @@ def _run(root: Path, argv: list[str], *, execution_source=None, cancellation=Non
     return result.stdout.strip()
 
 
+def _git_config_may_define_origin(root: Path) -> bool:
+    """Fast-path check avoiding a git subprocess when local .git/config has no origin or include."""
+    try:
+        dot_git = root / ".git"
+        if dot_git.is_symlink() or not dot_git.is_dir():
+            return True
+        cfg = dot_git / "config"
+        if cfg.is_symlink() or not cfg.is_file():
+            return True
+        st = cfg.stat()
+        if st.st_size > 256 * 1024:
+            return True
+        raw = cfg.read_bytes().lower()
+        return b'[remote "origin"]' in raw or b"[include" in raw
+    except OSError:
+        return True
+
+
 def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_source=None, cancellation=None) -> GitContext:
     env = environ if environ is not None else os.environ
     repository = env.get("GITHUB_REPOSITORY")
-    if not repository:
+    if not repository and _git_config_may_define_origin(root):
         remote = _run(root, ["git", "config", "--get", "remote.origin.url"], execution_source=execution_source, cancellation=cancellation)
         if remote:
             match = re.search(r"(?:github\.com[:/])([^/]+/[^/]+?)(?:\.git)?$", remote)
@@ -169,8 +187,22 @@ def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_
         )
         if _valid_git_object_id(observed_tree):
             tree = observed_tree
-    status = _run(root, ["git", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"], execution_source=execution_source, cancellation=cancellation)
-    dirty = None if status is None else bool(status)
+    status = _run(root, ["git", "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none"], execution_source=execution_source, cancellation=cancellation)
+    status_branch: str | None = None
+    saw_branch_header = False
+    if status is None:
+        dirty = None
+    else:
+        dirty = False
+        for line in status.splitlines():
+            if line.startswith("# "):
+                if line.startswith("# branch.head "):
+                    saw_branch_header = True
+                    head_name = line[len("# branch.head "):].strip()
+                    if head_name and head_name != "(detached)":
+                        status_branch = head_name
+            elif line:
+                dirty = True
     ending_head = _run(
         root, ["git", "rev-parse", "--verify", "HEAD"],
         execution_source=execution_source, cancellation=cancellation,
@@ -181,7 +213,9 @@ def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_
     # same-user ABA or an atomic filesystem snapshot. The checkout remains a
     # trusted, exclusively operated input. Ref names describe CI dispatch even
     # when recovery observes a detached original-source checkout.
-    branch = env.get("GITHUB_REF_NAME") or _run(root, ["git", "branch", "--show-current"], execution_source=execution_source, cancellation=cancellation)
+    branch = env.get("GITHUB_REF_NAME")
+    if not branch:
+        branch = status_branch if saw_branch_header else _run(root, ["git", "branch", "--show-current"], execution_source=execution_source, cancellation=cancellation)
     ref = env.get("GITHUB_REF") or (f"refs/heads/{branch}" if branch else None)
     budget = _budget(cancellation)
     if budget is not None:

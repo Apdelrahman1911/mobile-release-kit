@@ -7,6 +7,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { performance } from 'node:perf_hooks';
 import { Environment } from '../src/pages/Environment.tsx';
+import { StoreConsole } from '../src/pages/StoreConsole.tsx';
 import { ProgressiveDisclosure } from '../src/components/ProgressiveDisclosure.tsx';
 import { AgentToolSetup } from '../src/components/AgentToolSetup.tsx';
 import { EnvironmentController } from '../src/environment.ts';
@@ -150,10 +151,30 @@ const tagCount = (html.match(/<[a-zA-Z][a-zA-Z0-9-]*/g) ?? []).length;
 const detailsCount = (html.match(/<details\b/g) ?? []).length;
 const interactiveCount = (html.match(/<(button|input|select|textarea|summary|a)\b/g) ?? []).length;
 
+const scProps = {
+  projectName: 'Northstar Notes',
+  androidApplicationId: 'com.example.northstar',
+  iosBundleId: 'com.example.northstar',
+  preview: true,
+  onNavigate: () => {},
+};
+let scHtml = renderToStaticMarkup(React.createElement(StoreConsole, scProps));
+const scSamples = [];
+for (let i = 0; i < 40; i++) {
+  const t0 = performance.now();
+  scHtml = renderToStaticMarkup(React.createElement(StoreConsole, scProps));
+  scSamples.push(performance.now() - t0);
+}
+scSamples.sort((a, b) => a - b);
+const scTagCount = (scHtml.match(/<[a-zA-Z][a-zA-Z0-9-]*/g) ?? []).length;
+
 console.log(JSON.stringify({
   buildToolsCollapsedDomNodes: tagCount,
   buildToolsDetailsElements: detailsCount,
   buildToolsInteractiveAxNodes: interactiveCount,
   buildToolsHtmlBytes: html.length,
   buildToolsRenderMedianMs: Number(samples[Math.floor(samples.length / 2)].toFixed(3)),
+  storeConsoleInitialDomNodes: scTagCount,
+  storeConsoleInitialHtmlBytes: scHtml.length,
+  storeConsoleRenderMedianMs: Number(scSamples[Math.floor(scSamples.length / 2)].toFixed(3)),
 }, null, 2));
