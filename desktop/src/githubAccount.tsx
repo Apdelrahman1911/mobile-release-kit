@@ -26,31 +26,43 @@ export function GitHubAccount({ projectId, repository, canConnect, refresh }: Pr
       setError(typeof reason === 'string' && messages.has(reason) ? reason : 'The GitHub account request could not be completed.');
     } finally { setBusy(false); }
   }
-  return <fieldset className="panel" disabled={busy}><legend>GitHub account</legend>
+  return <fieldset className="card native-panel" disabled={busy}><legend>GitHub account</legend>
     {view?.state === 'signedIn' ? <>
-      <p>Signed in as <strong>{view.login}</strong>.</p>
-      <p>{view.scopes === null ? 'GitHub did not report OAuth scopes. Repository actions check access separately.'
+      <p className="native-panel-copy">Signed in as <strong>{view.login}</strong>.</p>
+      <p className="native-panel-copy">{view.scopes === null ? 'GitHub did not report OAuth scopes. Repository actions check access separately.'
         : 'Granted scopes: ' + (view.scopes.join(', ') || 'none') + '.'}</p>
-      {view.scopes && !view.scopes.includes('repo') && <p>Access to private repositories may be limited. Check the app or token permissions on GitHub.</p>}
-      <button type="button" disabled={!canConnect || !projectId || !repository} onClick={() => void act('connect')}>Connect selected repository</button>
+      {view.scopes && !view.scopes.includes('repo') && <p className="native-panel-copy">Access to private repositories may be limited. Check the app or token permissions on GitHub.</p>}
+      <div className="button-row">
+        <button type="button" className="button primary small" disabled={!canConnect || !projectId || !repository} onClick={() => void act('connect')}>Connect selected repository</button>
+        <button type="button" className="button danger small" onClick={() => void act('signOut')}>Sign out and remove saved credential</button>
+      </div>
     </> : <>
-      <button type="button" onClick={() => void act('begin')}>Sign in with GitHub</button>
-      {view?.state === 'pending' && <div role="status">
-        <p>Visit <code>https://github.com/login/device</code> and enter <strong>{view.code}</strong>.</p>
-        <button type="button" onClick={() => void act('check', view.code)}>Check authorization</button>
-        <button type="button" onClick={() => void act('cancel')}>Cancel sign-in</button>
+      <div className="button-row">
+        <button type="button" className="button primary small" onClick={() => void act('begin')}>Sign in with GitHub</button>
+        <button type="button" className="button secondary small" onClick={() => void act('status')}>Check saved account</button>
+        {view?.state !== 'signedOut' && <button type="button" className="button danger small" onClick={() => void act('signOut')}>Sign out and remove saved credential</button>}
+      </div>
+      {view?.state === 'pending' && <div role="status" className="native-panel-status">
+        <p className="native-panel-copy">Visit <code>https://github.com/login/device</code> and enter <strong>{view.code}</strong>.</p>
+        <div className="button-row">
+          <button type="button" className="button primary small" onClick={() => void act('check', view.code)}>Check authorization</button>
+          <button type="button" className="button secondary small" onClick={() => void act('cancel')}>Cancel sign-in</button>
+        </div>
       </div>}
-      <details><summary>Use a personal access token</summary>
-        <form onSubmit={e => { e.preventDefault(); if (!token.current) return; const value = token.current.value; token.current.value = ''; void act('pat', value); }}>
-          <label>Personal access token <input ref={token} type="password" autoComplete="off" spellCheck={false} required maxLength={4096} /></label>
-          <button type="submit">Verify and save in OS vault</button>
+      <details className="native-panel-details"><summary>Use a personal access token</summary>
+        <form className="native-panel-form" onSubmit={e => { e.preventDefault(); if (!token.current) return; const value = token.current.value; token.current.value = ''; void act('pat', value); }}>
+          <label className="native-panel-confirm">
+            <span>Personal access token</span>
+            <input ref={token} type="password" autoComplete="off" spellCheck={false} required maxLength={4096} />
+          </label>
+          <div className="button-row">
+            <button type="submit" className="button secondary small">Verify and save in OS vault</button>
+          </div>
         </form>
       </details>
-      <button type="button" onClick={() => void act('status')}>Check saved account</button>
     </>}
-    {view?.state === 'signedOut' && <p role="status">Signed out.</p>}
-    {view?.state !== 'signedOut' && <button type="button" onClick={() => void act('signOut')}>Sign out and remove saved credential</button>}
-    {error && <p role="alert">{error}</p>}
+    {view?.state === 'signedOut' && <p role="status" className="save-note">Signed out.</p>}
+    {error && <p role="alert" className="review-caution">{error}</p>}
   </fieldset>;
 }
 const messages = new Set([

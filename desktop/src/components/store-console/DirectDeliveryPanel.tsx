@@ -220,7 +220,7 @@ export function DirectDeliveryPanel({
         </div>
       )}
 
-      <div className="button-row" style={{ marginBottom: '0.75rem' }}>
+      <div className="button-row direct-delivery-provider-row">
         <button
           type="button"
           className={`button small ${provider === 'google-play' ? 'primary' : 'secondary'}`}
@@ -241,14 +241,14 @@ export function DirectDeliveryPanel({
       </div>
 
       {provider === 'google-play' ? (
-        <div className="form-grid" style={{ display: 'grid', gap: '0.65rem', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-          <label>
-            Package name
+        <div className="form-grid direct-delivery-grid">
+          <label className="direct-delivery-field">
+            <span>Package name</span>
             <input type="text" value={packageName} placeholder="com.example.app"
               onChange={(e) => { setPackageName(e.target.value); resetReview(); }} />
           </label>
-          <label>
-            Track (defaults to internal)
+          <label className="direct-delivery-field">
+            <span>Track (defaults to internal)</span>
             <select value={track} onChange={(e) => { setTrack(e.target.value); if (e.target.value === 'production') setReleaseStatus('draft'); resetReview(); }}>
               <option value="internal">internal (recommended)</option>
               <option value="alpha">alpha (closed testing)</option>
@@ -256,8 +256,8 @@ export function DirectDeliveryPanel({
               <option value="production">production (draft only)</option>
             </select>
           </label>
-          <label>
-            Release status
+          <label className="direct-delivery-field">
+            <span>Release status</span>
             <select value={releaseStatus} onChange={(e) => { setReleaseStatus(e.target.value); resetReview(); }}>
               <option value="draft">draft (safe default)</option>
               {track !== 'production' && <option value="completed">completed (testing track only)</option>}
@@ -265,28 +265,28 @@ export function DirectDeliveryPanel({
               <option value="halted">halted</option>
             </select>
           </label>
-          <label>
-            Artifact kind
+          <label className="direct-delivery-field">
+            <span>Artifact kind</span>
             <select value={artifactKind} onChange={(e) => { setArtifactKind(e.target.value as 'aab' | 'apk'); resetReview(); }}>
               <option value="aab">Android App Bundle (.aab)</option>
               <option value="apk">APK (.apk)</option>
             </select>
           </label>
-          <label style={{ gridColumn: '1 / -1' }}>
-            Local artifact path (.{artifactKind})
+          <label className="direct-delivery-field direct-delivery-field--full">
+            <span>Local artifact path (.{artifactKind})</span>
             <input type="text" value={artifactPath} placeholder={`/absolute/path/to/app-release.${artifactKind}`}
               onChange={(e) => { setArtifactPath(e.target.value); resetReview(); }} />
           </label>
         </div>
       ) : (
-        <div className="form-grid" style={{ display: 'grid', gap: '0.65rem', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-          <label>
-            App Store Connect App ID
+        <div className="form-grid direct-delivery-grid">
+          <label className="direct-delivery-field">
+            <span>App Store Connect App ID</span>
             <input type="text" value={appId} placeholder="1234567890"
               onChange={(e) => { setAppId(e.target.value); resetReview(); }} />
           </label>
-          <label>
-            Operation (MANUAL release type only)
+          <label className="direct-delivery-field">
+            <span>Operation (MANUAL release type only)</span>
             <select value={ascOperation} onChange={(e) => { setAscOperation(e.target.value as AscOperation); resetReview(); }}>
               <option value="testflight-beta-notes">TestFlight beta notes</option>
               <option value="testflight-group-assign">TestFlight beta group assignment</option>
@@ -295,44 +295,44 @@ export function DirectDeliveryPanel({
             </select>
           </label>
           {ascOperation === 'app-store-version-manual-draft' && (
-            <label>
-              Version string
+            <label className="direct-delivery-field">
+              <span>Version string</span>
               <input type="text" value={versionString} placeholder="1.0.0"
                 onChange={(e) => { setVersionString(e.target.value); resetReview(); }} />
             </label>
           )}
           {ascOperation === 'testflight-beta-notes' && (
-            <label>
-              Beta localization ID
+            <label className="direct-delivery-field">
+              <span>Beta localization ID</span>
               <input type="text" value={betaLocalizationId} placeholder="beta-localization-id"
                 onChange={(e) => { setBetaLocalizationId(e.target.value); resetReview(); }} />
             </label>
           )}
           {ascOperation === 'testflight-group-assign' && (
-            <label>
-              Beta group ID
+            <label className="direct-delivery-field">
+              <span>Beta group ID</span>
               <input type="text" value={betaGroupId} placeholder="beta-group-id"
                 onChange={(e) => { setBetaGroupId(e.target.value); resetReview(); }} />
             </label>
           )}
           {ascOperation === 'ipa-build-upload' && (
             <>
-              <label style={{ gridColumn: '1 / -1' }}>
-                Local IPA path (.ipa)
+              <label className="direct-delivery-field direct-delivery-field--full">
+                <span>Local IPA path (.ipa)</span>
                 <input type="text" value={artifactPath} placeholder="/absolute/path/to/App.ipa"
                   onChange={(e) => { setArtifactPath(e.target.value); resetReview(); }} />
               </label>
-              <label style={{ gridColumn: '1 / -1' }}>
+              <label className="direct-delivery-check direct-delivery-field--full">
                 <input type="checkbox" checked={allowUnverifiedIpa}
-                  onChange={(e) => { setAllowUnverifiedIpa(e.target.checked); resetReview(); }} />{' '}
-                Acknowledge <code>unverified_until_live_64</code>: App Store Connect Build Uploads API 4.1 awaits live-account verification (#64).
+                  onChange={(e) => { setAllowUnverifiedIpa(e.target.checked); resetReview(); }} />
+                <span>Acknowledge <code>unverified_until_live_64</code>: App Store Connect Build Uploads API 4.1 awaits live-account verification (#64).</span>
               </label>
             </>
           )}
         </div>
       )}
 
-      <div className="button-row" style={{ marginTop: '0.85rem' }}>
+      <div className="button-row direct-delivery-actions">
         <button type="button" className="button secondary" disabled={busy} onClick={() => void runPhase('preflight')}>
           1. Run preflight
         </button>
@@ -342,7 +342,7 @@ export function DirectDeliveryPanel({
       </div>
 
       {preflight && (
-        <div className="session-progress" role="status" style={{ marginTop: '0.75rem' }}>
+        <div className="session-progress direct-delivery-status" role="status">
           <div className="button-row">
             <Badge tone={preflight.ready ? 'neutral' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
             <Badge>{preflight.verificationStatus}</Badge>
@@ -357,7 +357,7 @@ export function DirectDeliveryPanel({
       )}
 
       {prepared && (
-        <div className="session-progress" style={{ marginTop: '0.75rem' }}>
+        <div className="session-progress direct-delivery-status">
           <div className="button-row">
             <Badge>Prepared · single-use digest</Badge>
             <Badge>{prepared.releaseMode}</Badge>
@@ -368,24 +368,24 @@ export function DirectDeliveryPanel({
             {prepared.artifactSha256 && <> · Artifact SHA-256: <code>{prepared.artifactSha256.slice(0, 16)}…</code> ({prepared.artifactBytes.toLocaleString()} bytes)</>}
           </p>
           <p className="save-note">Confirmation digest: <code>{prepared.confirmationDigest}</code></p>
-          <label style={{ display: 'block', marginTop: '0.5rem' }}>
-            <input type="checkbox" checked={explicitConfirm} onChange={(e) => setExplicitConfirm(e.target.checked)} />{' '}
-            I have reviewed this exact target and single-use confirmation digest and authorize execution.
+          <label className="direct-delivery-check">
+            <input type="checkbox" checked={explicitConfirm} onChange={(e) => setExplicitConfirm(e.target.checked)} />
+            <span>I have reviewed this exact target and single-use confirmation digest and authorize execution.</span>
           </label>
           {prepared.requiresProductionConfirm && (
-            <div style={{ marginTop: '0.5rem' }}>
-              <label style={{ display: 'block' }}>
-                <input type="checkbox" checked={productionConfirm} onChange={(e) => setProductionConfirm(e.target.checked)} />{' '}
-                Confirm production draft target (no automatic public release).
+            <div className="direct-delivery-prod-box">
+              <label className="direct-delivery-check">
+                <input type="checkbox" checked={productionConfirm} onChange={(e) => setProductionConfirm(e.target.checked)} />
+                <span>Confirm production draft target (no automatic public release).</span>
               </label>
-              <label style={{ display: 'block', marginTop: '0.35rem' }}>
-                Type exact target <code>{prepared.target}</code> to confirm:
+              <label className="direct-delivery-field">
+                <span>Type exact target <code>{prepared.target}</code> to confirm:</span>
                 <input type="text" value={productionEcho} placeholder={prepared.target}
                   onChange={(e) => setProductionEcho(e.target.value)} />
               </label>
             </div>
           )}
-          <div className="button-row" style={{ marginTop: '0.65rem' }}>
+          <div className="button-row direct-delivery-execute-row">
             <button
               type="button"
               className="button primary"
@@ -399,8 +399,8 @@ export function DirectDeliveryPanel({
         </div>
       )}
 
-      {statusMessage && <p role="status" className="save-note" style={{ marginTop: '0.5rem' }}>{statusMessage}</p>}
-      {errorMessage && <p role="alert" className="review-caution" style={{ marginTop: '0.5rem' }}>{errorMessage}</p>}
+      {statusMessage && <p role="status" className="save-note direct-delivery-note">{statusMessage}</p>}
+      {errorMessage && <p role="alert" className="review-caution direct-delivery-note">{errorMessage}</p>}
     </section>
   );
 }

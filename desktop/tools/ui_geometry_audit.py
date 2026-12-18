@@ -52,7 +52,13 @@ for (const el of interactive) {
     clippedControls.push({ el: describe(el), scrollW: el.scrollWidth, clientW: el.clientWidth });
   }
   if (tag === 'button' && !el.className.trim()) {
-    rawUnstyledButtons.push(describe(el));
+    const cs = getComputedStyle(el);
+    const padX = parseFloat(cs.paddingLeft || '0') + parseFloat(cs.paddingRight || '0');
+    const radius = parseFloat(cs.borderTopLeftRadius || '0');
+    const inStyledGroup = Boolean(el.closest('.shell-theme, .tabs, .ui-data-table, .asc-distribution, .guided-step-nav, .guided-groups'));
+    if (!inStyledGroup && (padX < 8 || radius < 4)) {
+      rawUnstyledButtons.push(describe(el));
+    }
   }
 }
 
@@ -66,7 +72,8 @@ for (const el of interactive) {
   if (!byParent.has(p)) byParent.set(p, []);
   byParent.get(p).push(el);
 }
-for (const [, children] of byParent.entries()) {
+for (const [parent, children] of byParent.entries()) {
+  const isSegmented = Boolean(parent.matches('.shell-theme, [role="tablist"], .tabs, .ui-tabs__list, .ui-data-table__filter-group'));
   for (let i = 0; i < children.length; i++) {
     const a = children[i].getBoundingClientRect();
     for (let j = i + 1; j < children.length; j++) {
@@ -77,8 +84,8 @@ for (const [, children] of byParent.entries()) {
         overlappingControls.push({ a: describe(children[i]), b: describe(children[j]), area: Math.round(ix * iy) });
         continue;
       }
-      // Same horizontal row: vertical overlap >= 8px
-      if (iy >= 8) {
+      // Same horizontal row: vertical overlap >= 8px (skip intentional segmented tab/theme bars)
+      if (!isSegmented && iy >= 8) {
         const gapX = Math.max(b.left - a.right, a.left - b.right);
         if (gapX >= 0 && gapX < 3) {
           touchingControls.push({ axis: 'x', gap: Number(gapX.toFixed(1)), a: describe(children[i]), b: describe(children[j]) });
@@ -93,8 +100,12 @@ const inlineStyleNodes = [...document.querySelectorAll('[style]')]
   .filter(isVis)
   .map(el => ({ el: describe(el), style: (el.getAttribute('style') || '').slice(0, 80) }));
 
-// Check undefined .panel class usage.
-const unstyledPanels = [...document.querySelectorAll('.panel')].filter(isVis).map(describe);
+// Check genuinely unstyled .panel usage (missing card border-radius/padding).
+const unstyledPanels = [...document.querySelectorAll('.panel')].filter(el => {
+  if (!isVis(el)) return false;
+  const cs = getComputedStyle(el);
+  return parseFloat(cs.borderTopLeftRadius || '0') < 6 || parseFloat(cs.paddingTop || '0') < 10;
+}).map(describe);
 
 return {
   label,

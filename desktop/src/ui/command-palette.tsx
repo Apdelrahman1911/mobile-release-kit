@@ -139,7 +139,7 @@ export function CommandPalette({ collapsed, ...actions }: PaletteActions & { col
       aria-labelledby={`${triggerId} ${triggerId}-shortcut`} aria-haspopup="dialog"
       aria-expanded={open} aria-keyshortcuts="Meta+K Control+K" title={'Quick jump (' + modifier + 'K)'}
       onClick={() => { if (!anotherModalOpen()) setOpen(true); }}>
-      <Icon name="search" size={15} /><span>Quick jump…</span>{' '}<bdi id={`${triggerId}-shortcut`} style={{ display: 'contents' }}><kbd>{modifier}K</kbd></bdi>
+      <Icon name="search" size={15} /><span>Quick jump…</span>{' '}<bdi id={`${triggerId}-shortcut`} className="command-shortcut-bdi"><kbd>{modifier}K</kbd></bdi>
     </button>
     {open && <CommandResults modifier={modifier} commands={paletteCommands(actions, collapsed, modifier)} close={() => setOpen(false)} />}
   </Dialog>;

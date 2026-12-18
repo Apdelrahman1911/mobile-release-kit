@@ -134,8 +134,7 @@ function Skeleton({ rows = 3 }: { readonly rows?: number }): ReactNode {
     <div className="asc-skeleton" aria-busy="true">
       <span className="asc-sr-only" role="status">Loading App Store Connect data…</span>
       {Array.from({ length: rows }, (_, index) => (
-        <span className="asc-skeleton__row" aria-hidden="true" key={index}
-          style={{ width: `${88 - index * 9}%` }} />
+        <span className="asc-skeleton__row" aria-hidden="true" key={index} />
       ))}
     </div>
   );
@@ -787,7 +786,7 @@ function ReviewDistribution({ items, onSelectRating }: {
               aria-label={`${bucket.rating} star, ${formatNumber(bucket.count)} ${bucket.count === 1 ? 'review' : 'reviews'} (${bucket.percent} percent). Filter reviews`}>
               <span className="asc-distribution__label">{bucket.rating} star</span>{' '}
               <span className="asc-distribution__track" aria-hidden="true">
-                <span style={{ width: `${bucket.percent}%` }} />
+                <progress className="asc-distribution__meter" max={100} value={bucket.percent} aria-hidden="true" />
               </span>
               <span className="asc-distribution__count">{formatNumber(bucket.count)}</span>
             </button>

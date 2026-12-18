@@ -2524,10 +2524,15 @@ export function App() {
         </div>
       </header>
       <main id="main-content" tabIndex={-1} ref={main} className="shell-main">
-        {capabilityRefused && <div role="alert" className="notice">
-          This action is restricted on this computer.
-          <button type="button" onClick={() => { setCapabilityRefused(false); navigate('settings'); }}>Review allowed capabilities</button>
-          <button type="button" onClick={() => setCapabilityRefused(false)}>Dismiss</button>
+        {capabilityRefused && <div role="alert" className="notice notice-warning">
+          <Icon name="circleAlert" size={18} />
+          <div>
+            <strong>This action is restricted on this computer.</strong>
+            <div className="button-row">
+              <button type="button" className="button small secondary" onClick={() => { setCapabilityRefused(false); navigate('settings'); }}>Review allowed capabilities</button>
+              <button type="button" className="button small secondary" onClick={() => setCapabilityRefused(false)}>Dismiss</button>
+            </div>
+          </div>
         </div>}
         <section className="activity-region" aria-label="Activity and alerts">
         {page !== 'automation' && automationAttention && <div className="notice notice-warning" role="status">

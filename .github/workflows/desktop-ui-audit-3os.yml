@@ -300,7 +300,7 @@ jobs:
           duration-minutes: '10'
           startup-timeout-seconds: '120'
           launch: |
-            powershell -NoProfile -ExecutionPolicy Bypass -File "$GITHUB_WORKSPACE/desktop/tools/launch_windows_medium_il.ps1" -ExePath "$MRK_WIN_EXE"
+            pwsh -NoProfile -ExecutionPolicy Bypass -File "$GITHUB_WORKSPACE/desktop/tools/launch_windows_medium_il.ps1" -ExePath "$MRK_WIN_EXE"
       - name: Check Windows UI audit observer result
         shell: bash
         run: |

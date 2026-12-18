@@ -73,14 +73,16 @@ export function CredentialUploadKey({ assets, controller, disabledReason = null 
       <p>This is your declaration, not a Play Console check. Do not continue for an existing or previously published app.</p>
       <button type="button" className="button" disabled={!view.confirmed} onClick={() => { if (current()) controller.createNewUploadKey(assets); }}>Create and save upload key</button>
     </div>}
-    {!canConfirm && !saved && !active && !recovering && !recovered && !['acknowledge-unstarted', 'remember-bound'].includes(recovery?.state ?? '') &&
-      <button type="button" className="button" disabled={!!reason || !status?.capability.available || preparing || view.uncertain || view.attempted}
-      onClick={() => { if (current()) controller.prepareUploadKey(assets); }}>{preparing ? 'Checking signing setup…' : 'Set up Android signing'}</button>}
-    {!active && !recovering && !recovered && recovery && status?.setup === 'required' && (view.uncertain || view.attempted) &&
-      <button type="button" className="button" disabled={!!reason || !status.capability.available || preparing}
-        onClick={() => { if (current()) controller.prepareUploadKey(assets, true); }}>Check recovery options</button>}
-    <button type="button" className="button secondary" disabled={context === null || preparing}
-      onClick={() => { if (current()) controller.checkUploadKeyStatus(); }}>Check status</button>
+    <div className="button-row">
+      {!canConfirm && !saved && !active && !recovering && !recovered && !['acknowledge-unstarted', 'remember-bound'].includes(recovery?.state ?? '') &&
+        <button type="button" className="button" disabled={!!reason || !status?.capability.available || preparing || view.uncertain || view.attempted}
+        onClick={() => { if (current()) controller.prepareUploadKey(assets); }}>{preparing ? 'Checking signing setup…' : 'Set up Android signing'}</button>}
+      {!active && !recovering && !recovered && recovery && status?.setup === 'required' && (view.uncertain || view.attempted) &&
+        <button type="button" className="button" disabled={!!reason || !status.capability.available || preparing}
+          onClick={() => { if (current()) controller.prepareUploadKey(assets, true); }}>Check recovery options</button>}
+      <button type="button" className="button secondary" disabled={context === null || preparing}
+        onClick={() => { if (current()) controller.checkUploadKeyStatus(); }}>Check status</button>
+    </div>
     {reason && <p className="subtle-note">{reason}</p>}
   </section>;
 }
