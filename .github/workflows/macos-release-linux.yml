@@ -79,9 +79,8 @@ env:
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
-  # Keep symbol tables intact for Linux->macOS ld64.lld cross-builds: desktop/src-tauri/Cargo.toml
-  # enables strip="symbols" for Linux/Windows packages, but ld64.lld-stripped Mach-O executables
-  # trigger macOS 26 XProtectService "Internal Xprotect Error" during spctl / syspolicy_check.
+  # Keep macOS Mach-O symbol tables intact for crash symbolication while Linux/Windows
+  # packages use strip="symbols" from desktop/src-tauri/Cargo.toml.
   CARGO_PROFILE_RELEASE_STRIP: 'none'
   MACOS_MIN: '26.0'
   # A completed build run whose prepared work and signed app the [notarize] job may reuse
@@ -2364,31 +2363,27 @@ jobs:
           path: ${{ runner.temp }}/remove-out/
           retention-days: 30
 
-  media-verify:
-    name: Consolidated Apple codesign, Gatekeeper, stapler, pkgutil and hdiutil verification on macos-26 (verification only)
-    needs: [build, notarize, package, image, remove]
+  app-verify:
+    name: Apple codesign, Gatekeeper, stapler and syspolicy_check verification of the Linux-built app on macos-26 (verification only)
+    # Runs immediately after [notarize] (in parallel with [package]/[remove-package]) BEFORE
+    # Install.pkg is notarized: Install.pkg's scripts-only input stores the app under `app/`
+    # (not `.app`), so notarizing Install.pkg publishes a newer CloudKit ticket for
+    # mrk-macos-entry's CDHash that lacks the nested CLI, causing syspolicyd to ignore the
+    # full stapled .app ticket if spctl runs after [package].
+    needs: [build, notarize]
     if: >-
       always()
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && !contains(needs.*.result, 'cancelled')
       && (needs.build.result == 'success'
           || needs.notarize.result == 'success'
-          || (needs.package.result != 'skipped' && needs.package.result != 'cancelled')
-          || (needs.image.result != 'skipped' && needs.image.result != 'cancelled')
-          || needs.remove.result == 'success'
-          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[verify]')
-          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkgverify]')
-          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[imgverify]'))
+          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[verify]'))
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Download signed app from this run
         if: needs.build.result == 'success'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -2453,6 +2448,28 @@ jobs:
           done
           /usr/bin/syspolicy_check distribution "$root"
           rm -rf "$RUNNER_TEMP/notarized"
+
+  media-verify:
+    name: Consolidated Apple pkgutil, stapler, spctl, codesign and hdiutil verification of packages and images on macos-26 (verification only)
+    needs: [package, image, remove]
+    if: >-
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && !contains(needs.*.result, 'cancelled')
+      && ((needs.package.result != 'skipped' && needs.package.result != 'cancelled')
+          || (needs.image.result != 'skipped' && needs.image.result != 'cancelled')
+          || needs.remove.result == 'success'
+          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkgverify]')
+          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[imgverify]'))
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download Install package from this run
         if: needs.package.result != 'skipped' && needs.package.result != 'cancelled'
@@ -3299,7 +3316,7 @@ jobs:
 
   release:
     name: Draft the macOS release from this run's verified Linux-built media (main only)
-    needs: [build, notarize, package, image, remove-package, remove, media-verify, live-media, live-install]
+    needs: [build, notarize, app-verify, package, image, remove-package, remove, media-verify, live-media, live-install]
     # On protected main: one full run where every stage built here and every macos-26 check and
     # live install mode passed on these exact bytes; it attests and creates a draft release.
     # On release/macos-on-linux: a dry run of the same assembly and checks on the pinned runs'
@@ -3311,6 +3328,7 @@ jobs:
       && ((github.ref == 'refs/heads/main' && github.ref_protected
            && needs.build.result == 'success'
            && needs.notarize.result == 'success'
+           && needs.app-verify.result == 'success'
            && needs.package.result == 'success'
            && needs.image.result == 'success'
            && needs.remove-package.result == 'success'
