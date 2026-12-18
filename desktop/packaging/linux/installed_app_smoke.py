@@ -50,9 +50,33 @@ def close_window(display, wid):
     from Xlib import display as xd, X
     from Xlib.protocol import event
     d = xd.Display(display); w = d.create_resource_object('window', wid)
+    try:
+        w.set_input_focus(X.RevertToParent, X.CurrentTime)
+    except Exception:
+        pass
     proto = d.intern_atom('WM_PROTOCOLS'); delete = d.intern_atom('WM_DELETE_WINDOW')
     ev = event.ClientMessage(window=w, client_type=proto, data=(32, [delete, X.CurrentTime, 0, 0, 0]))
-    w.send_event(ev, event_mask=X.NoEventMask); d.flush(); d.close()
+    w.send_event(ev, event_mask=X.NoEventMask); d.sync(); d.close()
+
+
+def send_quit_key(display, wid):
+    """Send Ctrl+Q to the app window on bare Xvfb as a fallback if WM_DELETE_WINDOW was missed."""
+    from Xlib import display as xd, X, XK
+    from Xlib.ext import xtest
+    d = xd.Display(display); w = d.create_resource_object('window', wid)
+    try:
+        w.set_input_focus(X.RevertToParent, X.CurrentTime)
+        d.sync()
+    except Exception:
+        pass
+    ctrl = d.keysym_to_keycode(XK.XK_Control_L)
+    q_key = d.keysym_to_keycode(XK.XK_q)
+    if ctrl and q_key:
+        xtest.fake_input(d, X.KeyPress, ctrl); d.sync()
+        xtest.fake_input(d, X.KeyPress, q_key); d.sync()
+        xtest.fake_input(d, X.KeyRelease, q_key); d.sync()
+        xtest.fake_input(d, X.KeyRelease, ctrl); d.sync()
+    d.close()
 
 
 QUIT_TITLE = 'Quit and discard unsaved drafts?'
@@ -115,9 +139,10 @@ def session(label, user, home, display, evidence):
          firstWindowMs=first_window_ms, rssKiB=rss_kib,
          rssMiB=(round(rss_kib / 1024.0, 2) if rss_kib is not None else None))
     # The shipped app always asks before quitting. Refresh active windows and retry
-    # WM_DELETE_WINDOW every 5 s in case Xvfb/GTK drops the first ClientMessage.
+    # WM_DELETE_WINDOW every 5 s (with Ctrl+Q fallback after 15 s) in case bare Xvfb drops a ClientMessage.
     dialog = None
-    deadline = time.time() + 30
+    started_close = time.time()
+    deadline = started_close + 45
     last_close_at = 0.0
     while dialog is None and time.time() < deadline and p.poll() is None:
         now = time.time()
@@ -125,6 +150,8 @@ def session(label, user, home, display, evidence):
             targets = [w for w, t in (windows_for(display, app_pid) or live_wins) if t != QUIT_TITLE]
             for wid in targets:
                 close_window(display, wid)
+                if now - started_close >= 15.0:
+                    send_quit_key(display, wid)
             last_close_at = now
         time.sleep(0.5)
         dialog = next(((w, t) for w, t in windows_for(display, app_pid) if t == QUIT_TITLE), None)
