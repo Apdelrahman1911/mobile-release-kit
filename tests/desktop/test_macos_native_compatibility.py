@@ -24,27 +24,65 @@ int main(int argc, char **argv) {
 """
 
 
-@unittest.skipUnless(sys.platform == "darwin", "requires Darwin SDK and kernel")
-class MacosNativeCompatibilityTests(unittest.TestCase):
-    def clang(self, *args, cwd=None):
-        sdk = os.environ.get("SDKROOT") or subprocess.check_output(
-            ["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-        subprocess.run(["xcrun", "clang", "-isysroot", sdk, "-mmacosx-version-min=15.0",
-                        "-Werror=unguarded-availability", "-Werror=unguarded-availability-new",
-                        "-fblocks", "-fno-objc-arc", *args], check=True, cwd=cwd, timeout=90)
+def _darwin_sdk_root():
+    sdk = os.environ.get("SDKROOT") or os.environ.get("MACOSX_SDKROOT")
+    if sdk:
+        return sdk
+    if sys.platform == "darwin":
+        return subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    return None
 
+
+def _run_clang(*args, arch=None, cwd=None):
+    sdk = _darwin_sdk_root()
+    if not sdk:
+        raise RuntimeError("No Darwin SDKROOT available")
+    if sys.platform == "darwin":
+        cmd = ["xcrun", "clang"]
+        if arch:
+            cmd += ["-arch", arch]
+        cmd += ["-isysroot", sdk, "-mmacosx-version-min=15.0"]
+    else:
+        clang_bin = os.environ.get("CC_aarch64_apple_darwin") or "clang-18"
+        target_arch = arch or "arm64"
+        cmd = [clang_bin, f"--target={target_arch}-apple-macos15.0", "-isysroot", sdk]
+    cmd += [
+        "-Werror=unguarded-availability",
+        "-Werror=unguarded-availability-new",
+        "-fblocks",
+        "-fno-objc-arc",
+        *args,
+    ]
+    subprocess.run(cmd, check=True, cwd=cwd, timeout=90)
+
+
+@unittest.skipUnless(
+    sys.platform == "darwin" or bool(os.environ.get("SDKROOT") or os.environ.get("MACOSX_SDKROOT")),
+    "requires Darwin SDK (macOS host or Linux darwinkit setup-apple-sdk)",
+)
+class MacosNativeSyntaxCompatibilityTests(unittest.TestCase):
     def test_native_sources_compile_for_both_architectures(self):
         for arch in ("arm64", "x86_64"):
             with self.subTest(arch=arch):
-                self.clang("-arch", arch, "-fsyntax-only", NATIVE / "native.m", NATIVE / "android_registration.m")
+                _run_clang(
+                    "-fsyntax-only",
+                    NATIVE / "native.m",
+                    NATIVE / "android_registration.m",
+                    arch=arch,
+                )
 
+
+@unittest.skipUnless(sys.platform == "darwin", "requires Darwin SDK and kernel")
+class MacosNativeCompatibilityTests(unittest.TestCase):
     def test_host_selects_supported_flags_and_swaps_atomically(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
             source = work / "probe.m"
             source.write_text(PROBE)
-            self.clang("-I", NATIVE, source, "-framework", "Foundation", "-framework", "AppKit",
-                       "-o", work / "probe", cwd=work)
+            _run_clang(
+                "-I", NATIVE, source, "-framework", "Foundation", "-framework", "AppKit",
+                "-o", work / "probe", cwd=work,
+            )
             a, b = work / "a", work / "b"
             a.touch()
             b.touch()
