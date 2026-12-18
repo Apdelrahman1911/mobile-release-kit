@@ -4,7 +4,7 @@ Since Desktop 0.2.14, every macOS release artifact is built, signed, notarized a
 
 ## Toolchain
 
-- [`ios-linux/ios-on-linux`](https://github.com/ios-linux/ios-on-linux), pinned by commit (`IOL_SHA`):
+- [`ios-linux/darwinkit`](https://github.com/ios-linux/darwinkit) (`v1.1.8`), pinned by commit (`IOL_SHA`):
   - `setup-toolchain` (cargo-zigbuild, rcodesign, packaging tools);
   - `setup-apple-sdk` with `sdk_mode: apple-clt` (Apple CLT `MacOSX.sdk`; the license is accepted in the workflow).
 - `rcodesign` handles Developer ID code signing (hardened runtime), Installer signing of flat packages, signing of UDIF images, notary submission and stapling.
@@ -21,11 +21,12 @@ Each job runs only when its tag is in the head commit message (never put a tag i
 | `[prepare]` | runtime/Store selection, signed Python projection, Store restore, runtime composition, packaging selection, Android support | ubuntu |
 | `[tools]` | cross-build `mrk-github-seal` + extract immutable `desktop-v0.2.14` `gh`, Developer ID sign both (`rcodesign`), strict `codesign` & probes on `macos-26`, emit Linux-signed GitHub tools capsule | ubuntu (+ macos-26 verify) |
 | `[store]` | cross-build Ruby 3.3.14 + OpenSSL 3.5.9 + libyaml 0.2.5 + Bundler 4.0.16 + Fastlane 2.235.0, Developer ID sign every Mach-O (`rcodesign`), strict `codesign` & `verify_macos_store_runtime.rb` probes on `macos-26`, emit Linux-signed Store capsule | ubuntu (+ macos-26 verify) |
-| `[build]` | cross-compile, Developer ID sign and stage the app (`build-verify`: Apple `codesign --verify`) | ubuntu (+ macos-26 verify) |
-| `[notarize]` | notarize and staple app, payload and launcher; final ticket-bound input (`notarize-verify`: stapler, spctl, syspolicy_check) | ubuntu (+ macos-26 verify) |
-| `[package]` | `mrk-macos-install`, scripts-only component, product, Installer sign, notarize, staple (`package-verify`) | ubuntu (+ macos-26 verify) |
-| `[image]` | producer descriptor and signature, Install image, sign, notarize, staple (`image-verify`) | ubuntu (+ macos-26 verify) |
-| `[remove]` | Remove package, remove descriptor, uninstaller app, Remove image (`remove-verify`) | ubuntu (+ macos-26 verify) |
+| `[build]` | cross-compile, Developer ID sign and stage the app on `ubuntu-24.04` | ubuntu |
+| `[notarize]` | notarize and staple app, payload and launcher; final ticket-bound input | ubuntu |
+| `[package]` | `mrk-macos-install`, scripts-only component, product, Installer sign, notarize, staple | ubuntu |
+| `[image]` | producer descriptor and signature, Install image, sign, notarize, staple | ubuntu |
+| `[remove]` | Remove package, remove descriptor, uninstaller app, Remove image | ubuntu |
+| `media-verify` | consolidated single `macos-26` verification pass covering `codesign`, `spctl`, `stapler`, `syspolicy_check`, `pkgutil`, `hdiutil`, `lipo`, `otool`, and producer signature verification for all built stages | macos-26 |
 | `[live]` | live install tests (`fresh`, `update` from the previous release, `remove`, `uninstaller`, `delete-data`) with `desktop/tools/macos_update_check.py` | macos-26 |
 | `[release]` | on protected `main` only, and only when every stage, macOS check and live mode passed in the same run: binds both descriptors to the packages, writes `RELEASE-MANIFEST.json` and `SHA256SUMS`, attests the media and creates the draft `desktop-vX.Y.Z` release (environment `release`). On `release/macos-on-linux` it is a dry run on the pinned runs that creates nothing. | ubuntu-24.04 |
 
@@ -48,3 +49,4 @@ The stages chain inside one run. When a commit omits an earlier stage, a later s
 
 - `live-media` / `live-install` (`update` and `fresh-published`) fetch the published `desktop-v0.2.13` `Install.dmg` directly from the immutable GitHub Release (`releaseTag` + pinned `imageSha256` + `packageSha256`) rather than expiring GitHub Actions build artifacts.
 - The 27 retired Mac-runner build, signing, packaging, and `verify/*` workflows (`desktop-macos-*.yml`, excluding the active Linux/macOS hybrid `desktop-macos-native-compatibility.yml`) have been removed and superseded by `.github/workflows/macos-release-linux.yml`.
+- Cross-platform 3-OS UI & visual geometry verification (`.github/workflows/desktop-ui-audit-3os.yml`, using `ui-test-actions@v5.6.0`) is gated to `workflow_dispatch` so routine PRs stay at zero automatic `macos-*` runners.
