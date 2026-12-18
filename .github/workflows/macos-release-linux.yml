@@ -79,6 +79,10 @@ env:
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
+  # Keep symbol tables intact for Linux->macOS ld64.lld cross-builds: desktop/src-tauri/Cargo.toml
+  # enables strip="symbols" for Linux/Windows packages, but ld64.lld-stripped Mach-O executables
+  # trigger macOS 26 XProtectService "Internal Xprotect Error" during spctl / syspolicy_check.
+  CARGO_PROFILE_RELEASE_STRIP: 'none'
   MACOS_MIN: '26.0'
   # A completed build run whose prepared work and signed app the [notarize] job may reuse
   # when that commit does not also run [build] (empty: only this run's build).
@@ -2246,6 +2250,7 @@ jobs:
           W="$MRK_MACOS_WORK"
           [[ "$MRK_MACOS_REMOVER_SHA256" =~ ^[0-9a-f]{64}$ ]]
           python3 -I desktop/tools/macos_linux_release.py final-input --work "$W"
+          python3 -I desktop/tools/macos_linux_package.py remove-component --work "$W" --expected-remover "$MRK_MACOS_REMOVER_SHA256" > /dev/null
           python3 -I desktop/tools/macos_linux_package.py remove-audit --work "$W" --package "$W/remove-package-final/Remove.pkg" \
             --expected-remover "$MRK_MACOS_REMOVER_SHA256" --expect-same-as "$W/remove-component.json" > "$W/remove-package-audit.json"
           cat "$W/remove-package-audit.json"
