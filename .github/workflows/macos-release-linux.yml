@@ -2724,10 +2724,10 @@ jobs:
           import json, os, sys
           nxt = json.load(open(sys.argv[1]))
           nxt.update(artifactId=os.environ["PREPARED"], carrierArtifactId=os.environ["CARRIER"])
-          previous = {"releaseTag": "desktop-v0.2.13", "imageName": "MobileReleaseKit-0.2.13-macos-arm64-Install.dmg",
-                      "imageSha256": "7126891a0112b3e96b6cdaecd9b7fcbb5506eee219e47756852f6da8443fb24b",
-                      "packageSha256": "d0df7c173ffec354f77da65bc3799a4f8ad821e12349954fe9756a83d3a19cf3",
-                      "packageVersion": "0.2.13", "release": "macos26-arm64-desktop-19"}
+          previous = {"releaseTag": "desktop-v0.2.14", "imageName": "MobileReleaseKit-0.2.14-macos-arm64-Install.dmg",
+                      "imageSha256": "36ca7629f2ea6023d97688fac35c01c963ae44c8891c5519f9a63e08981256af",
+                      "packageSha256": "af8990977fdc130fc41418b01634936fa81aa7a1cda98aa77e51d1ef58be7526",
+                      "packageVersion": "0.2.14", "release": "macos26-arm64-desktop-20"}
           print(json.dumps({"schemaVersion": 1, "previous": previous, "next": nxt,
                             "removal": {"runId": nxt["runId"], "artifactId": os.environ["REMOVAL"], "imageSha256": os.environ["IMAGE"]}},
                            sort_keys=True, separators=(",", ":")))
@@ -2748,7 +2748,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # fresh-published runs the unchanged fresh mode on the published, Mac-built 0.2.13
+        # fresh-published runs the unchanged fresh mode on the published 0.2.14
         # (the selection's previous row) as the reference for the Linux-built first launch.
         # prepare-quit installs this media, runs Build tools > Prepare and quit, answers the
         # ordinary quit sheet, checks no installed process remains, then reopens the app (#47).

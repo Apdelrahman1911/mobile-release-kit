@@ -1,7 +1,9 @@
 """Unit checks for the hosted in-place update check (#49); no Installer runs."""
+import ast
 import copy
 import importlib.util
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -74,15 +76,45 @@ class UpdateCheckSelectionTests(unittest.TestCase):
         self.assertEqual((previous["packageVersion"], previous["release"], previous["packageSha256"]),
                          ("0.1.4", "macos26-arm64-desktop-04",
                           "ed44a41a0b286ce831fe18c36e5178afbab492ce12e77aff294ce3dfaa0a4f15"))
-        history = json.loads((ROOT / "desktop/macos-installed-inputs/producer-history.json").read_text())
-        accepted = history["targets"]["aarch64-apple-darwin"]["acceptedPredecessors"]
-        self.assertIn(previous["packageSha256"], [row["packageSha256"] for row in accepted])
         # Signing and hosted verification use separate refs. This committed
         # historical selection stays fixed until the check ref is prepared.
         self.assertEqual((selection["next"]["packageVersion"], selection["next"]["release"],
                           selection["next"]["packageSha256"]),
                          ("0.1.5", "macos26-arm64-desktop-05",
                           "4cb8eb69140a7870da7bfb19892fa5c7ff77c4214e8548ee3838e25f9364a7a7"))
+
+    def test_producer_history_enrolls_immediate_predecessor_and_matches_live_workflow(self):
+        build_release = json.loads((ROOT / "desktop/macos-installed-inputs/build-release.json").read_text())
+        history = json.loads((ROOT / "desktop/macos-installed-inputs/producer-history.json").read_text())
+        accepted = history["targets"]["aarch64-apple-darwin"]["acceptedPredecessors"]
+
+        self.assertGreaterEqual(len(accepted), 1)
+        self.assertLessEqual(len(accepted), 12)
+        self.assertEqual(len({row["packageSha256"] for row in accepted}), len(accepted))
+
+        release_match = re.fullmatch(r"(macos26-arm64-desktop-)(\d+)", build_release["release"])
+        self.assertIsNotNone(release_match, f"unexpected build release identifier: {build_release['release']}")
+        prefix, current_number = release_match.group(1), int(release_match.group(2))
+        expected_previous_release = f"{prefix}{current_number - 1:02d}"
+
+        latest = accepted[-1]
+        self.assertEqual(latest["release"], expected_previous_release)
+        current_version = tuple(int(part) for part in build_release["packageVersion"].split("."))
+        previous_version = tuple(int(part) for part in latest["packageVersion"].split("."))
+        self.assertLess(previous_version, current_version)
+
+        workflow = (ROOT / ".github/workflows/macos-release-linux.yml").read_text()
+        match = re.search(r"(?m)^\s*previous\s*=\s*(\{.*?\})\s*$", workflow, re.DOTALL)
+        self.assertIsNotNone(match, "live-media previous selection not found in macos-release-linux.yml")
+        workflow_previous = ast.literal_eval(match.group(1))
+        self.assertEqual(workflow_previous["releaseTag"], f"desktop-v{latest['packageVersion']}")
+        self.assertEqual(
+            workflow_previous["imageName"],
+            f"MobileReleaseKit-{latest['packageVersion']}-macos-arm64-Install.dmg",
+        )
+        self.assertEqual(workflow_previous["release"], latest["release"])
+        self.assertEqual(workflow_previous["packageVersion"], latest["packageVersion"])
+        self.assertEqual(workflow_previous["packageSha256"], latest["packageSha256"])
 
 
 class LaunchSmokeSourceTests(unittest.TestCase):
