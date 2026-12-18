@@ -149,10 +149,52 @@ def _run(root: Path, argv: list[str], *, execution_source=None, cancellation=Non
     return result.stdout.strip()
 
 
+def _git_config_may_define_origin(root: Path) -> bool:
+    """Fast-path check avoiding a git subprocess when local .git/config has no origin or include."""
+    try:
+        dot_git = root / ".git"
+        if dot_git.is_symlink() or not dot_git.is_dir():
+            return True
+        cfg = dot_git / "config"
+        if cfg.is_symlink() or not cfg.is_file():
+            return True
+        st = cfg.stat()
+        if st.st_size > 256 * 1024:
+            return True
+        raw = cfg.read_bytes().lower()
+        return b'[remote "origin"]' in raw or b"[include" in raw
+    except OSError:
+        return True
+
+
+def _read_local_git_branch(root: Path) -> str | None:
+    """Fast-path local branch name read from a non-symlink .git/HEAD file.
+
+    Returns the branch name, '' for detached HEAD, or None to fall back to git CLI.
+    """
+    try:
+        dot_git = root / ".git"
+        if dot_git.is_symlink() or not dot_git.is_dir():
+            return None
+        head_file = dot_git / "HEAD"
+        if head_file.is_symlink() or not head_file.is_file():
+            return None
+        if head_file.stat().st_size > 4096:
+            return None
+        text = head_file.read_text(encoding="utf-8", errors="strict").strip()
+        if text.startswith("ref: refs/heads/"):
+            return text[len("ref: refs/heads/"):].strip()
+        if _valid_git_object_id(text):
+            return ""
+        return None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_source=None, cancellation=None) -> GitContext:
     env = environ if environ is not None else os.environ
     repository = env.get("GITHUB_REPOSITORY")
-    if not repository:
+    if not repository and _git_config_may_define_origin(root):
         remote = _run(root, ["git", "config", "--get", "remote.origin.url"], execution_source=execution_source, cancellation=cancellation)
         if remote:
             match = re.search(r"(?:github\.com[:/])([^/]+/[^/]+?)(?:\.git)?$", remote)
@@ -181,7 +223,10 @@ def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_
     # same-user ABA or an atomic filesystem snapshot. The checkout remains a
     # trusted, exclusively operated input. Ref names describe CI dispatch even
     # when recovery observes a detached original-source checkout.
-    branch = env.get("GITHUB_REF_NAME") or _run(root, ["git", "branch", "--show-current"], execution_source=execution_source, cancellation=cancellation)
+    branch = env.get("GITHUB_REF_NAME")
+    if not branch:
+        local_branch = _read_local_git_branch(root)
+        branch = local_branch if local_branch is not None else _run(root, ["git", "branch", "--show-current"], execution_source=execution_source, cancellation=cancellation)
     ref = env.get("GITHUB_REF") or (f"refs/heads/{branch}" if branch else None)
     budget = _budget(cancellation)
     if budget is not None:

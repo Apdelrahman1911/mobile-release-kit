@@ -252,6 +252,9 @@ opt-level = 3
 debug-assertions = true
 overflow-checks = true
 
+[profile.release]
+strip = "symbols"
+
 [lints.rust]
 unsafe_code = "forbid"
 

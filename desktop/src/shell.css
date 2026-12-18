@@ -6,6 +6,8 @@
  * shadow adjustment inside the shell. Import after theme.css and styles.css.
  */
 
+html { scroll-padding-top: 68px; }
+
 .shell-frame {
   --shell-bg: var(--background);
   --shell-surface: var(--card);
@@ -44,6 +46,8 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   min-width: 0;
   overflow: hidden;
   border-right: 1px solid var(--shell-border);
@@ -240,14 +244,14 @@
 .shell-frame.is-collapsed .shell-switcher-control { justify-content: center; min-height: 42px; padding: 6px; }
 .shell-frame.is-collapsed .shell-switcher-select-wrap { position: absolute; inset: 0; opacity: 0; }
 .shell-frame.is-collapsed .shell-switcher-select-wrap select { width: 100%; height: 100%; cursor: pointer; }
-.shell-frame.is-collapsed .shell-nav { padding: 9px 8px 14px; }
-.shell-frame.is-collapsed .shell-nav-group { margin-bottom: 10px; padding-top: 10px; border-top: 1px solid var(--shell-border); }
+.shell-frame.is-collapsed .shell-nav { padding: 6px 8px 8px; }
+.shell-frame.is-collapsed .shell-nav-group { margin-bottom: 6px; padding-top: 6px; border-top: 1px solid var(--shell-border); }
 .shell-frame.is-collapsed .shell-nav-group:first-child { padding-top: 0; border-top: 0; }
 .shell-frame.is-collapsed .shell-nav-group-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.shell-frame.is-collapsed .shell-nav-item { justify-content: center; min-height: 38px; padding: 8px 0; }
+.shell-frame.is-collapsed .shell-nav-item { justify-content: center; min-height: 32px; padding: 5px 0; }
 .shell-frame.is-collapsed .shell-nav-label { display: none; }
-.shell-frame.is-collapsed .shell-nav-attention { position: absolute; top: 6px; right: 10px; }
-.shell-frame.is-collapsed .shell-sidebar-footer { justify-items: center; padding: 10px 8px 12px; }
+.shell-frame.is-collapsed .shell-nav-attention { position: absolute; top: 4px; right: 10px; }
+.shell-frame.is-collapsed .shell-sidebar-footer { justify-items: center; padding: 8px 8px 10px; }
 .shell-frame.is-collapsed .shell-footer-health { justify-content: center; padding: 1px 0; }
 .shell-frame.is-collapsed .shell-footer-health > div,
 .shell-frame.is-collapsed .shell-footer-meta,
@@ -406,7 +410,9 @@
 /* Responsive 960–1600+ ----------------------------------------------------- */
 
 @media (max-width: 1280px) {
-  .shell-frame { grid-template-columns: 238px minmax(0, 1fr); }
+  html { scroll-padding-top: 68px; }
+
+.shell-frame { grid-template-columns: 238px minmax(0, 1fr); }
   .shell-frame.is-collapsed { grid-template-columns: 72px minmax(0, 1fr); }
   .shell-settings-layout { grid-template-columns: 1fr; }
   .shell-settings-review { position: static; max-height: none; overflow: visible; padding-bottom: 0; }
@@ -417,7 +423,9 @@
 }
 
 @media (max-width: 1120px) {
-  .shell-frame { grid-template-columns: 226px minmax(0, 1fr); }
+  html { scroll-padding-top: 68px; }
+
+.shell-frame { grid-template-columns: 226px minmax(0, 1fr); }
   .shell-frame.is-collapsed { grid-template-columns: 72px minmax(0, 1fr); }
   .shell-refresh-button { width: 30px; padding: 0; }
   .shell-refresh-button span { display: none; }

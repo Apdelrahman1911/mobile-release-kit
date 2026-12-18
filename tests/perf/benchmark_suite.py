@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import resource
 import statistics
 import subprocess
 import sys
@@ -160,15 +161,22 @@ def bench_sha256_file() -> dict[str, float]:
         return _median_ms(lambda: sha256_file(blob), runs=5, warmup=1)
 
 
+def bench_capabilities_warm() -> dict[str, float]:
+    from mobile_release import api
+    return _median_ms(lambda: api.execute("capabilities", {}), runs=25, warmup=3)
+
+
 def main() -> int:
     results = {
         "pythonApiColdBoot": bench_python_api_cold_boot(),
+        "capabilitiesWarm": bench_capabilities_warm(),
         "discoverProject12kIgnored": bench_discover_project(),
         "gitContext": bench_git_context(),
         "machoZeroPadding8MiB": bench_macho_zero_padding(),
         "zipCentralDir3kEntries": bench_zip_central_dir(),
         "aabZipIntegrity1200Entries": bench_aab_zip_integrity(),
         "sha256File64MiB": bench_sha256_file(),
+        "peakRssKiB": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
     }
     print(json.dumps(results, indent=2, sort_keys=True))
     return 0

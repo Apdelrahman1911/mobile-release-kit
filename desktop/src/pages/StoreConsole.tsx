@@ -41,7 +41,13 @@ function mapPlayTarget(target: PlayNavigationTarget): Page {
 
 export function StoreConsole(props: StoreConsoleProps) {
   const { projectName, androidApplicationId, iosBundleId, preview, onNavigate } = props;
-  const [activeTab, setActiveTab] = useState<'portfolio' | 'app-store' | 'google-play' | 'direct-delivery'>('portfolio');
+  type StoreTab = 'portfolio' | 'app-store' | 'google-play' | 'direct-delivery';
+  const [activeTab, setActiveTab] = useState<StoreTab>('portfolio');
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<StoreTab>>(() => new Set<StoreTab>(['portfolio']));
+  const selectTab = (next: StoreTab) => {
+    setActiveTab(next);
+    setVisitedTabs((prev) => (prev.has(next) ? prev : new Set([...prev, next])));
+  };
   const [playAuthMode, setPlayAuthMode] = useState<PlayAuthMode>('vault');
 
   const accountId = useMemo(
@@ -91,7 +97,6 @@ export function StoreConsole(props: StoreConsoleProps) {
   useEffect(() => {
     if (preview) {
       void controllers.unified.refresh({ force: true });
-      void controllers.play.refresh(undefined, { force: true });
     }
     return () => {
       controllers.unified.dispose();
@@ -142,8 +147,8 @@ export function StoreConsole(props: StoreConsoleProps) {
     } else {
       controllers.play.selectPackage(app.appId);
     }
-    const tab = app.provider === 'apple' ? 'app-store' : 'google-play';
-    setActiveTab(tab);
+    const tab: StoreTab = app.provider === 'apple' ? 'app-store' : 'google-play';
+    selectTab(tab);
     consoleRoot.current?.querySelector<HTMLButtonElement>(`[role="tab"][data-value="${tab}"]`)?.focus();
   };
 
@@ -168,7 +173,7 @@ export function StoreConsole(props: StoreConsoleProps) {
         defaultValue="portfolio"
         value={activeTab}
         onValueChange={(next) => {
-          if (next === 'portfolio' || next === 'app-store' || next === 'google-play' || next === 'direct-delivery') setActiveTab(next);
+          if (next === 'portfolio' || next === 'app-store' || next === 'google-play' || next === 'direct-delivery') selectTab(next);
         }}
       >
         <TabsList aria-label="Store console views">
@@ -192,26 +197,32 @@ export function StoreConsole(props: StoreConsoleProps) {
         </TabsContent>
 
         <TabsContent value="app-store">
-          {props.appStoreConnect ?? <AppleStoreDashboard controller={controllers.asc} />}
+          {(activeTab === 'app-store' || visitedTabs.has('app-store')) && (
+            props.appStoreConnect ?? <AppleStoreDashboard controller={controllers.asc} />
+          )}
         </TabsContent>
 
         <TabsContent value="google-play">
-          {props.googlePlay ?? (
-            <GooglePlayDashboard
-              state={playState}
-              actions={playActions}
-              onNavigate={(target) => onNavigate(mapPlayTarget(target))}
-            />
+          {(activeTab === 'google-play' || visitedTabs.has('google-play')) && (
+            props.googlePlay ?? (
+              <GooglePlayDashboard
+                state={playState}
+                actions={playActions}
+                onNavigate={(target) => onNavigate(mapPlayTarget(target))}
+              />
+            )
           )}
         </TabsContent>
 
         <TabsContent value="direct-delivery">
-          <DirectDeliveryPanel
-            androidApplicationId={effectiveAndroidId}
-            iosBundleId={effectiveIosBundleId}
-            preview={preview}
-            onOpenAccounts={() => onNavigate('credentials')}
-          />
+          {(activeTab === 'direct-delivery' || visitedTabs.has('direct-delivery')) && (
+            <DirectDeliveryPanel
+              androidApplicationId={effectiveAndroidId}
+              iosBundleId={effectiveIosBundleId}
+              preview={preview}
+              onOpenAccounts={() => onNavigate('credentials')}
+            />
+          )}
         </TabsContent>
       </Tabs>
     </div>
