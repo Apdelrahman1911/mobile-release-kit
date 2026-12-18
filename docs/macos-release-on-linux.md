@@ -42,12 +42,12 @@ The stages chain inside one run. When a commit omits an earlier stage, a later s
 ## Version bump
 
 1. Edit `desktop/macos-installed-inputs/build-release.json`: set `packageVersion` and the next `macos26-arm64-desktop-NN`. Project the version into the fields listed by `desktop/tools/desktop_version.py`, and update the release id in the Intel row and in `REMOVAL_RELEASES`.
-2. Append the previous published release to `producer-history.json` `acceptedPredecessors`. Take the row from that release's Install image `producer.json` (`releaseSet.current`); its sha256 must equal `descriptorSha256` in the release manifest.
+2. Append the previous published release (`N-1`) to `producer-history.json` `acceptedPredecessors` (dropping the oldest row when needed to stay within the 12-entry cap) and update the `live-media` `previous` selection in `.github/workflows/macos-release-linux.yml` to match. Take the row from that release's Install image `producer.json` (`releaseSet.current`); its sha256 must equal `descriptorSha256` in the release manifest. `tests/desktop/test_macos_update_check.py` enforces this N-1 continuity and workflow alignment automatically in `Desktop CI`.
 3. Push one commit with all of `[prepare] [build] [notarize] [package] [image] [remove] [live] [lint]`. Once it passes, pin the run ids.
 4. After the pull request is merged, dispatch the workflow on `main` with `stages` set to all of those plus `[release]`. Check the draft's asset digests against `RELEASE-MANIFEST.json`, then publish it. Published releases are never edited or replaced.
 
 ## Permanent live-test reference & retired Mac-runner workflows
 
-- `live-media` / `live-install` (`update` and `fresh-published`) fetch the published `desktop-v0.2.13` `Install.dmg` directly from the immutable GitHub Release (`releaseTag` + pinned `imageSha256` + `packageSha256`) rather than expiring GitHub Actions build artifacts.
+- `live-media` / `live-install` (`update` and `fresh-published`) fetch the immediate predecessor published release's `Install.dmg` (currently `desktop-v0.2.14`) directly from the immutable GitHub Release (`releaseTag` + pinned `imageSha256` + `packageSha256`) rather than expiring GitHub Actions build artifacts.
 - The 27 retired Mac-runner build, signing, packaging, and `verify/*` workflows (`desktop-macos-*.yml`, excluding the active Linux/macOS hybrid `desktop-macos-native-compatibility.yml`) have been removed and superseded by `.github/workflows/macos-release-linux.yml`.
 - Cross-platform 3-OS UI & visual geometry verification (`.github/workflows/desktop-ui-audit-3os.yml`, using `ui-test-actions@v5.6.0`) is gated to `workflow_dispatch` so routine PRs stay at zero automatic `macos-*` runners.
