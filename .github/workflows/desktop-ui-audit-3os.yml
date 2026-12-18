@@ -1,0 +1,429 @@
+name: Desktop 3-OS UI & Geometry Audit (ui-test-actions v5.6.0)
+
+# Manual / UI-release qualification workflow only: routine non-UI PRs stay at
+# 0 automatic macos-* runners. Exercises real installed builds across macOS,
+# Windows, and Linux plus full DOM/bounding-box geometry and CSP checks.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Draft or published GitHub release tag supplying installed 3-OS packages
+        type: string
+        required: false
+        default: desktop-v0.2.15
+      os_scope:
+        description: Which audit jobs to run (all, browser, macos, windows, linux)
+        type: choice
+        options: [all, browser, macos, windows, linux]
+        required: false
+        default: all
+      strict_geometry:
+        description: Fail browser-geometry-audit if any geometry/CSP defect is detected
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-ui-audit-3os-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UI_TEST_ACTIONS_SHA: aade6360de4e7c91c26607ce370ec293f663fd6a # v5.6.0
+
+jobs:
+  browser-geometry-audit:
+    name: Browser DOM geometry, CSP & full interactive audit (ubuntu-24.04)
+    if: inputs.os_scope == 'all' || inputs.os_scope == 'browser'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: ${{ env.UI_TEST_ACTIONS_SHA }}
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install desktop frontend dependencies
+        working-directory: desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Locate hosted Chrome and ChromeDriver
+        id: chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          driver="$(command -v chromedriver)"
+          "$browser" --version
+          "$driver" --version
+          printf 'browser=%s\n' "$browser" >> "$GITHUB_OUTPUT"
+          printf 'driver=%s\n' "$driver" >> "$GITHUB_OUTPUT"
+      - name: Run 97-check ui-test-actions WebDriver interactive suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/browser-audit"
+          python3 -B desktop/tools/test_ui_with_ui_test_actions.py \
+            --action "$GITHUB_WORKSPACE/ui-action-source" \
+            --driver "${{ steps.chrome.outputs.driver }}" \
+            --browser "${{ steps.chrome.outputs.browser }}" \
+            > "$RUNNER_TEMP/browser-audit/interactive-results.json"
+      - name: Run exhaustive 11-page geometry, CSP, Direct Delivery & screenshot audit
+        shell: bash
+        env:
+          STRICT_GEOMETRY: ${{ inputs.strict_geometry }}
+        run: |
+          set -euo pipefail
+          strict_args=()
+          if [[ "$STRICT_GEOMETRY" == "true" ]]; then
+            strict_args+=(--strict)
+          fi
+          python3 -B desktop/tools/ui_geometry_audit.py \
+            --action "$GITHUB_WORKSPACE/ui-action-source" \
+            --driver "${{ steps.chrome.outputs.driver }}" \
+            --browser "${{ steps.chrome.outputs.browser }}" \
+            --out "$RUNNER_TEMP/browser-audit" \
+            "${strict_args[@]}"
+      - name: Upload browser geometry & screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-audit-browser-${{ github.run_id }}
+          path: ${{ runner.temp }}/browser-audit
+          retention-days: 14
+          if-no-files-found: warn
+
+  macos-installed-ui-audit:
+    name: macOS installed app UI audit (macos-26, ui-test-actions v5.6.0)
+    if: inputs.os_scope == 'all' || inputs.os_scope == 'macos'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: ${{ env.UI_TEST_ACTIONS_SHA }}
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Download and install signed macOS DMG from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/macos-release"
+          mkdir -p "$dl"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "MobileReleaseKit-*-macos-arm64-Install.dmg" \
+            --pattern "SHA256SUMS" \
+            --dir "$dl"
+          cd "$dl"
+          dmgs=(MobileReleaseKit-*-macos-arm64-Install.dmg)
+          dmg="${dmgs[0]}"
+          grep -F "  $dmg" SHA256SUMS | shasum -a 256 -c -
+          plist="$RUNNER_TEMP/attach.plist"
+          /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -plist "$dmg" > "$plist"
+          mnt="$(python3 -c 'import plistlib, sys; d=plistlib.load(open(sys.argv[1], "rb")); print([e["mount-point"] for e in d["system-entities"] if e.get("mount-point")][0])' "$plist")"
+          pkgutil --check-signature "$mnt/Install.pkg"
+          sudo /usr/sbin/installer -verboseR -pkg "$mnt/Install.pkg" -target /
+          /usr/bin/hdiutil detach "$mnt" -force || true
+          /usr/bin/codesign --verify --strict --deep "/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app"
+          test -e "/Applications/Mobile Release Kit.app"
+      - name: Start loopback macOS UI audit observer
+        id: observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(python3 -I -B - <<'PY'
+          import hashlib, json, os, secrets, tempfile
+          from pathlib import Path
+          work = Path(tempfile.mkdtemp(prefix="mrk-macos-ui-audit.", dir=os.environ["RUNNER_TEMP"]))
+          (work / "evidence").mkdir(parents=True, exist_ok=True)
+          token = secrets.token_hex(32)
+          (work / "token").write_text(token + "\n", encoding="utf-8")
+          previous = sorted(map(str, Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")))
+          (work / "previous-sessions.json").write_text(json.dumps(previous), encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("token-digest=" + hashlib.sha256(token.encode("ascii")).hexdigest() + "\n")
+          print(str(work))
+          PY
+          )"
+          printf 'MRK_UI_AUDIT_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          (
+            set +e
+            python3 -I -B desktop/tools/desktop_3os_ui_audit.py \
+              --work "$work" \
+              --action "$GITHUB_WORKSPACE/ui-action-source" \
+              --target macos \
+              --cli "/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app/Contents/MacOS/mrk"
+            printf '%s\n' "$?" > "$work/observer-status"
+          ) > "$work/evidence/observer.log" 2>&1 &
+      - uses: ui-test-actions/ui-test-actions@aade6360de4e7c91c26607ce370ec293f663fd6a # v5.6.0
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.observer.outputs.token-digest }}
+          duration-minutes: '10'
+          startup-timeout-seconds: '120'
+          launch: open -a "/Applications/Mobile Release Kit.app"
+          ready: pgrep -f "mobile-release-kit-desktop" >/dev/null
+      - name: Check macOS UI audit observer result
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((i=0; i<30; i++)); do
+            [[ -f "$MRK_UI_AUDIT_WORK/observer-status" ]] && break
+            sleep 1
+          done
+          cat "$MRK_UI_AUDIT_WORK/evidence/observer.log"
+          status="$(tr -d '\r\n' < "$MRK_UI_AUDIT_WORK/observer-status")"
+          [[ "$status" == "0" ]]
+      - name: Upload macOS UI audit evidence
+        if: always() && env.MRK_UI_AUDIT_WORK != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-audit-macos-${{ github.run_id }}
+          path: ${{ env.MRK_UI_AUDIT_WORK }}/evidence
+          retention-days: 14
+          if-no-files-found: warn
+
+  windows-installed-ui-audit:
+    name: Windows installed app UI audit (windows-2025, ui-test-actions v5.6.0)
+    if: inputs.os_scope == 'all' || inputs.os_scope == 'windows'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: ${{ env.UI_TEST_ACTIONS_SHA }}
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Download and install Windows MSI from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = Join-Path $env:RUNNER_TEMP 'win-release'
+          New-Item -ItemType Directory -Force -Path $dl | Out-Null
+          gh release download $env:RELEASE_TAG `
+            --repo $env:GITHUB_REPOSITORY `
+            --pattern "MobileReleaseKit-*-windows-x64.msi" `
+            --pattern "SHA256SUMS" `
+            --dir $dl
+          $msi = (Get-ChildItem -Path $dl -Filter "MobileReleaseKit-*-windows-x64.msi" | Select-Object -First 1).FullName
+          $msiName = Split-Path -Leaf $msi
+          $expectedLine = Select-String -Path (Join-Path $dl 'SHA256SUMS') -SimpleMatch "  $msiName" | Select-Object -First 1
+          $expectedHash = ($expectedLine.Line -split '\s+')[0].ToLower()
+          $actualHash = (Get-FileHash -Algorithm SHA256 -Path $msi).Hash.ToLower()
+          if ($actualHash -ne $expectedHash) { throw "MSI SHA256 mismatch: $actualHash != $expectedHash" }
+          $logPath = Join-Path $dl 'msi-install.log'
+          $proc = Start-Process -FilePath msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$logPath`"" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { Get-Content $logPath -Tail 80; throw "msiexec failed: $($proc.ExitCode)" }
+          $exe = Get-ChildItem -Path "$env:ProgramFiles" -Recurse -Filter "mobile-release-kit-desktop.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "Installed mobile-release-kit-desktop.exe not found under Program Files" }
+          $mrk = Get-ChildItem -Path "$env:ProgramFiles" -Recurse -Filter "mrk.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          "MRK_WIN_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if ($mrk) { "MRK_WIN_CLI=$($mrk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          Write-Host "Installed desktop exe: $($exe.FullName)"
+      - name: Start loopback Windows UI audit observer
+        id: observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(python -I -B - <<'PY'
+          import hashlib, json, os, secrets, tempfile
+          from pathlib import Path
+          work = Path(tempfile.mkdtemp(prefix="mrk-win-ui-audit.", dir=os.environ["RUNNER_TEMP"]))
+          (work / "evidence").mkdir(parents=True, exist_ok=True)
+          token = secrets.token_hex(32)
+          (work / "token").write_text(token + "\n", encoding="utf-8")
+          previous = sorted(map(str, Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")))
+          (work / "previous-sessions.json").write_text(json.dumps(previous), encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("token-digest=" + hashlib.sha256(token.encode("ascii")).hexdigest() + "\n")
+          print(str(work))
+          PY
+          )"
+          printf 'MRK_UI_AUDIT_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          cli_args=()
+          if [[ -n "${MRK_WIN_CLI:-}" ]]; then
+            cli_args=(--cli "$MRK_WIN_CLI")
+          fi
+          (
+            set +e
+            python -I -B desktop/tools/desktop_3os_ui_audit.py \
+              --work "$work" \
+              --action "$GITHUB_WORKSPACE/ui-action-source" \
+              --target windows \
+              "${cli_args[@]}"
+            printf '%s\n' "$?" > "$work/observer-status"
+          ) > "$work/evidence/observer.log" 2>&1 &
+      - uses: ui-test-actions/ui-test-actions@aade6360de4e7c91c26607ce370ec293f663fd6a # v5.6.0
+        with:
+          target: windows
+          transport: local
+          token-sha256: ${{ steps.observer.outputs.token-digest }}
+          duration-minutes: '10'
+          startup-timeout-seconds: '120'
+          launch: |
+            powershell -NoProfile -Command '
+              $exe = $env:MRK_WIN_EXE
+              try {
+                (New-Object -ComObject Shell.Application).ShellExecute($exe, "", (Split-Path $exe), "open", 1)
+              } catch {
+                Start-Process -FilePath "runas.exe" -ArgumentList "/trustlevel:0x20000", "`"$exe`"" -WindowStyle Normal
+              }
+            '
+      - name: Check Windows UI audit observer result
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((i=0; i<30; i++)); do
+            [[ -f "$MRK_UI_AUDIT_WORK/observer-status" ]] && break
+            sleep 1
+          done
+          cat "$MRK_UI_AUDIT_WORK/evidence/observer.log"
+          status="$(tr -d '\r\n' < "$MRK_UI_AUDIT_WORK/observer-status")"
+          [[ "$status" == "0" ]]
+      - name: Upload Windows UI audit evidence
+        if: always() && env.MRK_UI_AUDIT_WORK != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-audit-windows-${{ github.run_id }}
+          path: ${{ env.MRK_UI_AUDIT_WORK }}/evidence
+          retention-days: 14
+          if-no-files-found: warn
+
+  linux-installed-ui-audit:
+    name: Linux installed app UI audit (ubuntu-24.04 X11/AT-SPI, ui-test-actions v5.6.0)
+    if: inputs.os_scope == 'all' || inputs.os_scope == 'linux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: ${{ env.UI_TEST_ACTIONS_SHA }}
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Download and install Linux .deb package from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/linux-release"
+          mkdir -p "$dl"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "mobile-release-kit-desktop_*_amd64.deb" \
+            --pattern "SHA256SUMS" \
+            --dir "$dl"
+          cd "$dl"
+          debs=(mobile-release-kit-desktop_*_amd64.deb)
+          deb="${debs[0]}"
+          grep -F "  $deb" SHA256SUMS | sha256sum -c -
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            "./$deb" dbus-x11 gnome-keyring libsecret-tools
+          command -v mobile-release-kit-desktop
+      - name: Start loopback Linux UI audit observer
+        id: observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(python3 -I -B - <<'PY'
+          import hashlib, json, os, secrets, tempfile
+          from pathlib import Path
+          work = Path(tempfile.mkdtemp(prefix="mrk-linux-ui-audit.", dir=os.environ["RUNNER_TEMP"]))
+          (work / "evidence").mkdir(parents=True, exist_ok=True)
+          token = secrets.token_hex(32)
+          (work / "token").write_text(token + "\n", encoding="utf-8")
+          previous = sorted(map(str, Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")))
+          (work / "previous-sessions.json").write_text(json.dumps(previous), encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("token-digest=" + hashlib.sha256(token.encode("ascii")).hexdigest() + "\n")
+          print(str(work))
+          PY
+          )"
+          printf 'MRK_UI_AUDIT_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          cli_args=()
+          if command -v mrk >/dev/null 2>&1; then
+            cli_args=(--cli "$(command -v mrk)")
+          fi
+          (
+            set +e
+            python3 -I -B desktop/tools/desktop_3os_ui_audit.py \
+              --work "$work" \
+              --action "$GITHUB_WORKSPACE/ui-action-source" \
+              --target linux \
+              "${cli_args[@]}"
+            printf '%s\n' "$?" > "$work/observer-status"
+          ) > "$work/evidence/observer.log" 2>&1 &
+      - uses: ui-test-actions/ui-test-actions@aade6360de4e7c91c26607ce370ec293f663fd6a # v5.6.0
+        with:
+          target: linux
+          transport: local
+          display-size: 1440x900
+          token-sha256: ${{ steps.observer.outputs.token-digest }}
+          duration-minutes: '10'
+          startup-timeout-seconds: '120'
+          launch: |
+            nohup sh -c 'if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then exec dbus-run-session -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 NO_AT_BRIDGE=0 mobile-release-kit-desktop; else exec env WEBKIT_DISABLE_DMABUF_RENDERER=1 NO_AT_BRIDGE=0 mobile-release-kit-desktop; fi' > "$RUNNER_TEMP/linux-app.log" 2>&1 &
+          ready: pgrep -f "mobile-release-kit-desktop" >/dev/null
+      - name: Check Linux UI audit observer result
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((i=0; i<30; i++)); do
+            [[ -f "$MRK_UI_AUDIT_WORK/observer-status" ]] && break
+            sleep 1
+          done
+          cat "$MRK_UI_AUDIT_WORK/evidence/observer.log"
+          status="$(tr -d '\r\n' < "$MRK_UI_AUDIT_WORK/observer-status")"
+          [[ "$status" == "0" ]]
+      - name: Upload Linux UI audit evidence
+        if: always() && env.MRK_UI_AUDIT_WORK != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-audit-linux-${{ github.run_id }}
+          path: ${{ env.MRK_UI_AUDIT_WORK }}/evidence
+          retention-days: 14
+          if-no-files-found: warn
