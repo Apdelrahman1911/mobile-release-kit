@@ -167,6 +167,30 @@ def _git_config_may_define_origin(root: Path) -> bool:
         return True
 
 
+def _read_local_git_branch(root: Path) -> str | None:
+    """Fast-path local branch name read from a non-symlink .git/HEAD file.
+
+    Returns the branch name, '' for detached HEAD, or None to fall back to git CLI.
+    """
+    try:
+        dot_git = root / ".git"
+        if dot_git.is_symlink() or not dot_git.is_dir():
+            return None
+        head_file = dot_git / "HEAD"
+        if head_file.is_symlink() or not head_file.is_file():
+            return None
+        if head_file.stat().st_size > 4096:
+            return None
+        text = head_file.read_text(encoding="utf-8", errors="strict").strip()
+        if text.startswith("ref: refs/heads/"):
+            return text[len("ref: refs/heads/"):].strip()
+        if _valid_git_object_id(text):
+            return ""
+        return None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_source=None, cancellation=None) -> GitContext:
     env = environ if environ is not None else os.environ
     repository = env.get("GITHUB_REPOSITORY")
@@ -187,22 +211,8 @@ def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_
         )
         if _valid_git_object_id(observed_tree):
             tree = observed_tree
-    status = _run(root, ["git", "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none"], execution_source=execution_source, cancellation=cancellation)
-    status_branch: str | None = None
-    saw_branch_header = False
-    if status is None:
-        dirty = None
-    else:
-        dirty = False
-        for line in status.splitlines():
-            if line.startswith("# "):
-                if line.startswith("# branch.head "):
-                    saw_branch_header = True
-                    head_name = line[len("# branch.head "):].strip()
-                    if head_name and head_name != "(detached)":
-                        status_branch = head_name
-            elif line:
-                dirty = True
+    status = _run(root, ["git", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"], execution_source=execution_source, cancellation=cancellation)
+    dirty = None if status is None else bool(status)
     ending_head = _run(
         root, ["git", "rev-parse", "--verify", "HEAD"],
         execution_source=execution_source, cancellation=cancellation,
@@ -215,7 +225,8 @@ def git_context(root: Path, environ: dict[str, str] | None = None, *, execution_
     # when recovery observes a detached original-source checkout.
     branch = env.get("GITHUB_REF_NAME")
     if not branch:
-        branch = status_branch if saw_branch_header else _run(root, ["git", "branch", "--show-current"], execution_source=execution_source, cancellation=cancellation)
+        local_branch = _read_local_git_branch(root)
+        branch = local_branch if local_branch is not None else _run(root, ["git", "branch", "--show-current"], execution_source=execution_source, cancellation=cancellation)
     ref = env.get("GITHUB_REF") or (f"refs/heads/{branch}" if branch else None)
     budget = _budget(cancellation)
     if budget is not None:
