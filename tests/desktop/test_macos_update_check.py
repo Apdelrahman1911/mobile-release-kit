@@ -3,6 +3,7 @@ import ast
 import copy
 import importlib.util
 import json
+import plistlib
 import re
 import subprocess
 import tempfile
@@ -141,6 +142,7 @@ class LaunchSmokeSourceTests(unittest.TestCase):
         self.assertIn("'Continue and Quit'", M.SHEET_JXA)
         self.assertIn("'Quit and prepare to remove Mobile Release Kit?'", M.SHEET_JXA)
         self.assertIn("names.length !== 2", M.SHEET_JXA)
+        self.assertIn("proc.frontmost = true;", M.SHEET_JXA)
         text = (ROOT / "desktop/tools/macos_update_check.py").read_text()
         live = text.split("def live_remove(", 1)[1].split("\ndef ", 1)[0]
         order = [live.index(marker) for marker in ('"removal-sheet-not-confirmed"', '"remove-returned-nonzero"',
@@ -151,6 +153,41 @@ class LaunchSmokeSourceTests(unittest.TestCase):
                  '"user-data-changed-by-removal"', 'install("reinstall"',
                  '"user-data-changed-by-reinstall"', 'launch_smoke("after-reinstall"', "uninstaller_check(", '"detach"')]
         self.assertEqual(order, sorted(order))
+
+    def test_open_quarantined_removal_image_waits_for_mount_before_checking_writeable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "MobileReleaseKit-Remove.dmg"
+            image.write_bytes(b"dmg")
+            resolved = str(image.resolve())
+            attaching = plistlib.dumps({"images": [{"image-path": resolved, "system-entities": []}]})
+            mounted_ro = plistlib.dumps({
+                "images": [{
+                    "image-path": resolved,
+                    "writeable": False,
+                    "system-entities": [{"mount-point": "/Volumes/MRK-Remove"}],
+                }]
+            })
+            mounted_rw = plistlib.dumps({
+                "images": [{
+                    "image-path": resolved,
+                    "writeable": True,
+                    "system-entities": [{"mount-point": "/Volumes/MRK-Remove"}],
+                }]
+            })
+            steps = []
+            with mock.patch.object(M, "run", return_value=(mock.Mock(returncode=0), {"role": "open"})), \
+                 mock.patch.object(M.time, "sleep"), \
+                 mock.patch.object(M.subprocess, "run", side_effect=[
+                     mock.Mock(returncode=0, stdout=attaching),
+                     mock.Mock(returncode=0, stdout=mounted_ro),
+                 ]):
+                self.assertEqual(M.open_quarantined_removal_image(image, steps), Path("/Volumes/MRK-Remove"))
+
+            with mock.patch.object(M, "run", return_value=(mock.Mock(returncode=0), {"role": "open"})), \
+                 mock.patch.object(M.time, "sleep"), \
+                 mock.patch.object(M.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=mounted_rw)), \
+                 self.assertRaisesRegex(M.Failed, "removal-image-writable"):
+                M.open_quarantined_removal_image(image, [])
 
     def test_uninstaller_check_covers_cancel_recovery_refusal_and_scoped_deletion(self):
         self.assertEqual(M.REMOVAL_SIDECARS, ("Remove.pkg", "remove-producer.json", "remove-producer.sig"))

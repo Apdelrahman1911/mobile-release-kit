@@ -339,12 +339,18 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
         })
 
         # Step 3: Release version edit + file-effect check
+        # Use atomic temp-file replacement and advance mtime so Git's 1-second
+        # index stat cache never aliases the equal-length 1.2.3 (7) -> 1.2.4 (8) edit.
         new_version_name = "1.2.4"
         new_build_number = "8"
-        ver_path.write_text(
+        tmp_ver = ver_path.with_name(ver_path.name + ".tmp")
+        tmp_ver.write_text(
             f"VERSION_NAME={new_version_name}\nBUILD_NUMBER={new_build_number}\n",
             encoding="utf-8",
         )
+        tmp_ver.replace(ver_path)
+        bumped_mtime = ver_path.stat().st_mtime + 2.0
+        os.utime(ver_path, (bumped_mtime, bumped_mtime))
         parsed_ver = mrk_config.parse_key_value_text(ver_path.read_text(encoding="utf-8"))
         need(parsed_ver == {"VERSION_NAME": "1.2.4", "BUILD_NUMBER": "8"}, "step3-version-reload")
         steps_report.append({
@@ -513,7 +519,11 @@ def run_android_journey(out_path: Path, gradle_bin: Path, java_home: Path, andro
 
         committed_ver_bytes = ver_path.read_bytes()
         # Simulate an interrupted/dirty edit and verify detection + recovery
-        ver_path.write_text("VERSION_NAME=9.9.9-broken\nBUILD_NUMBER=999\n", encoding="utf-8")
+        tmp_dirty = ver_path.with_name(ver_path.name + ".dirty")
+        tmp_dirty.write_text("VERSION_NAME=9.9.9-broken\nBUILD_NUMBER=999\n", encoding="utf-8")
+        tmp_dirty.replace(ver_path)
+        dirty_mtime = ver_path.stat().st_mtime + 2.0
+        os.utime(ver_path, (dirty_mtime, dirty_mtime))
         dirty_obs = new_repo().observe()
         dirty_paths = {entry.path for entry in dirty_obs.changes}
         need("release/version.properties" in dirty_paths, f"step7-dirty-not-detected:{dirty_paths}")

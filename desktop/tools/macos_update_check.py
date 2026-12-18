@@ -1447,7 +1447,12 @@ SHEET_JXA = """function run(argv) {
     const texts = sheet.staticTexts().map(t => t.value());
     if (names.length !== 2 || names.indexOf('Cancel') < 0 || names.indexOf(confirm) < 0) return 'unexpected:' + names.join('|');
     if (!texts.some(t => t === title)) return 'unexpected-text';
-    if (argv[1] === 'click') { sheet.buttons.byName(confirm).click(); return 'clicked'; }
+    if (argv[1] === 'click') {
+      proc.frontmost = true;
+      delay(0.5);
+      sheet.buttons.byName(confirm).click();
+      return 'clicked';
+    }
     return 'present';
   }
   return 'absent';
@@ -1539,9 +1544,9 @@ def open_quarantined_removal_image(image, steps):
                    and Path(entry["image-path"]).resolve() == original]
         need(len(matched) <= 1, "removal-image-multiple-attachments")
         if matched:
-            need(matched[0].get("writeable") is False, "removal-image-writable")
             mounts = [e["mount-point"] for e in matched[0]["system-entities"] if e.get("mount-point")]
             if mounts:
+                need(matched[0].get("writeable") is False, "removal-image-writable")
                 need(len(mounts) == 1, "removal-image-mount")
                 return Path(mounts[0])
         time.sleep(1)
