@@ -195,7 +195,7 @@ jobs:
             test_macos_app_absence_fixture.ThinRestoreProjectionData \
             test_macos_installed_staging.MacAndroidHelperPackagingData.test_fixed_workflow_signing_roles_use_original_inputs_and_identity \
             test_macos_installed_staging.MacAndroidHelperPackagingData.test_separate_producer_and_removal_graphs_preserve_their_own_bindings \
-            test_macos_release_media test_macos_linux_capsules
+            test_macos_release_media test_macos_linux_capsules test_macos_update_check
 
   macos-cross-build-linux:
     name: macOS cross-build on ubuntu-24.04 (${{ matrix.target }}, ${{ matrix.mode }})
