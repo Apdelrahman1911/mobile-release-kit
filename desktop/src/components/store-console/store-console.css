@@ -252,6 +252,75 @@
 
 .store-console .play-rollout > span { background: var(--success, var(--sc-accent)); }
 
+.play-rollout-meter,
+.play-rating-meter {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+.play-rollout-meter::-webkit-progress-bar,
+.play-rating-meter::-webkit-progress-bar {
+  background: transparent;
+  border-radius: inherit;
+}
+.play-rollout-meter::-webkit-progress-value {
+  background: var(--success, var(--sc-accent));
+  border-radius: inherit;
+}
+.play-rollout-meter::-moz-progress-bar {
+  background: var(--success, var(--sc-accent));
+  border-radius: inherit;
+}
+.play-rating-meter::-webkit-progress-value {
+  background: var(--sc-accent);
+  border-radius: inherit;
+}
+.play-rating-meter::-moz-progress-bar {
+  background: var(--sc-accent);
+  border-radius: inherit;
+}
+
+/* Direct Store Delivery (#79) — strict-CSP compliant layout (zero inline styles). */
+.direct-delivery-provider-row { margin-bottom: 14px; }
+.direct-delivery-grid {
+  display: grid;
+  gap: 12px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.direct-delivery-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--sc-ink, var(--mrk-foreground));
+}
+.direct-delivery-field > input,
+.direct-delivery-field > select {
+  width: 100%;
+  min-width: 0;
+}
+.direct-delivery-field--full { grid-column: 1 / -1; }
+.direct-delivery-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.direct-delivery-check > input[type="checkbox"] { margin-top: 2px; flex-shrink: 0; }
+.direct-delivery-actions { margin-top: 14px; }
+.direct-delivery-status { margin-top: 14px; display: grid; gap: 8px; }
+.direct-delivery-prod-box { display: grid; gap: 10px; margin-top: 6px; }
+.direct-delivery-execute-row { margin-top: 8px; }
+.direct-delivery-note { margin-top: 10px; }
+
 .portfolio-extra-filters:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
@@ -261,6 +330,9 @@
   padding-top: 10px;
 }
 .unified-portfolio .store-console-heading { margin-bottom: 12px; align-items: center; }
+@media (max-width: 1024px) {
+  .unified-portfolio .store-console-heading { align-items: flex-start; }
+}
 .unified-portfolio .store-console-heading h1 { font-size: 21px; }
 .unified-portfolio .unified-kpis { grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr)); }
 .unified-row-actions details { align-self: center; }

@@ -59,11 +59,15 @@ public static class MrkAuditLogonLaunch {
 
 $user = 'mrkaudit'
 $chars = [char[]]'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
-$password = (-join (1..24 | ForEach-Object {
-  $chars[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($chars.Length)]
-})) + 'a7#Q'
+$bytes = New-Object byte[] 24
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$rng.Dispose()
+$password = (-join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })) + 'a7#Q'
 
-& net.exe user $user /delete 2>&1 | Out-Null
+if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) {
+  & net.exe user $user /delete 2>&1 | Out-Null
+}
 $null = & net.exe user $user $password /add /y 2>&1
 if ($LASTEXITCODE -ne 0) {
   throw 'Failed to create disposable standard local user mrkaudit'

@@ -1338,3 +1338,85 @@ details[open] > summary { margin-bottom: 8px; }
   .asc-metric, .play-overview-metrics, .play-release-versions, table, .ui-data-table__footer) {
   font-variant-numeric: tabular-nums;
 }
+
+/* Native desktop panels & section panels (replaces raw browser fieldset chrome). */
+.panel,
+fieldset.native-panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--mrk-border);
+  border-radius: 12px;
+  background: var(--mrk-card);
+  color: var(--mrk-foreground);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(15, 23, 42, .04));
+}
+fieldset.native-panel > legend {
+  float: left;
+  width: 100%;
+  margin: 0 0 2px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -.15px;
+  color: var(--mrk-foreground);
+}
+fieldset.native-panel > legend + * { clear: both; }
+.native-panel-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mrk-muted-foreground);
+}
+.capability-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+}
+.capability-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 13.5px;
+  font-weight: 520;
+  color: var(--mrk-foreground);
+  cursor: pointer;
+}
+.native-panel-status {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--mrk-border);
+  border-radius: 8px;
+  background: var(--mrk-muted);
+}
+.native-panel-confirm {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--mrk-foreground);
+}
+.native-panel-confirm input {
+  width: 100%;
+  max-width: 440px;
+}
+.native-panel-actions { margin-top: 2px; }
+.native-panel-details {
+  padding-top: 8px;
+  border-top: 1px solid var(--mrk-border);
+}
+.native-panel-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+/* WCAG 2.5.8 minimum 24x24 interactive target sizing. */
+.help-button { width: 24px; height: 24px; font-size: 12px; }
+.clear-field { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 24px; padding: 0 4px; }
+.guided-step-link { min-height: 24px; }
+main details > summary { min-height: 24px; padding-block: 3px; }

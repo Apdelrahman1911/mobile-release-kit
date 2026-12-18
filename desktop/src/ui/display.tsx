@@ -283,7 +283,7 @@ export function Progress({ value = 0, max = 100, label = 'Progress', className, 
       className={cn('ui-progress', className)}
       {...props}
     >
-      <div className="ui-progress__bar" style={{ width: `${percentage}%` }} />
+      <progress className="ui-progress__bar ui-progress__meter" max={100} value={percentage} aria-hidden="true" />
     </div>
   );
 }

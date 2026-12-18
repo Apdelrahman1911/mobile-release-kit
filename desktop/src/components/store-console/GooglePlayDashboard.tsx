@@ -258,7 +258,7 @@ function ReleaseRow({ release, packageName, onNavigate }: { release: PlayRelease
       {release.haltedReason && <span className="play-error-label">Reason: {release.haltedReason}</span>}
     </div>
     {release.userFraction !== null && <div className="play-rollout" role="img" aria-label={`Rollout ${Math.round(release.userFraction * 100)} percent`}>
-      <span style={{ width: `${Math.round(release.userFraction * 100)}%` }} />
+      <progress className="play-rollout-meter" max={100} value={Math.round(release.userFraction * 100)} aria-hidden="true" />
     </div>}
     {release.releaseNotes.length > 0 && <details className="play-release-notes">
       <summary>Release notes ({release.releaseNotes.length} language{release.releaseNotes.length === 1 ? '' : 's'})</summary>
@@ -568,7 +568,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
                   <div className="play-rating-bars">{[5, 4, 3, 2, 1].map((star) => {
                     const count = snapshot.reviewSummary.ratingCounts[star as 1 | 2 | 3 | 4 | 5];
                     const total = Object.values(snapshot.reviewSummary.ratingCounts).reduce((sum, value) => sum + value, 0);
-                    return <div key={star}><span>{star}★</span><span className="play-rating-bar"><span style={{ width: total === 0 ? '0%' : `${Math.round((count / total) * 100)}%` }} /></span><span>{count}</span></div>;
+                    return <div key={star}><span>{star}★</span><span className="play-rating-bar"><progress className="play-rating-meter" max={100} value={total === 0 ? 0 : Math.round((count / total) * 100)} aria-hidden="true" /></span><span>{count}</span></div>;
                   })}</div>
                 </div>}
                 <RatingCounts filters={reviewFilters} onChange={setReviewFilters} />
