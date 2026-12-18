@@ -26,7 +26,8 @@ Each job runs only when its tag is in the head commit message (never put a tag i
 | `[package]` | `mrk-macos-install`, scripts-only component, product, Installer sign, notarize, staple | ubuntu |
 | `[image]` | producer descriptor and signature, Install image, sign, notarize, staple | ubuntu |
 | `[remove]` | Remove package, remove descriptor, uninstaller app, Remove image | ubuntu |
-| `media-verify` | consolidated single `macos-26` verification pass covering `codesign`, `spctl`, `stapler`, `syspolicy_check`, `pkgutil`, `hdiutil`, `lipo`, `otool`, and producer signature verification for all built stages | macos-26 |
+| `app-verify` | `macos-26` verification of the signed and notarized app (`codesign`, `stapler`, `spctl`, root ticket CDHash coverage, `syspolicy_check`) running immediately after `[notarize]` (in parallel with `[package]`, before `Install.pkg` notarization) | macos-26 |
+| `media-verify` | consolidated `macos-26` verification pass covering `pkgutil`, `stapler`, `spctl`, `codesign`, `hdiutil`, `lipo`, `otool`, and producer signature verification for `Install.pkg`, `Install.dmg`, `Remove.pkg`, and `Remove.dmg` | macos-26 |
 | `[live]` | live install tests (`fresh`, `update` from the previous release, `remove`, `uninstaller`, `delete-data`) with `desktop/tools/macos_update_check.py` | macos-26 |
 | `[release]` | on protected `main` only, and only when every stage, macOS check and live mode passed in the same run: binds both descriptors to the packages, writes `RELEASE-MANIFEST.json` and `SHA256SUMS`, attests the media and creates the draft `desktop-vX.Y.Z` release (environment `release`). On `release/macos-on-linux` it is a dry run on the pinned runs that creates nothing. | ubuntu-24.04 |
 
