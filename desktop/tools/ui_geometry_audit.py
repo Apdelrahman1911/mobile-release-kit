@@ -14,7 +14,7 @@ import sys
 import time
 
 from macos_release_ui import PAGE_HEADINGS, UI_TEST_ACTION_REVISION
-from test_ui_with_ui_test_actions import PAGE_TABS, preview_browser
+from test_ui_with_ui_test_actions import PAGE_TABS, load_example, preview_browser
 
 GEOMETRY_JS = r"""
 const label = arguments[0];
@@ -151,6 +151,7 @@ def run_audit(ui, out_dir: Path) -> dict:
 
     # 1. Default 1280x840 Light audit across all 11 pages + key tabs + disclosures.
     set_viewport(ui, 1280, 840)
+    load_example(ui)
     set_theme(ui, "Light")
     pages = [
         "Overview", "Build & release", "Store Console", "Store listing",

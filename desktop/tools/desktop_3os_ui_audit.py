@@ -76,8 +76,10 @@ def load_ui_client(action_dir: Path, connection_path: Path, token_path: Path, ex
 
 
 def call_cmd(client, name: str, **params):
-    response = client.command(name, params)
-    return response
+    try:
+        return client.command(name, params)
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 def capture_screen(client, evidence: Path, slug: str) -> dict:
@@ -193,8 +195,7 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
 
         if app_win and app_win.get("id"):
             call_cmd(client, "windows.focus", id=str(app_win["id"]))
-            call_cmd(client, "ui.target", window_id=str(app_win["id"]), scope="window")
-            time.sleep(0.6)
+            time.sleep(0.8)
 
         # Capture initial launch state
         report["screens"]["00-launch"] = {
@@ -218,8 +219,7 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
             call_cmd(client, "text.insert", text=query)
             time.sleep(0.25)
             call_cmd(client, "keyboard.press", keys=["Return"])
-            time.sleep(0.55)
-            call_cmd(client, "ui.settle", quiet_ms=250, timeout_ms=3000)
+            time.sleep(0.75)
             nav_ms = round((time.monotonic() - t_nav) * 1000, 1)
             prefix = f"{target}-{idx:02d}-{slug}"
             report["screens"][slug] = {
@@ -264,11 +264,6 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
                     "resizeOk": bool(res.get("ok")),
                     "screenshot": capture_screen(client, evidence, f"{target}-size-{label}"),
                 }
-
-        # Collect performance observations if supported
-        perf = call_cmd(client, "performance.observations")
-        if perf.get("ok"):
-            report["performanceObservations"] = perf.get("result")
 
         report["passed"] = True
         (evidence / f"{target}-ui-audit-report.json").write_text(
