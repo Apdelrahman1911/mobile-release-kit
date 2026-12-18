@@ -470,15 +470,24 @@ class ReusableWorkflowContractTests(unittest.TestCase):
             text = read(path)
             document = load_workflow(path)
             for key, job in document["jobs"].items():
-                if job["runs-on"] == "macos-26":
+                runs_on = str(job["runs-on"])
+                if runs_on == "macos-26" or "'macos-26'" in runs_on:
                     with self.subTest(workflow=name, job=key, tool="xcode"):
                         scripts = "\n".join(step.get("run", "") for step in job["steps"])
-                        if (name, key) == ("candidate", "version_reserve"):
-                            self.assertNotIn("xcodebuild", scripts)
-                            continue
                         self.assertEqual("/Applications/Xcode_26.3.app/Contents/Developer", job["env"]["DEVELOPER_DIR"])
                         self.assertIn('== "Xcode 26.3"', scripts)
                         self.assertIn('== "Build version 17C529"', scripts)
+                if (name, key) in {
+                    ("external-testing", "ios"),
+                    ("production-submit", "ios"),
+                    ("candidate", "ios_online"),
+                    ("candidate", "version_reserve"),
+                }:
+                    with self.subTest(workflow=name, job=key, tool="ubuntu"):
+                        scripts = "\n".join(step.get("run", "") for step in job["steps"])
+                        self.assertEqual("ubuntu-24.04", runs_on)
+                        self.assertNotIn("xcodebuild", scripts)
+                        self.assertNotIn("DEVELOPER_DIR", job.get("env", {}))
             if name in ("preflight", "candidate"):
                 self.assertIn("XCODEGEN_VERSION: 2.45.4", text)
                 self.assertIn("090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef", text)
@@ -961,7 +970,7 @@ class CallerTemplateContractTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 workflow = load_workflow(REUSABLE[name])
                 call = (workflow.get("on") or workflow["true"])["workflow_call"]
-                expected = set(VERSION_ALLOCATION_SECRETS) if name == "candidate" else set()
+                expected = (set(VERSION_ALLOCATION_SECRETS) | {"xcode_sdk_tar_zst_url"}) if name == "candidate" else set()
                 declarations = call.get("secrets", {})
                 self.assertEqual(expected, set(declarations))
                 self.assertTrue(all(secret["required"] is False for secret in declarations.values()))

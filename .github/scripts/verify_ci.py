@@ -1086,13 +1086,16 @@ def required_gate_ids(platform: str, scope: str = "platform") -> tuple[str, ...]
         if scope == "native-python":
             # Keep both phases in this original Session: wheel authority and
             # ABI require its completed source originals, not another job's proof.
+            # Portable wheel-smoke/wheel-consumer are already covered by test-linux.
             return (*_BEFORE_TESTS, "native-tools", "native-process-abi-source", *COMPATIBILITY_SOURCE_GATES,
                     "native-profile-source", *_WHEEL, "native-process-abi-wheel", *COMPATIBILITY_WHEEL_GATES,
-                    "wheel-smoke", "wheel-consumer", "native-profile-wheel", "source-integrity")
+                    "native-profile-wheel", "source-integrity")
         # A separate fixed owner retains every non-Python native obligation and
-        # establishes its own original source/wheel prerequisites and finality.
+        # establishes its own original source/wheel prerequisites and finality;
+        # Darwin Python 3.12-3.14 compatibility is owned by native-python.
         return tuple(name for name in required_gate_ids(platform)
-                     if name not in {"native-profile-source", "native-profile-wheel"})
+                     if name not in {"native-profile-source", "native-profile-wheel",
+                                     *COMPATIBILITY_SOURCE_GATES, *COMPATIBILITY_WHEEL_GATES})
     if scope != "platform":
         raise VerificationError("UNSUPPORTED_VERIFICATION_SCOPE")
     if platform == "linux":
@@ -1106,7 +1109,7 @@ def required_gate_ids(platform: str, scope: str = "platform") -> tuple[str, ...]
         return (*_BEFORE_TESTS, "native-tools", "native-process-abi-source", *COMPATIBILITY_SOURCE_GATES,
                 "native-profile-source", *NATIVE_RUBY_IDS, "ruby-packaged-capture-source", STORE_NATIVE_GATES[0],
                 *_WHEEL, "native-process-abi-wheel", *COMPATIBILITY_WHEEL_GATES,
-                "wheel-smoke", "wheel-consumer", "ruby-packaged-capture-wheel",
+                "ruby-packaged-capture-wheel",
                 STORE_NATIVE_GATES[1], "native-profile-wheel", "source-integrity")
     raise VerificationError("UNSUPPORTED_PLATFORM")
 
@@ -1189,7 +1192,7 @@ def catalog(paths: Paths, platform: str, *, deadline: float, scope: str = "platf
     required_gate_ids(platform, scope)
     if type(deadline) is not float or not math.isfinite(deadline):
         raise VerificationError("INVALID_DEADLINE")
-    pairs = () if scope == "signing-matrix" else compatibility_paths(paths)
+    pairs = () if scope in {"signing-matrix", "native-support", "store-lane"} else compatibility_paths(paths)
     env = environment(paths, platform)
     steps: dict[str, Step] = {}
 
@@ -6203,7 +6206,7 @@ def main(argv: list[str] | None = None) -> int:
         if python != Path(sys.executable).resolve() or python.parent.name != "bin" or (ruby is not None and ruby.parent.name != "bin"):
             raise VerificationError("TRUSTED_RUNTIME_BINDING")
         compat_args = tuple(getattr(args, "python_" + line) for line in ("312", "313", "314"))
-        compat_required = args.scope != "signing-matrix"
+        compat_required = args.scope not in {"signing-matrix", "native-support", "store-lane"}
         if compat_required and any(selected is None for selected in compat_args):
             raise VerificationError("COMPATIBILITY_RUNTIME_BINDING")
         if not compat_required and any(selected is not None for selected in compat_args) and any(selected is None for selected in compat_args):

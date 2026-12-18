@@ -1283,7 +1283,8 @@ class NativeProcessCIIntegrationTests(unittest.TestCase):
                     self.assertLess(control, terminal)
                 self.assertLess(abi, gates.index("ruby-packaged-capture-" + phase))
             self.assertLess(gates.index("wheel-freeze"), gates.index("native-process-abi-wheel"))
-            self.assertLess(gates.index("native-process-abi-wheel"), gates.index("wheel-smoke"))
+            if platform == "linux":
+                self.assertLess(gates.index("native-process-abi-wheel"), gates.index("wheel-smoke"))
         self.assertEqual(controller.AGGREGATE_SECONDS, 3300)
 
 

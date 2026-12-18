@@ -116,10 +116,18 @@ class WorkflowLifecycleTests(unittest.TestCase):
                 "fi",
             ]
             if stage == "candidate":
-                # Candidate also validates reservation, tag binding and Play recovery.
-                self.assertEqual("030e4e4038f6a82b5c1dbe5f95cd25a0e10a554d242e3718651c846a27db112e",
+                # Candidate also validates reservation, tag binding, Play recovery and ios_runner.
+                self.assertEqual("6997611474dc258f970bd73bdacc6054f974f239a4d0f3452f51723160cc9ba7",
                                  hashlib.sha256(step["run"].encode()).hexdigest())
                 self.assertEqual(original_guard[2:], step["run"].splitlines()[-len(original_guard[2:]):])
+            elif stage == "preflight":
+                preflight_guard = [
+                    original_guard[0],
+                    original_guard[1],
+                    '[[ "$MOBILE_RELEASE_IOS_RUNNER" =~ ^(macos|linux-darwinkit)$ ]]',
+                    *original_guard[2:],
+                ]
+                self.assertEqual(preflight_guard, step["run"].splitlines())
             else:
                 self.assertEqual(original_guard, step["run"].splitlines())
             trio = {"MOBILE_RELEASE_DESKTOP_REQUEST": "d" * 32, "MOBILE_RELEASE_DESKTOP_SOURCE_SHA": SHA,
@@ -127,6 +135,8 @@ class WorkflowLifecycleTests(unittest.TestCase):
             fixed = {"PATH": "/nonexistent", "LC_ALL": "C", "MOBILE_RELEASE_PLATFORM": "android",
                      "MOBILE_RELEASE_RUNNER_ENVIRONMENT": "github-hosted", "MOBILE_RELEASE_SOURCE_SHA": SHA,
                      "MOBILE_RELEASE_CALLER_SHA": SHA, "MOBILE_RELEASE_CALLER_REF": "refs/heads/main"}
+            if stage in {"preflight", "candidate"}:
+                fixed["MOBILE_RELEASE_IOS_RUNNER"] = "macos"
             if stage == "candidate":
                 fixed.update(MOBILE_RELEASE_OPERATION="candidate", MOBILE_RELEASE_RECOVERY_RUN_ID="",
                              MOBILE_RELEASE_RECOVERY_CONFIRMATION="", MOBILE_RELEASE_CONFIRMATION="")
@@ -138,6 +148,11 @@ class WorkflowLifecycleTests(unittest.TestCase):
                 ("MOBILE_RELEASE_CALLER_SHA", "c" * 40), ("MOBILE_RELEASE_CALLER_REF", "refs/heads/other"),
                 ("MOBILE_RELEASE_RUNNER_ENVIRONMENT", "self-hosted"), ("MOBILE_RELEASE_PLATFORM", "invented"))]
             cases += [({**{key: "" for key in trio}, "MOBILE_RELEASE_PLATFORM": "both"}, stage != "production-submit")]
+            if stage in {"preflight", "candidate"}:
+                cases += [
+                    ({**dict.fromkeys(trio, ""), "MOBILE_RELEASE_IOS_RUNNER": "linux-darwinkit"}, True),
+                    ({**dict.fromkeys(trio, ""), "MOBILE_RELEASE_IOS_RUNNER": "invalid"}, False),
+                ]
             if stage == "candidate":
                 reservation = {"MOBILE_RELEASE_OPERATION": "reserve-version",
                                "MOBILE_RELEASE_CONFIRMATION": "reserve-version:android:temporary-play-edit"}

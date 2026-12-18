@@ -31,6 +31,16 @@ on:
         required: false
         default: ''
         type: string
+      ios_runner:
+        description: macos (Xcode 26.3, default) or linux-darwinkit (ubuntu-24.04 + ios-linux/darwinkit xtool/x86sim + rcodesign).
+        required: false
+        default: macos
+        type: string
+      xcode_sdk_tar_zst_url:
+        description: Optional non-secret Xcode SDK archive URL for opt-in linux-darwinkit iOS preflight.
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -48,6 +58,7 @@ jobs:
       - name: Reject unsupported platform input
         env:
           MOBILE_RELEASE_PLATFORM: ${{ inputs.platform }}
+          MOBILE_RELEASE_IOS_RUNNER: ${{ inputs.ios_runner }}
           MOBILE_RELEASE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           MOBILE_RELEASE_DESKTOP_REQUEST: ${{ inputs.desktop_request }}
           MOBILE_RELEASE_DESKTOP_SOURCE_SHA: ${{ inputs.desktop_source_sha }}
@@ -58,6 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$MOBILE_RELEASE_PLATFORM" =~ ^(android|ios|both)$ ]]
+          [[ "$MOBILE_RELEASE_IOS_RUNNER" =~ ^(macos|linux-darwinkit)$ ]]
           [[ "$MOBILE_RELEASE_RUNNER_ENVIRONMENT" == "github-hosted" ]]
           if [[ -n "$MOBILE_RELEASE_DESKTOP_REQUEST$MOBILE_RELEASE_DESKTOP_SOURCE_SHA$MOBILE_RELEASE_DESKTOP_EXPECTED_REF" ]]; then
             [[ "$MOBILE_RELEASE_DESKTOP_REQUEST" =~ ^[0-9a-f]{32}$ ]]
@@ -187,7 +199,7 @@ jobs:
   ios:
     needs: validate-platform
     if: inputs.platform == 'ios' || inputs.platform == 'both'
-    runs-on: macos-26
+    runs-on: ${{ inputs.ios_runner == 'linux-darwinkit' && 'ubuntu-24.04' || 'macos-26' }}
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -213,6 +225,7 @@ jobs:
           [[ "$MOBILE_RELEASE_WORKFLOW_SHA" == "$MOBILE_RELEASE_TOOLING_SHA" ]]
           [[ "$MOBILE_RELEASE_WORKFLOW_REF" == "$MOBILE_RELEASE_WORKFLOW_REPOSITORY/.github/workflows/reusable-preflight.yml@$MOBILE_RELEASE_TOOLING_SHA" ]]
       - name: Verify pinned Apple toolchain
+        if: inputs.ios_runner != 'linux-darwinkit'
         run: |
           set -euo pipefail
           [[ -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]]
@@ -268,6 +281,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Install pinned XcodeGen
+        if: inputs.ios_runner != 'linux-darwinkit'
         env:
           XCODEGEN_VERSION: 2.45.4
           XCODEGEN_SHA256: 090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef
@@ -283,6 +297,21 @@ jobs:
           unzip -q "$archive" -d "$install_root"
           [[ "$("$install_root/xcodegen/bin/xcodegen" --version)" == "Version: $XCODEGEN_VERSION" ]]
           echo "$install_root/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Set up darwinkit iOS toolchain on Linux (xtool, x86sim, rcodesign)
+        if: inputs.ios_runner == 'linux-darwinkit'
+        uses: ios-linux/darwinkit/actions/setup-toolchain@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        with:
+          install_xtool: 'true'
+          install_x86sim: 'true'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'false'
+      - name: Set up darwinkit Apple SDK on Linux
+        if: inputs.ios_runner == 'linux-darwinkit'
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        with:
+          platform: ios
+          sdk_mode: auto
+          xcode_sdk_url: ${{ inputs.xcode_sdk_tar_zst_url }}
       - name: Run credential-free iOS preflight
         working-directory: app
         run: |
