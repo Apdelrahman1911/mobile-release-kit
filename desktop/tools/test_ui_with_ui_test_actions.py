@@ -465,7 +465,7 @@ def narrow_screen(ui, page):
     ui.page(page)
     tabs = PAGE_TABS.get(page, [])
     if page == 'Store Console':
-        tabs = ['Portfolio', 'App Store Connect', 'Google Play']
+        tabs = ['Portfolio', 'App Store Connect', 'Google Play', 'Direct Delivery']
     for tab in tabs:
         ui.tab(tab)
         no_overflow(ui)
@@ -620,7 +620,7 @@ def run(ui):
     check("Settings groups and search", lambda: settings(ui))
     check("Portfolio filters, reset and both Details links", lambda: portfolio(ui))
     ui.page("Store Console")
-    for tab in ("Portfolio", "Google Play", "App Store Connect"):
+    for tab in ("Portfolio", "Google Play", "Direct Delivery", "App Store Connect"):
         check("Console / " + tab, lambda: ui.tab(tab))
     for tab in ASC_TABS:
         check("Apple / " + tab, lambda: ui.tab(tab))
@@ -652,7 +652,7 @@ def run(ui):
     check("Play review filters", lambda: reviews(ui, False, prepare=False))
     check("Play reply preparation and cancel", lambda: reviews(ui, False, prepare=True))
     check("Play prepared whitespace, Cancel and return focus", lambda: play_reply_whitespace(ui))
-    console = ["Portfolio", "App Store Connect", "Google Play"]
+    console = ["Portfolio", "App Store Connect", "Google Play", "Direct Delivery"]
     for group, names, provider in [("Store console views", console, None),
                                    ("Store console sections", ASC_TABS, console[1]),
                                    ("Google Play sections", list(PLAY_SECTIONS), console[2])]:
