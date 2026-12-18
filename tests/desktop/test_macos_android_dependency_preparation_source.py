@@ -356,22 +356,7 @@ class MacAndroidPreparationSourceTests(unittest.TestCase):
             self.assertIn(text, source)
         for text in ('sdkmanager', 'subprocess.run(', 'extractall(', 'gradle --stop'):
             self.assertNotIn(text, source)
-        workflow = (ROOT / '.github/workflows/desktop-macos-android-dependencies.yml').read_text()
-        self.assertIn('branches: [verify/desktop-macos-android-dependencies]', workflow)
-        self.assertIn('runs-on: macos-26', workflow)
-        self.assertIn('timeout-minutes: 53', workflow)
-        self.assertIn('2+3+3+1+37+2+2=50', workflow)
-        self.assertIn('persist-credentials: false', workflow)
-        self.assertIn('python-version: \'3.14.7\'', workflow)
-        self.assertEqual(workflow.count('${{ steps.work.outputs.root }}/evidence/inventory-drift.json\n'), 1)
-        self.assertNotIn("macos_android_dependency_preparation.py observe-sdk", workflow)
-        self.assertIn("macos_android_dependency_preparation.py prepare-b", workflow)
         self.assertIn("MRK_PREPARATION_EVIDENCE_UPLOAD", source)
-        self.assertNotIn('secrets.', workflow)
-        self.assertNotIn('workflow_dispatch:', workflow)
-        self.assertNotIn('setup-node', workflow)
-        self.assertNotIn('ci_foundation.py', workflow)
-        self.assertNotIn('wrapper.stdout\n', workflow[workflow.index('          path: |'):])
 
         # New role is SOURCE-unselected: B still owns its original projection,
         # while UI uses exactly four archives and the compiled SOURCE modes.

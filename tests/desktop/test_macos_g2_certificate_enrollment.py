@@ -44,21 +44,6 @@ class G2CertificateEnrollmentData(unittest.TestCase):
         oversized = b"x" * (m.DER_LIMIT + 1)
         with mock.patch.object(m, "EXPECTED_SHA1", hashlib.sha1(oversized).hexdigest()), self.assertRaises(m.Refused):
             m.select_leaf(b"-----BEGIN CERTIFICATE-----\n" + base64.b64encode(oversized) + b"\n-----END CERTIFICATE-----\n")
-        workflow = (ROOT / m.WORKFLOW).read_text()
-        self.assertIn("branches:\n      - verify/desktop-macos-g2-certificate-enrollment", workflow)
-        self.assertIn("environment: macos-developer-id", workflow)
-        self.assertIn("runs-on: macos-26", workflow)
-        self.assertIn("permissions:\n  contents: read\n", workflow)
-        self.assertIn("if: success() && steps.enroll.outcome == 'success'", workflow)
-        self.assertIn("retention-days: 1", workflow)
-        self.assertIn("persist-credentials: false", workflow)
-        self.assertIn("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", workflow)
-        self.assertEqual(workflow.count("secrets."), 2)
-        self.assertIn("export -n MRK_MACOS_DEVELOPER_ID_P12_BASE64 MRK_MACOS_DEVELOPER_ID_P12_PASSWORD", workflow)
-        self.assertNotIn("GITHUB_ENV", workflow)
-        self.assertNotIn("always()", workflow)
-        self.assertNotIn("codesign", workflow)
-        self.assertNotIn("-nodes", workflow)
         # Positive admitted context is synthetic DATA, not a GitHub/Mac receipt.
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary) / "checkout"

@@ -62,10 +62,8 @@ The Vite command builds the frontend only. Review the bundled tool build policy 
 | Workflow | Runner and purpose | Useful inputs |
 | --- | --- | --- |
 | [`ci.yml`](.github/workflows/ci.yml) | Release Kit source + installed wheel, Linux `ubuntu-24.04`, macOS native profiles and 48 local-signing shards per supported test OS with guarded aggregate `test` | `verification_target=full` for protected gate; targeted `linux`, `macos`, `play-lanes`, `store-lane-macos`, `signing-adapter[-linux/-macos]`, `signing-matrix-canary` for early feedback. |
-| [`desktop-ci.yml`](.github/workflows/desktop-ci.yml) | Linux frontend; native Linux, macOS arm64 + Intel and Windows 2025 builds/verification. Automatic triggers use source path filters. | `platform=macos-arm`, `macos-intel`, `macos`, `linux`, `windows`, `all`. |
-| [`desktop-macos-installed.yml`](.github/workflows/desktop-macos-installed.yml) | Protected source preflight, signed parts/full build, persisted carrier, candidate tests, diagnostics. Signing `macos-developer-id`; exact protected main checks in YAML. | `operation`, `target`, `expected_sha`, `preflight_run`, `prepared_source`, `prepared_run`, `test_group`. |
-| [`desktop-macos-release-ui.yml`](.github/workflows/desktop-macos-release-ui.yml) | Ordinary signed installed driver with exact original media and independent suite. | `expected_sha`, `build_run`, `carrier_run`, `carrier_attempt`, `qualification_run`, `suite` from `workspace`, `metadata`, `projects`, `cli-read`, `vault-lifecycle`. |
-| [`desktop-macos-candidate-consume.yml`](.github/workflows/desktop-macos-candidate-consume.yml) and [`desktop-macos-update-check.yml`](.github/workflows/desktop-macos-update-check.yml) | Existing package consumption, original ordinary app, predecessor, independent maintenance/removal and qualification. Mac target constraints differ per job. | Read exact workflow input and originating ref, prepared IDs and specific consumed artifact. No mutable draft substitution. |
+| [`desktop-ci.yml`](.github/workflows/desktop-ci.yml) | Linux frontend; native Linux, macOS arm64 + Intel (cross-built on Linux) and Windows 2025 builds/verification. Automatic triggers use source path filters. | `platform=macos-arm`, `macos-intel`, `macos`, `linux`, `windows`, `all`. |
+| [`macos-release-linux.yml`](.github/workflows/macos-release-linux.yml) | Full macOS build, signing, notarization, stapling, Install/Remove packaging on `ubuntu-24.04` + `darwinkit`, with consolidated `media-verify` and `live-install` on `macos-26`. | `stages` (`[prepare]`, `[build]`, `[notarize]`, `[package]`, `[image]`, `[remove]`, `[live]`, `[release]`), `skip_draft`. |
 | [Reusable preflight and candidate](.github/workflows/reusable-candidate.yml), [testing](.github/workflows/reusable-external-testing.yml), [production-submit](.github/workflows/reusable-production-submit.yml) | Project callers enforce protected version/project/source and exact committed build. Separate signing/build from Store/OIDC and publishing. | Current task allows only protected sandbox reads/fixture validation. These workflows have authority-sensitive inputs beyond Desktop publication. |
 | Sandbox [hosted runs](https://github.com/Apdelrahman1911/mobile-release-kit-sandbox-0213/actions) and [legacy replay](https://github.com/Apdelrahman1911/mobile-release-kit-legacy-acceptance-0213/actions) | Independently verified carrier/installed orchestration, original app and synthetic states, protected provider reads. Legacy pinned .014 fixture. | Each workflow has its own immutable URI, run, attempt and input schemas. Use the retained run's action metadata without inventing an invocation. |
 
@@ -122,35 +120,10 @@ Names below come from the checked source. Treat each file as the owner of its tr
 | [desktop-github-workflow-apply-native.yml](.github/workflows/desktop-github-workflow-apply-native.yml) | Desktop GitHub workflow Apply native verification |
 | [desktop-gnome-session-native.yml](.github/workflows/desktop-gnome-session-native.yml) | Desktop foreground GNOME SESSION native verification |
 | [desktop-linux-installer-candidate.yml](.github/workflows/desktop-linux-installer-candidate.yml) | Linux installer candidate (no publication) |
-| [desktop-macos-android-dependencies.yml](.github/workflows/desktop-macos-android-dependencies.yml) | Mac Android dependency preparation B (engineering DATA only) |
-| [desktop-macos-android-support-signing.yml](.github/workflows/desktop-macos-android-support-signing.yml) | Once-signed macOS Android support supplier |
-| [desktop-macos-aqua.yml](.github/workflows/desktop-macos-aqua.yml) | Desktop macOS genuine Aqua engineering verification |
-| [desktop-macos-candidate-consume.yml](.github/workflows/desktop-macos-candidate-consume.yml) | Mac candidate recovery and removal package |
-| [desktop-macos-candidate-preflight.yml](.github/workflows/desktop-macos-candidate-preflight.yml) | macOS candidate input preflight |
-| [desktop-macos-candidate-python-sign.yml](.github/workflows/desktop-macos-candidate-python-sign.yml) | Desktop macOS candidate Python signed derivation |
-| [desktop-macos-candidate-python-source.yml](.github/workflows/desktop-macos-candidate-python-source.yml) | Desktop macOS candidate Python source refresh |
-| [desktop-macos-candidate-tests.yml](.github/workflows/desktop-macos-candidate-tests.yml) | macOS saved-candidate test groups |
-| [desktop-macos-components.yml](.github/workflows/desktop-macos-components.yml) | Mac native components |
-| [desktop-macos-cpython-source-build-intel.yml](.github/workflows/desktop-macos-cpython-source-build-intel.yml) | Desktop macOS Intel fresh CPython source supplier |
-| [desktop-macos-cpython-source-build.yml](.github/workflows/desktop-macos-cpython-source-build.yml) | Desktop macOS fresh CPython source supplier |
-| [desktop-macos-g2-certificate-enrollment.yml](.github/workflows/desktop-macos-g2-certificate-enrollment.yml) | Fixed G2 public certificate enrollment only |
-| [desktop-macos-github-seal.yml](.github/workflows/desktop-macos-github-seal.yml) | Canonical Mac sealed-box helper |
-| [desktop-macos-installed.yml](.github/workflows/desktop-macos-installed.yml) | Desktop Mac candidate build and independent checks |
-| [desktop-macos-installer-certificate-enrollment.yml](.github/workflows/desktop-macos-installer-certificate-enrollment.yml) | Fixed Installer public certificate enrollment only |
-| [desktop-macos-intel-source-slots.yml](.github/workflows/desktop-macos-intel-source-slots.yml) | Mac Intel fixed compiler and DATA |
-| [desktop-macos-local-signing.yml](.github/workflows/desktop-macos-local-signing.yml) | Desktop macOS changed local-signing verification |
-| [desktop-macos-maintenance-fixture.yml](.github/workflows/desktop-macos-maintenance-fixture.yml) | Desktop macOS fixed maintenance fixture |
-| [desktop-macos-normal-compile.yml](.github/workflows/desktop-macos-normal-compile.yml) | Mac normal compilation and fixed DATA |
-| [desktop-macos-notary-inspect.yml](.github/workflows/desktop-macos-notary-inspect.yml) | Read-only Mac notarization diagnosis |
-| [desktop-macos-p0-readonly-enrollment.yml](.github/workflows/desktop-macos-p0-readonly-enrollment.yml) | Fixed read-only P0 enrollment (never executes installed payloads) |
-| [desktop-macos-python-runtime-signing.yml](.github/workflows/desktop-macos-python-runtime-signing.yml) | Fixed Python hardened engineering or configured signed derivation |
-| [desktop-macos-release-ui.yml](.github/workflows/desktop-macos-release-ui.yml) | Signed macOS release UI journeys |
-| [desktop-macos-store-runtime.yml](.github/workflows/desktop-macos-store-runtime.yml) | Mac Store runtime component |
-| [desktop-macos-update-check.yml](.github/workflows/desktop-macos-update-check.yml) | Desktop macOS in-place update check |
-| [desktop-macos-update-parts.yml](.github/workflows/desktop-macos-update-parts.yml) | Focused ordinary Desktop update parts |
-| [desktop-macos-vault-startup.yml](.github/workflows/desktop-macos-vault-startup.yml) | Desktop macOS actual helper startup diagnosis only |
+| [desktop-macos-native-compatibility.yml](.github/workflows/desktop-macos-native-compatibility.yml) | macOS native lifecycle compatibility (Linux darwinkit static syntax + live macOS kernel probes) |
 | [desktop-session-gtk-compile.yml](.github/workflows/desktop-session-gtk-compile.yml) | Desktop GTK session compilation |
 | [desktop-ubuntu-publication.yml](.github/workflows/desktop-ubuntu-publication.yml) | Installed production shell verification |
+| [macos-release-linux.yml](.github/workflows/macos-release-linux.yml) | macOS release on Linux |
 | [release-attestation-verify.yml](.github/workflows/release-attestation-verify.yml) | Verify published Desktop release attestations |
 | [reusable-candidate.yml](.github/workflows/reusable-candidate.yml) | Reusable internal mobile candidate |
 | [reusable-external-testing.yml](.github/workflows/reusable-external-testing.yml) | Reusable external mobile testing promotion |

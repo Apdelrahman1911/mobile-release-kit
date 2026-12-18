@@ -540,7 +540,6 @@ class AndroidSupportSigningData(unittest.TestCase):
 
     def test_fixed_route_keeps_secrets_native_owner_and_outputs_closed(self):
         m = self.module
-        workflow = (ROOT / '.github/workflows/desktop-macos-android-support-signing.yml').read_text()
         helper = (ROOT / 'desktop/tools/macos_android_helper_package.py').read_text()
         self.assertEqual(m.REF, 'refs/heads/verify/desktop-macos-android-support-signing')
         self.assertEqual(m.PHASE, 'android-support-shipping')
@@ -580,11 +579,6 @@ class AndroidSupportSigningData(unittest.TestCase):
                 with self.assertRaises(h.Refused): h.admit(environment, phase=phase, target=target)
         for role in ('bundletool-aapt2', 'bundletool-jna', 'agp-aapt2'):
             self.assertIn(role, helper)
-        for value in ('macos-developer-id', 'persist-credentials: false', 'github.sha',
-                      'android-support-signed-receipt.json', 'macos_android_support_signing.py'):
-            self.assertIn(value, workflow)
-        for forbidden in ('workflow_dispatch:', 'notarytool', 'gh release', 'MRK_MACOS_INSTALLER_P12', 'upload-artifact@main'):
-            self.assertNotIn(forbidden, workflow)
         tree = ast.parse(helper)
         operation = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Operation')
         methods = {n.name: n for n in operation.body if isinstance(n, ast.FunctionDef)}

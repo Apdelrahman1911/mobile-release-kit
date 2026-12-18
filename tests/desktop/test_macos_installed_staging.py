@@ -2980,32 +2980,6 @@ class MacAndroidHelperPackagingData(unittest.TestCase):
         self.assertEqual(cargo["classifications"], ["download-failed", "network-failed"])
         self.assertFalse(parse(stderr=b"x" * (4 * 1024 * 1024 + 1))["scanComplete"])
 
-    def test_app_compiler_phases_are_ordered_fail_fast_steps(self):
-        checkout = Path(__file__).absolute().parents[2]
-        workflow = (checkout / ".github/workflows/desktop-macos-installed.yml").read_text()
-        begin = workflow.index("\n  engineering-install:\n")
-        end = workflow.index("\n  candidate-python-sign:", begin)
-        workflow = workflow[begin:end]
-        phases = (("app_build", "image"), ("app_remover", "remover"), ("app_cli", "installed-cli"))
-        for name, phase in phases:
-            blocks = [block for block in workflow.split("      - name: ")[1:]
-                      if "\n        id: " + name + "\n" in block]
-            self.assertEqual(len(blocks), 1)
-            block = blocks[0]
-            self.assertEqual(block.split("        run: |\n", 1)[1].strip(),
-                "builtin source ./desktop/tools/macos_installed_app_build.sh " + phase)
-            self.assertIn("        shell: bash\n", block)
-            self.assertIn("MRK_IMAGE_RELEASE_ID: ${{ steps.android_helper.outputs['image-release-id'] }}", block)
-            self.assertNotIn("        if:", block)  # Ordinary default-success gate, not always()/retry.
-            self.assertNotIn("continue-on-error", block)
-            if phase != "image":
-                self.assertIn("        timeout-minutes: 60\n", block)
-            else:
-                self.assertIn("timeout-minutes: ${{ (matrix.native_scope == 'git-native' || (matrix.native_scope == 'tool-setup' && matrix.target == 'aarch64-apple-darwin')) && 60 || (matrix.native_scope == 'project-identity-native' || matrix.native_scope == 'tool-setup') && 48 || matrix.target == 'x86_64-apple-darwin' && 48 || 24 }}", block)
-        order = [workflow.index("\n        id: " + name + "\n") for name in
-                 ("app_build", "app_remover", "app_cli", "app_compiler", "app_assemble")]
-        self.assertEqual(order, sorted(order))
-
     def test_app_compiler_phases_route_original_commands_and_stop_on_failure(self):
         import subprocess
         checkout = Path(__file__).absolute().parents[2]
@@ -3365,71 +3339,6 @@ sys.exit(status)
                 self.assertEqual(operation.removal_thread.name, "mrk-fixed-removal-ui")
                 self.assertFalse(operation.removal_thread.daemon)
                 self.assertTrue(operation.removal_ui_entered)
-
-    def test_current_removal_matrix_keeps_each_target_and_case_isolated(self):
-        source = (Path(__file__).absolute().parents[2] / ".github/workflows/desktop-macos-installed.yml").read_text()
-        match = re.search(r"github.ref == 'refs/heads/verify/desktop-macos-removal-lifecycle' && '(\[.+?\])' \|\| '(\[.+?\])'\) \}\}", source)
-        self.assertIsNotNone(match)
-        selected, ordinary = map(json.loads, match.groups())
-        selected_targets = {row["target"] for row in selected}
-        self.assertTrue(selected_targets and selected_targets <= set(TOOL.MAC_TARGETS))
-        self.assertEqual(selected, [dict(row, removal_case=case) for case in ("ordinary", "abrupt")
-                                   for row in ordinary if row["target"] in selected_targets])
-        self.assertEqual([(row["target"], row["runner"], row["machine"], row["hosted_job"]) for row in ordinary],
-            [(TOOL.ARM_TARGET, "macos-26", "arm64", "github-hosted-macos26-arm64"),
-             (TOOL.INTEL_TARGET, "macos-26-intel", "x86_64", "github-hosted-macos26-x86_64")])
-        self.assertEqual(len(selected), 2 * len(selected_targets))
-        self.assertIn("      fail-fast: false\n      max-parallel: 2\n      matrix:", source)
-        # Execute the real workflow admission branch, not just a matching matrix.
-        # The version probes and other workflow commands are never executed.
-        step = (Path(__file__).absolute().parents[2] / ".github/actions/macos-candidate-recipes/work/action.yml").read_text()
-        body = step.split("<<'PY'\n", 1)[1].split("\n        PY\n", 1)[0]
-        tree = ast.parse(textwrap.dedent(body))
-        routes = next(node for node in tree.body if isinstance(node, ast.Assign)
-                      and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "supplier_routes")
-        guards = [node for node in tree.body if isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
-                  and any(isinstance(value, ast.Constant) and value.value == ANDROID_HELPER.REMOVAL_REF
-                          for value in node.test.comparators)]
-        self.assertEqual(len(guards), 1)
-        program = compile(ast.Module(body=guards, type_ignores=[]), "<removal-source-admission>", "exec")
-        with tempfile.TemporaryDirectory() as temporary:
-            environment_file = Path(temporary) / "environment"
-            for target, case in [(target, case) for target in TOOL.MAC_TARGETS for case in ("ordinary", "abrupt")] + [("other", "ordinary"), (TOOL.INTEL_TARGET, "other")]:
-                environment_file.write_text("")
-                environment = {"GITHUB_REF": ANDROID_HELPER.REMOVAL_REF, "MRK_MACOS_REMOVAL_CASE": case,
-                               "GITHUB_ENV": str(environment_file)}
-                value = {"target": target}
-                context = {"build_target": target, "supplier_routes": ast.literal_eval(routes.value), "value": value,
-                           "os": SimpleNamespace(environ=environment, urandom=lambda count: b"a" * count)}
-                if target not in TOOL.MAC_TARGETS or case not in ("ordinary", "abrupt"):
-                    with self.assertRaisesRegex(ValueError, "removal fixed source case"):
-                        exec(program, context)
-                    self.assertEqual(environment_file.read_text(), "")
-                    self.assertEqual(value, {"target": target})
-                    continue
-                exec(program, context)
-                self.assertEqual(value["removalCase"], case)
-                self.assertEqual(value["instrumented"], case == "abrupt")
-                self.assertEqual(value["removalCorrelation"], "61" * 16)
-                self.assertEqual(environment_file.read_text(), "MRK_MACOS_REMOVAL_CORRELATION=" + "61" * 16 + "\n")
-                self.assertTrue(all(value[key] is False for key in ("applicationLaunched", "fullUIQualified",
-                    "removalQualified", "powerLossQualified", "distributionQualified")))
-
-        # Run only the observer-preparation target/correlation predicate, never
-        # the privileged observation owner or the rest of its workflow step.
-        import subprocess
-        step = workflow_step(source, "Prepare three source-bound readonly observation carriers without removal")
-        predicates = [line.strip() for line in step.splitlines()
-                      if line.strip().startswith('[[ "$MRK_MACOS_TARGET"') or line.strip().startswith('[[ ( "$MRK_MACOS_TARGET"')]
-        self.assertEqual(len(predicates), 1)
-        for target, correlation, accepted in [(target, "f" * 32, True) for target in TOOL.MAC_TARGETS] + [
-            ("other", "f" * 32, False), (TOOL.INTEL_TARGET, "bad", False), (TOOL.ARM_TARGET, "F" * 32, False)]:
-            result = subprocess.run(["/bin/bash", "-c", predicates[0]], check=False,
-                env={"MRK_MACOS_TARGET": target, "MRK_MACOS_REMOVAL_CORRELATION": correlation},
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
-            self.assertEqual(result.returncode == 0, accepted)
-            self.assertEqual(result.stdout, b"")
-            self.assertEqual(result.stderr, b"")
 
     def test_primary_owner_finality_failure_data_is_closed_bounded_and_private(self):
         module = ANDROID_HELPER
@@ -13819,31 +13728,6 @@ class MacInstalledData(unittest.TestCase):
                         self.assertEqual(caught.args, ("shipping-source-admission",))
                 if fault == "source-directory": tools.chmod(0o755)  # Only this task-owned fixture.
 
-
-    def test_package_workflow_fails_fast_and_gates_every_installer(self):
-        from tests.desktop.test_macos_candidate_parts_workflow import yaml
-        jobs = yaml(".github/workflows/desktop-macos-update-parts.yml")["jobs"]
-        compile_steps = jobs["desktop26-installer"]["steps"]
-        compile_original = next(step for step in compile_steps if step.get("name") ==
-                                "Compile the fixed ordinary root Installer before credential admission")
-        self.assertNotIn("secrets.", json.dumps(compile_original))
-        self.assertFalse(compile_original.get("continue-on-error", False))
-        compiler = yaml(compile_original["uses"].removeprefix("./") + "/action.yml")["runs"]["steps"]
-        self.assertTrue(any("--features macos-installed-installer" in step.get("run", "") for step in compiler))
-        self.assertFalse(any("sudo" in step.get("run", "") for step in compiler))
-        self.assertIn("desktop26-notarize-payload", jobs["desktop26-installer"]["needs"])
-        self.assertIn("desktop26-installer", jobs["desktop26-scripts-package"]["needs"])
-        self.assertIn("desktop26-scripts-package", jobs["desktop26-final-package"]["needs"])
-        script_job = jobs["desktop26-scripts-package"]
-        step = next(step for step in script_job["steps"] if step.get("name") ==
-                    "Build the fixed one-shot root Installer and scripts-only package")
-        recipe = yaml(step["uses"].removeprefix("./") + "/action.yml")["runs"]["steps"]
-        body = "\n".join(row.get("run", "") for row in recipe)
-        self.assertIn("sign-root-installer", body)
-        self.assertIn("stage_macos_installed.py scripts", body)
-        self.assertNotIn('cargo" build', body)
-        self.assertNotIn("sudo", body)
-
     def test_package_refusals_are_closed_literals_without_exception_reflection(self):
         class NoReflection:
             def __str__(self):
@@ -17483,229 +17367,6 @@ class MacCurrentRuntimeData(unittest.TestCase):
                     TOOL.input_command(args)
                 tree.assert_called_once_with(args.runtime, args.expected_manifest, current=current_profile, target=TOOL.ARM_TARGET, observation_role=True)
 
-    def _assert_fresh_python_supplier_workflow(self, workflow, *, paired=False):
-        admission = workflow_step(workflow, "Admit only this exact disposable-hosted source route")
-        self.assertIn("MRK_MACOS_RUNTIME_SUPPLIER: fresh-public-source", workflow)
-        self.assertIn('"$MRK_MACOS_RUNTIME_SUPPLIER" == fresh-public-source', admission)
-        self.assertIn('"$GITHUB_REPOSITORY" == Apdelrahman1911/mobile-release-kit', admission)
-        fields = (
-            ("SHA256", "receiptSha256", r"[0-9a-f]{64}"),
-            ("TAR_SHA256", "tarSha256", r"[0-9a-f]{64}"),
-            ("SOURCE_COMMIT", "source", r"[0-9a-f]{40}"),
-            ("RUN_ID", "runId", r"[1-9][0-9]{0,15}"),
-            ("RUN_ATTEMPT", "runAttempt", r"[1-9][0-9]{0,15}"),
-            ("ARTIFACT_ID", "artifactId", r"[1-9][0-9]{0,15}"),
-        )
-        target_argument = '--target "$MRK_MACOS_TARGET"' if paired else "--target aarch64-apple-darwin"
-        matrix_keys = ("supplier_receipt", "supplier_tar", "supplier_source", "supplier_run", "supplier_attempt", "supplier_artifact")
-        for (suffix, field, pattern), matrix_key in zip(fields, matrix_keys):
-            variable = "MRK_MACOS_PYTHON_SUPPLIER_" + suffix
-            if paired:
-                self.assertEqual(workflow.count("      " + variable + ": ${{ matrix." + matrix_key + " }}\n"), 1)
-                configured = TOOL.re.findall(r"^            " + matrix_key + ": '(" + pattern + ")'$", workflow, TOOL.re.M)
-                self.assertEqual(len(configured), 2, variable)
-                for value in configured:
-                    self.assertIn("expected_" + matrix_key + "=" + value + "\n", admission)
-                self.assertIn('"$' + variable + '" == "$expected_' + matrix_key + '"', admission)
-            else:
-                configured = TOOL.re.findall(r"^      " + variable + ": '(" + pattern + ")'$", workflow, TOOL.re.M)
-                self.assertEqual(len(configured), 1, variable)
-                self.assertIn('"$' + variable + '" == ' + configured[0], admission)
-            # No pending placeholder can become a successful source-bound check.
-            self.assertIn('"$' + variable + '" =~ ^' + pattern + '$', admission)
-            if suffix in ("RUN_ID", "RUN_ATTEMPT", "ARTIFACT_ID"):
-                for value in configured:
-                    self.assertLessEqual(int(value), 9007199254740991)
-                self.assertIn('"$' + variable + '" -le 9007199254740991', admission)
-            self.assertIn('"' + field + '": os.environ["' + variable + '"]', workflow)
-        for fragment in ('"freshPythonSupplier": {',
-                         '"origin": os.environ["MRK_MACOS_RUNTIME_SUPPLIER"]',
-                         '"repository": "Apdelrahman1911/mobile-release-kit"'):
-            self.assertIn(fragment, workflow)
-        if paired:
-            for target, suffix in (("aarch64-apple-darwin", ""), ("x86_64-apple-darwin", "-intel")):
-                self.assertIn('"' + target + '": (".github/workflows/desktop-macos-cpython-source-build' + suffix
-                              + '.yml", "refs/heads/verify/desktop-macos-cpython-source-build' + suffix + '")', workflow)
-            self.assertIn('"workflow": supplier_routes[build_target][0]', workflow)
-            self.assertIn('"ref": supplier_routes[build_target][1]', workflow)
-        else:
-            self.assertIn('"workflow": ".github/workflows/desktop-macos-cpython-source-build.yml"', workflow)
-            self.assertIn('"ref": "refs/heads/verify/desktop-macos-cpython-source-build"', workflow)
-        for forbidden in ("accepted-native-evidence.zip", "actions/artifacts/10639324707/zip",
-                          '"reusedRun":', '"reusedArtifactId":', '"reusedSupplierOnly":'):
-            self.assertNotIn(forbidden, workflow)
-        names = (
-            "Admit only a fresh independently pinned Python transport destination",
-            "Download the independently accepted fresh Python transport",
-            "Project the pinned fresh Python transport without executing it",
-            "Prepare the current payload from the independently accepted fresh Python supplier",
-        )
-        steps = [workflow_step(workflow, name) for name in names]
-        ordered = ["Bind the complete reviewed first-party checkout before compilation", *names,
-                   "Build and sign the fixed resident image and C facades"]
-        offsets = [workflow.index("      - name: " + name + "\n") for name in ordered]
-        self.assertEqual(offsets, sorted(offsets))
-        reserve, download, project, runtime = steps
-        self.assertIn('[[ ! -e "$MRK_MACOS_WORK/fresh-python-transport" && ! -L "$MRK_MACOS_WORK/fresh-python-transport" ]] || exit 1', reserve)
-        self.assertIn('[[ "$MRK_PYTHON" == /* && -x "$MRK_PYTHON" ]] || exit 1', reserve)
-        self.assertEqual(workflow.count("uses: actions/download-artifact@"), 2)
-        self.assertIn("uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", download)
-        self.assertEqual([line.strip() for line in download.split("        with:\n", 1)[1].splitlines() if line.strip()], [
-            "artifact-ids: ${{ env.MRK_MACOS_PYTHON_SUPPLIER_ARTIFACT_ID }}",
-            "run-id: ${{ env.MRK_MACOS_PYTHON_SUPPLIER_RUN_ID }}",
-            "repository: Apdelrahman1911/mobile-release-kit",
-            "github-token: ${{ github.token }}",
-            "path: ${{ steps.work.outputs.root }}/fresh-python-transport",
-            "merge-multiple: 'false'", "digest-mismatch: error", "skip-decompress: 'false'",
-        ])
-        for block in (project, runtime):
-            self.assertEqual(block.count(target_argument), 1)
-            for fragment in ("timeout-minutes: 3", "set -euo pipefail", "set -o noclobber", "umask 077",
-                             '/usr/bin/env -i PATH=/usr/bin:/bin HOME="$MRK_MACOS_WORK" TMPDIR="$MRK_MACOS_WORK" LANG=C LC_ALL=C TZ=UTC',
-                             '"$MRK_PYTHON" -I -S -B'):
-                self.assertEqual(block.count(fragment), 1, fragment)
-            for forbidden in ("GH_TOKEN", "github.token", "--archive", "|| true", "set +e"):
-                self.assertNotIn(forbidden, block)
-        for fragment in ("desktop/tools/macos_python_supplier_transport.py",
-                         '--transport-root "$MRK_MACOS_WORK/fresh-python-transport"',
-                         '--expected-supplier "$MRK_MACOS_PYTHON_SUPPLIER_SHA256"',
-                         '--expected-tar "$MRK_MACOS_PYTHON_SUPPLIER_TAR_SHA256"',
-                         '--python-output "$MRK_MACOS_WORK/fresh-python-supplier"',
-                         '--receipt-root "$MRK_MACOS_WORK/fresh-python-receipt"',
-                         '> "$MRK_MACOS_WORK/fresh-python-transport-result.json"'):
-            self.assertEqual(project.count(fragment), 1, fragment)
-        for fragment in ('--python-root "$MRK_MACOS_WORK/fresh-python-supplier"',
-                         '--supplier-receipt "$MRK_MACOS_WORK/fresh-python-receipt/supplier-receipt.json"',
-                         '--expected-supplier "$MRK_MACOS_PYTHON_SUPPLIER_SHA256"'):
-            self.assertEqual(runtime.count(fragment), 1, fragment)
-        exports = workflow_evidence_paths(workflow)
-        self.assertEqual(exports.count("${{ steps.work.outputs.root }}/fresh-python-transport-result.json\n"), 1)
-        for path in ("fresh-python-transport", "fresh-python-supplier", "fresh-python-receipt"):
-            self.assertNotIn("${{ steps.work.outputs.root }}/" + path + "/", exports)
-        selected_name = "Select the fixed configured signed runtime before any payload download"
-        capsule_download_name = "Download only the configured signed Python capsule"
-        capsule_project_name = "Project the configured capsule as DATA without executing it"
-        selected = workflow_step(workflow, selected_name)
-        capsule_download = workflow_step(workflow, capsule_download_name)
-        capsule_project = workflow_step(workflow, capsule_project_name)
-        selected_at = workflow.index("      - name: " + selected_name + "\n")
-        self.assertLess(workflow.index("      - name: Select DATA stager Python, not the packaged interpreter\n"), selected_at)
-        self.assertLess(selected_at, workflow.index("      - name: Bind the complete reviewed first-party checkout before compilation\n"))
-        self.assertLess(selected_at, workflow.index("      - name: Admit the fixed image Rust tools without installing a distribution\n"))
-        for name in ("Select fixed frontend compiler", "Select fixed Node only for the native application routes"):
-            if "      - name: " + name + "\n" in workflow:
-                self.assertLess(selected_at, workflow.index("      - name: " + name + "\n"))
-        ordered_capsule = [names[2], capsule_download_name, capsule_project_name, names[3]]
-        offsets = [workflow.index("      - name: " + name + "\n") for name in ordered_capsule]
-        self.assertEqual(offsets, sorted(offsets))
-        self.assertIn('[[ ! -e "$MRK_MACOS_WORK/signed-python-transport" && ! -L "$MRK_MACOS_WORK/signed-python-transport" ]] || exit 1', reserve)
-        for fragment in ("timeout-minutes: 1", "set -euo pipefail", "umask 077",
-                         "desktop/tools/stage_macos_installed.py runtime-signing-selection " + target_argument,
-                         '[[ ${#selection} -le 4096 ]] || exit 1', 'value["nativeAuthority"] is not False',
-                         'value["sourceInputsSha256"] != os.environ["MRK_BUNDLED_RUNTIME_SOURCE_SHA256"]',
-                         '"runtimeManifestSha256": "MRK_BUNDLED_RUNTIME_MANIFEST_SHA256"',
-                         'set(value) != set(fields) | fixed', 'os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC',
-                         'os.close(fd)'):
-            self.assertIn(fragment, selected)
-        self.assertNotRegex(workflow, r"(?m)^      MRK_BUNDLED_RUNTIME_MANIFEST_SHA256:")
-        for forbidden in ("eval ", "describe-current-runtime", "|| true", "set +e", "--binding"):
-            self.assertNotIn(forbidden, selected)
-        self.assertEqual([line.strip() for line in capsule_download.split("        with:\n", 1)[1].splitlines() if line.strip()], [
-            "artifact-ids: ${{ env.MRK_MACOS_SIGNING_ARTIFACT_ID }}", "run-id: ${{ env.MRK_MACOS_SIGNING_RUN_ID }}",
-            "repository: Apdelrahman1911/mobile-release-kit", "github-token: ${{ github.token }}",
-            "path: ${{ steps.work.outputs.root }}/signed-python-transport", "merge-multiple: 'false'",
-            "digest-mismatch: error", "skip-decompress: 'false'",
-        ])
-        self.assertIn("uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", capsule_download)
-        for fragment in ("timeout-minutes: 3", "set -euo pipefail", "set -o noclobber", "umask 077",
-                         "desktop/tools/stage_macos_installed.py project-signed-python", target_argument,
-                         '--transport-root "$MRK_MACOS_WORK/signed-python-transport"',
-                         '--output "$MRK_MACOS_WORK/signed-python-capsule"'):
-            self.assertEqual(capsule_project.count(fragment), 1)
-        for fragment in ("--configured-signing", '--signed-python "$MRK_MACOS_WORK/signed-python-capsule/python3"',
-                         '--signing-receipt "$MRK_MACOS_WORK/signed-python-capsule/python-signed-receipt.json"',
-                         '--expected-signed-python "$MRK_MACOS_SIGNED_PYTHON_SHA256"',
-                         '--expected-signing-receipt "$MRK_MACOS_SIGNING_RECEIPT_SHA256"',
-                         '--expected-signing-source "$MRK_MACOS_SIGNING_SOURCE_COMMIT"',
-                         '--expected-signing-run "$MRK_MACOS_SIGNING_RUN_ID"',
-                         '--expected-signing-attempt "$MRK_MACOS_SIGNING_RUN_ATTEMPT"'):
-            self.assertEqual(runtime.count(fragment), 1)
-        for fragment in ('"signedPythonDerivation": {',
-                         '"signingSourceCommit": os.environ["MRK_MACOS_SIGNING_SOURCE_COMMIT"]',
-                         '"nominationSha256": os.environ["MRK_MACOS_SIGNING_BINDING_SHA256"]'):
-            self.assertIn(fragment, workflow)
-        self.assertNotIn("codesign", capsule_project)
-        self.assertNotIn("codesign", runtime)
-        # The three added calls are DATA only. No suffix or artifact name can
-        # authorize another body, and native signing remains a separate owner.
-        for path in ("signed-python-transport", "signed-python-capsule"):
-            self.assertNotIn("${{ steps.work.outputs.root }}/" + path + "/", exports)
-        binding = TOOL.decode((Path(__file__).absolute().parents[2] / "desktop" / TOOL.SIGNED_RUNTIME_BINDING).read_bytes())
-        self.assertEqual(set(binding), {"schemaVersion", "targets"})
-        self.assertEqual(set(binding["targets"]), set(TOOL.MAC_TARGETS))
-        for row in binding["targets"].values():
-            if row.get("state") == "unconfigured":
-                self.assertEqual(row, {"state": "unconfigured"})  # No fabricated future hash/run/M.
-            else:
-                self.assertEqual(row.get("state"), "configured")
-        return [selected, *steps[:3], capsule_download, capsule_project, runtime]
-
-
-    def test_aqua_uses_reviewed_current_source_data_before_compilation(self):
-        from tests.desktop.test_macos_candidate_parts_workflow import yaml
-        workflow = yaml(".github/workflows/desktop-macos-aqua.yml")
-        job = workflow["jobs"]["aqua"]
-        self.assertEqual(job["if"], "github.event_name == 'push' && github.ref == 'refs/heads/verify/desktop-macos-aqua'")
-        steps = job["steps"]
-        runtime = next(step for step in steps if "stage_macos_installed.py current-runtime" in step.get("run", ""))
-        compile_step = next(step for step in steps if step.get("name") == "Compile the fixed debug actual-main observer and normal embedded frontend once")
-        self.assertLess(steps.index(runtime), steps.index(compile_step))
-        for binding in ('--expected-source "$MRK_BUNDLED_RUNTIME_SOURCE_SHA256"',
-                        '--expected-manifest "$MRK_BUNDLED_RUNTIME_MANIFEST_SHA256"'):
-            self.assertIn(binding, runtime["run"])
-        for token in ("npm ci --ignore-scripts", "npm run build", "--no-default-features",
-                      "macos-installed-observation", "--test installed-shell-observation", "--no-run"):
-            self.assertIn(token, compile_step["run"])
-        self.assertNotIn("macos-installed-desktop-image", compile_step["run"])
-        self.assertNotIn("secrets.", json.dumps([runtime, compile_step]))
-
-    def test_ordinary_workflow_binds_reviewed_current_payload_before_normal_release(self):
-        from tests.desktop.test_macos_candidate_parts_workflow import yaml
-        jobs = yaml(".github/workflows/desktop-macos-update-parts.yml")["jobs"]
-        prepare = jobs["desktop26-prepare"]
-        source = next(step for step in prepare["steps"] if step.get("id") == "source")
-        self.assertEqual(source["uses"], "./.github/actions/macos-candidate-recipes/source")
-        capture = yaml(".github/actions/macos-candidate-recipes/source/action.yml")["runs"]["steps"][0]["run"]
-        for token in ("git rev-parse HEAD", "status --porcelain", "O_NOFOLLOW", "blob_digest", "source-inventory.json"):
-            self.assertIn(token, capture)
-        self.assertIn("desktop26-prepare", jobs["desktop26-image"]["needs"])
-        self.assertIn("desktop26-image", jobs["desktop26-assemble"]["needs"])
-        self.assertIn("desktop26-assemble", jobs["desktop26-notarize-payload"]["needs"])
-        self.assertIn("desktop26-notarize-payload", jobs["desktop26-installer"]["needs"])
-        sign = [step for step in jobs["desktop26-notarize-payload"]["steps"]
-                if "Notarize and staple the signed payload" in step.get("name", "")]
-        self.assertEqual(len(sign), 1)
-        self.assertIn("notarize-and-staple-the-signed-payload", sign[0]["uses"])
-
-
-    def test_ordinary_current_route_preserves_separate_installer_and_aqua_obligations(self):
-        from tests.desktop.test_macos_candidate_parts_workflow import yaml
-        ordinary = yaml(".github/workflows/desktop-macos-update-parts.yml")["jobs"]
-        image = ordinary["desktop26-image"]
-        assemble = ordinary["desktop26-assemble"]
-        app_step = next(step for step in image["steps"] if step.get("id") == "app_build")
-        handoff = next(step for step in assemble["steps"] if step.get("id") == "app_assemble")
-        self.assertIn("ordinary Desktop", app_step["name"])
-        self.assertIn("inside-out", handoff["name"])
-        self.assertIn("verify/desktop-macos-candidate", image["if"])
-        self.assertNotIn("macos-installed-observation", json.dumps(image))
-        self.assertIn("desktop26-installer", ordinary["desktop26-scripts-package"]["needs"])
-        self.assertIn("desktop26-scripts-package", ordinary["desktop26-final-package"]["needs"])
-        host = yaml(".github/workflows/desktop-macos-aqua.yml")["jobs"]["aqua"]
-        self.assertIn("verify/desktop-macos-aqua", host["if"])
-        self.assertNotIn("verify/desktop-macos-candidate", host["if"])
-        self.assertTrue(any("standard privileged Installer" in step.get("name", "") for step in host["steps"]))
-
 
 
 def android_support_fixture(root=Path("/synthetic-mrk-support")):
@@ -18094,26 +17755,6 @@ class MacAndroidSupportData(unittest.TestCase):
                     self.assertEqual({p.name for p in root.iterdir()}, set(names))
                     for name, body in zip(names, bodies): self.assertEqual((root / name).read_bytes(), body)
                 if failure == "extra": self.assertEqual((root / "unrelated").read_bytes(), b"not removed by transport")
-
-    def test_workflows_download_fixed_originals_without_configuration_or_credentials(self):
-        from tests.desktop.test_macos_candidate_parts_workflow import yaml
-        for workflow, job in (("desktop-macos-update-parts", "desktop26-prepare"),
-                              ("desktop-macos-installed", "engineering-install"), ("desktop-macos-aqua", "aqua")):
-            steps = yaml(".github/workflows/" + workflow + ".yml")["jobs"][job]["steps"]
-            downloader = next(step for step in steps if step.get("name") == "Download the fixed once-signed Android support capsule")
-            self.assertEqual(downloader["uses"], "./.github/actions/macos-retained-android-support")
-            self.assertEqual(downloader["timeout-minutes"], 3)
-            following = next(step for step in steps if step.get("name") == "Acquire and verify the two fixed Android support archives as DATA")
-            self.assertLess(steps.index(downloader), steps.index(following))
-            self.assertNotIn("secrets.", json.dumps(following))
-        artifact_step, verify_step = yaml(".github/actions/macos-retained-android-support/action.yml")["runs"]["steps"]
-        self.assertEqual(artifact_step["with"]["repository"], "Apdelrahman1911/mobile-release-kit")
-        self.assertEqual(artifact_step["with"]["digest-mismatch"], "error")
-        self.assertEqual(artifact_step["with"]["merge-multiple"], "false")
-        self.assertTrue(artifact_step["with"]["artifact-ids"].isdigit())
-        self.assertTrue(artifact_step["with"]["run-id"].isdigit())
-        self.assertIn("desktop/tools/macos_android_support_retained.py", verify_step["run"])
-        self.assertNotIn("secrets.", json.dumps([artifact_step, verify_step]))
 
 
 @unittest.skipUnless(TOOL is not None, "POSIX DATA definitions only")
@@ -19361,54 +19002,6 @@ class MacNormalPreviewData(unittest.TestCase):
         self.assertEqual(diagnostic.getvalue(),
             "::error title=MRK carrier refused::group=source-binding;reason=candidate-carrier-ci-context\n")
 
-    def test_update_export_shell_arguments_failure_and_cleanup_selection(self):
-        # Only /bin/bash and a local printf stub run; no native tool or package.
-        import subprocess
-        import textwrap
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/desktop-macos-installed.yml").read_text()
-        stage = workflow_step(workflow, "Stage only the audited normal early-preview deliverables")
-        script = textwrap.dedent(stage.split("        run: |\n", 1)[1])
-        for target in TOOL.MAC_TARGETS:
-            for route in ("preview", "positive-update"):
-                for failure in (0, 17):
-                    with self.subTest(target=target, route=route, failure=failure), tempfile.TemporaryDirectory(prefix="export with spaces ") as directory:
-                        root = Path(directory); stub = root / "python stub"; log = root / "args"
-                        stub.write_text('#!/bin/bash\nprintf "%s\\0" "$@" >> "$ARGS_LOG"\nprintf "END\\0" >> "$ARGS_LOG"\nexit "$FAILURE"\n')
-                        stub.chmod(0o700)
-                        result = subprocess.run(["/bin/bash", "-c", script], cwd=root, timeout=10,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env={"PATH": "/usr/bin:/bin", "MRK_PYTHON": str(stub), "MRK_MACOS_WORK": str(root),
-                                "MRK_MACOS_TARGET": target, "MRK_EXPECTED_SHA": "a" * 40,
-                                "GITHUB_REF": "refs/heads/verify/desktop-macos-" + route,
-                                "ARGS_LOG": str(log), "FAILURE": str(failure)})
-                        self.assertEqual(result.returncode, failure, result.stderr)
-                        calls = log.read_bytes().split(b"END\0")[:-1]
-                        self.assertEqual(len(calls), 1 if failure else 2)
-                        for command, call in zip(("preview", "remove-preview"), calls):
-                            args = call.decode().rstrip("\0").split("\0")
-                            expected = ["-I", "-S", "-B", "desktop/tools/stage_macos_installed.py", command]
-                            if route == "positive-update": expected.append("--positive-update-carrier")
-                            expected += ["--target", target, "--work", str(root), "--expected-source", "a" * 40,
-                                         "--output", str(root / command)]
-                            self.assertEqual(args, expected)
-                        self.assertEqual(b"Matched installation/removal" in result.stdout, failure == 0)
-        # Exercise only the new roster selection, never destructive cleanup or
-        # a mocked native receipt. Existing path/inode/owner guards remain intact.
-        cleanup = workflow_step(workflow, "Remove only this completed preview build's disposable compiler outputs")
-        code = textwrap.dedent(cleanup.split("<<'PY_CLEAN'\n", 1)[1].split("          PY_CLEAN", 1)[0])
-        tree = ast.parse(code)
-        node = next(n for n in tree.body if isinstance(n, ast.If) and "positive-update" in ast.unparse(n.test))
-        selected = compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), "<cleanup-update-selection>", "exec")
-        for route, binding, expected in (("positive-update", {"scope": TOOL._UPDATE_DISTRIBUTION_SCOPE, "instrumented": False}, ("update-p0-bootstrap",)),
-                ("preview", {}, ("saved-checks",)), ("positive-update", {"scope": "normal-macos-early-preview", "instrumented": False}, None),
-                ("positive-update", {"scope": TOOL._UPDATE_DISTRIBUTION_SCOPE, "instrumented": True}, None)):
-            namespace = {"os": SimpleNamespace(environ={"GITHUB_REF": "refs/heads/verify/desktop-macos-" + route}),
-                         "binding": binding, "stems": ("saved-checks",)}
-            if expected is None:
-                with self.assertRaises(ValueError): exec(selected, namespace)
-            else:
-                exec(selected, namespace); self.assertEqual(namespace["stems"], expected)
-
     def test_positive_update_export_requires_current_update_and_closed_credentials(self):
         # Reuse the existing inert signed/native fixture; this tests actual exporter
         # logic, not Mac signatures, Installer, Keychain or update qualification.
@@ -19810,24 +19403,6 @@ class MacNormalPreviewData(unittest.TestCase):
                     with self.assertRaises(FileNotFoundError):
                         TOOL.preview_command(SimpleNamespace(work=work, output=work / "preview", expected_source="a" * 40, target=target))
                     output.assert_not_called()  # Old distribution image was present; no fallback.
-
-    def test_preview_route_targets_only_unrelated_groups_and_retains_package_gates(self):
-        from tests.desktop.test_macos_candidate_parts_workflow import yaml
-        workflow = yaml(".github/workflows/desktop-macos-installed.yml")
-        engineering = workflow["jobs"]["engineering-install"]
-        self.assertIn("verify/desktop-macos-preview", engineering["if"])
-        self.assertNotIn("verify/desktop-macos-installed'", engineering["if"])
-        self.assertNotIn("verify/desktop-macos-candidate", engineering["if"])
-        steps = engineering["steps"]
-        by_id = {step["id"]: step for step in steps if "id" in step}
-        self.assertLess(steps.index(by_id["source"]), steps.index(by_id["app_build"]))
-        self.assertLess(steps.index(by_id["app_build"]), steps.index(by_id["package_install"]))
-        self.assertLess(steps.index(by_id["package_install"]), steps.index(by_id["finalize_image"]))
-        self.assertFalse(by_id["package_install"].get("continue-on-error", False))
-        self.assertNotIn("always()", by_id["package_install"].get("if", ""))
-        permits = yaml(".github/workflows/desktop-macos-p0-readonly-enrollment.yml")
-        self.assertNotIn("refs/heads/verify/desktop-macos-installed", json.dumps(permits))
-        self.assertIn("verify/desktop-macos-p0-readonly-enrollment", json.dumps(permits))
 
 
 class PersistentVolumeIdentityTests(unittest.TestCase):

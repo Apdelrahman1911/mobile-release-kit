@@ -92,9 +92,9 @@ class LaunchSmokeSourceTests(unittest.TestCase):
             self.assertNotIn(forbidden, M.WINDOWS_JXA)
 
     def test_both_modes_are_wired_in_the_workflow(self):
-        workflow = (ROOT / ".github/workflows/desktop-macos-update-check.yml").read_text()
-        self.assertIn("mode: [update, fresh, remove, uninstaller]", workflow)
-        self.assertIn('--mode "${{ matrix.mode }}"', workflow)
+        workflow = (ROOT / ".github/workflows/macos-release-linux.yml").read_text()
+        self.assertIn("mode: [fresh, update, remove, uninstaller, delete-data, fresh-published, prepare-quit]", workflow)
+        self.assertIn('desktop/tools/macos_update_check.py --selection "$work/selection.json" --work "$work" --mode "$mode"', workflow)
         source = (ROOT / "desktop/tools/macos_update_check.py").read_text()
         self.assertIn('choices=("update", "fresh", "remove", "uninstaller",', source)
         # The installed-only uninstaller mode never runs or claims a live removal.

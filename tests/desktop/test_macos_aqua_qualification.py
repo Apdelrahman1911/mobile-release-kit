@@ -45,15 +45,7 @@ def assert_public_verification_upload(test, block):
 
 
 def aqua_headless_source():
-    """Fixed helper SOURCE with the actual same-shell caller, never execution."""
-    workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text(encoding="utf-8")
-    marker = "      - name: Compile headless Mac libraries and run the exact selected DATA regressions first\n"
-    if workflow.count(marker) != 1:
-        raise AssertionError("fixed aqua_headless_source step")
-    step = workflow.split(marker, 1)[1].split("      - name: ", 1)[0]
-    key = "        run: |\n"
-    if step.count(key) != 1 or step.split(key, 1)[1].rstrip("\n") != "          builtin source ./desktop/tools/macos_aqua_headless_data.sh":
-        raise AssertionError("fixed aqua_headless_source same-shell caller")
+    """Fixed helper SOURCE, never execution."""
     source = (PATH.parents[2] / "desktop/tools/macos_aqua_headless_data.sh").read_text(encoding="utf-8")
     # Keep legacy SOURCE assertions literal without replacing raw YAML policy.
     return "".join("          " + line if line.strip() else line
@@ -61,15 +53,7 @@ def aqua_headless_source():
 
 
 def aqua_wrapping_source():
-    """Fixed helper SOURCE with the actual same-shell caller, never execution."""
-    workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text(encoding="utf-8")
-    marker = "      - name: Compile native wrapping variants once and run fixed cohorts and creator-reader pair\n"
-    if workflow.count(marker) != 1:
-        raise AssertionError("fixed aqua_wrapping_source step")
-    step = workflow.split(marker, 1)[1].split("      - name: ", 1)[0]
-    key = "        run: |\n"
-    if step.count(key) != 1 or step.split(key, 1)[1].rstrip("\n") != "          builtin source ./desktop/tools/macos_aqua_wrapping_private.sh":
-        raise AssertionError("fixed aqua_wrapping_source same-shell caller")
+    """Fixed helper SOURCE, never execution."""
     source = (PATH.parents[2] / "desktop/tools/macos_aqua_wrapping_private.sh").read_text(encoding="utf-8")
     # Keep legacy SOURCE assertions literal without replacing raw YAML policy.
     return "".join("          " + line if line.strip() else line
@@ -4322,10 +4306,6 @@ class IOSAquaDataTests(unittest.TestCase):
         self.assertNotIn(".lock()", permits)
         self.assertIn("claimed.compare_exchange(before, after, Ordering::SeqCst, Ordering::SeqCst)", child)
         self.assertIn("!self.permits() || !claim_observation_slot(self.case, &self.claimed, index)", child)
-        workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        self.assertIn("macos_aqua_qualification.py --scope project-fields", workflow)
-        self.assertIn("macos_aqua_qualification.py --scope ios-current-synthetic", workflow)
-        self.assertIn('"ios-current-synthetic": ("nine-current-ios-Aqua-engineering-cases", [' + ", ".join('"' + case + '"' for case in M.IOS_CURRENT_CASES) + "])", workflow)
 
     def test_five_reports_and_dynamic_original_ids_are_closed_and_bounded(self):
         for case in M.IOS_CASES:
@@ -6643,377 +6623,6 @@ class ProjectFieldsAquaDataTests(unittest.TestCase):
 
 
 class XcodeInstalledClassificationWorkflowTests(unittest.TestCase):
-    def test_source_fixed_read_only_route_excludes_every_build_and_keeps_failure_post(self):
-        workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        actual_source = workflow + aqua_headless_source() + aqua_wrapping_source()
-        self.assertEqual(workflow.count("      MRK_MACOS_AQUA_SCOPE: ${{ matrix.scope }}\n"), 1)
-        self.assertNotIn("workflow_dispatch", actual_source)
-        steps = {}
-        for block in workflow.split("      - name: ")[1:]:
-            name, body = block.split("\n", 1)
-            self.assertNotIn(name, steps)
-            steps[name] = body
-        # Literal run-size contract; raw policy is never replaced by helper SOURCE.
-        for raw in steps.values():
-            if "        run: |\n" in raw:
-                lines = raw.split("        run: |\n", 1)[1].splitlines(keepends=True)
-                decoded = "".join(line[10:] if line.startswith("          ") else line for line in lines).rstrip("\n") + "\n"
-                self.assertLessEqual(len(decoded), 21000)
-        admitted = {
-            "Admit only this exact disposable-hosted source route",
-            "Check out exact reviewed source without retained credentials",
-            "Select DATA stager Python, not the packaged interpreter",
-            "Reserve fresh private work before every candidate and toolchain query",
-            "Bind the complete reviewed first-party checkout before compilation",
-        }
-        legacy = {
-            "Select the fixed configured signed runtime before any payload download",
-            "Download only the configured signed Python capsule",
-            "Project the configured capsule as DATA without executing it",
-            "Select fixed frontend compiler",
-            "Record exact source and actual tool bindings only after route admission",
-            "Check current owner pins before native preparation",
-            "Fail fast on native Scripts ownership and package format (never Installer)",
-            "Acquire and verify the two fixed Android support archives as DATA",
-            "Download the fixed once-signed Android support capsule",
-            "Admit only a fresh independently pinned Python transport destination",
-            "Download the independently accepted fresh Python transport",
-            "Project the pinned fresh Python transport without executing it",
-            "Prepare the current payload from the independently accepted fresh Python supplier",
-            "Require the fixed SOURCE producer identity and release before ordinary signing",
-            "Build and sign the fixed resident image and C facades",
-            "Build and sign the separate fixed vault helper before binding the app",
-            "Compile the fixed debug actual-main observer and normal embedded frontend once",
-            "Assemble the instrumented observation app with SOURCE-selected signing",
-            "Bind this signed app and current-source runtime into fresh Installer DATA",
-            "Build the fixed one-shot root Installer and scripts-only package",
-            "Sign and notarize the completed scripts-only Installer package before final P",
-            "Application installation uses only standard privileged Installer; app and Python stay nonroot",
-            "Verify source stayed unchanged; retire only disposable owned build output",
-        }
-        toolchain = {
-            "Install and verify the pinned Mac Rust toolchain":
-                "success() && (env.MRK_MACOS_AQUA_SCOPE == 'project-fields' || env.MRK_MACOS_AQUA_SCOPE == 'ios-current-synthetic' || env.MRK_MACOS_AQUA_SCOPE == 'android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'project-fields-android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping' || env.MRK_MACOS_AQUA_SCOPE == 'installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping-installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'wrapping-keychain-private' || env.MRK_MACOS_AQUA_SCOPE == 'android-registration-lifecycle' || env.MRK_MACOS_AQUA_SCOPE == 'project-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'ios-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'doctor-preflight2' || env.MRK_MACOS_AQUA_SCOPE == 'local-edits3')",
-        }
-        classifiers = {
-            "Classify installed Xcode originals without preparing or selecting a toolchain":
-                "success() && env.MRK_MACOS_AQUA_SCOPE == 'xcode-installed-classification'",
-            "Recheck admitted classification/private-native source even after an incomplete observation":
-                "always() && (env.MRK_MACOS_AQUA_SCOPE == 'xcode-installed-classification' || env.MRK_MACOS_AQUA_SCOPE == 'wrapping-keychain-private' || env.MRK_MACOS_AQUA_SCOPE == 'android-registration-lifecycle') && steps.source.outcome == 'success'",
-            "Preserve bounded classification DATA and original workflow exit evidence":
-                "always() && env.MRK_MACOS_AQUA_SCOPE == 'xcode-installed-classification' && steps.source.outcome == 'success' && steps.public_evidence.outcome == 'success'",
-        }
-        private = {
-            "Compile native wrapping variants once and run fixed cohorts and creator-reader pair":
-                "success() && env.MRK_MACOS_AQUA_SCOPE == 'wrapping-keychain-private'",
-            "Preserve bounded private-cohort public facts and compiler-only diagnostics":
-                "always() && env.MRK_MACOS_AQUA_SCOPE == 'wrapping-keychain-private' && steps.source.outcome == 'success' && steps.public_evidence.outcome == 'success'",
-        }
-        scoped = {
-            "Prepare only the fixed disposable Xcode ancestor before any worker": "ios-current-synthetic",
-            "One project-field Aqua journey through the reviewed original invocation owner": "project-fields",
-            "One Android-input Aqua journey through the reviewed original invocation owner": "android-inputs",
-            "Three ordinary Mac capacity DATA cases from the same compiled app-test original": "vault-helper-shipping",
-            "One installed no-GO shipping-helper gate-custody control before any Aqua entry": "vault-helper-shipping",
-            "Three serial shipping-helper journeys through the original document and invocation owner": "vault-helper-shipping",
-            "One installation-inspection Aqua journey through the reviewed original invocation owner": "installation-inspection",
-            "Check pending recovery behavior before native preparation": "project-recovery-pending",
-            "One real pending iOS build-input recovery through ordinary Inspect and explicit Recover": "project-recovery-pending",
-            "Check pending account SOURCE and DATA contracts before native preparation": "ios-recovery-pending",
-            "One real pending account recovery through ordinary Inspect and exact Recover": "ios-recovery-pending",
-            "Nine serial current-iOS Aqua cases through the reviewed original invocation owner": "ios-current-synthetic",
-            "Two serial doctor and saved offline Aqua journeys through the reviewed original invocation owner": "doctor-preflight2",
-            "Three serial local-edit Aqua journeys through the reviewed original invocation owner": "local-edits3",
-        }
-        lifecycle = {
-            "Compile headless Mac libraries and run the exact selected DATA regressions first":
-                "success() && (env.MRK_MACOS_AQUA_SCOPE == 'project-fields' || env.MRK_MACOS_AQUA_SCOPE == 'ios-current-synthetic' || env.MRK_MACOS_AQUA_SCOPE == 'android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'project-fields-android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping' || env.MRK_MACOS_AQUA_SCOPE == 'installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping-installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'android-registration-lifecycle' || env.MRK_MACOS_AQUA_SCOPE == 'project-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'ios-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'doctor-preflight2' || env.MRK_MACOS_AQUA_SCOPE == 'local-edits3')",
-            "Export bounded diagnostics without altering original command evidence":
-                "always() && steps.work.outputs.root != '' && (env.MRK_MACOS_AQUA_SCOPE == 'project-fields' || env.MRK_MACOS_AQUA_SCOPE == 'ios-current-synthetic' || env.MRK_MACOS_AQUA_SCOPE == 'android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'project-fields-android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping' || env.MRK_MACOS_AQUA_SCOPE == 'installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping-installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'android-registration-lifecycle' || env.MRK_MACOS_AQUA_SCOPE == 'project-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'ios-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'doctor-preflight2' || env.MRK_MACOS_AQUA_SCOPE == 'local-edits3')",
-            "Preserve bounded Android lifecycle results and original workflow exit evidence":
-                "always() && env.MRK_MACOS_AQUA_SCOPE == 'android-registration-lifecycle' && steps.source.outcome == 'success' && steps.public_evidence.outcome == 'success'",
-        }
-        projectors = {"Project closed public verification facts without raw originals":
-                      "always() && steps.work.outputs.root != ''"}
-        legacy_exports = {
-            "Preserve bounded original evidence; upload alone is not an Aqua pass",
-        }
-        self.assertEqual(set(steps), admitted | legacy | set(toolchain) | set(classifiers) | set(private) | set(scoped) | set(lifecycle) | set(projectors) | legacy_exports)
-        for name, body in steps.items():
-            gates = [line.strip() for line in body.splitlines() if line.startswith("        if:")]
-            if name in admitted:
-                expected = []
-            elif name in toolchain:
-                expected = ["if: " + toolchain[name]]
-            elif name in classifiers:
-                expected = ["if: " + classifiers[name]]
-            elif name in private:
-                expected = ["if: " + private[name]]
-            elif name in lifecycle:
-                expected = ["if: " + lifecycle[name]]
-            elif name in projectors:
-                expected = ["if: " + projectors[name]]
-            elif name in scoped:
-                selection = "env.MRK_MACOS_AQUA_SCOPE == " + repr(scoped[name])
-                if scoped[name] in ("project-fields", "android-inputs"):
-                    selection = "(" + selection + " || env.MRK_MACOS_AQUA_SCOPE == 'project-fields-android-inputs')"
-                elif scoped[name] in ("vault-helper-shipping", "installation-inspection"):
-                    selection = "(" + selection + " || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping-installation-inspection')"
-                expected = ["if: success() && " + selection]
-            else:
-                prefix = "always() && steps.work.outputs.root != ''" if name in legacy_exports else "success()"
-                expected = ["if: " + prefix + " && (env.MRK_MACOS_AQUA_SCOPE == 'project-fields' || env.MRK_MACOS_AQUA_SCOPE == 'ios-current-synthetic' || env.MRK_MACOS_AQUA_SCOPE == 'android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'project-fields-android-inputs' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping' || env.MRK_MACOS_AQUA_SCOPE == 'installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping-installation-inspection' || env.MRK_MACOS_AQUA_SCOPE == 'project-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'ios-recovery-pending' || env.MRK_MACOS_AQUA_SCOPE == 'doctor-preflight2' || env.MRK_MACOS_AQUA_SCOPE == 'local-edits3')"]
-            if name in legacy_exports:
-                expected = [gate + " && steps.public_evidence.outcome == 'success'" for gate in expected]
-            with self.subTest(step=name):
-                self.assertEqual(gates, expected)
-        clock = steps["Install and verify the pinned Mac Rust toolchain"]
-        self.assertNotIn("xcode-installed-classification", clock)
-        self.assertIn("timeout-minutes: 8", clock)
-        self.assertEqual(actual_source.count('rustup toolchain install "$RUSTUP_TOOLCHAIN"'), 1)
-        self.assertIn("aarch64-apple-darwin:1.98.1|x86_64-apple-darwin:1.98.0", clock)
-        self.assertIn("--profile minimal --no-self-update", clock)
-        self.assertNotIn("rustup update", actual_source)
-        self.assertNotIn("rustup override", actual_source)
-        self.assertLess(workflow.index("Bind the complete reviewed first-party checkout before compilation"), workflow.index("Install and verify the pinned Mac Rust toolchain"))
-        self.assertLess(workflow.index("Install and verify the pinned Mac Rust toolchain"), workflow.index("Compile headless Mac libraries"))
-        for required in ("('toolchains/' + rust_release + '-' + build_target + '/bin')", "line.partition(':')[0].strip() == 'commit-hash'",
-                         "line.partition(':')[0].strip() == 'release'", "line.partition(':')[0].strip() == 'host'", "RUSTUP_AUTO_INSTALL='0'",
-                         "owner = qualification.load_owner(checkout)", "pending_call = True",
-                         "pending_call = False", "if not pending_call:", "no_configuration(); check_originals()",
-                         "('config', 'config.toml', 'credentials', 'credentials.toml')",
-                         "timeout=15, capture=True, text=False, output_limit=4096"):
-            self.assertIn(required, clock)
-        for required in ("machines = {'aarch64-apple-darwin': 'arm64', 'x86_64-apple-darwin': 'x86_64'}",
-                         "if build_target not in machines:", "os.uname().machine == machines[build_target]"):
-            self.assertIn(required, clock)
-        self.assertEqual(clock.count("result = owner.run_owned("), 1)
-        self.assertEqual(clock.count("for tool in ('rustc', 'cargo'):"), 1)
-        self.assertLess(clock.index("no_configuration(); check_originals()"), clock.index("result = owner.run_owned("))
-        self.assertLess(clock.index("row['closed'] = True"), clock.index("print('Fixed direct Rust' + rust_release"))
-
-        # Evaluate only these shape-pinned pure predicates, never a workflow
-        # block, command, import, configuration read or source-selected callable.
-        expected_tuples = {
-            "aarch64-apple-darwin": ("1.98.1", "48a229ceaefd4985c50990b14116b6d856af0985"),
-            "x86_64-apple-darwin": ("1.98.0", "88d9e12ae178fab0fb5cc050a94da85685d449ea"),
-        }
-        def program(block, marker):
-            opening, closing = "<<'" + marker + "'\n", "\n          " + marker
-            self.assertEqual(block.count(opening), 1)
-            body = block.split(opening, 1)[1].split(closing, 1)[0]
-            rows = body.splitlines()
-            self.assertTrue(all(not row or row.startswith(" " * 10) for row in rows))
-            parsed = ast.parse("\n".join(row[10:] for row in rows))
-            maps = [node.value for node in ast.walk(parsed) if isinstance(node, ast.Assign)
-                    and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-                    and node.targets[0].id == "rust_tuples"]
-            self.assertEqual(len(maps), 1)
-            self.assertEqual(ast.literal_eval(maps[0]), expected_tuples)
-            return parsed
-        def need_predicate(parsed, reason):
-            values = [node.args[0] for node in ast.walk(parsed) if isinstance(node, ast.Call)
-                      and isinstance(node.func, ast.Name) and node.func.id == "need" and len(node.args) == 2
-                      and isinstance(node.args[1], ast.Constant) and node.args[1].value == reason]
-            self.assertEqual(len(values), 1)
-            return values[0]
-        def refusal_predicate(parsed, reason):
-            values = [node.test for node in ast.walk(parsed) if isinstance(node, ast.If) and len(node.body) == 1
-                      and isinstance(node.body[0], ast.Raise) and isinstance(node.body[0].exc, ast.Call)
-                      and isinstance(node.body[0].exc.func, ast.Name) and node.body[0].exc.func.id == "ValueError"
-                      and len(node.body[0].exc.args) == 1 and isinstance(node.body[0].exc.args[0], ast.Constant)
-                      and node.body[0].exc.args[0].value == reason]
-            self.assertEqual(len(values), 1)
-            return values[0]
-        for filename in ("desktop-macos-installed.yml", "desktop-macos-aqua.yml"):
-            source = (PATH.parents[2] / ".github/workflows" / filename).read_text()
-            direct_source = source
-            if filename == "desktop-macos-installed.yml":
-                script = (PATH.parents[2] / "desktop/tools/macos_installed_direct_rust.sh").read_text()
-                direct_source = ''.join('          ' + line for line in script.splitlines(keepends=True))
-            direct = program(direct_source, "PY_DIRECT_RUST")
-            stages = [("direct", [
-                (need_predicate(direct, "direct-rust-version-host"),
-                 "lines[0].startswith(tool + ' ') and [line for line in lines if line.partition(':')[0].strip() == 'release'] == ['release: ' + rust_release] and [line for line in lines if line.partition(':')[0].strip() == 'host'] == ['host: ' + build_target]", False, False),
-                (need_predicate(direct, "direct-rust-clock-commit"),
-                 "[line for line in lines if line.partition(':')[0].strip() == 'commit-hash'] == ['commit-hash: ' + rust_commit]", False, True),
-            ])]
-            if filename == "desktop-macos-installed.yml":
-                later = program(source, "PY_EFFECTIVE_RUST")
-                stages.append(("effective", [
-                    (refusal_predicate(later, "effective tool version output refused"),
-                     "not output.startswith(tool + ' ') or [line for line in lines if line.partition(':')[0].strip() == 'release'] != ['release: ' + rust_release] or [line for line in lines if line.partition(':')[0].strip() == 'host'] != ['host: ' + build_target]", True, False),
-                    (refusal_predicate(later, "effective compiler differs from reviewed Apple clock binding"),
-                     "tool == 'rustc' and [line for line in lines if line.partition(':')[0].strip() == 'commit-hash'] != ['commit-hash: ' + rust_commit]", True, False),
-                ]))
-            else:
-                block = source.split("      - name: Record exact source and actual tool bindings only after route admission\n", 1)[1].split("      - name: ", 1)[0]
-                later = program(block, "PY")
-                stages.append(("source-binding", [(refusal_predicate(later, "direct Rust source binding differs from admitted image"),
-                    "not output.startswith(name + ' ') or [line for line in lines if line.partition(':')[0].strip() == 'release'] != ['release: ' + rust_release] or [line for line in lines if line.partition(':')[0].strip() == 'host'] != ['host: ' + build_target] or name == 'rustc' and [line for line in lines if line.partition(':')[0].strip() == 'commit-hash'] != ['commit-hash: ' + rust_commit]", True, False)]))
-            # Each original query must refuse on its own; one stronger earlier
-            # admission must not hide a weaker later record's predicate.
-            for stage, specs in stages:
-                predicates = []
-                for actual, expected, inverted, rust_only in specs:
-                    self.assertEqual(ast.dump(actual, include_attributes=False), ast.dump(ast.parse(expected, mode="eval").body, include_attributes=False))
-                    predicates.append((compile(ast.Expression(actual), "<fixed-inert-rust-predicate>", "eval"), inverted, rust_only))
-                for target, (release, commit) in expected_tuples.items():
-                    other = "x86_64-apple-darwin" if target == "aarch64-apple-darwin" else "aarch64-apple-darwin"
-                    for tool in ("rustc", "cargo"):
-                        lines = [tool + " " + release + " (inert)", "release: " + release, "host: " + target, "commit-hash: " + commit]
-                        cases = [("valid", lines), ("wrong-tool", ["other " + release, *lines[1:]])]
-                        fields = [("release", 1, expected_tuples[other][0]), ("host", 2, other)]
-                        if tool == "rustc": fields.append(("commit-hash", 3, expected_tuples[other][1]))
-                        for field, index, wrong in fields:
-                            cases.extend([
-                                ("wrong-" + field, [*lines[:index], field + ": " + wrong, *lines[index+1:]]),
-                                ("missing-" + field, [*lines[:index], *lines[index+1:]]),
-                                ("repeated-" + field, lines + [lines[index]]),
-                                ("conflicting-" + field, lines + [field + ": " + wrong]),
-                                ("spacing-" + field, [*lines[:index], lines[index].replace(": ", ":  "), *lines[index+1:]]),
-                                ("key-spacing-" + field, lines + [" " + field + " : " + wrong]),
-                            ])
-                        if tool == "cargo":
-                            cases.append(("cargo-commit-unpinned", [*lines[:3], "commit-hash: independently-unpinned"]))
-                        for label, observed in cases:
-                            variables = dict(tool=tool, name=tool, build_target=target, rust_release=release,
-                                             rust_commit=commit, lines=observed, output="\n".join(observed))
-                            admitted = all(bool(eval(code, {"__builtins__": {}}, variables)) != inverted
-                                           for code, inverted, rust_only in predicates if not rust_only or tool == "rustc")
-                            with self.subTest(workflow=filename, stage=stage, target=target, tool=tool, mutation=label):
-                                self.assertEqual(admitted, label in ("valid", "cargo-commit-unpinned"))
-        for forbidden in ("shutil.which", ".resolve(", "CARGO_NET_OFFLINE=", "cargo fetch", "os.chmod", "os.unlink", "os.mkdir"):
-            self.assertNotIn(forbidden, clock)
-        direct = "/Users/runner/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/cargo"
-        for name in ("Compile headless Mac libraries and run the exact selected DATA regressions first",
-                     "Compile native wrapping variants once and run fixed cohorts and creator-reader pair",
-                     "Build and sign the separate fixed vault helper before binding the app",
-                     "Compile the fixed debug actual-main observer and normal embedded frontend once",
-                     "Build the fixed one-shot root Installer and scripts-only package"):
-            selected_direct = direct if name == "Compile native wrapping variants once and run fixed cohorts and creator-reader pair" else '"/Users/runner/.rustup/toolchains/${RUSTUP_TOOLCHAIN}-$MRK_MACOS_TARGET/bin/cargo"'
-            selected_source = (aqua_wrapping_source() if name == "Compile native wrapping variants once and run fixed cohorts and creator-reader pair"
-                               else aqua_headless_source() if name == "Compile headless Mac libraries and run the exact selected DATA regressions first"
-                               else steps[name])
-            self.assertIn(selected_direct, selected_source)
-            self.assertNotIn('["cargo",', selected_source)
-        mixed = steps["Compile the fixed debug actual-main observer and normal embedded frontend once"]
-        self.assertLess(mixed.index("npm run build"), mixed.index('PATH="/Users/runner/.rustup/toolchains/${RUSTUP_TOOLCHAIN}-$MRK_MACOS_TARGET/bin:/usr/bin:/bin:/usr/sbin:/sbin"'))
-        self.assertIn('RUSTC="/Users/runner/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/rustc"', aqua_wrapping_source())
-        classify = steps["Classify installed Xcode originals without preparing or selecting a toolchain"]
-        self.assertIn("timeout-minutes: 2", classify)
-        self.assertIn("shell: /usr/bin/env -i /bin/bash --noprofile --norc -e -o pipefail {0}", classify)
-        self.assertIn("exec /usr/bin/env -i", classify)
-        self.assertIn("'${{ steps.python.outputs.python-path }}' -I -S -B", classify)
-        command = "/Users/runner/work/mobile-release-kit/mobile-release-kit/desktop/tools/macos_xcode_host_preparation.py --classify-installed --target '${{ matrix.target }}'"
-        self.assertEqual([line.strip() for line in classify.splitlines() if "macos_xcode_host_preparation.py" in line], [command])
-        for forbidden in ("sudo", "xcodebuild", "xcrun", "cargo", "npm", "continue-on-error", "set +e", "|| true", "rm -"):
-            self.assertNotIn(forbidden, classify)
-        admission = steps["Admit only this exact disposable-hosted source route"]
-        self.assertIn('if [[ "$MRK_MACOS_AQUA_SCOPE" != xcode-installed-classification && "$MRK_MACOS_AQUA_SCOPE" != wrapping-keychain-private && "$MRK_MACOS_AQUA_SCOPE" != android-registration-lifecycle ]]; then', admission)
-        self.assertIn("        id: source\n", steps["Bind the complete reviewed first-party checkout before compilation"])
-        post = steps["Recheck admitted classification/private-native source even after an incomplete observation"]
-        self.assertIn("git -c core.fsmonitor=false diff --exit-code HEAD --", post)
-        self.assertIn("status --porcelain=v1 --untracked-files=all", post)
-        self.assertIn('[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]', post)
-        self.assertNotIn("success()", post)
-        self.assertNotIn("rm -", post)
-        upload = steps["Preserve bounded classification DATA and original workflow exit evidence"]
-        assert_public_verification_upload(self, upload)
-        self.assertIn("if-no-files-found: error", upload)
-
-        # Nonpackage classifiers/private/lifecycle routes choose no protected
-        # identity environment and never receive a credential-bearing step.
-        environment_line = next(line for line in workflow.splitlines() if line.startswith("    environment: "))
-        self.assertTrue(environment_line.endswith("&& 'macos-developer-id' || 'macos-engineering' }}"))
-        for excluded in ("xcode-installed-classification", "wrapping-keychain-private", "android-registration-lifecycle"):
-            self.assertNotIn(excluded, environment_line)
-        for name, body in steps.items():
-            if "secrets.MRK_MACOS_DEVELOPER_ID_" in body:
-                gate = next(line for line in body.splitlines() if line.startswith("        if:"))
-                for excluded in ("xcode-installed-classification", "wrapping-keychain-private", "android-registration-lifecycle"):
-                    self.assertNotIn(excluded, gate)
-        self.assertNotIn("MRK_MACOS_DEVELOPER_ID_", classify + post + upload)
-
-    def test_selected_scope_keeps_unique_artifacts_and_three_private_variants(self):
-        workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        actual_source = workflow + aqua_headless_source() + aqua_wrapping_source()
-        header = workflow.split("    steps:\n", 1)[0]
-        expected_job = (
-            '  aqua:\n    if: github.event_name == \'push\' && github.ref == \'refs/heads/verify/desktop-macos-aqua\'\n    name: aqua-${{ matrix.scope }}-${{ matrix.target }}\n    environment: ${{ contains(fromJSON(\'["project-fields","ios-current-synthetic","android-inputs","project-fields-android-inputs","vault-helper-shipping","installation-inspection","vault-helper-shipping-installation-inspection","project-recovery-pending","ios-recovery-pending","doctor-preflight2","local-edits3"]\'), matrix.scope) && \'macos-developer-id\' || \'macos-engineering\' }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix:\n        include:\n          - scope: wrapping-keychain-private\n            target: aarch64-apple-darwin\n            runner: macos-26\n            supplier_receipt: \'2f9cf013c0598b08e89fd9b26d1d74d8ab08be2c22c152ae27cb3219139cd81d\'\n            supplier_tar: \'ff7883185cf8226e9366b1ee9a3dcb3eb8ee761dbc1f697f952510a6bd858695\'\n            supplier_source: \'158cdff422e3837f7ab5e6192af76a578faf6fab\'\n            supplier_run: \'37467019389\'\n            supplier_attempt: \'1\'\n            supplier_artifact: \'11415902210\'\n    runs-on: ${{ matrix.runner }}\n    timeout-minutes: ${{ matrix.scope == \'doctor-preflight2\' && 212 || contains(fromJSON(\'["project-fields","ios-current-synthetic","android-inputs","project-fields-android-inputs","vault-helper-shipping","installation-inspection","vault-helper-shipping-installation-inspection","project-recovery-pending","ios-recovery-pending","doctor-preflight2","local-edits3"]\'), matrix.scope) && 137 || 75 }}\n'
-        )
-        self.assertEqual(header.split("jobs:\n", 1)[1].split("    env:\n", 1)[0], expected_job)
-        self.assertIn("on:\n  push:\n    branches:\n      - verify/desktop-macos-aqua\n", header)
-        self.assertIn("permissions:\n  contents: read\n  actions: read\n", header)
-        self.assertIn("concurrency:\n  group: desktop-macos-aqua-${{ github.ref }}\n  cancel-in-progress: false\n", header)
-        for line in (
-            "      MRK_EXPECTED_SHA: ${{ github.sha }}\n",
-            "      MRK_MACOS_INSTALL_SOURCE_COMMIT: ${{ github.sha }}\n",
-            "      MRK_MACOS_AQUA_SCOPE: ${{ matrix.scope }}\n",
-        ):
-            self.assertEqual(header.count(line), 1)
-        for forbidden in ("workflow_dispatch", "continue-on-error"):
-            self.assertNotIn(forbidden, actual_source)
-        steps = dict(block.split("\n", 1) for block in workflow.split("      - name: ")[1:])
-        compiler = "Compile the fixed debug actual-main observer and normal embedded frontend once"
-        self.assertEqual(workflow.count("      - name: " + compiler + "\n"), 1)
-        self.assertEqual(steps[compiler].count('"/Users/runner/.rustup/toolchains/${RUSTUP_TOOLCHAIN}-$MRK_MACOS_TARGET/bin/cargo" test --locked'), 1)
-        self.assertEqual(steps[compiler].count("npm run build"), 1)
-        private = steps["Compile native wrapping variants once and run fixed cohorts and creator-reader pair"]
-        self.assertIn("if: success() && env.MRK_MACOS_AQUA_SCOPE == 'wrapping-keychain-private'", private)
-        private = aqua_wrapping_source()
-        for required in (
-            'for role, features, flags in (("normal", [], ""), ("observer", ["installed-observation"], ""),\n'
-            '                                            ("qualification", ["installed-observation"], "--cfg mrk_wrapping_keychain_qualification")):',
-            'target = work / ("wrapping-" + role + "-target")',
-            'environment = dict(build_env, CARGO_TARGET_DIR=str(target), RUSTFLAGS=flags)',
-            'argv = ["/Users/runner/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/cargo", "test", "--locked", "--no-default-features", "--jobs", "2",',
-            '"--manifest-path", str(native / "Cargo.toml"),',
-            '"--lib", "--no-run", "--message-format=json"]',
-            'owner = qualification.load_owner(checkout)',
-            'name = "common"',
-        ):
-            self.assertIn(required, private)
-        self.assertEqual(private.count('name = "common"'), 1)
-        self.assertNotIn("npm", private)
-        self.assertNotIn("sudo", private)
-        artifact_prefix = "desktop-macos-aqua-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-"
-        primary_upload = steps["Preserve bounded original evidence; upload alone is not an Aqua pass"]
-        private_upload = steps["Preserve bounded private-cohort public facts and compiler-only diagnostics"]
-        self.assertIn("name: " + artifact_prefix + "${{ env.MRK_MACOS_AQUA_SCOPE }}-${{ matrix.target }}", primary_upload)
-        self.assertIn("name: " + artifact_prefix + "wrapping-keychain-private", private_upload)
-        resolved = [artifact_prefix + "local-edits3-" + target
-                    for target in ("aarch64-apple-darwin", "x86_64-apple-darwin")]
-        resolved.append(artifact_prefix + "wrapping-keychain-private")
-        self.assertEqual(len(set(resolved)), 3)
-        assert_public_verification_upload(self, primary_upload)
-        assert_public_verification_upload(self, private_upload)
-        for upload in (primary_upload, private_upload):
-            self.assertIn("if-no-files-found: error", upload)
-        # Exact private leaves exclude native stdout/stderr, the fixture, binaries
-        # and Keychain bytes; upload success cannot replace any original result.
-        native = PATH.parents[2] / "desktop/native/macos-installed-native/src"
-        fixture = (native / "wrapping_keychain_fixture.m").read_text()
-        rust = (native / "wrapping_keychain_fixture.rs").read_text()
-        save_acl = fixture.split("static int mrk_q_save_acl(", 1)[1].split("static int mrk_q_acl_entry(", 1)[0]
-        restore_acl = fixture.split("static int mrk_q_restore_acl(", 1)[1].split("static int mrk_q_mode(", 1)[0]
-        self.assertNotIn("acl_delete_fd_np(", fixture)
-        self.assertIn("m->removal = filesec_init()", save_acl)
-        self.assertIn("filesec_set_property(m->removal, FILESEC_ACL, _FILESEC_REMOVE_ACL)", save_acl)
-        self.assertIn("acl_set_fd_np(fd, m->original, ACL_TYPE_EXTENDED) : fchmodx_np(fd, m->removal)", restore_acl)
-        self.assertNotIn("fchmodx_np(fd, m->filesec)", restore_acl)
-        self.assertNotIn("fchmod(", restore_acl)
-        self.assertLess(restore_acl.index("m->restored = 1;"), restore_acl.index("fstatx_np(fd, &restored, m->filesec)"))
-        self.assertIn("mrk_w_same(mrk_w_identity(&restored)", restore_acl)
-        self.assertIn("q_rc == 0 && restored_present == 0", restore_acl)
-        self.assertIn("filesec_free(m->removal)", restore_acl)
-        self.assertIn("m->filesec || m->removal || m->original || m->replacement", fixture)
-        self.assertIn("!(1..=47).contains(&row.kind)", rust)
-        self.assertIn("count(47, 0) != 3 || count(29, 0) != 3 || count(16, 0) != 6 || count(17, 0) != 6", rust)
-        self.assertIn("count(15, 1) != 6", rust)
-        self.assertIn("count(31, 0) != 6", rust)
-        self.assertIn("not 1 <= a[0] <= 47", private)
-
     def test_paired_native_scopes_share_one_compile_but_not_original_owners(self):
         self.assertNotEqual(BINDING.root(project_fields=True), BINDING.root())
         self.assertNotEqual(BINDING.root(vault_helper=True), BINDING.root(installation_inspection=True))
@@ -7196,44 +6805,6 @@ class BeforeItemStopWorkflowTests(unittest.TestCase):
                     functions["public_report"](capture(mutated), entry)
             with self.assertRaises(ValueError):
                 functions["public_report"](capture(partial), "unregistered-entry")
-
-    def test_one_binary_has_three_fixed_original_entries_and_public_outputs(self):
-        functions = self.functions()
-        cohorts = functions["native_cohorts"]
-        self.assertEqual(len(cohorts), 3)
-        self.assertEqual([row[2] for row in cohorts], ["StopAfterAdd", "StopBeforeAdd", "StopBeforeLookup"])
-        self.assertEqual(len({row[0] for row in cohorts}), 3)
-        self.assertEqual(len({row[3] for row in cohorts}), 3)
-        workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        private = aqua_wrapping_source()
-        self.assertEqual(private.count('argv = ["/Users/runner/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/cargo", "test", "--locked"'), 1)
-        self.assertIn('owner = qualification.load_owner(checkout)', private)
-        self.assertIn('for cohort in receipt["nativeCohorts"]:', private)
-        self.assertIn('result, row = invoke(cohort["reportPrefix"], [str(cohort_binary["path"]), entry],', private)
-        self.assertIn('environ=native_env, cwd=work, timeout=90, limit=256 * 1024)', private)
-        self.assertIn('private = [line for line in lines if "wrapping_keychain::private_fixture::" in line]', private)
-        self.assertIn('if private:\n                      raise ValueError("wrapping-rust-cfg-exclusion")', private)
-        self.assertIn('cell["role"] == "qualification-archive" and observed != fixture_symbols', private)
-        self.assertIn('if ("_mrk_wrapping_private_process_role" in symbols) != (cell["role"] == "qualification-binary"):', private)
-        root = PATH.parents[2]
-        library = (root / "desktop/native/macos-installed-native/src/lib.rs").read_text()
-        refusal = library.split("mod qualification_libtest_role {", 1)[1].split("// The fixture requires", 1)[0]
-        self.assertIn('#[cfg(all(test, feature = "installed-observation", mrk_wrapping_keychain_qualification,\n    mrk_wrapping_keychain_qualification_native, debug_assertions))]\nmod qualification_libtest_role {', library)
-        self.assertIn('pub extern "C" fn mrk_wrapping_private_process_role() -> u32 { 0 }', refusal)
-        self.assertIn('assert_eq!(mrk_wrapping_private_process_role(), 0);', refusal)
-        self.assertIn('role_names = ("qualification_libtest_role::refuses_process_role",)', private)
-        self.assertIn('refusal.update(admit_fixed_data_results(result, role_names, 1))', private)
-        self.assertLess(private.index('invoke("qualification-role-tests"'), private.index('refusal.update(admit_fixed_data_results(result, role_names, 1))'))
-        self.assertIn('if cell["role"] == "qualification-binary" and not fixed_test_original_settled(receipt["calls"], "qualification-role-tests"):', private)
-        for example, role in (("wrapping_private_cohort.rs", 1), ("wrapping_peer_reader.rs", 2)):
-            main = (root / "desktop/native/macos-installed-native/examples" / example).read_text()
-            self.assertIn("if ACTIVE.load(Ordering::Acquire) { " + str(role) + " } else { 0 }", main)
-        self.assertIn('receipt["nativeReportAdmitted"] = all(row["reportAdmitted"] for row in receipt["nativeCohorts"])', private)
-        self.assertLess(private.index('admit_native_report(result, entry)'), private.index('cohort["reportAdmitted"] = True'))
-        upload = workflow.split("      - name: Preserve bounded private-cohort public facts and compiler-only diagnostics\n", 1)[1]
-        assert_public_verification_upload(self, upload)
-        for forbidden in ("*.json", "*.keychain", "wrapping-native.stdout", "wrapping-native.stderr"):
-            self.assertNotIn(forbidden, upload)
 
 
 class PrivateProcessPolicyDataTests(unittest.TestCase):
@@ -8746,105 +8317,6 @@ class CreatorReaderUIFailDataTests(unittest.TestCase):
         self.assertIn("READER_SECONDS: u64 = 10", pair)
         self.assertIn("owner_budget(reader_started, forward_end, 15)", script)
 
-    def test_source_fixed_profile_barrier_charges_and_no_candidate_reader(self):
-        root = PATH.parents[2]; native = root / "desktop/native/macos-installed-native"
-        fixture = (native / "src/wrapping_keychain_fixture.rs").read_text()
-        dispatcher = (native / "src/wrapping_keychain_qualification.rs").read_text()
-        pair = (native / "src/wrapping_keychain_pair.rs").read_text()
-        control = (native / "src/wrapping_keychain_fixture.m").read_text().split("// Fixed creator/reader control book only.", 1)[1]
-        workflow = (root / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        self.assertIn("CALL_ROSTER: [Case; 14]", dispatcher)
-        self.assertIn("MAX_ADAPTER_INVOCATIONS: usize = 16", dispatcher)
-        self.assertIn("Original::Data(finish_without_key(returned, None))", dispatcher)
-        self.assertIn("(14 + usize::from(self.pair_enabled)) * adapter_bytes", fixture)
-        self.assertIn("self.control_bytes, self.control_acl_bytes", fixture)
-        self.assertIn("CALLER_OWNED_CHARGE_LIMIT: usize = 2 * 1024 * 1024", fixture)
-        run = fixture.split("    fn run(&mut self) -> bool {", 1)[1].split("// Every string emitted", 1)[0]
-        self.assertLess(run.index("self.action(action, false)"), run.index("self.creator_barrier()"))
-        self.assertLess(run.index("self.creator_barrier()"), run.index("self.case(case)"))
-        self.assertLess(run.index("!self.controls.complete()"), run.index("self.action(Action::Retire, true)"))
-        self.assertIn("COHORT_SECONDS: u64 = 45", fixture)
-        self.assertIn("READER_SECONDS: u64 = 10", pair)
-        self.assertIn("POLLS: usize = 128", pair)
-        self.assertIn("_Static_assert(sizeof(MRKQPair) <= 4096", control)
-        self.assertIn("_Static_assert(errSecInteractionNotAllowed == -25308", control)
-        self.assertIn("_Static_assert(RENAME_EXCL == 0x00000004", control)
-        self.assertIn("mrk_w_acl_snapshot", control)
-        self.assertIn("fdopendir", control); self.assertIn("closedir", control)
-        for forbidden in ("SecKeychainCreate", "SecItemAdd", "SecKeychainDelete", "SecKeychainUnlock", "SecKeychainLock", "CFRelease"):
-            self.assertNotIn(forbidden, control)
-        self.assertIn('name = "wrapping_peer_reader"', (native / "Cargo.toml").read_text())
-        self.assertIn('test = false', (native / "Cargo.toml").read_text())
-        self.assertIn('compile_error!', (native / "examples/wrapping_peer_reader.rs").read_text())
-        body = aqua_wrapping_source().split("<<'PY_WRAPPING'\n", 1)[1].split("\n          PY_WRAPPING", 1)[0]
-        self.assertLess(body.index('invoke("reader-build"'), body.index('cells = [admit_file(out / "libmrk'))
-        self.assertLess(body.index('code_role + "-adhoc-sign"'), body.index('cells = [admit_file(out / "libmrk'))
-        self.assertIn('ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)', body)
-        self.assertIn('worker.join(max(0, drain_end - time.monotonic()))', body)
-        self.assertIn('acknowledge_admitted(pair, time.monotonic(), forward_end)', body)
-        self.assertIn('pair["ackMayHavePublished"] = True', body)
-        self.assertNotIn('abort.clear', body)
-        for forbidden in ('Popen(', 'threading.Timer(', 'os.kill(', 'killpg(', 'os.rename(', 'os.replace(', 'find_library('):
-            self.assertNotIn(forbidden, body)
-        upload = workflow.split("      - name: Preserve bounded private-cohort public facts and compiler-only diagnostics\n", 1)[1]
-        assert_public_verification_upload(self, upload)
-        for forbidden in ("wrapping-pair-control", "reader-settled", "*.json", ".keychain", "wrapping-reader.stdout", "wrapping-reader.stderr"):
-            self.assertNotIn(forbidden, upload)
-
-        # Diagnostic history uses the same clocks and a fixed sibling, not the
-        # control records, user inputs, a new owner, or public raw output.
-        self.assertIn("READER_PHASE_BYTES: usize = 2176", pair)
-        self.assertIn("READER_CHARGE_LIMIT: usize = 512 * 1024", pair)
-        self.assertIn("size_of::<ManuallyDrop<Self>>()", pair)
-        self.assertIn("phase: ReaderPhase", pair)
-        phase = pair.split("impl ReaderPhase {", 1)[1].split("struct Reader {", 1)[0]
-        self.assertIn("self.fds.iter_mut().rev()", phase)
-        self.assertIn("self.initialized && !self.failed && closed", phase)
-        self.assertIn('b"MRKQDG02"', phase)
-        self.assertIn("self.bytes[128..].iter().any", phase)
-        self.assertIn("self.fds[role].file = Some(ManuallyDrop::new", phase)
-        marker = phase.split("    fn marker(", 1)[1].split("    fn native(", 1)[0]
-        self.assertLess(marker.index("self.seen |= bit"), marker.index("mrk_wrapping_reader_phase_write"))
-        self.assertTrue(marker.rstrip().endswith("clock.admit()\n    }"))  # Fresh after IO, not a saved Continue.
-        consume = pair.split("impl PhaseFd {", 1)[1].split("struct ReaderPhase {", 1)[0]
-        self.assertLess(consume.index("self.file.take()"), consume.index("mrk_wrapping_reader_phase_close(fd)"))
-        self.assertEqual(consume.count("mrk_wrapping_reader_phase_close(fd)"), 1)
-        self.assertIn("reader.phase_panic.is_none()", pair)
-        actual = pair.split("impl Reader {", 1)[1].split("    fn build_report", 1)[0]
-        self.assertLess(actual.index("self.original = Some(actual)"), actual.index("phase.marker(11, clock)"))
-        shim = control.split("// Qualification-only fixed diagnostic sibling.", 1)[1]
-        self.assertIn('openat(parent, "wrapping-reader-phase.bin", O_RDWR | flags)', shim)
-        self.assertIn("O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC", shim)
-        self.assertEqual(shim.count("return pwrite("), 1)
-        self.assertEqual(shim.count("return close(fd)"), 1)
-        for forbidden in ("O_CREAT", "O_TRUNC", "getenv(", "setenv(", "fsync(", "while (", "for ("):
-            self.assertNotIn(forbidden, shim)
-        self.assertIn("started + 5, started + 20, started + 35, started + 100", body)
-        self.assertIn("owner_budget(reader_started, forward_end, 15)", body)
-        pair_body = body.split("          def run_creator_reader(creator, reader):", 1)[1]
-        self.assertLess(pair_body.index("phase_original = reader_phase_registration()"), pair_body.index("worker.start()"))
-        self.assertLess(pair_body.index("pair-prelaunch-binary-changed"), pair_body.index("reader_phase_prepare("))
-        self.assertLess(pair_body.index("reader_phase_prepare("), pair_body.index("threading.Thread("))
-        self.assertLess(pair_body.index("worker.join("), pair_body.index("reader_phase_collect("))
-        self.assertIn('pair["readerPhaseRetired"] = phase_original["record"]["retired"]', pair_body)
-        self.assertNotIn("wrapping-reader-phase.bin", upload)
-        collect = body.split("          def reader_phase_collect(", 1)[1].split("          def pair_finality(", 1)[0]
-        self.assertLess(collect.index("os.close(fd)"), collect.rindex("check_time()"))
-        drain = pair_body.split("              def reader_phase_check_time():", 1)[1].split("              def resource(", 1)[0]
-        self.assertIn("time.monotonic() >= drain_end", drain)
-        self.assertNotIn("abort.is_set()", drain)  # Settled failed owner still gets diagnostics inside its unchanged drain.
-        self.assertIn("reader_phase_collect(phase_original, parent_fd, reader_original, reader_phase_check_time)", pair_body)
-        tail = pair_body.split('pair["worker"]["timeoutSeconds"] = holder.get("timeoutSeconds")', 1)[1]
-        self.assertLess(tail.index("reader_phase_check_time()"), tail.index('pair["aborted"] = abort.is_set()'))
-        self.assertLess(tail.index('except BaseException as error: fail(error)'), tail.index('pair["errors"] = '))
-        self.assertLess(tail.index('pair["errors"] = '), tail.index('pair["passed"] = pair_finality(pair)'))
-        for name in ("account", "open", "write", "close"):
-            self.assertIn('"_mrk_wrapping_reader_phase_' + name + '"', body)
-        self.assertIn('role != "qualification" and observed_phase', body)
-        self.assertIn('cell["role"] == "qualification-archive" and observed_phase != reader_phase_symbols', body)
-        self.assertIn('(reader_binary, pair_symbols | reader_phase_symbols)', body)
-        self.assertIn('not (required | {"_mrk_wrapping_private_process_role"}) <= symbols', body)
-
 
 class PrivateCodecWorkflowDataTests(unittest.TestCase):
     """Focused synthetic DATA only; never a native/Mac/compiler pass."""
@@ -9021,7 +8493,6 @@ class PrivateCodecWorkflowDataTests(unittest.TestCase):
         self.assertFalse(public["passed"]); self.assertFalse(public["artifactOriginalClosed"])
         self.assertTrue(public["testOriginalReturned"]); self.assertEqual(public["testReturncode"], 101)
         self.assertTrue(public["receiptProvisionalUntilSourcePostAndStepExitZero"])
-        workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text()
         body = aqua_wrapping_source().split("<<'PY_WRAPPING'\n", 1)[1].split("\n          PY_WRAPPING", 1)[0]
         dispatch = body.split('              stage = "codec-target-preparation"', 1)[1].split('              qualification_binary, reader_binary, cohort_binary = None, None, None', 1)[0]
         for required in ('codec_environment = dict(build_env, CARGO_TARGET_DIR=str(codec_target), RUSTFLAGS="")',
@@ -9039,9 +8510,6 @@ class PrivateCodecWorkflowDataTests(unittest.TestCase):
         self.assertIn('retainedForUnsettledCodecOriginal', body)
         self.assertIn('if receipt.get("pair", {}).get("startAttempted") and not receipt["pair"]["joined"]:', body)
         self.assertEqual(body.count('os.close(descriptor)  # Spend once;'), 1)
-        upload = workflow.split('      - name: Preserve bounded private-cohort public facts and compiler-only diagnostics\n', 1)[1]
-        for forbidden in ('wrapping-codec-tests.stdout', 'wrapping-codec-tests.stderr', 'wrapping-codec-target', '*.json'):
-            self.assertNotIn(forbidden, upload)
 
 
 class ShippingVaultHelperAquaDataTests(unittest.TestCase):
@@ -9373,48 +8841,13 @@ class ShippingVaultHelperAquaDataTests(unittest.TestCase):
                     fixtures.close()
                 self.assertFalse(fixtures.fds)
 
-    def test_workflow_adds_only_closed_support_and_keeps_default_matrix_and_helper_graph(self):
-        root = PATH.parents[2]
-        workflow = (root / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        header = workflow.split("    steps:\n", 1)[0]
-        self.assertIn("    permissions:\n      contents: read\n      actions: read\n", header)
-        self.assertIn(
-            "        include:\n          - scope: wrapping-keychain-private\n            target: aarch64-apple-darwin\n            runner: macos-26\n            supplier_receipt: '2f9cf013c0598b08e89fd9b26d1d74d8ab08be2c22c152ae27cb3219139cd81d'\n            supplier_tar: 'ff7883185cf8226e9366b1ee9a3dcb3eb8ee761dbc1f697f952510a6bd858695'\n            supplier_source: '158cdff422e3837f7ab5e6192af76a578faf6fab'\n            supplier_run: '37467019389'\n            supplier_attempt: '1'\n            supplier_artifact: '11415902210'\n    runs-on: ${{ matrix.runner }}\n", header)
-        self.assertNotIn("          - vault-helper-shipping-installation-inspection\n", header)
-        blocks = dict(block.split("\n", 1) for block in workflow.split("      - name: ")[1:])
-        run = blocks["Three serial shipping-helper journeys through the original document and invocation owner"]
-        self.assertIn("if: success() && (env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping-installation-inspection')", run)
-        self.assertEqual(run.count("macos_aqua_qualification.py --scope vault-helper-shipping"), 1)
-        self.assertIn("[[ $status == 0 ]]", run)
-        for forbidden in ("security unlock", "create-keychain", "default-keychain", "list-keychains", "continue-on-error"):
-            self.assertNotIn(forbidden, run)
-        self.assertIn("aqua-vault-helper-results.jsonl", workflow)
-        self.assertNotIn("mrk-macos-aqua-vault-*", workflow)
-        driver = (root / "desktop/src-tauri/src/asset_session_keyring_macos.rs").read_text()
-        checkpoint = driver.index("Checkpoint::SuccessfulAddTerminal")
-        self.assertLess(checkpoint, driver.index("if done{break;}", checkpoint))
-        provider = (root / "desktop/src-tauri/src/vault_keyring_macos.rs").read_text()
-        self.assertIn("self.terminal.as_ref().is_some_and(|t|t.valid && t.input_closed)", provider)
-        self.assertIn("fn only_valid_decoded_terminal_input_retirement_suppresses_stop_control", provider)
-        vault = (root / "desktop/src-tauri/src/asset_session_vault.rs").read_text()
-        self.assertTrue("DURABLE_QUALIFIED: bool = false" in vault,
-                        "the global durable-storage gate must remain disabled")
-        self.assertTrue("Qualification::Ordinary => self.persistence_qualified()," in vault,
-                        "ordinary storage must use the current document qualification")
-        self.assertTrue("DURABLE_QUALIFIED || document.inner.bridge.installed_persistence_available(&document.inner.session_identity)" in vault,
-                        "installed storage qualification must remain bound to the original session")
-        self.assertTrue("self.gate(state, false)?;" in vault,
-                        "durable operations must retain the ordinary document gate")
-
 
 class AndroidRegistrationLifecycleWorkflowTests(unittest.TestCase):
     @staticmethod
     def source():
-        workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        blocks = dict(block.split("\n", 1) for block in workflow.split("      - name: ")[1:])
         headless = aqua_headless_source()
         body = headless.split("<<'PY_HEADLESS'\n", 1)[1].split("          PY_HEADLESS", 1)[0]
-        return workflow, blocks, headless, ast.parse("\n".join(line[10:] for line in body.splitlines()))
+        return None, None, headless, ast.parse("\n".join(line[10:] for line in body.splitlines()))
 
 
     def test_actual_finalizer_needs_all_owned_returns_and_keeps_each_cleanup_failure(self):
@@ -10917,40 +10350,6 @@ class ShippingCapacityDataWiringTests(unittest.TestCase):
         self.assertEqual((receipt['tests'], receipt['ownerCallsEntered'], receipt['ownerCallsReturned']), (13, 3, 3))
         self.assertEqual(receipt['targets'][0]['features'], [])
         self.assertTrue(set(M.SHIPPING_CAPACITY_TESTS).isdisjoint(receipt['names']))
-
-    def test_workflow_keeps_one_separate_shipping_only_call_before_follow_on_builds(self):
-        workflow = (PATH.parents[2] / '.github/workflows/desktop-macos-aqua.yml').read_text()
-        blocks = dict(block.split('\n', 1) for block in workflow.split('      - name: ')[1:])
-        label = 'Three ordinary Mac capacity DATA cases from the same compiled app-test original'
-        step = blocks[label]
-        self.assertIn("if: success() && (env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping' || env.MRK_MACOS_AQUA_SCOPE == 'vault-helper-shipping-installation-inspection')", step)
-        self.assertIn('timeout-minutes: 2', step)
-        self.assertIn('RUNNER_ENVIRONMENT: ${{ runner.environment }}', step)
-        self.assertEqual(step.count('qualification.shipping_capacity_data_main(target=os.environ["MRK_MACOS_TARGET"])'), 1)
-        self.assertIn('[[ "$status" == 0 && "$saved" == 0 ]]', step)
-        for forbidden in ('cargo ', '--features', '--ignored', 'continue-on-error', 'workflow_dispatch'):
-            self.assertNotIn(forbidden, step)
-        self.assertLess(workflow.index('      - name: Compile headless Mac libraries'), workflow.index('      - name: ' + label))
-        self.assertLess(workflow.index('      - name: ' + label), workflow.index('      - name: Compile native wrapping variants once'))
-        self.assertIn(
-            "        include:\n          - scope: wrapping-keychain-private\n            target: aarch64-apple-darwin\n            runner: macos-26\n            supplier_receipt: '2f9cf013c0598b08e89fd9b26d1d74d8ab08be2c22c152ae27cb3219139cd81d'\n            supplier_tar: 'ff7883185cf8226e9366b1ee9a3dcb3eb8ee761dbc1f697f952510a6bd858695'\n            supplier_source: '158cdff422e3837f7ab5e6192af76a578faf6fab'\n            supplier_run: '37467019389'\n            supplier_attempt: '1'\n            supplier_artifact: '11415902210'\n    runs-on: ${{ matrix.runner }}\n", workflow)
-        headless = aqua_headless_source()
-        self.assertNotIn('SHIPPING_CAPACITY', headless)
-        self.assertIn('main_count, native_count = 6, 7', headless)
-        self.assertIn('calls_entered == calls_returned == 3', headless)
-        control = blocks['One installed no-GO shipping-helper gate-custody control before any Aqua entry']
-        self.assertIn('qualification.shipping_gate_control_main(target=os.environ["MRK_MACOS_TARGET"])', control)
-        self.assertNotIn('capacity', control)
-        upload = blocks['Preserve bounded original evidence; upload alone is not an Aqua pass']
-        unrelated = blocks['Preserve bounded Android lifecycle results and original workflow exit evidence']
-        assert_public_verification_upload(self, upload)
-        assert_public_verification_upload(self, unrelated)
-        for name in (M.SHIPPING_CAPACITY_REPORT, M.SHIPPING_CAPACITY_STATUS):
-            self.assertNotIn(name, upload)
-            self.assertNotIn(name, unrelated)
-        added = PATH.read_text().split('# Independent capacity DATA3', 1)[1].split('\ndef diagnostic(', 1)[0]
-        for forbidden in ('os.unlink(', 'shutil.rmtree', 'subprocess.run(', '_gate_settle(', '_gate_dependencies('):
-            self.assertNotIn(forbidden, added)
 
     def test_dependency_admission_reuses_unchanged_thirteen_and_rejects_feature_or_receipt_drift(self):
         for binding in (BINDING, replace(BINDING, target=M.INTEL_TARGET)):

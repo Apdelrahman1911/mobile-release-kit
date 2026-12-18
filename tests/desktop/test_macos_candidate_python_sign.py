@@ -103,16 +103,6 @@ class CandidatePythonSigningTests(unittest.TestCase):
         self.assertEqual(STAGE.SIGNED_ORIGINAL_SUPPLIERS[STAGE.INTEL_TARGET]["sourceCommit"],
                          "a2f7a10b4c86305f5ee65c6779ceaf6b128cd8fa")
 
-    def test_signing_snapshot_captures_actual_caller_and_both_reusable_files(self):
-        plain = BUILD.source_snapshot(ROOT, workflow=BUILD.CANDIDATE_WORKFLOW)
-        signed = BUILD.source_snapshot(ROOT, workflow=BUILD.CANDIDATE_WORKFLOW, signing=True)
-        self.assertIn(BUILD.CANDIDATE_SIGNING_WORKFLOW, signed)
-        self.assertEqual({name: row for name, row in signed.items() if name != BUILD.CANDIDATE_SIGNING_WORKFLOW}, plain)
-        for kwargs in ({"signing": True}, {"target": STAGE.INTEL_TARGET, "signing": True},
-                       {"workflow": BUILD.CANDIDATE_WORKFLOW, "signing": "true"}):
-            with self.subTest(kwargs=kwargs), self.assertRaises(BUILD.BuildRefused):
-                BUILD.source_snapshot(Path("/inert/no-access"), **kwargs)
-
     def test_actual_receipt_parser_rejects_foreign_and_historical_arm_signer(self):
         for target in (STAGE.ARM_TARGET, STAGE.INTEL_TARGET):
             fixture = FIXTURES.signed_fixture_data(target)
@@ -129,37 +119,6 @@ class CandidatePythonSigningTests(unittest.TestCase):
                     value = json.loads(fixture.body); value["signer"]["workflow"] = workflow
                     with self.subTest(target=target, workflow=workflow), self.assertRaises(parser.Refused):
                         parse(parser.canonical(value) + b"\n")
-
-    def test_signing_keeps_original_command_and_closed_retention_gates(self):
-        body = (ROOT / BUILD.CANDIDATE_SIGNING_WORKFLOW).read_text()
-        old = (ROOT / ".github/workflows/desktop-macos-python-runtime-signing.yml").read_text()
-        step = "      - name: Sign and probe one derived executable through the same original owner\n"
-        def command(text):
-            return text.split(step, 1)[1].split("      - name:", 1)[0].split("        run: |\n", 1)[1]
-        self.assertEqual(command(body), command(old))
-        for required in ("on:\n  workflow_call:", "environment: macos-developer-id", "runs-on: macos-26",
-                         "MRK_MACOS_PYTHON_SIGNING_SCOPE: candidate-only", "digest-mismatch: error",
-                         "persist-credentials: false", "cancel-in-progress: false", "retention-days: 90"):
-            self.assertIn(required, body)
-        capsule = body.split("      - name: Retain the signed capsule only after the original zero exit\n", 1)[1]
-        self.assertIn("steps.sign.outcome == 'success'", capsule)
-        self.assertIn("steps.source_post.outcome == 'success'", capsule)
-        for forbidden in ("workflow_dispatch:", "push:", "matrix:", "contents: write", "id-token:",
-                          "continue-on-error:", "gh release", "notarytool", "npm ", "cargo ", "sudo "):
-            self.assertNotIn(forbidden, body)
-
-    def test_signing_dispatch_does_not_admit_any_app_or_test_job(self):
-        caller = (ROOT / BUILD.CANDIDATE_WORKFLOW).read_text()
-        section = caller.split("  candidate-python-sign:\n", 1)[1].split("  candidate-python-source:\n", 1)[0]
-        for gate in ("inputs.operation == 'candidate-python-sign'", "inputs.target == 'aarch64-apple-darwin'",
-                     "github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/verify/desktop-macos-candidate'",
-                     "github.sha == github.workflow_sha"):
-            self.assertIn(gate, section)
-        self.assertIn("uses: ./" + BUILD.CANDIDATE_SIGNING_WORKFLOW, section)
-        for job in ("engineering-install", "candidate-python-source", "candidate-tests", "xcode-setup-companion",
-                    "prepared-install", "shipping-image-compile"):
-            condition = re.search(r"^    if: (.+)$", caller.split("  " + job + ":\n", 1)[1], re.MULTILINE)[1]
-            self.assertNotIn("candidate-python-sign", condition)
 
 
 if __name__ == "__main__":

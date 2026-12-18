@@ -653,21 +653,6 @@ class PendingAccountRecoveryDataTests(unittest.TestCase):
             self.assertIn(f"o.originals[0].is_none() && o.control.permits_mode(ios_wire::Operation::{operation})", block)
             self.assertNotIn("o.original.", block)
             self.assertIn(selected, block)
-        workflow = (ROOT / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        self.assertEqual(workflow.count("macos_aqua_qualification.py --scope ios-recovery-pending"), 1)
-        step = workflow.split("      - name: One real pending account recovery through ordinary Inspect and exact Recover\n", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("timeout-minutes: 15", step)
-        self.assertIn("[[ $status == 0 ]] || exit \"$status\"", step)
-        exports = workflow.split("      - name: Preserve bounded original evidence; upload alone is not an Aqua pass\n", 1)[1].split("      - name:", 1)[0]
-        self.assertNotIn("account-baseline.json", exports); self.assertNotIn(".mobile-release-signing", exports)
-        for leaf in ("aqua-ios-account-results.jsonl", "aqua-ios-account-failure.jsonl", "aqua-ios-account.status"):
-            self.assertIn("$MRK_MACOS_WORK/" + leaf, step)
-            self.assertNotIn(leaf, exports)
-        self.assertIn("steps.public_evidence.outcome == 'success'", exports)
-        self.assertEqual(
-            [line.strip() for line in exports.splitlines() if line.strip().startswith("path:")],
-            ["path: ${{ steps.work.outputs.root }}/public-verification-evidence.json"],
-        )
 
 
 if __name__ == "__main__":

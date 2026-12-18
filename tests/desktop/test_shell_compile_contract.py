@@ -588,17 +588,6 @@ class ShellCompileContractTests(unittest.TestCase):
             with self.assertRaisesRegex(helper.CheckFailure, "Compiler-only scope cannot execute a native phase"):
                 helper.phase("native", "macos", helper.MAC_COMPILE_SCOPE)
 
-        workflow = (HELPER.parents[2] / helper.MAC_COMPILE_WORKFLOW).read_text(encoding="utf-8")
-        checkout = "      - name: Check out exact source without persisted credentials\n"
-        admission = workflow.split("      - name: Require exact disposable verification source\n", 1)[1].split(checkout, 1)[0]
-        tombstone = "              observer-data) printf '%s\\n' '" + reason + "' >&2; exit 1 ;;\n"
-        self.assertEqual(admission.count(tombstone), 1)
-        self.assertLess(workflow.index(tombstone), workflow.index(checkout))
-        self.assertLess(workflow.index(checkout), workflow.index("      - name: Select fixed helper Python\n"))
-        self.assertIn("inputs.target == 'observer-data' && '[{\"platform\":\"macos\",\"os\":\"macos-26\",\"target\":\"aarch64-apple-darwin\",\"mode\":\"observer-data\"}]'", workflow)
-        self.assertIn("        options: [both, arm, intel, remaining, history-app4, app-only, observer-only]\n", workflow)
-        self.assertNotIn("observer-data", workflow.split("    inputs:\n", 1)[1].split("permissions:\n", 1)[0])
-
     def test_observer_data_child_admission_and_containing_clock(self):
         _, body, bound, private = observer_data_fixture()
         functions = observer_data_child_functions(body)
@@ -1315,68 +1304,6 @@ class ShellCompileContractTests(unittest.TestCase):
                         helper.mac_compile_source_guard(SourcePath("/inert/source"), SourcePath("/inert/root"))
                     state.clear()
 
-        workflow = (HELPER.parents[2] / helper.MAC_COMPILE_WORKFLOW).read_text(encoding="utf-8")
-        arm_row = '{"platform":"macos","os":"macos-26","target":"aarch64-apple-darwin","mode":"full4"}'
-        intel_row = '{"platform":"macos","os":"macos-26-intel","target":"x86_64-apple-darwin","mode":"full4"}'
-        arm_vault = '{"platform":"macos","os":"macos-26","target":"aarch64-apple-darwin","mode":"vault-only"}'
-        matrix = ("        include: ${{ fromJSON(inputs.target == 'observer-data' && '[" + arm_row.replace('full4', 'observer-data') + "]' || inputs.target == 'observer-only' && '[" + arm_row.replace('full4', 'observer-only') + "]' || inputs.target == 'app-only' && '[" + arm_row.replace('full4', 'app-only') + ',' + intel_row.replace('full4', 'app-only') + "]' || inputs.target == 'history-app4' && '[" + arm_row.replace('full4', 'history-app4') + ',' + intel_row.replace('full4', 'history-app4') + "]' || inputs.target == 'remaining' && '[" + arm_vault + ',' + intel_row + "]' || "
-                  "inputs.target == 'arm' && '[" + arm_row + "]' || inputs.target == 'intel' && '[" + intel_row + "]' || '[" + arm_row + ',' + intel_row + "]') }}\n")
-        self.assertEqual(workflow.count(matrix), 1)
-        self.assertIn("      target:\n"
-                      "        description: Fixed compiler rows; History DATA, app-only both architectures, or observer-only ARM compile\n"
-                      "        required: false\n"
-                      "        type: choice\n"
-                      "        default: both\n"
-                      "        options: [both, arm, intel, remaining, history-app4, app-only, observer-only]\n", workflow)
-        self.assertIn("      MRK_COMPILE_SELECTION: ${{ inputs.target || 'both' }}\n", workflow)
-        self.assertIn("      MRK_MACOS_COMPILE_MODE: ${{ matrix.mode }}\n", workflow)
-        admission = workflow.split("      - name: Require exact disposable verification source\n", 1)[1].split(
-            "      - name: Check out exact source without persisted credentials\n", 1)[0]
-        self.assertIn('          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then\n'
-                      '            [[ "$MRK_EXPECTED_SHA" == "$GITHUB_SHA" ]]\n'
-                      '            case "$MRK_COMPILE_SELECTION" in\n'
-                      "              observer-data) printf '%s\\n' 'Standalone observer-data lacks source-bound runtime anchors; use the genuine desktop-macos-installed preview Rust+84 DATA gate' >&2; exit 1 ;;\n"
-                      '              observer-only) [[ "$MRK_MACOS_COMPILE_MODE" == observer-only && "$MRK_MACOS_TARGET" == aarch64-apple-darwin ]] ;;\n'
-                      '              app-only) [[ "$MRK_MACOS_COMPILE_MODE" == app-only && ( "$MRK_MACOS_TARGET" == aarch64-apple-darwin || "$MRK_MACOS_TARGET" == x86_64-apple-darwin ) ]] ;;\n'
-                      '              history-app4) [[ "$MRK_MACOS_COMPILE_MODE" == history-app4 && ( "$MRK_MACOS_TARGET" == aarch64-apple-darwin || "$MRK_MACOS_TARGET" == x86_64-apple-darwin ) ]] ;;\n'
-                      '              both) [[ "$MRK_MACOS_COMPILE_MODE" == full4 ]] ;;\n'
-                      '              arm) [[ "$MRK_MACOS_TARGET" == aarch64-apple-darwin && "$MRK_MACOS_COMPILE_MODE" == full4 ]] ;;\n'
-                      '              intel) [[ "$MRK_MACOS_TARGET" == x86_64-apple-darwin && "$MRK_MACOS_COMPILE_MODE" == full4 ]] ;;\n'
-                      '              remaining) [[ ( "$MRK_MACOS_TARGET" == aarch64-apple-darwin && "$MRK_MACOS_COMPILE_MODE" == vault-only ) || ( "$MRK_MACOS_TARGET" == x86_64-apple-darwin && "$MRK_MACOS_COMPILE_MODE" == full4 ) ]] ;;\n'
-                      '              *) exit 1 ;;\n'
-                      '            esac\n'
-                      '          else\n'
-                      '            [[ "$GITHUB_EVENT_NAME" == push && "$MRK_COMPILE_SELECTION" == both && "$MRK_MACOS_COMPILE_MODE" == full4 ]]\n'
-                      '          fi\n', admission)
-        self.assertIn('[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]', admission)
-        self.assertIn('[[ "$GITHUB_REF" == refs/heads/verify/desktop-macos-normal-compile ]]', admission)
-        self.assertIn('[[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/desktop-macos-normal-compile.yml@$GITHUB_REF" ]]', admission)
-        self.assertIn('[[ "$RUNNER_ENVIRONMENT" == github-hosted ]]', admission)
-        header = workflow.split('    steps:\n', 1)[0]
-        self.assertIn("    timeout-minutes: ${{ matrix.target == 'x86_64-apple-darwin' && 120 || (matrix.mode == 'full4' || matrix.mode == 'history-app4' || matrix.mode == 'app-only' || matrix.mode == 'observer-only' || matrix.mode == 'observer-data') && 50 || 45 }}\n", header)
-        self.assertIn('      fail-fast: false\n      max-parallel: 2\n', header)
-        acquire = workflow.split('      - name: Acquire locked active-platform inputs without npm scripts\n', 1)[1].split('      - name:', 1)[0]
-        compile_step = workflow.split('      - name: Compile selected graphs and only explicitly selected fixed DATA\n', 1)[1].split('      - name:', 1)[0]
-        self.assertIn('        timeout-minutes: 15\n', acquire)
-        self.assertIn("        timeout-minutes: ${{ matrix.target == 'x86_64-apple-darwin' && 92 || (matrix.mode == 'full4' || matrix.mode == 'history-app4' || matrix.mode == 'app-only' || matrix.mode == 'observer-only' || matrix.mode == 'observer-data') && 32 || 25 }}\n", compile_step)
-        self.assertIn("      - name: Select fixed frontend compiler\n        if: matrix.mode == 'full4' || matrix.mode == 'history-app4' || matrix.mode == 'app-only' || matrix.mode == 'observer-only' || matrix.mode == 'observer-data'\n", workflow)
-        self.assertIn("desktop-macos-normal-compile-${{ matrix.target }}-${{ matrix.mode }}-", workflow)
-        self.assertNotIn("ubuntu-", workflow)
-        self.assertNotIn("windows-2025", workflow)
-        self.assertNotIn("secrets.", workflow)
-        self.assertEqual(workflow.count("ci_foundation.py compile'"), 1)
-        self.assertIn("MRK_DESKTOP_HOSTED_CHECKS: macos-normal-compile-v1", workflow)
-        cleanup = workflow.split("      - name: Immediately remove positively settled compiler outputs\n", 1)[1]
-        # Artifact retention can fail after the compiler settles (actual Intel
-        # ENOTFOUND). Cleanup is tied to original prepare/compile outcomes, not
-        # uploader success; failed/unknown/skipped/cancelled compile stays held.
-        self.assertEqual(workflow.count("        id: compile\n"), 1)
-        self.assertIn("        id: compile\n", compile_step)
-        self.assertIn("        if: always() && steps.prepare.outcome == 'success' && steps.compile.outcome == 'success'\n", cleanup)
-        self.assertNotIn("        if: success()\n", cleanup)
-        self.assertNotIn("continue-on-error:", workflow)  # Upload failure remains a job failure.
-        self.assertIn("ci_foundation.py clean'", cleanup)
-
         engineering = engineering_environment()
         selected = helper.compile_workflow_binding(engineering, helper.ENGINEERING_COMPILE_SCOPE)
         self.assertEqual(selected["workflowPath"], ".github/workflows/desktop-macos-engineering-ui.yml")
@@ -1405,26 +1332,6 @@ class ShellCompileContractTests(unittest.TestCase):
             helper.compile_workflow_binding({**fixed, "GITHUB_EVENT_NAME": "workflow_dispatch"}, helper.SOURCE_SLOTS_SCOPE)
         self.assertEqual(helper.compile_workflow_binding({**fixed, "GITHUB_EVENT_NAME": "workflow_dispatch",
                          "MRK_EXPECTED_SHA": "1" * 40}, helper.SOURCE_SLOTS_SCOPE), binding)
-        workflow = (HELPER.parents[2] / helper.SOURCE_SLOTS_WORKFLOW).read_text(encoding="utf-8")
-        self.assertEqual(workflow.count("runs-on: macos-26-intel"), 1)
-        self.assertIn("branches: [verify/desktop-macos-intel-source-slots, verify/desktop-macos-intel-removal-abrupt]", workflow)
-        self.assertIn('[[ "$GITHUB_EVENT_NAME" == push && "$MRK_PUSH_EVENT_AFTER" == "$GITHUB_SHA" ]]', workflow)
-        self.assertIn("MRK_PUSH_EVENT_AFTER: ${{ github.event.after }}", workflow)
-        self.assertEqual(workflow.count("type: string"), 1)
-        self.assertIn('[[ "$MRK_EXPECTED_SHA" == "$GITHUB_SHA" ]]', workflow)
-        self.assertIn('[[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]', workflow)
-        self.assertIn("persist-credentials: false", workflow)
-        self.assertIn("timeout-minutes: 40", workflow)
-        self.assertEqual(workflow.count("timeout-minutes: 16"), 2)
-        for phase in ("prepare", "acquire", "compile", "clean"):
-            self.assertEqual(workflow.count('desktop/tools/ci_foundation.py ' + phase + "'"), 1)
-        self.assertIn("if: success() && steps.allocation.outcome == 'success'", workflow)
-        upload = workflow.split("          path: |\n", 1)[1].split("          if-no-files-found:", 1)[0]
-        self.assertEqual([line.strip() for line in upload.splitlines()],
-                         ["${{ steps.prepare.outputs.root }}/" + name for name in
-                          ("public-bindings.json", "acquire-checks.json", "compile-checks.json", "source-slots-failure.json")])
-        for forbidden in ("actions/setup-node", "npm ", "--ignored", "--selector", "matrix:", ".stdout", ".stderr", "secrets."):
-            self.assertNotIn(forbidden, workflow)
 
         # Actual direct-tools admission checks each original selected field,
         # including contradictory/space-mangled duplicates, before Cargo runs.
@@ -1707,9 +1614,6 @@ class ShellCompileContractTests(unittest.TestCase):
         # Both actual host rows bind one closed dispatch-only core+shipping mode.
         self.assertEqual(tuple(HISTORY_APP_CASES), helper.MAC_HISTORY_TESTS)
         self.assertEqual(HISTORY_APP_CASES, sorted(HISTORY_APP_CASES))
-        workflow = (HELPER.parents[2] / ".github/workflows/desktop-macos-normal-compile.yml").read_text()
-        self.assertIn("options: [both, arm, intel, remaining, history-app4, app-only, observer-only]", workflow)
-        self.assertIn("history-app4) [[", workflow)
         for target in MAC_RUST_EXPECTED:
             env, bound = history_app_environment(target), history_app_context(target)
             self.assertEqual(helper.mac_compile_target(env), target)

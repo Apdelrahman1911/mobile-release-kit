@@ -1201,18 +1201,6 @@ class FixedCarrierResumeData(unittest.TestCase):
                 adapter.host_read(root/'bin/python3',64)
             self.assertIs(caught.exception,first);self.assertEqual(closed.call_args_list,[mock.call(101)])
             self.assertIn('resume-host-file-close',first.__notes__)
-        workflow = (ROOT/adapter.RESUME_WORKFLOW).read_bytes()
-        helper = (ROOT/'desktop/tools/macos_fixed_carrier_resume.py').read_bytes()
-        self.assertIn(b'-m venv --copies --without-pip --without-scm-ignore-files "$work/host-python"',workflow)
-        self.assertIn(b'"$work/host-python/bin/python3" -I -S -B -',workflow)
-        # Actual inline private admission functions must be byte-logic identical.
-        text = workflow.decode();block=text.split("<<'PY_RESUME_PYTHON'\n",1)[1].split('\n          PY_RESUME_PYTHON',1)[0]
-        import textwrap
-        inline_ast = ast.parse(textwrap.dedent(block));helper_ast=ast.parse(helper)
-        for name in ('host_read','host_directory','host_config_data','host_snapshot','host_selection_data'):
-            left=next(n for n in inline_ast.body if isinstance(n,ast.FunctionDef) and n.name==name)
-            right=next(n for n in helper_ast.body if isinstance(n,ast.FunctionDef) and n.name==name)
-            self.assertEqual(ast.dump(left,include_attributes=False),ast.dump(right,include_attributes=False))
         m, source = RUNNER, "a" * 40
         env = dict(TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE=m.FIXED_RESUME_SOURCE,
                    GITHUB_REPOSITORY="Apdelrahman1911/mobile-release-kit", GITHUB_EVENT_NAME="push",

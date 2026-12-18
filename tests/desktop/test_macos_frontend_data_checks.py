@@ -46,14 +46,6 @@ class FrontendDataChecksTests(unittest.TestCase):
         self.assertFalse(M.counts_pass(M.tap_counts(SUMMARY.replace(b"# pass 151", b"# pass 150"))))
 
     def test_workflow_executes_only_the_fixed_suites_before_one_required_build(self):
-        workflow = (ROOT / ".github/workflows/desktop-macos-aqua.yml").read_text()
-        label = "      - name: Compile the fixed debug actual-main observer and normal embedded frontend once\n"
-        step = workflow.split(label, 1)[1].split("\n      - name:", 1)[0]
-        invocation = '"$MRK_PYTHON" -I -S -B tools/macos_frontend_data_checks.py'
-        self.assertEqual(step.count(invocation), 1)
-        self.assertLess(step.index("npm ci "), step.index(invocation))
-        self.assertLess(step.index(invocation), step.index("npm run build"))
-        self.assertEqual(step.count("npm run build"), 1)
         self.assertEqual(M.SUITES, ("tests/asset-session.test.mjs", "tests/ios-archive.test.mjs",
                                     "tests/catalog.test.mjs", "tests/metadata-images.test.mjs"))
         source = PATH.read_text()
@@ -70,8 +62,6 @@ class FrontendDataChecksTests(unittest.TestCase):
         for forbidden in ("--allow-fs-write", "--allow-child-process", "--allow-worker", "--allow-addons",
                           "rmtree", "shell=True"):
             self.assertNotIn(forbidden, source)
-        for output in ("frontend-data.receipt.json", "frontend-data-tests.stdout", "frontend-data-tests.stderr"):
-            self.assertIn("${{ steps.work.outputs.root }}/" + output + "\n", workflow)
 
 
 if __name__ == "__main__":

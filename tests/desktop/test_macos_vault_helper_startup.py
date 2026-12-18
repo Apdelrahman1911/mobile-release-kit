@@ -235,18 +235,6 @@ class StartupAdapterData(unittest.TestCase):
             self.assertFalse(report["keychainQualified"])
 
     def test_workflow_and_source_keep_actual_graph_and_existing_owner_only(self):
-        workflow = (ROOT / ".github/workflows/desktop-macos-vault-startup.yml").read_text()
-        for action, pin in re.findall(r"uses:\s*([^@\s]+)@([0-9a-f]+)", workflow):
-            self.assertEqual(len(pin), 40, action)
-        self.assertIn("cargo build --manifest-path desktop/helpers/macos-vault-helper/Cargo.toml --offline --locked --release --target aarch64-apple-darwin", workflow)
-        self.assertIn("runs-on: macos-26", workflow)
-        self.assertIn("RUSTUP_TOOLCHAIN: '1.98.1'", workflow)
-        self.assertIn("desktop/packaging/macos-empty-entitlements.plist", workflow)
-        self.assertIn("persist-credentials: false", workflow)
-        self.assertNotIn("--features", workflow)
-        self.assertNotIn("xcodebuild", workflow)
-        self.assertNotIn("npm ", workflow)
-        self.assertNotRegex(workflow, r'(?m)^\s*(?:exec\s+)?["\']?\$helper(?:["\']|\s|$)')
         source = SOURCE.read_text()
         tree = ast.parse(source)
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
