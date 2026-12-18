@@ -213,6 +213,7 @@ def coordinator_shell(platform: str, *, scope: str | None = None) -> str:
     if platform not in {"linux", "macos"}:
         raise ValueError("unsupported CI platform")
     launcher = ""
+    with_compat = True
     if platform == "linux" and scope is None:
         java = '--java-home "$JAVA_HOME_21_X64" '
         launcher = "/bin/bash .github/scripts/stage_ci_linux_ruby.sh \\\n  "
@@ -220,22 +221,23 @@ def coordinator_shell(platform: str, *, scope: str | None = None) -> str:
         java = '--scope native-python '
     elif platform == "macos" and scope == "native-support":
         java = '--scope "$MRK_SCOPE" '
+        with_compat = False
     else:
         raise ValueError("unsupported CI scope")
-    return '''set -euo pipefail
+    compat_guard = '[[ "$MRK_PYTHON_312" == /* && "$MRK_PYTHON_313" == /* && "$MRK_PYTHON_314" == /* ]] || exit 1\n' if with_compat else ""
+    compat_flags = '  --python-312 "$MRK_PYTHON_312" --python-313 "$MRK_PYTHON_313" --python-314 "$MRK_PYTHON_314" \\\n' if with_compat else ""
+    return ('''set -euo pipefail
 ruby_executable="$(command -v ruby)"
 [[ "$MRK_PYTHON" == /* && "$ruby_executable" == /* ]] || exit 1
-[[ "$MRK_PYTHON_312" == /* && "$MRK_PYTHON_313" == /* && "$MRK_PYTHON_314" == /* ]] || exit 1
-sudo -n env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin PYTHONSAFEPATH=1 \\
+''' + compat_guard + '''sudo -n env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin PYTHONSAFEPATH=1 \\
   LAUNCHER"$MRK_PYTHON" -I -B .github/scripts/verify_ci.py \\
   --platform PLATFORM --source "$GITHUB_WORKSPACE" \\
   --python "$MRK_PYTHON" --ruby "$ruby_executable" \\
-  --python-312 "$MRK_PYTHON_312" --python-313 "$MRK_PYTHON_313" --python-314 "$MRK_PYTHON_314" \\
-  --runner-home "$HOME" --runner-temp "$RUNNER_TEMP" \\
+''' + compat_flags + '''  --runner-home "$HOME" --runner-temp "$RUNNER_TEMP" \\
   --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \\
   --run-attempt "$GITHUB_RUN_ATTEMPT" --image "$ImageOS/$ImageVersion" \\
   JAVA--summary "$GITHUB_STEP_SUMMARY"
-'''.replace("PLATFORM", platform).replace("JAVA", java).replace("LAUNCHER", launcher)
+''').replace("PLATFORM", platform).replace("JAVA", java).replace("LAUNCHER", launcher)
 
 
 class CIWorkflowIsolationTests(unittest.TestCase):
@@ -287,8 +289,12 @@ class CIWorkflowIsolationTests(unittest.TestCase):
                     self.assertNotIn("if", step)
                 runtimes = {step.get("id"): step for step in steps
                             if step.get("uses", "").startswith("actions/setup-python@")}
+                expected_runtimes = (
+                    {"python": "3.11"} if name == "test-native-support"
+                    else {"python": "3.11", "python312": "3.12", "python313": "3.13", "python314": "3.14"}
+                )
                 self.assertEqual({key: value["with"]["python-version"] for key, value in runtimes.items()},
-                                 {"python": "3.11", "python312": "3.12", "python313": "3.13", "python314": "3.14"})
+                                 expected_runtimes)
                 ruby = [step for step in steps if step.get("uses", "").startswith("ruby/setup-ruby@")]
                 self.assertEqual(len(ruby), 1)
                 self.assertEqual(ruby[0]["with"]["bundler"], "none")
@@ -297,12 +303,15 @@ class CIWorkflowIsolationTests(unittest.TestCase):
                 self.assertEqual(len(owners), 1)
                 self.assertIs(owners[0], steps[-1])
                 self.assertEqual(owners[0]["shell"], "bash")
-                self.assertEqual(owners[0]["env"], {
+                expected_owner_env = {
                     "MRK_PYTHON": "${{ steps.python.outputs.python-path }}",
-                    "MRK_PYTHON_312": "${{ steps.python312.outputs.python-path }}",
-                    "MRK_PYTHON_313": "${{ steps.python313.outputs.python-path }}",
-                    "MRK_PYTHON_314": "${{ steps.python314.outputs.python-path }}",
-                    **({"MRK_SCOPE": STORE_NATIVE_SCOPE} if name == "test-native-support" else {})})
+                    **({"MRK_SCOPE": STORE_NATIVE_SCOPE} if name == "test-native-support" else {
+                        "MRK_PYTHON_312": "${{ steps.python312.outputs.python-path }}",
+                        "MRK_PYTHON_313": "${{ steps.python313.outputs.python-path }}",
+                        "MRK_PYTHON_314": "${{ steps.python314.outputs.python-path }}",
+                    }),
+                }
+                self.assertEqual(owners[0]["env"], expected_owner_env)
                 # Actual shell behavior/exit propagation is tested separately with
                 # inert sudo/command functions. Do not execute a controller here.
                 self.assertEqual(owners[0]["run"], coordinator_shell(
@@ -550,8 +559,10 @@ sudo() {
                 "-n", "env", "-i", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "PYTHONSAFEPATH=1",
                 env["MRK_PYTHON"], "-I", "-B", ".github/scripts/verify_ci.py", "--platform", platform,
                 "--source", env["GITHUB_WORKSPACE"], "--python", env["MRK_PYTHON"], "--ruby", env["FIXTURE_RUBY"],
-                "--python-312", env["MRK_PYTHON_312"], "--python-313", env["MRK_PYTHON_313"],
-                "--python-314", env["MRK_PYTHON_314"],
+                *([] if job == "test-native-support" else [
+                    "--python-312", env["MRK_PYTHON_312"], "--python-313", env["MRK_PYTHON_313"],
+                    "--python-314", env["MRK_PYTHON_314"],
+                ]),
                 "--runner-home", env["HOME"], "--runner-temp", env["RUNNER_TEMP"],
                 "--commit", env["GITHUB_SHA"], "--run-id", env["GITHUB_RUN_ID"],
                 "--run-attempt", env["GITHUB_RUN_ATTEMPT"], "--image", "fixture-image/20260909.1",
@@ -569,7 +580,11 @@ sudo() {
                                             capture_output=True, timeout=5)
                     self.assertEqual(result.returncode, status, result.stderr)
                     self.assertEqual(result.stdout.decode().split("\0"), [*expected, ""])
-            for key in ("MRK_PYTHON", "FIXTURE_RUBY", "MRK_PYTHON_312", "MRK_PYTHON_313", "MRK_PYTHON_314"):
+            relative_keys = (
+                ("MRK_PYTHON", "FIXTURE_RUBY") if job == "test-native-support"
+                else ("MRK_PYTHON", "FIXTURE_RUBY", "MRK_PYTHON_312", "MRK_PYTHON_313", "MRK_PYTHON_314")
+            )
+            for key in relative_keys:
                 with self.subTest(job=job, scope=scope, relative_runtime=key):
                     result = subprocess.run(["bash", "--noprofile", "--norc", "-c", fixture + body],
                                             env={**bound_env, "FIXTURE_STATUS": "0", key: "relative-runtime"},
@@ -2648,21 +2663,22 @@ class CIControllerContractTests(unittest.TestCase):
                       "ruby-native-signal-observation",
                       "ruby-android_upload_validation", "ruby-packaged-capture-source", "store-lane-native-source",
                       *wheel, "native-process-abi-wheel", *compatibility_wheel,
-                      "wheel-smoke", "wheel-consumer", "ruby-packaged-capture-wheel", "store-lane-native-wheel", "native-profile-wheel", "source-integrity"),
+                      "ruby-packaged-capture-wheel", "store-lane-native-wheel", "native-profile-wheel", "source-integrity"),
         }
         native_profiles = ("native-profile-source", "native-profile-wheel")
+        native_python_only = (*native_profiles, *compatibility_source, *compatibility_wheel)
         native_python = (*before, "native-tools", "native-process-abi-source", *compatibility_source,
                          "native-profile-source", *wheel, "native-process-abi-wheel", *compatibility_wheel,
-                         "wheel-smoke", "wheel-consumer", "native-profile-wheel", "source-integrity")
-        native_support = tuple(name for name in expected["macos"] if name not in native_profiles)
+                         "native-profile-wheel", "source-integrity")
+        native_support = tuple(name for name in expected["macos"] if name not in native_python_only)
         self.assertEqual(set(native_python) | set(native_support), set(expected["macos"]))
-        self.assertEqual(set(expected["macos"]) - set(native_support), set(native_profiles))
-        self.assertEqual(set(native_python) - set(native_support), set(native_profiles))
+        self.assertEqual(set(expected["macos"]) - set(native_support), set(native_python_only))
+        self.assertEqual(set(native_python) - set(native_support), set(native_python_only))
         catalogs = {}
         for platform, scope, wanted, count in (("linux", "platform", expected["linux"], 62),
-                                               ("macos", "platform", expected["macos"], 41),
-                                               ("macos", "native-python", native_python, 31),
-                                               ("macos", "native-support", native_support, 39)):
+                                               ("macos", "platform", expected["macos"], 39),
+                                               ("macos", "native-python", native_python, 29),
+                                               ("macos", "native-support", native_support, 31)):
             steps = controller.catalog(fixture_paths(controller), platform, deadline=1000.0, scope=scope)
             catalogs[platform, scope] = steps
             with self.subTest(platform=platform, scope=scope):
@@ -2681,17 +2697,17 @@ class CIControllerContractTests(unittest.TestCase):
                     self.assertLess(ids.index("native-tools"), ids.index("native-process-abi-source"))
                     self.assertLess(ids.index("native-process-abi-source"), ids.index("wheel-copy"))
                     self.assertLess(ids.index("wheel-pip-check"), ids.index("native-process-abi-wheel"))
-                    for prerequisite in compatibility_source:
-                        self.assertLess(ids.index("native-process-abi-source"), ids.index(prerequisite))
-                        self.assertLess(ids.index(prerequisite), ids.index("wheel-copy"))
-                    for prerequisite in compatibility_wheel:
-                        self.assertLess(ids.index("native-process-abi-wheel"), ids.index(prerequisite))
-                        self.assertLess(ids.index(prerequisite), ids.index("wheel-smoke"))
                     if scope != "native-support":
+                        for prerequisite in compatibility_source:
+                            self.assertLess(ids.index("native-process-abi-source"), ids.index(prerequisite))
+                            self.assertLess(ids.index(prerequisite), ids.index("wheel-copy"))
+                        for prerequisite in compatibility_wheel:
+                            self.assertLess(ids.index("native-process-abi-wheel"), ids.index(prerequisite))
+                            self.assertLess(ids.index(prerequisite), ids.index("native-profile-wheel"))
                         for prerequisite in ("native-tools", "native-process-abi-source", *compatibility_source):
                             self.assertLess(ids.index(prerequisite), ids.index("native-profile-source"))
                         self.assertLess(ids.index("native-profile-source"), ids.index("wheel-copy"))
-                        self.assertLess(ids.index("wheel-consumer"), ids.index("native-profile-wheel"))
+                        self.assertLess(ids.index("native-process-abi-wheel"), ids.index("native-profile-wheel"))
                         self.assertLess(ids.index("native-profile-source"), ids.index("native-profile-wheel"))
                         self.assertEqual([step.seconds for step in steps if step.id in native_profiles], [1500, 1500])
                     if scope != "native-python":

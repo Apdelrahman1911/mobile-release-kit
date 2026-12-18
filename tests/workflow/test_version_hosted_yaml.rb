@@ -105,7 +105,7 @@ class HostedVersionWorkflowTest < Minitest::Test
       "version_allocation_app_private_key" => "${{ secrets.MOBILE_RELEASE_VERSION_APP_PRIVATE_KEY }}"
     }, caller.fetch("reserve_version").fetch("secrets"))
     call = @reusable.fetch("on") { @reusable.fetch(true) }.fetch("workflow_call")
-    assert_equal %w[version_allocation_app_id version_allocation_app_private_key], call.fetch("secrets").keys
+    assert_equal %w[version_allocation_app_id version_allocation_app_private_key xcode_sdk_tar_zst_url], call.fetch("secrets").keys
     assert call.fetch("secrets").values.all? { |input| input.fetch("required") == false }
     jobs = @reusable.fetch("jobs")
     steps = jobs.fetch("version_reserve").fetch("steps")
