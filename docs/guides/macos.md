@@ -1,6 +1,6 @@
 # Mobile Release Kit on macOS
 
-Mobile Release Kit Desktop `0.2.15` ships signed, Apple-notarized, and stapled Install and Remove disk images built on `ubuntu-24.04` via `macos-release-linux.yml` with `ios-linux/darwinkit@v1.1.6` and verified on hosted macOS runners. Primary release media targets Apple Silicon (`arm64`) Macs on macOS 26+, with macOS 15.0 and Intel (`x86_64`) cross-build verification automated in CI. Use the Install and Remove disk images from the same GitHub release.
+Mobile Release Kit Desktop `0.2.15` ships signed, Apple-notarized, and stapled Install and Remove disk images built on `ubuntu-24.04` via `macos-release-linux.yml` with `ios-linux/darwinkit@v1.1.8` and verified on hosted macOS runners. Primary release media targets Apple Silicon (`arm64`) Macs on macOS 26+, with macOS 15.0 and Intel (`x86_64`) cross-build verification automated in CI. Use the Install and Remove disk images from the same GitHub release.
 
 1. Follow [Verify your download](verification.md) for both disk images. Open the Install image and double-click **Install.pkg**. Keep its signed sidecars beside the package and follow macOS Installer.
 2. Open **Mobile Release Kit** from Applications. Allow the bundled runtime to initialize. If Gatekeeper refuses the package, stop and check the release and verification results.

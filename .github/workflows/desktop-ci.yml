@@ -240,14 +240,14 @@ jobs:
           path: desktop/dist
           merge-multiple: true
       - name: Set up darwinkit cross-compilation toolchain
-        uses: ios-linux/darwinkit/actions/setup-toolchain@61057972bd5902ac729ff5a2c4093a34e79119e8 # v1.1.6
+        uses: ios-linux/darwinkit/actions/setup-toolchain@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
           install_rcodesign: ${{ matrix.mode == 'libtest' && github.event_name == 'workflow_dispatch' && (inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel' || inputs.platform == 'all-with-macos') }}
           install_packaging_tools: 'false'
       - name: Set up Apple MacOSX SDK (apple-clt)
-        uses: ios-linux/darwinkit/actions/setup-apple-sdk@61057972bd5902ac729ff5a2c4093a34e79119e8 # v1.1.6
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
         with:
           platform: macos
           sdk_mode: apple-clt
@@ -503,7 +503,8 @@ jobs:
           chmod +x "$bin"
           /usr/bin/codesign --verify --strict "$bin"
           export CARGO_MANIFEST_DIR="$PWD"
-          export CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          export CARGO_PKG_VERSION
 
           # The hosted Xcode may be under a group-writable /Applications or
           # owned by the runner. Stage just the directory originals inspected
@@ -544,7 +545,8 @@ jobs:
           umask 077
           bin="$RUNNER_TEMP/macos-libtest/mobile_release_desktop"
           export CARGO_MANIFEST_DIR="$PWD"
-          export CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          CARGO_PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          export CARGO_PKG_VERSION
           test_name=vault_store::macos::tests::native_apfs_storage_lifecycle
           # Prove this exact ignored test exists; do not accept a zero-test pass.
           "$bin" "$test_name" --exact --ignored --list | grep -Fx "$test_name: test"

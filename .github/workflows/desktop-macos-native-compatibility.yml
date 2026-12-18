@@ -11,7 +11,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  syntax-linux:
+    name: Static macOS 15.0 arm64/x86_64 native syntax & update-check contract (ubuntu-24.04 + darwinkit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ios-linux/darwinkit/actions/setup-toolchain@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'false'
+          install_packaging_tools: 'false'
+      - uses: ios-linux/darwinkit/actions/setup-apple-sdk@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: '15.0'
+      - name: Cross-compile syntax check (arm64 + x86_64, MACOS_MIN=15.0) and update-check contract
+        run: |
+          python3 -B -m unittest \
+            tests.desktop.test_macos_native_compatibility.MacosNativeSyntaxCompatibilityTests \
+            tests.desktop.test_macos_update_check
+
   lifecycle:
+    name: Live XNU kernel swap & maintenance pipe probe (${{ matrix.host }})
     runs-on: ${{ matrix.host }}
     strategy:
       fail-fast: false
@@ -22,7 +49,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check native compatibility and lifecycle observations
+      - name: Exercise live macOS kernel renameatx_np swap and maintenance pipe semantics
         run: |
-          python3 -B -m unittest tests.desktop.test_macos_native_compatibility \
-            tests.desktop.test_macos_maintenance_pipe tests.desktop.test_macos_update_check
+          python3 -B -m unittest \
+            tests.desktop.test_macos_native_compatibility.MacosNativeCompatibilityTests \
+            tests.desktop.test_macos_maintenance_pipe

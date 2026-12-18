@@ -75,7 +75,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IOL_SHA: 61057972bd5902ac729ff5a2c4093a34e79119e8 # v1.1.6
+  IOL_SHA: 0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
@@ -1524,35 +1524,6 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  build-verify:
-    name: Apple codesign verification of the Linux-signed app on macos-26 (verification only; nothing is built or signed)
-    needs: build
-    runs-on: macos-26
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: macos-signed-app-linux
-          path: ${{ runner.temp }}/signed
-      - name: codesign --verify --strict on every signed component, then the designated requirements
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/signed"; shasum -a 256 -c SHA256SUMS
-          mkdir app && tar -C app -xpf signed-app.tar
-          root="$PWD/app/Mobile Release Kit.app"; payload="$root/Contents/Helpers/MobileReleaseKitPayload.app"
-          for p in "$payload/Contents/Frameworks/libmrk_desktop_image.dylib" "$payload/Contents/Frameworks/libmrk_resident_image.dylib" \
-                   "$payload/Contents/Helpers/mrk-vault-keychain" "$payload/Contents/Helpers/mrk-macos-remove" \
-                   "$payload/Contents/Helpers/mrk-github-seal" "$payload/Contents/Helpers/mrk-android-register" \
-                   "$root/Contents/MacOS/mrk" "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$payload" "$root"; do
-            /usr/bin/codesign --verify --strict --verbose=2 "$p"
-            /usr/bin/codesign -d --verbose=2 -r- "$p" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Authority|TeamIdentifier|Timestamp|designated)' || true
-          done
-          /usr/bin/codesign --verify --strict --deep --verbose=2 "$root"
-
-
   notarize:
     name: Notarize and staple the signed payload on ubuntu-24.04 (stager input, rcodesign notary-submit and staple)
     needs: build
@@ -1655,61 +1626,6 @@ jobs:
           path: ${{ runner.temp }}/notarized-out/
           retention-days: 30
           if-no-files-found: error
-
-  notarize-verify:
-    name: Gatekeeper and stapler validation of the Linux-notarized app on macos-26 (verification only)
-    needs: notarize
-    # always(): a skipped upstream build (notarize reusing MRK_LINUX_BUILD_RUN) must not skip verification.
-    if: >-
-      always()
-      && github.repository == 'Apdelrahman1911/mobile-release-kit'
-      && (needs.notarize.result == 'success'
-          || (needs.notarize.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[verify]')))
-    runs-on: macos-26
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Download the notarized app from this run
-        if: needs.notarize.result == 'success'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: macos-notarized-app-linux
-          path: ${{ runner.temp }}/notarized
-      - name: Download the notarized app from the pinned notarize run
-        if: needs.notarize.result != 'success'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          github-token: ${{ github.token }}
-          repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
-          name: macos-notarized-app-linux
-          path: ${{ runner.temp }}/notarized
-      - name: codesign, stapler validate and spctl assess
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/notarized"; shasum -a 256 -c SHA256SUMS
-          mkdir app && tar -C app -xpf stapled-app.tar
-          root="$PWD/app/Mobile Release Kit.app"
-          /usr/bin/codesign --verify --strict --deep --verbose=2 "$root"
-          for p in "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app" "$root"; do
-            /usr/bin/xcrun stapler validate "$p"
-          done
-          for p in "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app" "$root"; do
-            /usr/sbin/spctl --assess --type execute --verbose=4 "$p"
-          done
-          # The root's stapled ticket must vouch for the nested CLI and both helper bundles (as the Mac route's does),
-          # or Gatekeeper's offline deep policy check rejects the root.
-          ticket=$(xxd -p "$root/Contents/CodeResources" | tr -d '\n')
-          for c in "$root" "$root/Contents/MacOS/mrk" "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app"; do
-            h=$(/usr/bin/codesign -dvvv "$c" 2>&1 | sed -n 's/^CDHash=//p')
-            [[ "$ticket" == *"$h"* ]] || { echo "root ticket omits $h (${c#"$root"})"; exit 1; }
-            echo "root ticket covers $h (${c#"$root"})"
-          done
-          /usr/bin/syspolicy_check distribution "$root"
-
 
   package:
     name: Install package on ubuntu-24.04 (root installer, scripts-only component, product, Installer sign, notarize, staple)
@@ -1903,45 +1819,6 @@ jobs:
           path: ${{ runner.temp }}/package-out/
           retention-days: 30
 
-  package-verify:
-    name: Installer signature, notarization and Gatekeeper checks of the Linux-built package on macos-26 (verification only)
-    needs: package
-    if: >-
-      always()
-      && ((needs.package.result != 'skipped' && needs.package.result != 'cancelled')
-          || (needs.package.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkgverify]')))
-    runs-on: macos-26
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Download the package from this run
-        if: needs.package.result != 'skipped'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: macos-install-package-linux
-          path: ${{ runner.temp }}/package
-      - name: Download the package from the pinned package run
-        if: needs.package.result == 'skipped'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          github-token: ${{ github.token }}
-          repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
-          name: macos-install-package-linux
-          path: ${{ runner.temp }}/package
-      - name: pkgutil, stapler, spctl and the xar layout
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/package"; shasum -a 256 -c SHA256SUMS
-          pkgutil --check-signature MobileReleaseKit.pkg
-          xcrun stapler validate MobileReleaseKit.pkg
-          /usr/sbin/spctl --assess --type install --verbose=4 MobileReleaseKit.pkg
-          xar -tf MobileReleaseKit.pkg
-          x=$(mktemp -d); (cd "$x" && xar -xf "$RUNNER_TEMP/package/MobileReleaseKit.pkg" Distribution && cat Distribution)
-
   image:
     name: Install image on ubuntu-24.04 (producer descriptor and signature, HFS+ UDZO dmg, Developer ID sign, notarize, staple)
     needs: [build, notarize, package]
@@ -2115,86 +1992,6 @@ jobs:
           name: macos-install-image-linux
           path: ${{ runner.temp }}/image-out/
           retention-days: 30
-
-  image-verify:
-    name: Image signature, notarization, mount and sidecar checks of the Linux-built Install image on macos-26 (verification only)
-    needs: image
-    if: >-
-      always()
-      && ((needs.image.result != 'skipped' && needs.image.result != 'cancelled')
-          || (needs.image.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[imgverify]')))
-    runs-on: macos-26
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Download the image from this run
-        if: needs.image.result != 'skipped'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: macos-install-image-linux
-          path: ${{ runner.temp }}/image
-      - name: Download the image from the pinned image run
-        if: needs.image.result == 'skipped'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          github-token: ${{ github.token }}
-          repository: Apdelrahman1911/mobile-release-kit
-          run-id: ${{ env.MRK_LINUX_IMAGE_RUN }}
-          name: macos-install-image-linux
-          path: ${{ runner.temp }}/image
-      - name: hdiutil, codesign, stapler, spctl, read-only mount, the three-file roster and the producer signature
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/image"; shasum -a 256 -c SHA256SUMS
-          hdiutil verify MobileReleaseKit.dmg
-          codesign --verify --strict --verbose=2 MobileReleaseKit.dmg
-          codesign -dvvv MobileReleaseKit.dmg 2>&1 | grep -E '^(Identifier|Format|Authority|TeamIdentifier|Timestamp|Notarization)'
-          codesign -dvvv MobileReleaseKit.dmg 2>&1 | grep -qx 'Identifier=dev.mobile-release-kit.desktop.distribution'
-          xcrun stapler validate MobileReleaseKit.dmg
-          /usr/sbin/spctl --assess --type open --context context:primary-signature --verbose=4 MobileReleaseKit.dmg
-          # The Mac route's designated requirement for distribution images (signing_requirement).
-          leaf_sha1=$(shasum -a 1 < "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" | cut -c1-40)
-          req='identifier "dev.mobile-release-kit.desktop.distribution" and anchor apple generic'
-          req+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
-          req+=" and certificate leaf[subject.OU] = \"7CGZ2343AA\" and certificate leaf = H\"$leaf_sha1\""
-          codesign --verify --strict --verbose=2 --test-requirement "=$req" MobileReleaseKit.dmg
-          mnt=$(cd "$(mktemp -d)" && pwd -P)
-          hdiutil attach -readonly -nobrowse -noautoopen -plist -mountpoint "$mnt" MobileReleaseKit.dmg > attach.plist
-          python3 -I - attach.plist "$mnt" <<'PY'
-          import importlib.util, pathlib, sys
-          import os
-          spec = importlib.util.spec_from_file_location("stager", os.environ["GITHUB_WORKSPACE"] + "/desktop/tools/stage_macos_installed.py")
-          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
-          print("device:", stager.distribution_mount_data(pathlib.Path(sys.argv[1]).read_bytes(), b"", 0, pathlib.Path(sys.argv[2])))
-          PY
-          mount | grep " on $mnt "
-          ls -lO "$mnt"
-          for name in producer.json producer.sig; do cmp "$mnt/$name" "$name"; done
-          pkgutil --check-signature "$mnt/Install.pkg"
-          /usr/sbin/spctl --assess --type install --verbose=4 "$mnt/Install.pkg"
-          openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
-          { printf 'MobileReleaseKit-package-producer-v2\0'; cat "$mnt/producer.json"; } > "producer.message"
-          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" producer.message
-          python3 -I - "$mnt" <<'PY'
-          import importlib.util, os, stat, sys
-          from pathlib import Path
-          spec = importlib.util.spec_from_file_location("stager", os.environ["GITHUB_WORKSPACE"] + "/desktop/tools/stage_macos_installed.py")
-          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
-          root = Path(sys.argv[1])
-          names = sorted(n for n in os.listdir(root) if not n.startswith("."))
-          actual = {n: ((root / n).read_bytes(), stat.S_IMODE(os.lstat(root / n).st_mode)) for n in names}
-          stager.distribution_layout_data(names, "Install.pkg", {n: v for n, (v, _) in actual.items()}, actual)
-          print("three-file roster and 0444 modes: OK", names)
-          PY
-          stat -f "%Sf %N" "$mnt"/*
-          for name in producer.json producer.sig; do [ "$(stat -f %Sf "$mnt/$name")" = hidden ] || { echo "::error::$name not hidden"; exit 1; }; done
-          hdiutil detach "$mnt"
 
   remove-package:
     name: Remove package on ubuntu-24.04 (scripts-only Remove.pkg, Installer sign, notarize, staple — parallel with Install package/image)
@@ -2562,22 +2359,198 @@ jobs:
           path: ${{ runner.temp }}/remove-out/
           retention-days: 30
 
-  remove-verify:
-    name: Remove package and image checks of the Linux-built Remove image on macos-26 (verification only)
-    needs: remove
+  media-verify:
+    name: Consolidated Apple codesign, Gatekeeper, stapler, pkgutil and hdiutil verification on macos-26 (verification only)
+    needs: [build, notarize, package, image, remove]
+    if: >-
+      always()
+      && github.repository == 'Apdelrahman1911/mobile-release-kit'
+      && !contains(needs.*.result, 'cancelled')
+      && (needs.build.result == 'success'
+          || needs.notarize.result == 'success'
+          || (needs.package.result != 'skipped' && needs.package.result != 'cancelled')
+          || (needs.image.result != 'skipped' && needs.image.result != 'cancelled')
+          || needs.remove.result == 'success'
+          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[verify]')
+          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkgverify]')
+          || contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[imgverify]'))
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+
+      - name: Download signed app from this run
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-signed-app-linux
+          path: ${{ runner.temp }}/signed
+      - name: Verify signed app (codesign --verify --strict on every signed component and designated requirements)
+        if: needs.build.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signed"; shasum -a 256 -c SHA256SUMS
+          mkdir app && tar -C app -xpf signed-app.tar
+          root="$PWD/app/Mobile Release Kit.app"; payload="$root/Contents/Helpers/MobileReleaseKitPayload.app"
+          for p in "$payload/Contents/Frameworks/libmrk_desktop_image.dylib" "$payload/Contents/Frameworks/libmrk_resident_image.dylib" \
+                   "$payload/Contents/Helpers/mrk-vault-keychain" "$payload/Contents/Helpers/mrk-macos-remove" \
+                   "$payload/Contents/Helpers/mrk-github-seal" "$payload/Contents/Helpers/mrk-android-register" \
+                   "$root/Contents/MacOS/mrk" "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$payload" "$root"; do
+            /usr/bin/codesign --verify --strict --verbose=2 "$p"
+            /usr/bin/codesign -d --verbose=2 -r- "$p" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Authority|TeamIdentifier|Timestamp|designated)' || true
+          done
+          /usr/bin/codesign --verify --strict --deep --verbose=2 "$root"
+          rm -rf "$RUNNER_TEMP/signed"
+
+      - name: Download notarized app from this run
+        if: needs.notarize.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/notarized
+      - name: Download notarized app from the pinned notarize run
+        if: needs.notarize.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[verify]')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_NOTARIZE_RUN }}
+          name: macos-notarized-app-linux
+          path: ${{ runner.temp }}/notarized
+      - name: Verify notarized app (codesign, stapler validate, spctl assess, syspolicy_check and root ticket CDHash coverage)
+        if: needs.notarize.result == 'success' || (needs.notarize.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[verify]'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/notarized"; shasum -a 256 -c SHA256SUMS
+          mkdir app && tar -C app -xpf stapled-app.tar
+          root="$PWD/app/Mobile Release Kit.app"
+          /usr/bin/codesign --verify --strict --deep --verbose=2 "$root"
+          for p in "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app" "$root"; do
+            /usr/bin/xcrun stapler validate "$p"
+          done
+          for p in "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app" "$root"; do
+            /usr/sbin/spctl --assess --type execute --verbose=4 "$p"
+          done
+          # The root's stapled ticket must vouch for the nested CLI and both helper bundles (as the Mac route's does),
+          # or Gatekeeper's offline deep policy check rejects the root.
+          ticket=$(xxd -p "$root/Contents/CodeResources" | tr -d '\n')
+          for c in "$root" "$root/Contents/MacOS/mrk" "$root/Contents/Helpers/MobileReleaseKitLauncher.app" "$root/Contents/Helpers/MobileReleaseKitPayload.app"; do
+            h=$(/usr/bin/codesign -dvvv "$c" 2>&1 | sed -n 's/^CDHash=//p')
+            [[ "$ticket" == *"$h"* ]] || { echo "root ticket omits $h (${c#"$root"})"; exit 1; }
+            echo "root ticket covers $h (${c#"$root"})"
+          done
+          /usr/bin/syspolicy_check distribution "$root"
+          rm -rf "$RUNNER_TEMP/notarized"
+
+      - name: Download Install package from this run
+        if: needs.package.result != 'skipped' && needs.package.result != 'cancelled'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-install-package-linux
+          path: ${{ runner.temp }}/package
+      - name: Download Install package from the pinned package run
+        if: needs.package.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkgverify]')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_PACKAGE_RUN }}
+          name: macos-install-package-linux
+          path: ${{ runner.temp }}/package
+      - name: Verify Install package (pkgutil, stapler, spctl and xar layout)
+        if: (needs.package.result != 'skipped' && needs.package.result != 'cancelled') || (needs.package.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[pkgverify]'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/package"; shasum -a 256 -c SHA256SUMS
+          pkgutil --check-signature MobileReleaseKit.pkg
+          xcrun stapler validate MobileReleaseKit.pkg
+          /usr/sbin/spctl --assess --type install --verbose=4 MobileReleaseKit.pkg
+          xar -tf MobileReleaseKit.pkg
+          x=$(mktemp -d); (cd "$x" && xar -xf "$RUNNER_TEMP/package/MobileReleaseKit.pkg" Distribution && cat Distribution)
+          rm -rf "$RUNNER_TEMP/package"
+
+      - name: Download Install image from this run
+        if: needs.image.result != 'skipped' && needs.image.result != 'cancelled'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/image
+      - name: Download Install image from the pinned image run
+        if: needs.image.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[imgverify]')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          github-token: ${{ github.token }}
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ env.MRK_LINUX_IMAGE_RUN }}
+          name: macos-install-image-linux
+          path: ${{ runner.temp }}/image
+      - name: Verify Install image (hdiutil, codesign, stapler, spctl, read-only mount, three-file roster and producer signature)
+        if: (needs.image.result != 'skipped' && needs.image.result != 'cancelled') || (needs.image.result == 'skipped' && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[imgverify]'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/image"; shasum -a 256 -c SHA256SUMS
+          hdiutil verify MobileReleaseKit.dmg
+          codesign --verify --strict --verbose=2 MobileReleaseKit.dmg
+          codesign -dvvv MobileReleaseKit.dmg 2>&1 | grep -E '^(Identifier|Format|Authority|TeamIdentifier|Timestamp|Notarization)'
+          codesign -dvvv MobileReleaseKit.dmg 2>&1 | grep -qx 'Identifier=dev.mobile-release-kit.desktop.distribution'
+          xcrun stapler validate MobileReleaseKit.dmg
+          /usr/sbin/spctl --assess --type open --context context:primary-signature --verbose=4 MobileReleaseKit.dmg
+          # The Mac route's designated requirement for distribution images (signing_requirement).
+          leaf_sha1=$(shasum -a 1 < "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" | cut -c1-40)
+          req='identifier "dev.mobile-release-kit.desktop.distribution" and anchor apple generic'
+          req+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          req+=" and certificate leaf[subject.OU] = \"7CGZ2343AA\" and certificate leaf = H\"$leaf_sha1\""
+          codesign --verify --strict --verbose=2 --test-requirement "=$req" MobileReleaseKit.dmg
+          mnt=$(cd "$(mktemp -d)" && pwd -P)
+          hdiutil attach -readonly -nobrowse -noautoopen -plist -mountpoint "$mnt" MobileReleaseKit.dmg > attach.plist
+          python3 -I - attach.plist "$mnt" <<'PY'
+          import importlib.util, pathlib, sys
+          import os
+          spec = importlib.util.spec_from_file_location("stager", os.environ["GITHUB_WORKSPACE"] + "/desktop/tools/stage_macos_installed.py")
+          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
+          print("device:", stager.distribution_mount_data(pathlib.Path(sys.argv[1]).read_bytes(), b"", 0, pathlib.Path(sys.argv[2])))
+          PY
+          mount | grep " on $mnt "
+          ls -lO "$mnt"
+          for name in producer.json producer.sig; do cmp "$mnt/$name" "$name"; done
+          pkgutil --check-signature "$mnt/Install.pkg"
+          /usr/sbin/spctl --assess --type install --verbose=4 "$mnt/Install.pkg"
+          openssl x509 -inform der -in "$GITHUB_WORKSPACE/desktop/packaging/macos-install-producer-certificates/leaf.der" -noout -pubkey > leaf.pub
+          { printf 'MobileReleaseKit-package-producer-v2\0'; cat "$mnt/producer.json"; } > "producer.message"
+          openssl dgst -sha256 -verify leaf.pub -signature "$mnt/producer.sig" producer.message
+          python3 -I - "$mnt" <<'PY'
+          import importlib.util, os, stat, sys
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("stager", os.environ["GITHUB_WORKSPACE"] + "/desktop/tools/stage_macos_installed.py")
+          stager = importlib.util.module_from_spec(spec); spec.loader.exec_module(stager)
+          root = Path(sys.argv[1])
+          names = sorted(n for n in os.listdir(root) if not n.startswith("."))
+          actual = {n: ((root / n).read_bytes(), stat.S_IMODE(os.lstat(root / n).st_mode)) for n in names}
+          stager.distribution_layout_data(names, "Install.pkg", {n: v for n, (v, _) in actual.items()}, actual)
+          print("three-file roster and 0444 modes: OK", names)
+          PY
+          stat -f "%Sf %N" "$mnt"/*
+          for name in producer.json producer.sig; do [ "$(stat -f %Sf "$mnt/$name")" = hidden ] || { echo "::error::$name not hidden"; exit 1; }; done
+          hdiutil detach "$mnt"
+          rm -rf "$RUNNER_TEMP/image"
+
+      - name: Download Remove image from this run
+        if: needs.remove.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: macos-remove-image-linux
           path: ${{ runner.temp }}/remove
-      - name: pkgutil, stapler, spctl, codesign requirement, read-only mount, roster and the remove producer signature
+      - name: Verify Remove package and image (pkgutil, stapler, spctl, codesign requirement, read-only mount, roster and remove producer signature)
+        if: needs.remove.result == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -2625,6 +2598,7 @@ jobs:
           stat -f "%Sf %N" "$mnt"/*
           for name in Remove.pkg remove-producer.json remove-producer.sig; do [ "$(stat -f %Sf "$mnt/$name")" = hidden ] || { echo "::error::$name not hidden"; exit 1; }; done
           hdiutil detach "$mnt"
+          rm -rf "$RUNNER_TEMP/remove"
 
   live-media:
     name: Live-test media from the Linux-built package, Install image and Remove image (artifacts in the update check's shape)
@@ -3320,7 +3294,7 @@ jobs:
 
   release:
     name: Draft the macOS release from this run's verified Linux-built media (main only)
-    needs: [build, build-verify, notarize, notarize-verify, package, package-verify, image, image-verify, remove-package, remove, remove-verify, live-media, live-install]
+    needs: [build, notarize, package, image, remove-package, remove, media-verify, live-media, live-install]
     # On protected main: one full run where every stage built here and every macos-26 check and
     # live install mode passed on these exact bytes; it attests and creates a draft release.
     # On release/macos-on-linux: a dry run of the same assembly and checks on the pinned runs'
@@ -3330,12 +3304,13 @@ jobs:
       && github.repository == 'Apdelrahman1911/mobile-release-kit'
       && contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[release]')
       && ((github.ref == 'refs/heads/main' && github.ref_protected
-           && needs.build.result == 'success' && needs.build-verify.result == 'success'
-           && needs.notarize.result == 'success' && needs.notarize-verify.result == 'success'
-           && needs.package.result == 'success' && needs.package-verify.result == 'success'
-           && needs.image.result == 'success' && needs.image-verify.result == 'success'
+           && needs.build.result == 'success'
+           && needs.notarize.result == 'success'
+           && needs.package.result == 'success'
+           && needs.image.result == 'success'
            && needs.remove-package.result == 'success'
-           && needs.remove.result == 'success' && needs.remove-verify.result == 'success'
+           && needs.remove.result == 'success'
+           && needs.media-verify.result == 'success'
            && needs.live-media.result == 'success' && needs.live-install.result == 'success')
           || (github.ref == 'refs/heads/release/macos-on-linux'
            && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')))
