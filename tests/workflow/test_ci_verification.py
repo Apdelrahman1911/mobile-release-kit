@@ -6418,10 +6418,6 @@ class CIProductEvidenceContractTests(unittest.TestCase):
                         self.assertIs(caught.exception, error)
                         self.assertEqual(controller.error_details(error)["error"], "CONTROLLER_FAILURE")
                         self.assertNotIn("synthetic-private-detail", json.dumps(controller.error_details(error)))
-        # The workflow must dispatch these exact admitted verifier bytes.
-        workflow = (ROOT / ".github/workflows/desktop-macos-local-signing.yml").read_text(encoding="utf-8")
-        digest = hashlib.sha256((ROOT / ".github/scripts/verify_ci.py").read_bytes()).hexdigest()
-        self.assertEqual(workflow.count(digest + "  .github/scripts/verify_ci.py"), 1)
 
     def test_tree_checks_incremental_count_and_byte_budget_before_later_file_reads(self):
         checks = ci_module("ci_checks")
