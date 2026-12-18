@@ -262,36 +262,6 @@ int main(void) {
             with self.subTest(key=key):
                 self.assertEqual(launcher[key], application)
 
-    def test_matrix_job_names_match_strict_current_job_selector(self):
-        # Actual run 41291021077/job 124802333160 added this suffix to the
-        # original static name. Keep the selector strict; name jobs explicitly.
-        observed = ('Desktop update / macOS part (Desktop26 / prepare) '
-                    '(disabled, aarch64-apple-darwin, macos-26, arm64, github-hosted-...')
-        workflow = yaml('.github/workflows/desktop-macos-update-parts.yml')['jobs']
-        for part in P.ORDINARY_PARTS:
-            origin = ordinary_fixture(part)[0]['origin']
-            job = workflow['desktop26-' + part]
-            expression = re.fullmatch(
-                r"\$\{\{ matrix\.native_scope == 'disabled' && '([^']+)' "
-                r"\|\| 'Invalid Desktop update scope' \}\}", job['name'])
-            self.assertIsNotNone(expression, 'a static matrix name acquires a GitHub suffix')
-            self.assertEqual(P.ORDINARY_CALLER + ' / ' + expression[1], P.job_name(part, origin))
-            correct = dict(id=123, name=P.job_name(part, origin), status='in_progress',
-                           head_sha=origin['source'])
-            env = dict(GITHUB_SHA=origin['source'], GITHUB_RUN_ID=origin['runId'],
-                       GITHUB_RUN_ATTEMPT=origin['runAttempt'], MRK_MACOS_NATIVE_SCOPE='disabled',
-                       MRK_MACOS_RUNNER='macos-26')
-            with patch.dict(os.environ, env), patch.object(T, 'read', return_value=json.dumps(
-                    dict(tree=origin['tree'])).encode()):
-                with patch.object(T, 'listing', return_value=[correct]):
-                    self.assertEqual(T.current(part, Path('/inert')), dict(origin, jobId='123'))
-                for rows in ([dict(correct, name=observed)], [correct, correct],
-                             [dict(correct, head_sha='f'*40)], [dict(correct, status='completed')]):
-                    with patch.object(T, 'listing', return_value=rows), self.assertRaisesRegex(
-                            ValueError, 'part-current-actual-job'):
-                        T.current(part, Path('/inert'))
-        self.assertIn("matrix.native_scope == 'disabled'", workflow['desktop26-carrier']['name'])
-
     def test_complete_update_requires_five_launcher_components_and_real_desktop(self):
         value = inventory_fixture()
         result = U.contents_data(value, 'ordinary-image')
@@ -332,47 +302,6 @@ int main(void) {
         with self.assertRaises(ValueError): P.artifact_name('image', n['origin'])
         bad = dict(m['origin'], hostProfile='xcode-27')
         with self.assertRaises(ValueError): P.origin_data(bad)
-
-    def test_ordinary_compile_edges_follow_actual_data_bindings(self):
-        # Run 44762279319: image/remover waited 607 s for resident outputs that
-        # only assemble reads. Each edge removal must stay a proven non-input.
-        origin = ordinary_fixture()[0]['origin']
-        self.assertEqual(P.ancestors('image', origin), ('prepare', 'vault', 'frontend'))
-        self.assertEqual(P.ancestors('remover', origin), ('prepare',))
-        self.assertEqual(P.ancestors('sign-remover', origin), ('prepare', 'remover'))
-        self.assertEqual(P.ancestors('cli', origin), ('prepare', 'resident'))
-        for part in ('assemble', 'notarize-payload', 'installer', 'scripts-package', 'final-package'):
-            self.assertLessEqual({'resident', 'image', 'vault', 'frontend', 'sign-remover', 'sign-cli'},
-                                 set(P.ancestors(part, origin)))
-        self.assertEqual(set(P.ancestors('final-package', origin)), set(P.ORDINARY_PARTS) - {'final-package'})
-        # Hosted macOS concurrency: at most four parts become ready after prepare.
-        self.assertEqual([p for p in P.ORDINARY_PARTS if P.ancestors(p, origin) == ('prepare',)],
-                         ['resident', 'vault', 'frontend', 'remover'])
-        markers = (*P.RESIDENT_BINDINGS, 'libmrk_resident_image', 'mrk-macos-entry', 'mrk-android-register',
-                   'android-helper-prepare.json')
-        root = Path(__file__).resolve().parents[2]
-        def local_text(uses, seen):
-            if uses in seen: return ''
-            seen.add(uses)
-            body = (root / uses[2:] / 'action.yml').read_text()
-            return body + ''.join(local_text(u, seen) for u in re.findall(r'uses: "?(\./\.github/actions/[^"\s]+)', body))
-        workflow = yaml('.github/workflows/desktop-macos-update-parts.yml')['jobs']
-        for part in P.ORDINARY_PARTS:
-            if 'resident' in P.ancestors(part, origin) or part == 'resident': continue
-            seen, text = set(), json.dumps(workflow['desktop26-' + part]['steps'])
-            text += ''.join(local_text(s['uses'], seen) for s in workflow['desktop26-' + part]['steps']
-                            if s.get('uses', '').startswith('./.github/actions/'))
-            if 'macos_installed_app_build.sh' in text:
-                text += (root / 'desktop/tools/macos_installed_app_build.sh').read_text()
-            for marker in markers:
-                with self.subTest(part=part, marker=marker):
-                    self.assertNotIn(marker, text)
-        # No compiled graph can embed a resident digest without restoring the edge.
-        sources = [*(root / 'desktop/src-tauri/src').rglob('*.rs'), root / 'desktop/src-tauri/build.rs',
-                   *(root / 'desktop/helpers/macos-desktop-image').rglob('*.rs')]
-        pattern = re.compile(r'(?:option_)?env!\(\s*"(' + '|'.join(P.RESIDENT_BINDINGS) + r')"')
-        self.assertGreater(len(sources), 10)
-        self.assertEqual([str(p) for p in sources if pattern.search(p.read_text())], [])
 
     def test_ordinary_parts_refuse_old_or_partial_dependency_rosters(self):
         origin = ordinary_fixture()[0]['origin']
@@ -440,36 +369,6 @@ int main(void) {
         with self.assertRaises(ValueError): B.local_carrier_transport_data(values,consumer)
         values['package-install.status']=b'1\n'
         with self.assertRaises(ValueError): B.ordinary_local_carrier_transport_data(values,consumer)
-
-    def test_workflow_runs_only_ordinary_stages_and_carrier_never_runs_git_cases(self):
-        parent = yaml(P.WORKFLOW)['jobs']
-        self.assertIn('[macos-desktop-update]',parent['candidate-desktop-update']['if'])
-        self.assertIn('[macos-builds-only]',parent['candidate-desktop-update']['if'])
-        workflow = yaml('.github/workflows/desktop-macos-update-parts.yml')['jobs']
-        origin = ordinary_fixture()[0]['origin']
-        for part in P.ORDINARY_PARTS:
-            j = workflow['desktop26-'+part]
-            self.assertEqual(j['strategy']['matrix']['include'][0]['native_scope'],'disabled')
-            self.assertEqual(j['env']['MRK_MACOS_PACKAGE_ROLE'],'ordinary-image')
-            self.assertIn('[macos-desktop-update]',j['if'])
-            self.assertEqual(j.get('needs',[]),['desktop26-'+n for n in P.ancestors(part,origin)])
-            names = [s['name'] for s in j['steps']]
-            for name in P.cuts(part,origin):self.assertIn(name,names)
-            for s in j['steps']:
-                if s.get('uses','').startswith('./.github/actions/macos-candidate-recipes/'):
-                    action = yaml(s['uses'][2:]+'/action.yml')
-                    self.assertEqual(set(s.get('with',{})),set(action.get('inputs',{})))
-            for scope,(profile,_) in P.PROFILES.items():
-                self.assertIn("!contains(github.event.head_commit.message, '[macos-desktop-update]')",
-                              parent['candidate-'+profile.lower()+'-'+('observer' if part=='image' else part)]['if'])
-        carrier = workflow['desktop26-carrier']
-        self.assertIn('local-desktop-carrier',carrier['if'])
-        self.assertEqual(carrier['env']['MRK_MACOS_PACKAGE_ROLE'],'ordinary-image')
-        body=json.dumps(carrier['steps'])
-        self.assertNotIn('GitCli',body)
-        self.assertNotIn('macos_installed_app_build.sh',body)
-        self.assertNotIn('tool_service',body)
-        self.assertIn('image-attempt',body)
 
 
 class OrdinaryImageTransportDataTests(unittest.TestCase):

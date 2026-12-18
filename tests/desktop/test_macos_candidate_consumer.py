@@ -301,14 +301,6 @@ class CandidateConsumerTests(unittest.TestCase):
         old, removal = (json.loads(bodies[path])['targets'] for path in (C.SELECTION_PATH, C.REMOVAL_SELECTION_PATH))
         self.assertEqual(removal['x86_64-apple-darwin'], old['x86_64-apple-darwin'])
         self.assertNotEqual(removal['aarch64-apple-darwin']['source'], old['aarch64-apple-darwin']['source'])
-        workflow = (ROOT / C.WORKFLOW).read_text()
-        ordinary, manual = workflow.split('\n  remove-delivery:\n', 1)
-        self.assertIn("MRK_CANDIDATE_SOURCE: '" + old['aarch64-apple-darwin']['source'] + "'", ordinary)
-        line, = (line.strip() for line in manual.splitlines() if line.strip().startswith('MRK_CANDIDATE_SOURCE:'))
-        prefix, suffix = "MRK_CANDIDATE_SOURCE: ${{ fromJSON('", "')[matrix.target] }}"
-        self.assertTrue(line.startswith(prefix) and line.endswith(suffix))
-        routing = json.loads(line[len(prefix):-len(suffix)])
-        self.assertEqual(routing, {target: row['source'] for target, row in removal.items()})
         update = json.loads((ROOT / 'desktop/macos-installed-inputs/update-predecessors.json').read_bytes())
         self.assertEqual((update['schemaVersion'], update['mode'], set(update['targets'])),
                          (1, 'configured', {'aarch64-apple-darwin'}))

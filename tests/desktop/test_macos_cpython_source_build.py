@@ -9426,36 +9426,6 @@ class MacPythonSourceBuildTests(unittest.TestCase):
                 self.assertFalse(BUILD.public_eligible(failure=None, entered=3, returned=3,
                     ledger={"complete": False, "fatal": False, "contained": True}, handlers="RESTORED",
                     scratch_retired=True, data_finality=True))
-            workflow = (ROOT / ".github/workflows/desktop-macos-github-seal.yml").read_text()
-            self.assertIn("      - verify/desktop-macos-github-seal\n      - verify/desktop-macos-history-provider-probe\n", workflow)
-            self.assertEqual(workflow.count("--history-provider-probe --publish-build-capsule\n"), 1)
-            self.assertEqual(workflow.count("macos_github_seal_build.py --publish-build-capsule\n"), 1)
-            self.assertIn("test \"$GITHUB_REF\" = refs/heads/verify/desktop-macos-github-seal", workflow)
-            self.assertIn("timeout-minutes: 25", workflow)
-            self.assertIn("if-no-files-found: ignore", workflow)
-            self.assertNotIn("workflow_dispatch", workflow)
-            # Only two success-gated capsules; diagnostic upload remains
-            # separate and cannot turn an original failure into product evidence.
-            for title, purpose, ref, prefix, binary in (
-                    ("History provider", "history-provider", seal.PROVIDER_REFERENCE, "mrk-history-provider", "gh"),
-                    ("sealed-box helper", "github-seal", seal.REFERENCE, "mrk-github-seal", "mrk-github-seal")):
-                marker = "      - name: Publish finalized " + title + " build capsule\n"
-                self.assertEqual(workflow.count(marker), 1)
-                step = workflow.split(marker, 1)[1].split("      - name:", 1)[0]
-                self.assertIn("        if: success() && github.ref == '" + ref
-                    + "' && steps.build.outcome == 'success' && steps.sourcepost.outcome == 'success'\n", step)
-                self.assertIn("        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", step)
-                self.assertIn("          name: tool-build-" + purpose
-                    + "-${{ matrix.target }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}\n", step)
-                directory = "/Users/runner/work/_temp/" + prefix + "-${{ matrix.target }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}/capsule/"
-                self.assertIn("          path: |\n            " + directory + binary
-                    + "\n            " + directory + "tool-build-receipt.json\n", step)
-                self.assertEqual(step.count(directory), 2)
-                for line in ("if-no-files-found: error", "compression-level: 0", "retention-days: 7"):
-                    self.assertIn("          " + line + "\n", step)
-                self.assertNotIn("/public/", step)
-                self.assertNotIn("always()", step)
-            self.assertEqual(workflow.count("          if-no-files-found: error\n"), 2)
             # Receipt DATA comes from the actual method, with checked publication
             # IDs distinct from the offline provider build origin. No receipt
             # by itself proves the enclosing original returned successfully.

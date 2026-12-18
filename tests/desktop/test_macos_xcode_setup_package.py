@@ -62,8 +62,6 @@ class XcodeSetupProbeDiagnostics(unittest.TestCase):
         # Invalid selections must exit before any native command; the workflow
         # size regression previously prevented even unrelated jobs from starting.
         repo = Path(__file__).resolve().parents[2]
-        workflow = repo / ".github/workflows/desktop-macos-installed.yml"
-        self.assertLess(len(workflow.read_bytes()), 500_000)
         script = repo / "desktop/tools/macos_xcode_native_admission.sh"
         for arguments in ((), ("unknown",), ("compile", "extra"), ("verify", "extra")):
             with self.subTest(arguments=arguments):

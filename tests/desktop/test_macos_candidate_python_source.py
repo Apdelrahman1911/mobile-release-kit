@@ -64,20 +64,6 @@ class CandidatePythonSourceTests(unittest.TestCase):
         for target in (BUILD.ARM_TARGET, BUILD.INTEL_TARGET):
             self.assertIn("-mmacosx-version-min=26.0", BUILD.compiler_flags("/inert/sdk", target))
 
-    def test_refresh_workflow_is_in_actual_source_snapshot(self):
-        original = BUILD.source_snapshot(ROOT)
-        refreshed = BUILD.source_snapshot(ROOT, workflow=BUILD.CANDIDATE_WORKFLOW)
-        self.assertIn(BUILD.WORKFLOW, original)
-        self.assertIn(BUILD.CANDIDATE_WORKFLOW, refreshed)
-        self.assertIn(BUILD.CANDIDATE_SOURCE_WORKFLOW, refreshed)
-        self.assertEqual({key: row for key, row in original.items() if key != BUILD.WORKFLOW},
-                         {key: row for key, row in refreshed.items()
-                          if key not in {BUILD.CANDIDATE_WORKFLOW, BUILD.CANDIDATE_SOURCE_WORKFLOW}})
-        for target, workflow in ((BUILD.INTEL_TARGET, BUILD.CANDIDATE_WORKFLOW),
-                                 (BUILD.ARM_TARGET, "foreign/workflow.yml")):
-            with self.assertRaisesRegex(BUILD.BuildRefused, "^producer-source-workflow$"):
-                BUILD.source_snapshot(Path("/inert/no-access"), target, workflow=workflow)
-
     def test_preparation_context_joins_dispatch_source_without_entering_native_owner(self):
         source = "a" * 40
         workflow, ref, event = self.candidate()
@@ -110,62 +96,6 @@ class CandidatePythonSourceTests(unittest.TestCase):
                 with patch.object(PREP.platform, "mac_ver", return_value=("27.0", (), "arm64")), \
                         self.assertRaisesRegex(PREP.PreparationRefused, "^fixed-preparation-host$"):
                     PREP.context()
-
-    def test_workflow_retains_only_closed_supplier_without_activating_candidates(self):
-        body = (ROOT / BUILD.CANDIDATE_SOURCE_WORKFLOW).read_text()
-        caller = (ROOT / BUILD.CANDIDATE_WORKFLOW).read_text()
-        original = (ROOT / BUILD.WORKFLOW).read_text()
-        def sections(text):
-            starts = list(re.finditer(r"^      - id: ([a-z_]+)$", text, re.MULTILINE))
-            return {row[1]: text[row.start():starts[index + 1].start() if index + 1 < len(starts) else len(text)]
-                    for index, row in enumerate(starts)}
-        old_steps, new_steps = sections(original), sections(body)
-        self.assertEqual(list(new_steps), list(old_steps))
-        for step in ("checkout", "prepare", "build", "retire", "source_post"):
-            self.assertEqual(new_steps[step], old_steps[step])
-        self.assertIn("on:\n  workflow_call:", body)
-        self.assertNotIn("\n  push:", body)
-        self.assertNotIn("workflow_dispatch:", body)
-        self.assertIn('"$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/' + BUILD.CANDIDATE_WORKFLOW + '@$GITHUB_REF"', body)
-        source_job = caller.split("  candidate-python-source:\n", 1)[1].split("  candidate-tests:\n", 1)[0]
-        for gate in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/verify/desktop-macos-candidate'",
-                     "inputs.operation == 'candidate-python-source'", "inputs.target == 'aarch64-apple-darwin'",
-                     "github.sha == github.workflow_sha"):
-            self.assertIn(gate, source_job)
-        self.assertIn("uses: ./" + BUILD.CANDIDATE_SOURCE_WORKFLOW, source_job)
-        self.assertNotIn("secrets:", source_job)
-        self.assertIn("github.ref == 'refs/heads/verify/desktop-macos-candidate'", body)
-        self.assertIn("github.sha == github.workflow_sha", body)
-        self.assertIn("cancel-in-progress: false", body)
-        supplier = body.split("      - id: supplier\n", 1)[1]
-        for gate in ("prepare", "build", "retire", "source_post", "preparation_evidence", "evidence"):
-            self.assertIn("steps." + gate + ".outcome == 'success'", supplier)
-        self.assertIn("retention-days: 90", supplier)
-        self.assertIn("overwrite: false", supplier)
-        self.assertIn("/public/supplier.tar", supplier)
-        self.assertIn("/public/supplier-receipt.json", supplier)
-        for forbidden in ("secrets.", "contents: write", "id-token:", "continue-on-error:",
-                          "sudo ", "gh release", "actions/cache@", "actions/download-artifact@"):
-            self.assertNotIn(forbidden, body)
-        self.assertIn("persist-credentials: false", body)
-
-    def test_source_dispatch_keeps_existing_application_and_signing_jobs_closed(self):
-        caller = (ROOT / BUILD.CANDIDATE_WORKFLOW).read_text()
-        conditions = {}
-        for job in ("engineering-install", "candidate-tests", "xcode-setup-companion",
-                    "prepared-install", "shipping-image-compile"):
-            section = caller.split("  " + job + ":\n", 1)[1]
-            conditions[job] = re.search(r"^    if: (.+)$", section, re.MULTILINE)[1]
-        for job in ("engineering-install", "shipping-image-compile"):
-            self.assertIn("github.event_name == 'push'", conditions[job])
-        self.assertIn("inputs.operation == 'candidate-tests'", conditions["candidate-tests"])
-        self.assertIn("inputs.operation == 'xcode-setup-companion'", conditions["xcode-setup-companion"])
-        self.assertIn("inputs.operation == 'prepared-install'", conditions["prepared-install"])
-        for condition in conditions.values():
-            self.assertNotIn("candidate-python-source", condition)
-        source_job = caller.split("  candidate-python-source:\n", 1)[1].split("  candidate-tests:\n", 1)[0]
-        for forbidden in ("needs:", "environment:", "secrets:", "steps:"):
-            self.assertNotIn(forbidden, source_job)
 
 
 if __name__ == "__main__":

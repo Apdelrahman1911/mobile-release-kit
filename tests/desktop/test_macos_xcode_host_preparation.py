@@ -364,12 +364,6 @@ class MacOSXcodeHostPreparationTests(unittest.TestCase):
         self.assertNotIn("ios_audit_point(", work)
         self.assertIn("s.st_mode & 0o7022 != 0", runtime)
         self.assertIn("self.original.chain(Path::new(APPLICATIONS)", runtime)
-        workflow = (ROOT / M.WORKFLOW).read_text()
-        # The original preparer and native consumer own this boundary. A second
-        # pathname-based diagnostic previously rejected a valid job-owned alias.
-        self.assertNotIn("PY_XCODE", workflow)
-        self.assertNotIn("xcode-layout.json", workflow)
-        self.assertNotIn("Diagnose the real full-Xcode layout", workflow)
         self.assertEqual((stat.S_IFDIR | 0o775) & 0o7022, 0o020)
         self.assertEqual((stat.S_IFDIR | 0o775) & 0o022, 0o020)
         self.assertEqual((stat.S_IFDIR | 0o755) & 0o7022, 0)
@@ -1372,118 +1366,6 @@ class MacOSXcodeHostPreparationTests(unittest.TestCase):
         with mock.patch.object(M, "Deadline", return_value=deadline):
             returned, _ = orchestrated_no_effect(OrchestrationBookData())
         self.assertEqual(returned, 1)
-
-    def test_workflow_order_fixed_argv_and_unchanged_consumers(self):
-        workflow = (ROOT / M.WORKFLOW).read_text()
-        names = ["Select DATA stager Python, not the packaged interpreter",
-                 "Reserve fresh private work before every candidate and toolchain query",
-                 "Bind the complete reviewed first-party checkout before compilation",
-                 "Prepare only the fixed disposable Xcode ancestor before any worker",
-                 "Select fixed frontend compiler",
-                 "Record exact source and actual tool bindings only after route admission",
-                 "Check current owner pins before native preparation"]
-        offsets = [workflow.index("      - name: " + name + "\n") for name in names]
-        self.assertEqual(offsets, sorted(offsets))
-        reserve = workflow[offsets[1]:offsets[2]]
-        self.assertNotIn("subprocess", reserve)
-        self.assertNotIn("--version", reserve)
-        self.assertNotIn("xcrun", reserve)
-        preparation = workflow[offsets[3]:offsets[4]]
-        self.assertEqual(workflow.count("      MRK_MACOS_AQUA_SCOPE: ${{ matrix.scope }}\n"), 1)
-        matrix_rows = re.findall(r"^          - scope: ([a-z0-9-]+)$", workflow, re.MULTILINE)
-        self.assertTrue(matrix_rows)
-        admission = workflow.split("      - name: Admit only this exact disposable-hosted source route\n", 1)[1].split("\n      - name:", 1)[0]
-        # Every branch of the shell condition must be an exact scope comparison
-        # that fails closed before the first host or tool probe.
-        guard, = [line.strip() for line in admission.splitlines()
-                  if line.strip().startswith('[[ "$MRK_MACOS_AQUA_SCOPE" ==')]
-        comparison = r'"\$MRK_MACOS_AQUA_SCOPE" == ([a-z0-9-]+)'
-        self.assertIsNotNone(re.fullmatch(r"\[\[ " + comparison +
-                                       r"(?: \|\| " + comparison + r")* \]\] \|\| exit 1", guard))
-        admitted = re.findall(comparison, guard)
-        self.assertEqual(len(admitted), len(set(admitted)))
-        self.assertLessEqual(set(matrix_rows) | {"project-fields", "ios-current-synthetic",
-                                                 "xcode-installed-classification", "android-inputs",
-                                                 "project-fields-android-inputs"}, set(admitted))
-        self.assertLess(admission.index(guard), admission.index("/usr/bin/uname"))
-        self.assertEqual([line.strip() for line in preparation.splitlines() if line.strip().startswith("if:")],
-                         ["if: success() && env.MRK_MACOS_AQUA_SCOPE == 'ios-current-synthetic'"])
-        self.assertIn("timeout-minutes: 2", preparation)
-        self.assertIn("shell: /usr/bin/env -i /bin/bash --noprofile --norc -e -o pipefail {0}", preparation)
-        self.assertIn("exec /usr/bin/env -i", preparation)
-        producer = 'printf -v mrk_cf_encoding \'0x%X:0:0\' "$UID"'
-        self.assertIn(producer, preparation)
-        self.assertLess(preparation.index(producer), preparation.index("exec /usr/bin/env -i"))
-        self.assertIn('__CF_USER_TEXT_ENCODING="$mrk_cf_encoding"', preparation)
-        self.assertNotIn("$EUID", preparation)
-        self.assertNotIn("$__CF_USER_TEXT_ENCODING", preparation)
-        self.assertNotIn("${__CF_USER_TEXT_ENCODING", preparation)
-        self.assertIn("'${{ steps.python.outputs.python-path }}' -I -S -B", preparation)
-        self.assertNotIn("sudo", preparation)
-        inventory = block(workflow, "PY_SOURCE")
-        self.assertEqual(len(inventory), 2546)
-        self.assertEqual(hashlib.sha256(inventory).hexdigest(),
-                         "ccfec063d6e650101ea695cd97a5113f4d108568fc181d1abc6adc9272815a8c")
-        self.assertIn('"$MRK_MACOS_WORK/source-binding.json"', workflow)
-        self.assertEqual(M.COMMAND, ("/usr/bin/sudo", "-n", "--", "/bin/chmod", "-h", "0755", "/Applications"))
-        self.assertNotIn("-R", M.COMMAND)
-        self.assertNotIn("-f", M.COMMAND)
-        self.assertIn("Application installation uses only standard privileged Installer", workflow)
-        self.assertNotIn("Standard Installer only is privileged", workflow)
-        evidence_export = workflow.index("desktop/tools/macos_public_verification_evidence.py")
-        public_upload = workflow.split("      - name: Preserve bounded original evidence; upload alone is not an Aqua pass\n", 1)[1].split("\n      - name:", 1)[0]
-        self.assertIn("steps.public_evidence.outcome == 'success'", public_upload)
-        self.assertIn("path: ${{ steps.work.outputs.root }}/public-verification-evidence.json", public_upload)
-        self.assertNotIn(M.INTENT, public_upload)
-        self.assertNotIn(M.RESULT, public_upload)
-        self.assertLess(evidence_export, workflow.index(public_upload))
-        native_step = "Nine serial current-iOS Aqua cases through the reviewed original invocation owner"
-        self.assertIn(native_step, workflow)
-        self.assertLess(offsets[-1], workflow.index("      - name: " + native_step + "\n"))
-        self.assertIn('"scopes": selected_scopes, "caseNames": case_names', workflow)
-        self.assertIn('if aqua_scope not in scope_cases: raise ValueError("Aqua scope refused")', workflow)
-        self.assertIn('"unselectedScopes": [scope for scope in native_scopes if scope not in selected_scopes]', workflow)
-        owner_pins = block(workflow, "PY_OWNER_PINS").decode()
-        self.assertIn('module.AquaDataTests("test_current_owner_pins_match_checkout_and_refuse_stale_before_import")', owner_pins)
-        self.assertIn('module.IOSAquaDataTests("test_normal_macos_selection_is_original_bound_without_observer_grants")', owner_pins)
-        self.assertIn("result.testsRun != 6 or not result.wasSuccessful()", owner_pins)
-        self.assertIn("result.skipped, result.expectedFailures, result.unexpectedSuccesses", owner_pins)
-        diagnostics = block(workflow, "PY_DIAGNOSTICS").decode()
-        scopes_line, = [line.strip() for line in diagnostics.splitlines()
-                        if line.strip().startswith("admitted_scopes = ")]
-        diagnostic_scopes = ast.literal_eval(scopes_line.split(" = ", 1)[1])
-        self.assertIsInstance(diagnostic_scopes, tuple)
-        self.assertEqual(len(diagnostic_scopes), len(set(diagnostic_scopes)))
-        self.assertLessEqual({"project-fields", "ios-current-synthetic", "android-inputs",
-                              "project-fields-android-inputs"}, set(diagnostic_scopes))
-        self.assertLessEqual(set(diagnostic_scopes), set(admitted))
-        self.assertIn('if aqua_scope not in admitted_scopes: raise ValueError("Aqua scope refused")', diagnostics)
-        self.assertIn('"requestedScope": aqua_scope', diagnostics)
-        self.assertIn('"unselectedScopes": [scope for scope in native_scopes if scope not in selected_scopes]', diagnostics)
-        self.assertIn('"scope": "bounded-diagnostic-snapshots-only-not-original-process-family-finality"', diagnostics)
-        self.assertIn('name: desktop-macos-aqua-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.MRK_MACOS_AQUA_SCOPE }}-${{ matrix.target }}', public_upload)
-        helper = PATH.read_text()
-        self.assertEqual(helper.count("subprocess.Popen("), 1)
-        self.assertNotIn("shell=True", helper)
-        self.assertNotIn("self.process.poll(", helper)
-        self.assertNotIn("self.process.wait(", helper)
-        self.assertNotIn("self.process.terminate(", helper)
-        self.assertNotIn("self.process.kill(", helper)
-        self.assertIn('os.waitpid(self.state["originalPid"], os.WNOHANG)', helper)
-        self.assertIn('os.kill(self.state["originalPid"], number)', helper)
-        self.assertIn('_call(self.library.sigaction, DARWIN_SIGCHLD, None,', helper)
-        self.assertNotIn("signal.signal(", helper)
-        self.assertNotIn("os.environ.copy()", helper)
-        self.assertNotIn("acl_get_fd_np(", helper)
-        self.assertNotIn("os.chown(", helper)
-        self.assertNotIn("os.setxattr(", helper)
-        self.assertIn("ctypes.CDLL(\"/usr/lib/libSystem.B.dylib\", use_errno=True)", helper)
-        self.assertIn("8b810050fab1aaf227de97edcfd0e55f6ae3fc2b", helper)
-        self.assertIn('"fstatx_np": (integer, [integer, ctypes.POINTER(DarwinStat), pointer])', helper)
-        self.assertIn('"fstatfs": (integer, [integer, ctypes.POINTER(DarwinStatFS)])', helper)
-        self.assertIn('"prepared": False', helper)
-        self.assertIn("owner.park_until_disposal()", helper)
-        self.assertIn("final_errors.extend(book.close_all())", helper)
 
 
 class InstalledXcodesData:

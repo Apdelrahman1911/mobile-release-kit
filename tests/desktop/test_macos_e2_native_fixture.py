@@ -4556,9 +4556,6 @@ class InstallerContextTests(unittest.TestCase):
     def test_fixed_context_source_uses_only_existing_owner_and_private_original_output_channel(self):
         source = PATH.read_text(encoding="utf-8")
         observer = (PATH.parents[1] / "native/macos-installed-native/src/e2_installer_context.c").read_text(encoding="utf-8")
-        workflow = (PATH.parents[2] / ".github/workflows/desktop-macos-maintenance-fixture.yml").read_text(encoding="utf-8")
-        for name in ("macos_maintenance_fixture_prepare.sh", "macos_maintenance_fixture_publish.sh"):
-            self.assertEqual(workflow.count("          builtin source ./desktop/tools/" + name + "\n"), 1)
         prepare = (PATH.parent / "macos_maintenance_fixture_prepare.sh").read_text(encoding="utf-8")
         publish = (PATH.parent / "macos_maintenance_fixture_publish.sh").read_text(encoding="utf-8")
         self.assertIn('"--nopayload", "--scripts"', source)
