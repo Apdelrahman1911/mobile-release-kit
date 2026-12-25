@@ -52,7 +52,7 @@ ANDROID_MODULE_RE = re.compile(r"^:$|^:[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)*$")
 IOS_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*)+$")
 FINGERPRINT_RE = re.compile(r"^(?!0{64}$)[0-9a-fA-F]{64}$")
 TEAM_ID_RE = re.compile(r"^[A-Z0-9]{10}$")
-APP_STORE_ID_RE = re.compile(r"^[1-9][0-9]{0,19}$")
+APP_STORE_ID_RE = re.compile(r"^[0-9]{1,20}$")
 
 
 def _normalized_fingerprint(value: str | None) -> str | None:
@@ -759,11 +759,20 @@ def doctor(config: ReleaseConfig, platforms: Iterable[str] | None = None, *, exe
         text = budget.read(gitignore, limit=10 * 1024 * 1024, errors="replace")
         ignored = text is not None and any(
             line.strip().rstrip("/") in {".mobile-release", "/.mobile-release"} for line in _iter_text_lines(text))
-    elif not gitignore.is_symlink() and gitignore.is_file() and gitignore.stat().st_size <= 10 * 1024 * 1024:
-        ignored = any(
-            line.strip().rstrip("/") in {".mobile-release", "/.mobile-release"}
-            for line in gitignore.read_text(encoding="utf-8", errors="replace").splitlines()
-        )
+    elif not gitignore.is_symlink() and gitignore.is_file():
+        try:
+            oversized = gitignore.stat().st_size > 10 * 1024 * 1024
+        except OSError:
+            oversized = False
+        if not oversized:
+            try:
+                text = gitignore.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            ignored = any(
+                line.strip().rstrip("/") in {".mobile-release", "/.mobile-release"}
+                for line in text.splitlines()
+            )
     report.add(
         "workspace.private-output",
         Status.PASS if ignored else Status.MISSING,

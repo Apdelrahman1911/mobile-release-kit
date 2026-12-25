@@ -102,7 +102,7 @@ ANDROID_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$
 IOS_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*)+$")
 FINGERPRINT_RE = re.compile(r"^(?!0{64}$)[A-Fa-f0-9]{64}$")
 TEAM_ID_RE = re.compile(r"^[A-Z0-9]{10}$")
-APP_STORE_ID_RE = re.compile(r"^[1-9][0-9]{0,19}$")
+APP_STORE_ID_RE = re.compile(r"^[0-9]{1,20}$")
 REQUIRED_ROOT_SECTIONS = {
     "version",
     "source",

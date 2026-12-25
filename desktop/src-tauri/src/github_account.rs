@@ -123,11 +123,38 @@ pub(crate) fn saved<T>(use_token: impl FnOnce(&str) -> Result<T>) -> Result<T> {
     use_token(&token)
 }
 
-#[derive(Deserialize)]
-struct DeviceCode { device_code: Zeroizing<String>, user_code: String, verification_uri: String, expires_in: u64, interval: Option<u64> }
+fn deserialize_zeroizing_string<'de, D>(deserializer: D) -> std::result::Result<Zeroizing<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Zeroizing::new)
+}
+
+fn deserialize_opt_zeroizing_string<'de, D>(deserializer: D) -> std::result::Result<Option<Zeroizing<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(|opt| opt.map(Zeroizing::new))
+}
 
 #[derive(Deserialize)]
-struct Poll { access_token: Option<Zeroizing<String>>, token_type: Option<String>, error: Option<String>, interval: Option<u64> }
+struct DeviceCode {
+    #[serde(deserialize_with = "deserialize_zeroizing_string")]
+    device_code: Zeroizing<String>,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Poll {
+    #[serde(default, deserialize_with = "deserialize_opt_zeroizing_string")]
+    access_token: Option<Zeroizing<String>>,
+    token_type: Option<String>,
+    error: Option<String>,
+    interval: Option<u64>,
+}
 
 fn begin(client_id: &str, now: Instant) -> Result<Device> {
     let (reply, _, _): (DeviceCode, _, _) = request(client()?.post("https://github.com/login/device/code").form(&[("client_id", client_id)]), false)?;
@@ -336,5 +363,26 @@ mod tests {
         let err = update(&mut device, &vault, &mock, "signOut", None, || Err("Disconnect failed")).err();
         assert_eq!(err, Some("Disconnect failed"));
         assert!(vault.load().unwrap().is_none(), "Sign-out must remove stored credential even when session disconnect fails");
+    }
+
+    #[test]
+    fn zeroizing_serde_deserializers_handle_device_code_and_optional_poll_token() {
+        let dc: DeviceCode = serde_json::from_str(
+            r#"{"device_code":"dev-secret","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#
+        ).unwrap();
+        assert_eq!(dc.device_code.as_str(), "dev-secret");
+        assert_eq!(dc.user_code, "ABCD-1234");
+
+        let pending: Poll = serde_json::from_str(r#"{"error":"authorization_pending"}"#).unwrap();
+        assert!(pending.access_token.is_none());
+        assert_eq!(pending.error.as_deref(), Some("authorization_pending"));
+
+        let null_tok: Poll = serde_json::from_str(r#"{"access_token":null,"error":"slow_down","interval":10}"#).unwrap();
+        assert!(null_tok.access_token.is_none());
+        assert_eq!(null_tok.interval, Some(10));
+
+        let granted: Poll = serde_json::from_str(r#"{"access_token":"gho_secret","token_type":"bearer"}"#).unwrap();
+        assert_eq!(granted.access_token.as_deref().map(String::as_str), Some("gho_secret"));
+        assert_eq!(granted.token_type.as_deref(), Some("bearer"));
     }
 }
