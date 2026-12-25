@@ -80,7 +80,11 @@ class AssemblyTests(unittest.TestCase):
         msix_dir.mkdir()
         msix_file = msix_dir / msix_name
         msix_file.write_bytes(b"msix-bytes")
+        # Clean MSIX (no knownGaps report) is included
         self.assertEqual(self.package("windows"), [msi_file, msix_file])
+        # MSIX with non-empty knownGaps (e.g. desktop-shell-not-runnable-inside-msix) is excluded
+        self.receipt("msix/msix-qualification-report.json", {"knownGaps": ["desktop-shell-not-runnable-inside-msix"]})
+        self.assertEqual(self.package("windows"), [msi_file])
 
     def test_mac_frozen_carrier(self):
         names = assembly.mac.image_names(VERSION)

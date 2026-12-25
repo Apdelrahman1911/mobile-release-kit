@@ -279,7 +279,7 @@ export function metadataConfiguredChoices(session: ProjectSession | null): Metad
 }
 
 export function metadataConfigReason(session: ProjectSession | null): string | null {
-  if (!session) return 'Choose a native project, then configure and save its metadata root and enabled locales above.';
+  if (!session) return 'Choose a native project, then configure and save its metadata root and enabled locales in Locale settings.';
   if (session.saveRecoveryRequired) return 'This project needs separate transaction recovery. A text edit cannot clear that block.';
   if (session.snapshotRequest !== null) return 'The configuration observation is changing. Existing text drafts are kept.';
   if (session.sourceChanged) return 'The observed configuration differs from its retained baseline. Reconcile it explicitly in the configuration editor; text drafts are kept in their original contexts.';

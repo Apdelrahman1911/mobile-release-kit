@@ -1160,7 +1160,7 @@ export function createPortfolioLoader(options: PortfolioLoaderOptions = {}): Por
         version: versionString ?? '',
         liveVersion: firstText(live, ['versionString', 'version'], 128) ?? undefined,
         testingStatus: betaGroupResult.value
-          ? `${loadedGroups} TestFlight groups · ${testFlightTesterCount} observed testers` : undefined,
+          ? `${loadedGroups} TestFlight group${loadedGroups === 1 ? '' : 's'} · ${testFlightTesterCount} observed tester${testFlightTesterCount === 1 ? '' : 's'}` : undefined,
         build: buildString ?? '',
         status,
         state: versionState ?? app.state ?? undefined,

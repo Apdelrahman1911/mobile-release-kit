@@ -60,6 +60,13 @@ jobs:
           id | tee -a "$out/host-env.txt"
 
           plist="$RUNNER_TEMP/attach.plist"
+          mnt=""
+          cleanup_dmg() {
+            if [ -n "$mnt" ] && [ -d "$mnt" ]; then
+              /usr/bin/hdiutil detach "$mnt" -force || true
+            fi
+          }
+          trap cleanup_dmg EXIT
           /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -plist \
             "$RUNNER_TEMP/release-0214/$DMG_NAME" > "$plist"
           mnt="$(python3 -c 'import plistlib, sys; d=plistlib.load(open(sys.argv[1], "rb")); print([e["mount-point"] for e in d["system-entities"] if e.get("mount-point")][0])' "$plist")"
@@ -69,6 +76,7 @@ jobs:
           pkgutil --check-signature "$pkg" | tee "$out/pkg-signature.txt"
           sudo /usr/sbin/installer -verboseR -pkg "$pkg" -target / | tee "$out/installer.log"
           /usr/bin/hdiutil detach "$mnt" -force || true
+          mnt=""
 
           mrk="/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app/Contents/MacOS/mrk"
           [ -x "$mrk" ]
@@ -77,11 +85,21 @@ jobs:
 
           # Launch installed app briefly and capture a live window screenshot
           open -a "/Applications/Mobile Release Kit.app"
-          sleep 6
+          for ((i=0; i<30; i++)); do
+            if pgrep -f "mobile-release-kit-desktop" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
           pgrep -fl "mobile-release-kit-desktop" | tee "$out/app-process.txt"
           screencapture -x "$out/macos26-installed-app-launch.png" || true
           osascript -e 'tell application "Mobile Release Kit" to quit' || true
-          sleep 2
+          for ((i=0; i<20; i++)); do
+            if ! pgrep -f "mobile-release-kit-desktop" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
 
       - name: "Issue #17 — Re-measure GitLocalRepository (GitCli Checked) timing using installed 0.2.14 runtime"
         run: |

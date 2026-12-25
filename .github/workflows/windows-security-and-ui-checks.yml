@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ui-test-actions/ui-test-actions
-          ref: aade6360de4e7c91c26607ce370ec293f663fd6a # v5.6.0
+          ref: 90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
           path: ui-action-source
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -160,7 +160,8 @@ jobs:
               --desktop-exe "$GITHUB_WORKSPACE/desktop/src-tauri/target/debug/mobile-release-kit-desktop.exe"
             printf '%s\n' "$?" > "$work/observer-status"
           ) > "$work/evidence/observer.log" 2>&1 &
-      - uses: ui-test-actions/ui-test-actions@aade6360de4e7c91c26607ce370ec293f663fd6a # v5.6.0
+          echo "$!" > "$work/observer.pid"
+      - uses: ui-test-actions/ui-test-actions@90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
         with:
           target: windows
           transport: local
@@ -168,14 +169,19 @@ jobs:
           duration-minutes: '5'
           startup-timeout-seconds: '120'
       - name: Require passing Windows UI security observer result
+        if: always() && env.MRK_WIN_UI_WORK != ''
         shell: bash
         run: |
           set -euo pipefail
-          for ((i=0; i<20; i++)); do
+          for ((i=0; i<30; i++)); do
             [[ -f "$MRK_WIN_UI_WORK/observer-status" ]] && break
             sleep 1
           done
-          cat "$MRK_WIN_UI_WORK/evidence/observer.log"
+          if [[ ! -f "$MRK_WIN_UI_WORK/observer-status" && -f "$MRK_WIN_UI_WORK/observer.pid" ]]; then
+            kill "$(cat "$MRK_WIN_UI_WORK/observer.pid")" 2>/dev/null || true
+          fi
+          cat "$MRK_WIN_UI_WORK/evidence/observer.log" || true
+          [[ -f "$MRK_WIN_UI_WORK/observer-status" ]]
           status="$(tr -d '\r\n' < "$MRK_WIN_UI_WORK/observer-status")"
           [[ "$status" == "0" ]]
       - name: Upload Windows UI security evidence

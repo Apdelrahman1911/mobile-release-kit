@@ -3,7 +3,7 @@
 #include "transaction.cpp"
 int wmain(int argc,wchar_t** argv){clear_failure();try{
  if(argc==2){std::wstring action=argv[1];if(action==L"guard")return int(run(false));if(action==L"publish")return int(run(true));if(action==L"fullwalk"){Paths p;fullwalk(p.root);return 0;}if(action==L"crash-after-pending"){Lock lock;Paths p;std::vector<Handle> roots;chain(known(FOLDERID_ProgramData),roots);make_private(p.control);roots.push_back(open(p.control,true,true));
-need(completed(p).empty()&&absent(p.root));stage_publication(p,roots,lock);ExitProcess(77);}if(action==L"crash-after-start"){Lock lock;Paths p;std::vector<Handle> roots;chain(known(FOLDERID_ProgramData),roots);make_private(p.control);roots.push_back(open(p.control,true,true));
+need(completed(p).empty()&&absent(p.root));stage_publication(p,roots,lock);lock.settled();ExitProcess(77);}if(action==L"crash-after-start"){Lock lock;Paths p;std::vector<Handle> roots;chain(known(FOLDERID_ProgramData),roots);make_private(p.control);roots.push_back(open(p.control,true,true));
 need(completed(p).empty()&&absent(p.root));durable(p.start,prefix()+std::string(64,'a')+"\n","START-ID ");ExitProcess(77);}
 need(false);}
 

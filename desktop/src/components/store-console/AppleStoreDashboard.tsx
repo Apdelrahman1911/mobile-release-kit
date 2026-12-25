@@ -48,6 +48,7 @@ import {
   formatDate,
   formatDateTime,
   formatNumber,
+  formatPlatform,
   groupLabel,
   humanizeField,
   humanizeState,
@@ -220,9 +221,9 @@ function FieldValue({ field, value }: { readonly field: string; readonly value: 
   return <span title={value.length > 420 ? value : undefined}>{shown}</span>;
 }
 
-function DetailList({ item, omit }: { readonly item: AscItem; readonly omit?: readonly string[] }): ReactNode {
+function DetailList({ item, omit, hideEmpty = false }: { readonly item: AscItem; readonly omit?: readonly string[]; readonly hideEmpty?: boolean }): ReactNode {
   const rows = detailFields(item, omit);
-  if (rows.length === 0) return <p className="asc-note">No additional fields were returned.</p>;
+  if (rows.length === 0) return hideEmpty ? null : <p className="asc-note">No additional fields were returned.</p>;
   return (
     <dl className="asc-detail-list">
       {rows.map((row) => (
@@ -397,7 +398,7 @@ function DashboardHeader({ store, state, app, versions }: {
     <header className="asc-hero">
       <div className="asc-hero__copy">
         <p className="asc-eyebrow">App Store Connect</p>
-        <h1>Store console</h1>
+        <h2>{app ? appName(app) : 'App Store Connect'}</h2>
         <p>Choose an app to see its versions and customer reviews.</p>
       </div>
       <div className="asc-portfolio">
@@ -500,7 +501,7 @@ function VersionList({ items, selectedId, onSelect }: {
             aria-pressed={item.id === selectedId} onClick={() => onSelect(item.id)}>
             <span>
               <strong>{versionLabel(item)}</strong>
-              <small>{itemText(item, 'platform', 'releaseType') || `ID ${item.id}`}</small>
+              <small>{formatPlatform(itemText(item, 'platform')) || itemText(item, 'releaseType') || `ID ${item.id}`}</small>
             </span>
             {versionState(item) && <Badge value={versionState(item)} />}
           </button>
@@ -782,7 +783,7 @@ function ReviewDistribution({ items, onSelectRating }: {
       <ul className="asc-distribution">
         {distribution.ratings.map((bucket) => (
           <li key={bucket.rating}>
-            <button type="button" onClick={() => onSelectRating(bucket.rating)}
+            <button type="button" className="asc-distribution__row" onClick={() => onSelectRating(bucket.rating)}
               aria-label={`${bucket.rating} star, ${formatNumber(bucket.count)} ${bucket.count === 1 ? 'review' : 'reviews'} (${bucket.percent} percent). Filter reviews`}>
               <span className="asc-distribution__label">{bucket.rating} star</span>{' '}
               <span className="asc-distribution__track" aria-hidden="true">
@@ -1029,14 +1030,18 @@ function MonetizationTab({ store, appId }: {
           emptyDetail="Apple returned no purchase rows for this app.">
           {(items) => (
             <div className="asc-card-grid">
-              {items.map((item) => (
-                <article className="asc-mini-card" key={item.id}>
-                  <div><strong>{itemText(item, 'referenceName', 'productId', 'name', 'inAppPurchaseType') || `Purchase ${item.id}`}</strong>
-                    {itemText(item, 'state', 'status', 'inAppPurchaseType') && <Badge value={itemText(item, 'state', 'status', 'inAppPurchaseType')} />}</div>
-                  <code>{itemText(item, 'productId') || item.id}</code>
-                  <DetailList item={item} omit={['id', 'referenceName', 'productId', 'name', 'state', 'status', 'type', 'inAppPurchaseType']} />
-                </article>
-              ))}
+              {items.map((item) => {
+                const purchaseType = itemText(item, 'inAppPurchaseType');
+                return (
+                  <article className="asc-mini-card" key={item.id}>
+                    <div><strong>{itemText(item, 'referenceName', 'name', 'productId', 'inAppPurchaseType') || `Purchase ${item.id}`}</strong>
+                      {itemText(item, 'state', 'status', 'inAppPurchaseType') && <Badge value={itemText(item, 'state', 'status', 'inAppPurchaseType')} />}</div>
+                    <code>{itemText(item, 'productId') || item.id}</code>
+                    {purchaseType && <p className="asc-note">{humanizeState(purchaseType)}</p>}
+                    <DetailList item={item} hideEmpty omit={['id', 'referenceName', 'productId', 'name', 'state', 'status', 'type', 'inAppPurchaseType']} />
+                  </article>
+                );
+              })}
             </div>
           )}
         </ResourceBlock>
@@ -1047,13 +1052,17 @@ function MonetizationTab({ store, appId }: {
           emptyDetail="Apple returned no subscription groups for this app.">
           {(items) => (
             <div className="asc-chip-list">
-              {items.map((item) => (
-                <button type="button" key={item.id} className={`asc-chip${item.id === currentGroupId ? ' is-selected' : ''}`}
-                  aria-pressed={item.id === currentGroupId} onClick={() => setGroupChoice(item.id)}>
-                  <strong>{groupLabel(item)}</strong>
-                  <span>{itemText(item, 'referenceName', 'state') || `ID ${item.id}`}</span>
-                </button>
-              ))}
+              {items.map((item) => {
+                const title = groupLabel(item);
+                const subtitle = itemText(item, 'state', 'referenceName');
+                return (
+                  <button type="button" key={item.id} className={`asc-chip${item.id === currentGroupId ? ' is-selected' : ''}`}
+                    aria-pressed={item.id === currentGroupId} onClick={() => setGroupChoice(item.id)}>
+                    <strong>{title}</strong>
+                    {subtitle && subtitle !== title && <span>{humanizeState(subtitle)}</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
         </ResourceBlock>
@@ -1198,11 +1207,14 @@ function DiagnosticList({ resource, store }: {
         <ul className="asc-diagnostics">
           {items.map((item) => {
             const severity = itemText(item, 'severity', 'level', 'state') || 'info';
+            const rawTitle = itemText(item, 'title', 'name');
+            const rawType = itemText(item, 'diagnosticType', 'signature', 'code');
+            const heading = rawTitle || (rawType ? humanizeState(rawType) : `Diagnostic ${item.id}`);
             return (
               <li key={item.id}>
                 <Badge value={severity} />
                 <div>
-                  <strong>{itemText(item, 'title', 'name', 'diagnosticType', 'signature', 'code') || `Diagnostic ${item.id}`}</strong>
+                  <strong>{heading}</strong>
                   <p>{itemText(item, 'message', 'detail', 'description', 'insight', 'signature') || 'No detail returned.'}</p>
                 </div>
               </li>
@@ -1251,16 +1263,22 @@ function AnalyticsTab({ store, appId }: {
           {(items) => (
             <div className="asc-card-grid">
               {items.map((item) => {
+                const heading = humanizeField(itemText(item, 'name', 'title', 'metric', 'metricCategory') || item.id);
                 const rows = metricRows(item);
                 const first = rows[0];
+                const humanizedFirstLabel = first?.label ? humanizeField(first.label) : '';
+                const firstMeta = first
+                  ? [humanizedFirstLabel && humanizedFirstLabel.toLowerCase() !== heading.toLowerCase() ? humanizedFirstLabel : '', first.unit]
+                      .filter(Boolean).join(' · ')
+                  : '';
                 return (
                   <article className="asc-mini-card asc-metric" key={item.id}>
-                    <span>{itemText(item, 'name', 'title', 'metric', 'metricCategory') || humanizeField(item.id)}</span>
+                    <span>{heading}</span>
                     {first
                       ? (
                         <>
                           <strong>{first.value}</strong>
-                          <small>{[first.label, first.unit].filter(Boolean).join(' · ') || 'No unit returned'}</small>
+                          <small>{firstMeta || 'No unit returned'}{first.label && <code className="technical-only"> · {first.label}</code>}</small>
                           {rows.length > 1 && (
                             <ul className="asc-link-list" aria-label="Additional metric values">
                               {rows.slice(1).map((row, index) => (
@@ -1274,7 +1292,7 @@ function AnalyticsTab({ store, appId }: {
                         </>
                       )
                       : <strong>—</strong>}
-                    <small>{[itemText(item, 'platform'), itemText(item, 'version')]
+                    <small>{[formatPlatform(itemText(item, 'platform')), itemText(item, 'version')]
                       .filter(Boolean).join(' · ') || 'No platform returned'}</small>
                   </article>
                 );
@@ -1363,7 +1381,9 @@ function CapabilitiesTab({ store, appId, app }: {
                   <li key={item.id}>
                     <div>
                       <strong>{label}</strong>
-                      <p>{itemText(item, 'description', 'detail', 'reason') || 'No capability detail returned.'}</p>
+                      {itemText(item, 'summary', 'description', 'detail', 'reason') && (
+                        <p>{itemText(item, 'summary', 'description', 'detail', 'reason')}</p>
+                      )}
                       {(kind || operation || requiresConfirmation) && (
                         <p className="asc-note">
                           {[kind ? `${kind} operation` : '', operation ? `operation ${operation}` : '',
@@ -1372,7 +1392,7 @@ function CapabilitiesTab({ store, appId, app }: {
                       )}
                       {roles.length > 0 && (
                         <div className="asc-chip-list" aria-label={`Roles for ${label}`}>
-                          {roles.map((role) => <span className="asc-chip" key={role}><strong>{role}</strong></span>)}
+                          {roles.map((role) => <span className="asc-role-pill" key={role}>{role}</span>)}
                         </div>
                       )}
                       {stringList(item.endpoints).map((endpoint) => (
@@ -1449,7 +1469,7 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
     const trigger = returnFocus.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setReviewed(false);
     dialogRef.current?.focus();
-    return () => { trigger?.focus(); };
+    return () => { if (trigger?.isConnected) trigger.focus(); };
   }, [prepared.token, returnFocus]);
   const close = (): void => { store.discardPrepared(); };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -1463,7 +1483,11 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
       'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href]');
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
-    if (!first || !last) return;
+    if (!first || !last) {
+      event.preventDefault();
+      dialogRef.current?.focus();
+      return;
+    }
     if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
       event.preventDefault();
       last.focus();
@@ -1473,6 +1497,7 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
     }
   };
   const publish = prepared.kind === 'publish-response';
+  const appRecord = findById(store.getSnapshot().apps.items, prepared.appId);
   const review = store.resource('reviews', { appId: prepared.appId }).items.find((item) => item.id === prepared.reviewId);
   return (
     <div className="asc-dialog-backdrop" onMouseDown={(event) => {
@@ -1480,11 +1505,16 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
     }} onKeyDown={onKeyDown}>
       <div className="asc-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}
         ref={dialogRef} tabIndex={-1}>
-        <p className="asc-eyebrow">{success ? 'Completed' : 'Review then explicitly approve'}</p>
-        <h2 id={titleId}>
-          {success ? (publish ? 'Response submitted' : 'Response deleted')
-            : (publish ? 'Review response before publishing' : 'Review response before deleting')}
-        </h2>
+        <div className="asc-dialog__head">
+          <div>
+            <p className="asc-eyebrow">{success ? 'Completed' : 'Review then explicitly approve'}</p>
+            <h2 id={titleId}>
+              {success ? (publish ? 'Response submitted' : 'Response deleted')
+                : (publish ? 'Review response before publishing' : 'Review response before deleting')}
+            </h2>
+          </div>
+          <button type="button" className="icon-button" aria-label="Close review approval" disabled={submitting} onClick={close}>×</button>
+        </div>
         <p id={descriptionId}>
           {success
             ? mutation.message
@@ -1493,8 +1523,8 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
               : 'Approve deletion to remove this developer response.'}
         </p>
         <dl className="asc-detail-list">
-          <div><dt>App</dt><dd>{prepared.appId}</dd></div>
-          <div><dt>Review</dt><dd>{prepared.reviewId ?? 'Not returned'}</dd></div>
+          <div><dt>App</dt><dd>{appRecord ? `${appName(appRecord)} (${prepared.appId})` : prepared.appId}</dd></div>
+          <div><dt>Review</dt><dd>{review ? [itemText(review, 'title'), itemText(review, 'reviewerNickname')].filter(Boolean).join(' · ') || prepared.reviewId : (prepared.reviewId ?? 'Not returned')}<code className="technical-only"> {prepared.reviewId}</code></dd></div>
           {review && <div><dt>Customer review</dt><dd>
             <strong>{itemText(review, 'title')}</strong>
             <p>{itemText(review, 'body')}</p>
@@ -1518,11 +1548,12 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
               : 'I reviewed the app and the exact response to delete.'}</span>
           </label>
         )}
+        {!success && !error && <p className="asc-note">No automatic retry occurs. If the reply is uncertain, refresh before preparing another change.</p>}
         <div className="asc-dialog__actions">
           {success || error
             ? <button type="button" className="asc-button asc-button--secondary" onClick={close}>Done</button>
             : <>
-              <button type="button" className="asc-button asc-button--quiet" disabled={submitting} onClick={close}>Cancel</button>
+              <button type="button" className="asc-button asc-button--secondary" disabled={submitting} onClick={close}>Cancel</button>
               <button type="button"
                 className={`asc-button ${publish ? 'asc-button--primary' : 'asc-button--danger'}`}
                 disabled={!reviewed || submitting}
@@ -1531,7 +1562,6 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
               </button>
             </>}
         </div>
-        {!success && !error && <p className="asc-note">No automatic retry occurs. If the reply is uncertain, refresh before preparing another change.</p>}
       </div>
     </div>
   );
@@ -1582,10 +1612,13 @@ export function AppleStoreDashboard({
   }, [store, state.apps.status, state.apps.items, state.apps.hasMore, state.selectedAppId]);
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const isRtl = typeof getComputedStyle === 'function' && getComputedStyle(event.currentTarget).direction === 'rtl';
+    const forwardKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+    const backwardKey = isRtl ? 'ArrowRight' : 'ArrowLeft';
     const current = ASC_TABS.indexOf(state.tab);
     let next = current;
-    if (event.key === 'ArrowRight') next = (current + 1) % ASC_TABS.length;
-    else if (event.key === 'ArrowLeft') next = (current - 1 + ASC_TABS.length) % ASC_TABS.length;
+    if (event.key === forwardKey) next = (current + 1) % ASC_TABS.length;
+    else if (event.key === backwardKey) next = (current - 1 + ASC_TABS.length) % ASC_TABS.length;
     else if (event.key === 'Home') next = 0;
     else if (event.key === 'End') next = ASC_TABS.length - 1;
     else return;

@@ -75,12 +75,25 @@ function Kpi({ label, value, detail }: { label: string; value: string | number; 
 }
 
 function KpiGrid({ kpis }: { kpis: UnifiedStoreKpis }) {
+  const attentionParts: string[] = [];
+  if (kpis.unansweredReviews > 0) {
+    attentionParts.push(`${kpis.unansweredReviews.toLocaleString()} unanswered ${kpis.unansweredReviews === 1 ? 'review' : 'reviews'}`);
+  }
+  if (kpis.warningCount > 0 || attentionParts.length === 0) {
+    attentionParts.push(`${kpis.warningCount} ${kpis.warningCount === 1 ? 'warning' : 'warnings'}`);
+  }
+  if (kpis.taskCount > 0 || attentionParts.length < 2) {
+    attentionParts.push(`${kpis.taskCount} ${kpis.taskCount === 1 ? 'task' : 'tasks'}`);
+  }
+  if (kpis.issueCount > 0 || attentionParts.length < 3) {
+    attentionParts.push(`${kpis.issueCount} ${kpis.issueCount === 1 ? 'issue' : 'issues'}`);
+  }
   return <div className="unified-kpis" aria-label="Store portfolio key figures">
     <Kpi label="Apps" value={kpis.totalApps} detail={`${kpis.appleApps} App Store · ${kpis.googleApps} Google Play`} />
     <Kpi label="Live" value={kpis.liveApps} detail={`${kpis.inReviewApps} in review · ${kpis.pendingReleaseApps} pending`} />
     <Kpi label="Reviews" value={kpis.totalReviews.toLocaleString()} detail={`${kpis.unansweredReviews.toLocaleString()} unanswered`} />
     <Kpi label="Average rating" value={kpis.averageRating === null ? 'Not reported' : `${kpis.averageRating} / 5`} detail={kpis.averageRating === null ? 'No rated app reported' : 'Weighted by reported review counts'} />
-    <Kpi label="Attention" value={kpis.needsAttentionApps} detail={`${kpis.warningCount} warnings · ${kpis.taskCount} tasks · ${kpis.issueCount} issues`} />
+    <Kpi label="Attention" value={kpis.needsAttentionApps} detail={attentionParts.join(' · ')} />
   </div>;
 }
 
@@ -138,6 +151,18 @@ function AppActions({ app, nav }: { app: UnifiedStoreApp; nav: Partial<UnifiedSt
   </div>;
 }
 
+function formatTestingStatus(raw: string): string {
+  if (!/^[a-z0-9_-]+\s*\([a-z0-9_-]+\)/i.test(raw)) return raw;
+  return raw.split(/\s*,\s*/).map((part) => {
+    const match = /^([a-z0-9_-]+)\s*\(([^)]+)\)$/i.exec(part.trim());
+    if (!match) return part;
+    const [, rawTrack = '', rawStatus = ''] = match;
+    const track = rawTrack.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    const status = rawStatus.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    return `${track} (${status})`;
+  }).join(' · ');
+}
+
 function AppTable({ apps, nav }: { apps: UnifiedStoreApp[]; nav: Partial<UnifiedStoreNavigation> }) {
   return <div className="store-console-table-wrap"><table className="store-console-table unified-table">
     <thead><tr><th>App</th><th>Status</th><th>Live version</th><th>Reviews</th><th>Attention</th><th>Updated</th><th>Open</th></tr></thead>
@@ -151,7 +176,7 @@ function AppTable({ apps, nav }: { apps: UnifiedStoreApp[]; nav: Partial<Unified
             <span className="technical-only">{platformLabel(app.platform)} · {app.accountLabel}</span>
           </div>
         </td>
-        <td><Badge tone={statusTone(app.status)}>{UNIFIED_STORE_STATUS_LABELS[app.status]}</Badge>{app.testingStatus && <small>{app.testingStatus}</small>}</td>
+        <td><Badge tone={statusTone(app.status)}>{UNIFIED_STORE_STATUS_LABELS[app.status]}</Badge>{app.testingStatus && <small>{formatTestingStatus(app.testingStatus)}</small>}</td>
         <td>{app.liveVersion ?? 'Not reported'}</td>
         <td>{app.rating === null ? 'No rating' : `${app.rating} / 5`}<small>{app.reviewCount.toLocaleString()} reviews · {app.unansweredReviews.toLocaleString()} unanswered</small></td>
         <td>{app.warningCount + app.taskCount + app.issueCount > 0
@@ -284,7 +309,7 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
   const filteredApps = state.apps;
   const reviews = state.reviews;
   const attention = state.attention;
-  const title = state.configuration?.accountLabel ?? 'Unified Store portfolio';
+  const title = 'Store portfolio';
   const hasFilters = state.filters.provider !== 'all' || state.filters.platform !== 'all' || state.filters.status !== 'all'
     || state.filters.search !== '' || state.filters.updatedFrom !== '' || state.filters.updatedTo !== '';
 
@@ -292,7 +317,7 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
     <div className="store-console-heading">
       <div>
         <span className="eyebrow technical-only">APP STORE + GOOGLE PLAY</span>
-        <h1 id={titleId}>{title}</h1>
+        <h2 id={titleId}>{title}</h2>
         <p className="technical-only">One normalized view of provider records. Provider status, versions, reviews and warnings remain separate facts; filtering never rewrites them.</p>
       </div>
       <div className="store-console-heading-actions">

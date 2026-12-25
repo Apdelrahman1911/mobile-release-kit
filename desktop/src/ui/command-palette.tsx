@@ -60,12 +60,23 @@ export function selectPaletteCommand(command: Command, close: () => void) {
   command.select();
 }
 
+const COMMAND_GROUPS = ['Pages', 'Appearance & View'] as const;
+
+export function orderGroupedCommands(commands: Command[]): Command[] {
+  return COMMAND_GROUPS.flatMap(group => commands.filter(command => command.group === group));
+}
+
 export function CommandResults({ commands, modifier, close }: { commands: Command[]; modifier: string; close: () => void }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useId();
-  const matches = filterCommands(commands, query);
+  const filtered = filterCommands(commands, query);
+  const grouped = COMMAND_GROUPS.map(group => ({
+    group,
+    items: filtered.filter(command => command.group === group),
+  })).filter(section => section.items.length > 0);
+  const matches = grouped.flatMap(section => section.items);
   const active = matches[index];
   const optionId = (command: Command) => list + '-' + command.id;
   const activeId = active && optionId(active);
@@ -94,9 +105,8 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
       <button type="button" className="command-dismiss" aria-label="Esc, close quick jump" onClick={close}><kbd>Esc</kbd></button>
     </div>
     <div className="command-list" id={list} role="listbox" aria-label="Matching commands">
-      {(['Pages', 'Appearance & View'] as const).map(group => {
-        const items = matches.filter(command => command.group === group);
-        return items.length > 0 && <div key={group} role="group" aria-label={group}>
+      {grouped.map(({ group, items }) => (
+        <div key={group} role="group" aria-label={group}>
           <div className="command-group-title" aria-hidden="true">{group}</div>
           {items.map(command => <div key={command.id} id={optionId(command)} role="option"
             aria-selected={command === active} onMouseDown={event => event.preventDefault()}
@@ -104,8 +114,8 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
             <Icon name={command.icon} size={16} /><span>{command.label}</span>
             {command.shortcut && <kbd>{command.shortcut}</kbd>}
           </div>)}
-        </div>;
-      })}
+        </div>
+      ))}
     </div>
     {!matches.length && <p role="status" className="command-empty">No matching pages or preferences.</p>}
     <footer className="command-hints">
@@ -127,7 +137,9 @@ export function handlePaletteShortcut(event: KeyboardEvent, toggle: () => void) 
 export function CommandPalette({ collapsed, ...actions }: PaletteActions & { collapsed: boolean }) {
   const [open, setOpen] = useState(false);
   const triggerId = useId();
-  const modifier = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl+';
+  const nav = globalThis.navigator as (Navigator & { userAgentData?: { platform?: string } }) | undefined;
+  const platform = nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || '';
+  const modifier = /Mac|iPhone|iPad|macOS/i.test(platform) ? '⌘' : 'Ctrl+';
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => handlePaletteShortcut(event, () => setOpen(current => !current));
     window.addEventListener('keydown', shortcut);

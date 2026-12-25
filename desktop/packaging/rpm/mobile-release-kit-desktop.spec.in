@@ -9,6 +9,12 @@ ExclusiveArch:  x86_64
 # Built from pre-staged, verified release binaries and runtime assets.
 %global debug_package %{nil}
 AutoReqProv:    no
+Requires:       glibc >= 2.39
+Requires:       gtk3
+Requires:       (webkit2gtk4.1 or libwebkit2gtk-4_1-0)
+Requires:       (libsoup3 or libsoup-3_0-0)
+Requires:       libsecret
+Requires:       (dbus-libs or libdbus-1-3)
 
 %description
 Desktop tools for configuring and preparing mobile releases on Linux (Android local build & signing, direct Google Play & App Store Connect delivery, GitHub automation, and Secret Service credential vault).
@@ -20,6 +26,7 @@ test -d "%{mrk_stage_root}/usr"
 mkdir -p "%{buildroot}%{_bindir}" \
          "%{buildroot}%{_prefix}/lib/mobile-release-kit" \
          "%{buildroot}%{_datadir}/applications" \
+         "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps" \
          "%{buildroot}%{_datadir}/metainfo" \
          "%{buildroot}%{_docdir}/mobile-release-kit" \
          "%{buildroot}%{_licensedir}/%{name}"
@@ -27,9 +34,16 @@ cp -a "%{mrk_stage_root}/usr/bin/mobile-release-kit-desktop" "%{buildroot}%{_bin
 cp -a "%{mrk_stage_root}/usr/bin/mrk" "%{buildroot}%{_bindir}/mrk"
 cp -a "%{mrk_stage_root}/usr/lib/mobile-release-kit/." "%{buildroot}%{_prefix}/lib/mobile-release-kit/"
 cp -a "%{mrk_stage_root}/usr/share/applications/mobile-release-kit.desktop" "%{buildroot}%{_datadir}/applications/mobile-release-kit.desktop"
+cp -a "%{mrk_stage_root}/usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg" "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
 cp -a "%{mrk_stage_root}/usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml" "%{buildroot}%{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml"
 cp -a "%{mrk_stage_root}/usr/share/doc/mobile-release-kit/." "%{buildroot}%{_docdir}/mobile-release-kit/"
 cp -a "%{mrk_stage_root}/LICENSE" "%{buildroot}%{_licensedir}/%{name}/LICENSE"
+
+%post
+set -eu
+if [ -x /usr/lib/mobile-release-kit/mrk-runtime-publish ]; then
+  /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/lib/mobile-release-kit/mrk-runtime-publish
+fi
 
 %postun
 # Never delete per-user retained application data on upgrade or removal (OD-05c, #83).
@@ -40,6 +54,7 @@ exit 0
 %{_bindir}/mrk
 %{_prefix}/lib/mobile-release-kit/
 %{_datadir}/applications/mobile-release-kit.desktop
+%{_datadir}/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
 %{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
 %{_docdir}/mobile-release-kit/
 %license %{_licensedir}/%{name}/LICENSE

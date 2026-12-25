@@ -51,7 +51,7 @@ export function LocalGitRead({ controller, repository, projectName, originalProj
   return <>
     <LocalGitReadControls controller={controller} originalProjectName={originalProjectName} />
     {repository ? <GitRepositoryPanel controller={repository} projectName={projectName} localActions={localActions} /> :
-      <p className="save-note">Select a registered project to read its local changes. Existing drafts are kept; a different service session cannot adopt them.</p>}
+      <p className="standalone-note">Select a registered project to read its local changes. Existing drafts are kept; a different service session cannot adopt them.</p>}
     {repository && <section className="card" aria-label="Local branch and commit history">
       <SectionHeading title="Local branch and history" description="These are files and references already on this computer, not a fresh check of GitHub." />
       {tracking && <p>{tracking.state === 'complete' ? `${tracking.ahead} ahead · ${tracking.behind} behind the locally stored tracking branch.` :

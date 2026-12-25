@@ -90,7 +90,7 @@ required-features = ["desktop-shell", "custom-protocol"]
 
 [features]
 default = []
-installed-cli = ["tokio/signal"]
+installed-cli = ["tokio/signal", "dep:os-keyring"]
 desktop-shell = ["dep:os-keyring", "dep:reqwest", "dep:tauri", "dep:tauri-build", "dep:rfd", "dep:webkit2gtk", "dep:gtk", "mrk-windows-installed-native/desktop-ui-dialogs"]
 custom-protocol = ["tauri/custom-protocol"]
 development-runtime = []

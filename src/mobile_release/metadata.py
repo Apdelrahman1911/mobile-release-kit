@@ -113,7 +113,7 @@ def check_metadata_text(name: str, text: str) -> MetadataTextCheck:
             parsed = None
         if not (parsed and candidate == candidate.strip()
                 and len(candidate) <= MAX_STORE_URL_LENGTH
-                and not any(ord(character) < 32 for character in candidate)
+                and not any(ch.isspace() or ord(ch) < 32 for ch in candidate)
                 and parsed.scheme == "https" and parsed.hostname
                 and parsed.username is None and parsed.password is None
                 and not parsed.query and not parsed.fragment):
@@ -603,14 +603,43 @@ def build_metadata_archive(
     else:
         raise ValidationError("metadata archive destination must be outside the metadata tree")
     output.parent.mkdir(parents=True, exist_ok=True)
+    written_total = 0
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
         for path in files:
             relative = path.relative_to(root).as_posix()
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            try:
+                fd = os.open(str(path), flags)
+            except OSError as error:
+                raise ValidationError(f"metadata file could not be safely read: {relative}") from error
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise ValidationError(f"metadata entry must be a regular file: {relative}")
+                remaining = MAX_ARCHIVE_SIZE - written_total
+                chunks: list[bytes] = []
+                read_len = 0
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1
+                    while True:
+                        block = handle.read(min(65536, remaining - read_len + 1))
+                        if not block:
+                            break
+                        read_len += len(block)
+                        if read_len > remaining:
+                            raise ValidationError("metadata archive exceeds the uncompressed size limit")
+                        chunks.append(block)
+                payload = b"".join(chunks)
+                written_total += read_len
+            finally:
+                if fd >= 0:
+                    os.close(fd)
             info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_STORED
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, path.read_bytes())
-    digest = hashlib.sha256(output.read_bytes()).hexdigest()
+            archive.writestr(info, payload)
+    with output.open("rb") as archive_handle:
+        digest = hashlib.file_digest(archive_handle, "sha256").hexdigest()
     return digest
 
 

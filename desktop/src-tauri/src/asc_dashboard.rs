@@ -685,9 +685,11 @@ async fn run(runtime: &SealedRuntime, material: &Material, request: &Request)
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let certificate = runtime.cwd.join("github-ca.pem");
-    if certificate.is_file() {
-        command.env("SSL_CERT_FILE", &certificate);
+    let cert_facts = std::fs::symlink_metadata(&certificate).map_err(|_| failed())?;
+    if !cert_facts.is_file() || cert_facts.len() == 0 || cert_facts.len() > 2 * 1024 * 1024 {
+        return Err(failed());
     }
+    command.env("SSL_CERT_FILE", &certificate);
     let mut child = command.spawn().map_err(|_| failed())?;
     let mut stdin = child.stdin.take().ok_or_else(failed)?;
     let stdout = child.stdout.take().ok_or_else(failed)?;

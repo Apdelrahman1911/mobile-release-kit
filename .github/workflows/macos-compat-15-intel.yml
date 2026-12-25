@@ -46,14 +46,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ios-linux/darwinkit/actions/setup-toolchain@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+      - uses: ios-linux/darwinkit/actions/setup-toolchain@12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
           install_rcodesign: 'true'
           install_packaging_tools: 'false'
 
-      - uses: ios-linux/darwinkit/actions/setup-apple-sdk@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+      - uses: ios-linux/darwinkit/actions/setup-apple-sdk@12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
         with:
           platform: macos
           sdk_mode: apple-clt

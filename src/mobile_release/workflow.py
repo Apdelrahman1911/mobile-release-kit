@@ -1494,8 +1494,12 @@ def _extract_zip(archive: Path, destination: Path, maximum: int, *,
                             elif history is not None:
                                 history.write_file(path, blocks())
                             else:
-                                with path.open("xb") as target:
-                                    os.chmod(path, 0o600)
+                                fd = os.open(
+                                    str(path),
+                                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0),
+                                    0o600,
+                                )
+                                with os.fdopen(fd, "wb") as target:
                                     for block in blocks():
                                         target.write(block)
         except (zipfile.BadZipFile, RuntimeError, OSError, NotImplementedError, EOFError, UnicodeError, struct.error):

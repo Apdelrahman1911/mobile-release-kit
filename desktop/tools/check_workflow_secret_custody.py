@@ -80,6 +80,90 @@ def _checkout_blocks_missing_persist_false(text: str) -> list[int]:
     return missing_lines
 
 
+def _macos_signing_upload_guard_errors(name: str, text: str) -> list[str]:
+    """Ensure every upload-artifact inside a macos-developer-id job is gated on wipe+guard."""
+    errors: list[str] = []
+    lines = text.splitlines()
+    in_jobs = False
+    current_job: str | None = None
+    job_lines: list[tuple[int, str]] = []
+
+    def check_job(job_name: str, rows: list[tuple[int, str]]) -> None:
+        block = "\n".join(line for _, line in rows)
+        if not re.search(r"(?m)^\s*environment\s*:.*\bmacos-developer-id\b", block):
+            return
+        seen_wipe = False
+        seen_guard = False
+        wipe_id: str | None = None
+        guard_id: str | None = None
+        i = 0
+        while i < len(rows):
+            line_no, line = rows[i]
+            if re.match(r"^\s*-\s+", line):
+                step_indent = len(line) - len(line.lstrip())
+                step_rows = [(line_no, line)]
+                j = i + 1
+                while j < len(rows):
+                    _, nxt = rows[j]
+                    if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= step_indent and nxt.lstrip().startswith("-"):
+                        break
+                    step_rows.append(rows[j])
+                    j += 1
+                step_text = "\n".join(r for _, r in step_rows)
+                id_match = re.search(r"(?m)^\s*(?:-\s*)?id\s*:\s*([A-Za-z0-9_-]+)", step_text)
+                if "macos-linux-wipe-keys" in step_text:
+                    seen_wipe = True
+                    wipe_id = id_match.group(1) if id_match else None
+                if "macos-linux-artifact-guard" in step_text:
+                    seen_guard = True
+                    guard_id = id_match.group(1) if id_match else None
+                if "actions/upload-artifact@" in step_text:
+                    if not seen_wipe or not seen_guard:
+                        errors.append(
+                            f"{name}:{line_no} (job {job_name}): actions/upload-artifact in "
+                            "macos-developer-id job must follow macos-linux-wipe-keys and "
+                            "macos-linux-artifact-guard"
+                        )
+                    if_match = re.search(r"(?m)^\s*if\s*:\s*(.+)$", step_text)
+                    if if_match and "always()" in if_match.group(1):
+                        cond = if_match.group(1)
+                        need_wipe = f"steps.{wipe_id}.outcome == 'success'" if wipe_id else "wipe_keys.outcome == 'success'"
+                        need_guard = f"steps.{guard_id}.outcome == 'success'" if guard_id else "artifact_guard.outcome == 'success'"
+                        if need_wipe not in cond or need_guard not in cond:
+                            errors.append(
+                                f"{name}:{line_no} (job {job_name}): always()-gated upload-artifact "
+                                f"must require both `{need_wipe}` and `{need_guard}`"
+                            )
+                i = j
+            else:
+                i += 1
+
+    for idx, line in enumerate(lines, start=1):
+        if re.match(r"^jobs\s*:\s*$", line):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if line and not line[0].isspace():
+            if current_job is not None:
+                check_job(current_job, job_lines)
+                current_job = None
+                job_lines = []
+            in_jobs = False
+            continue
+        m = re.match(r"^  ([A-Za-z0-9_-]+)\s*:\s*$", line)
+        if m:
+            if current_job is not None:
+                check_job(current_job, job_lines)
+            current_job = m.group(1)
+            job_lines = []
+        elif current_job is not None:
+            job_lines.append((idx, line))
+    if current_job is not None:
+        check_job(current_job, job_lines)
+    return errors
+
+
 def audit_workflow_text(name: str, text: str) -> list[str]:
     errors: list[str] = []
     cleaned = _strip_comments(text)
@@ -107,6 +191,7 @@ def audit_workflow_text(name: str, text: str) -> list[str]:
                 f"{name}: actions/checkout missing `persist-credentials: false` "
                 f"in protected-environment workflow at line(s) {lines_str}"
             )
+        errors.extend(_macos_signing_upload_guard_errors(name, cleaned))
 
     return errors
 

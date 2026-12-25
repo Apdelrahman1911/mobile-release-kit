@@ -352,8 +352,8 @@ export function createPreviewPlayInvoke(packageNameInput: string, appNameInput: 
         },
       ],
       reviewSummary: { total: 2, averageRating: 4.5, answered: 1, unanswered: 1, counts: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 } },
-      products: [{ sku: `${packageName}.lifetime`, status: 'active', purchaseType: 'managedUser', defaultPrice: '19.99 USD' }],
-      subscriptions: [{ productId: `${packageName}.pro`, state: 'ACTIVE', basePlans: ['monthly', 'yearly'] }],
+      products: [{ sku: `${packageName}.lifetime`, title: 'Sync Vault Lifetime', status: 'active', purchaseType: 'managedUser', defaultPrice: '19.99 USD' }],
+      subscriptions: [{ productId: `${packageName}.pro`, title: 'Northstar Pro', state: 'ACTIVE', basePlans: ['monthly', 'yearly'] }],
       vitals: {
         available: true,
         crashRate: { value: 0.0018, threshold: 0.0109, label: 'User-perceived crash rate' },

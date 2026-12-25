@@ -23,11 +23,16 @@ VALID = {"schemaVersion": 1,
                   "packageVersion": "0.1.5", "release": "macos26-arm64-desktop-05"}}
 
 
+_TEMP_DIR = tempfile.TemporaryDirectory(prefix="mrk-update-check-tests-")
+_TEMP_COUNTER = 0
+
+
 def write(value):
-    handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-    json.dump(value, handle)
-    handle.close()
-    return handle.name
+    global _TEMP_COUNTER
+    _TEMP_COUNTER += 1
+    path = Path(_TEMP_DIR.name) / f"case-{_TEMP_COUNTER}.json"
+    path.write_text(json.dumps(value), encoding="utf-8")
+    return str(path)
 
 
 class UpdateCheckSelectionTests(unittest.TestCase):

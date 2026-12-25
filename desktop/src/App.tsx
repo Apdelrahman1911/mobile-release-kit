@@ -157,7 +157,6 @@ import { LocalGitRead, LocalGitReadControls } from './components/LocalGitRead.ts
 import { GitHubConnectionController } from './githubConnectionController.ts';
 import { GitHubDeviceConnectionController } from './githubDeviceConnectionController.ts';
 import type { GitHubDeviceApi } from './githubDeviceConnectionProtocol.ts';
-import { GitHubDeviceConnection } from './components/GitHubDeviceConnection.tsx';
 import { GitHubGhEntryController } from './githubGhEntryController.ts';
 import type { GitHubGhApi } from './githubGhEntryProtocol.ts';
 import { GitHubPreflightController, githubPreflightOwnerReason } from './githubPreflightController.ts';
@@ -1697,8 +1696,8 @@ export function App() {
     metadataImagesState.selectionStatus?.capability.available === true && metadataImagesState.editStatus?.capability.available === true &&
     !metadataImagesState.reading && !metadataImagesState.integrityFailed && !metadataImagesState.generationLost && !metadataImagesState.nativeBlocked &&
     !metadataImagesState.selectionIssue && !metadataImagesState.editIssue;
-  const localEditingLabel = nativeWorkflowAvailable || nativeMetadataAvailable || nativeVersionAvailable || nativeImagesAvailable ? 'Local file editing' : nativeSaveAvailable ? 'Configuration-only editing' : loading ? 'Checking local editing availability' :
-    preview ? 'Browser preview · local files disconnected' : info?.runtime.state !== 'available' ? 'Connect the desktop runtime to edit local files' : 'Local editing is unavailable in the current session';
+  const localEditingLabel = nativeWorkflowAvailable || nativeMetadataAvailable || nativeVersionAvailable || nativeImagesAvailable ? 'Local editing' : nativeSaveAvailable ? 'Config editing' : loading ? 'Checking runtime' :
+    preview ? 'Browser preview' : info?.runtime.state !== 'available' ? 'Runtime unavailable' : 'Read-only session';
 
   const bootstrap = useCallback(async () => {
     const preparationError = installationPreparation.reconnectionError();
@@ -2053,7 +2052,7 @@ export function App() {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'b') return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]')) return;
       event.preventDefault();
       setSidebarCollapsed((collapsed) => !collapsed);
     };
@@ -2086,7 +2085,7 @@ export function App() {
     return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
-  const navigate = (next: Page) => { if (next !== page) gitLocal.beforeContextIntent(); externalObserver.beforeWorkspaceAction(); initialization.setVisible(next==='dashboard'); workflowEdit.setVisible(next==='github'); configEdit.setRecoveryVisible(next === 'settings' || next === 'metadata'); metadataText.setVisible(next === 'metadata'); metadataImages.setVisible(next === 'metadata'); versionEdit.setVisible(next === 'dashboard'); retirePathPicker(); artifactInspection.setVisible(next === 'artifacts'); offlinePreflight.setVisible(next === 'releases'); localStore.setVisible(next === 'releases'); localStorePrepare.setVisible(next === 'releases'); localStoreExecute.setVisible(next === 'releases'); localStoreReconcile.setVisible(next === 'releases'); localHistory.setVisible(next === 'releases'); appleProvisioning.setVisible(next === 'dashboard'); androidBuild.setVisible(next === 'releases'); androidBuild.setToolSetupVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); projectRecovery.setVisible(next === 'recovery'); iosArchive.setVisible(next === 'releases'); iosArchive.setRecoveryVisible(next === 'recovery'); diagnostics.setVisible(next === 'environment'); toolAcquisition.setVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); if (next !== 'settings') { setCliAccessReveal(0); setIdentityReveal(0); } setReleaseCheckFocus(null); setPage(next); if (next !== page) globalThis.scrollTo?.(0, 0); main.current?.focus({ preventScroll: true }); };
+  const navigate = (next: Page) => { if (next !== page) gitLocal.beforeContextIntent(); externalObserver.beforeWorkspaceAction(); initialization.setVisible(next==='dashboard'); workflowEdit.setVisible(next==='github'); configEdit.setRecoveryVisible(next === 'settings' || next === 'metadata'); metadataText.setVisible(next === 'metadata'); metadataImages.setVisible(next === 'metadata'); versionEdit.setVisible(next === 'dashboard'); retirePathPicker(); artifactInspection.setVisible(next === 'artifacts'); offlinePreflight.setVisible(next === 'releases'); localStore.setVisible(next === 'releases'); localStorePrepare.setVisible(next === 'releases'); localStoreExecute.setVisible(next === 'releases'); localStoreReconcile.setVisible(next === 'releases'); localHistory.setVisible(next === 'releases'); appleProvisioning.setVisible(next === 'dashboard'); androidBuild.setVisible(next === 'releases'); androidBuild.setToolSetupVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); projectRecovery.setVisible(next === 'recovery'); iosArchive.setVisible(next === 'releases'); iosArchive.setRecoveryVisible(next === 'recovery'); diagnostics.setVisible(next === 'environment'); toolAcquisition.setVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); if (next !== 'settings') { setCliAccessReveal(0); setIdentityReveal(0); } setReleaseCheckFocus(null); setPage(next); globalThis.scrollTo?.(0, 0); main.current?.scrollTo?.(0, 0); main.current?.focus({ preventScroll: true }); };
   const reviewCredentialChecks = (kind: 'offline' | 'android-signing' | 'store-access') => {
     if (savedCommandBusy() || diagnosticsOwnerReason(diagnostics.getSnapshot())) return;
     // Navigation selects a review only. The existing controller still owns
@@ -2435,9 +2434,10 @@ export function App() {
     : bootError ? bootError.message
       : info?.runtime.reason ?? (info?.runtime.state === 'available' ? 'Local engine connected. No browser fallback or mock engine is enabled.' : 'A trusted packaged runtime has not been supplied.');
   const savedConfigData = session?.snapshot?.config.data ?? null;
-  const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'));
-  const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'));
-  const configurationSave = <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings' || page === 'metadata'} onReviewVersion={showVersionProject}
+  const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'), '');
+  const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'), '');
+  const configuredIosAppStoreAppId = textValue(getValue(savedConfigData, 'ios.appStoreAppId'), '');
+  const configurationSave = <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings'} onReviewVersion={showVersionProject}
     onInspectRecovery={(projectId) => configEdit.inspectRecovery(projectId)} onRecoveryApply={(binding) => configEdit.applyRecovery(binding)}
     recoveryReason={workspace.selectedId ? configEdit.inspectRecoveryReason(workspace.selectedId) : 'Select an original registered project first.'}
     recoveryApplyBinding={configEdit.currentRecoveryApplyBinding()} onRecoveryClose={() => configEdit.requestRecoveryClose()}
@@ -2472,12 +2472,12 @@ export function App() {
         </button>
       </div>
       <div className="shell-switcher">
-        <div className="shell-switcher-head"><span className="shell-switcher-label">Workspace</span><span className="shell-switcher-count">{Object.keys(workspace.projects).length || 'No'} {Object.keys(workspace.projects).length === 1 ? 'project' : 'projects'}</span></div>
+        <div className="shell-switcher-head"><span className="shell-switcher-label">Project</span><span className="shell-switcher-count">{Object.keys(workspace.projects).length || 'No'} {Object.keys(workspace.projects).length === 1 ? 'project' : 'projects'}</span></div>
         <div className="shell-switcher-control">
           <span className="shell-switcher-icon"><Icon name="folder" size={16} /></span>
           <label className="sr-only" htmlFor="project-switch">Current project</label>
           <div className="shell-switcher-select-wrap">
-            <select id="project-switch" aria-label="Switch project; unsaved configuration, text and version drafts are retained" value={workspace.selectedId ?? ''} onChange={(event) => dispatch({ type: 'switch', projectId: event.target.value })}><option value="" disabled>{choosing ? 'Opening project…' : 'Choose a project'}</option>{Object.values(workspace.projects).map((entry) => <option key={entry.project.id} value={entry.project.id}>{entry.project.name}{isDirty(entry) ? ' • unsaved config' : ''}{metadataProjectDirty(metadataState.entries, entry.project.id) ? ' • unsaved text' : ''}{versionProjectDirty(versionEditState, entry.project.id) ? ' • unsaved version' : ''}</option>)}</select>
+            <select id="project-switch" aria-label="Switch project; unsaved configuration, text and version drafts are retained" value={workspace.selectedId ?? ''} onChange={(event) => dispatch({ type: 'switch', projectId: event.target.value })}><option value="" disabled>{choosing ? 'Opening project…' : 'Choose project'}</option>{Object.values(workspace.projects).map((entry) => <option key={entry.project.id} value={entry.project.id}>{entry.project.name}{isDirty(entry) ? ' • unsaved config' : ''}{metadataProjectDirty(metadataState.entries, entry.project.id) ? ' • unsaved text' : ''}{versionProjectDirty(versionEditState, entry.project.id) ? ' • unsaved version' : ''}</option>)}</select>
             <span className="shell-switcher-chevron" aria-hidden="true"><Icon name="chevronsUpDown" size={13} /></span>
           </div>
           <button type="button" className="shell-switcher-add" disabled={chooseDisabled} aria-label={preview ? 'Load example project' : 'Open another project folder'} title={preview ? 'Load example project' : 'Open another project folder'} onClick={() => void chooseProject()}><Icon name="folderPlus" size={15} /></button>
@@ -2520,7 +2520,7 @@ export function App() {
             <Icon name="refresh" size={15} className={session?.snapshotRequest ? 'spin' : ''} /><span>Refresh</span>
           </button>
           <TechnicalDetailsToggle />
-          {!preview && <span className="shell-activity-status" title={sessionBadgeLabel}><Badge tone={sessionBadgeTone} dot>{sessionBadgeLabel}</Badge></span>}
+          {!preview && info?.runtime.state === 'available' && <span className="shell-activity-status" title={sessionBadgeLabel}><Badge tone={sessionBadgeTone} dot>{sessionBadgeLabel}</Badge></span>}
         </div>
       </header>
       <main id="main-content" tabIndex={-1} ref={main} className="shell-main">
@@ -2624,7 +2624,6 @@ export function App() {
         {page !== 'environment' && <EnvironmentDiagnostics state={diagnosticsState} controller={diagnostics} compact onShow={() => navigate('environment')} />}
         {(page !== 'environment' || environmentState.platform !== 'android' || environmentState.operation !== 'build') &&
           <PrepareBuildEnvironment {...toolPreparationView} compact />}
-        {page !== 'github' && <GitHubDeviceConnection controller={githubDevice} compact onShow={() => navigate('github')} />}
         {page !== 'github' && <GitHubGhEntry controller={githubGhEntry} compact
           originalProjectName={githubGhState.originalProjectId ? workspace.projects[githubGhState.originalProjectId]?.project.name : undefined}
           onShow={() => navigate('github')} />}
@@ -2768,8 +2767,8 @@ export function App() {
             <GitHubConnection state={connectionState} controller={githubConnection} onHelp={setHelp} nativeBusyReason={savedCommandBusy()}
             repositoryInput={applicationRepository} onRepository={changeApplicationRepository} projectSelected={session !== null && !choosing}
             handoff={connectionHandoffRef.current}
-            ghEntry={<><GitHubGhEntry controller={githubGhEntry}
-              originalProjectName={githubGhState.originalProjectId ? workspace.projects[githubGhState.originalProjectId]?.project.name : undefined} /><GitHubDeviceConnection controller={githubDevice} /></>} />
+            ghEntry={<GitHubGhEntry controller={githubGhEntry}
+              originalProjectName={githubGhState.originalProjectId ? workspace.projects[githubGhState.originalProjectId]?.project.name : undefined} />} />
             {connectionState.helpState !== 'current' && <div className="button-row"><button type="button" className="button small secondary" disabled={loading} onClick={() => void bootstrap()}>Reload service and connection guidance</button></div>}
             <GitHubRepositoryCreate controller={repositoryCreate} state={repositoryCreateState} />
             <ProgressiveDisclosure title="Let a command-line tool do this" description="Optional. Give a command-line tool on this computer one-time permission for one GitHub action." needsAttention={!!agentGithubAction.ownerReason()}><AgentGithubActionAccess controller={agentGithubAction} /></ProgressiveDisclosure>
@@ -2879,7 +2878,7 @@ export function App() {
             onCredentials={() => navigate('credentials')} onSettings={() => navigate('settings')} onRecovery={() => navigate('recovery')} /><AgentIOSArchiveAccess controller={agentIOSArchive} archive={iosArchiveState} /></section>} />}
         {page === 'store-console' && (
           <Suspense fallback={<section className="card" aria-busy="true"><p>Loading Store Console…</p></section>}>
-            <LazyStoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} preview={preview} onNavigate={navigate} />
+            <LazyStoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} iosAppStoreAppId={configuredIosAppStoreAppId} preview={preview} onNavigate={navigate} />
           </Suspense>
         )}
         {page === 'artifacts' && <><Artifacts state={evidenceState} controller={releaseEvidence} inspectionState={artifactInspectionState} inspectionController={artifactInspection} projectName={session?.project.name ?? null} onHelp={setHelp} />

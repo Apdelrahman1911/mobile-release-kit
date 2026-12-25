@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Badge, EmptyState, SectionHeading } from '../Common.tsx';
+import { Badge, EmptyState, SectionHeading, openNativeDialog } from '../Common.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs.tsx';
 import { Icon } from '../Icon.tsx';
 import type { Tone } from '../../certainty.ts';
@@ -74,6 +74,7 @@ function PackageSummary({ entry, selected, actions, onNavigate }: {
   onNavigate?: (target: PlayNavigationTarget) => void;
 }) {
   const snapshot = entry.snapshot;
+  const snapshotTitle = snapshot?.details.title && snapshot.details.title !== entry.label ? `${snapshot.details.title} · ` : '';
   return <div className={`play-package${selected ? ' selected' : ''}`}>
     <div className="play-package-heading">
       <button type="button" className="play-package-select" aria-pressed={selected}
@@ -82,24 +83,26 @@ function PackageSummary({ entry, selected, actions, onNavigate }: {
       </button>
       <div className="play-package-badges">
         <Badge tone={selected ? 'info' : 'neutral'}>{selected ? 'Selected' : entry.packageName === entry.label ? 'Package' : 'Configured'}</Badge>
-        <Badge tone="neutral">{entry.authMode === 'vault' ? 'Vault credential' : 'Application default'}</Badge>
+        <Badge tone="neutral">{entry.authMode === 'vault' ? 'Saved credential' : 'Application default'}</Badge>
         {actions.setAuthMode && <button type="button" className="text-button" disabled={entry.loading}
           onClick={() => actions.setAuthMode?.(entry.packageName, entry.authMode === 'adc' ? 'vault' : 'adc')}>
-          Use {entry.authMode === 'adc' ? 'vault' : 'ADC'}
+          {entry.authMode === 'adc' ? 'Use saved credential' : 'Use application default'}
         </button>}
       </div>
     </div>
-    <p className="play-package-meta">
-      {entry.loading ? 'Reading Play data…' : snapshot ? `${snapshot.details.title} · read ${formatDate(entry.fetchedAt)}` : 'No snapshot read yet.'}
-      {entry.stale && <span className="play-stale-label"> · stale after a failed refresh</span>}
-      {entry.error && <span className="play-error-label"> · {entry.error.message}</span>}
-    </p>
-    {snapshot && <div className="play-package-actions">
-      {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate({ page: 'details', packageName: entry.packageName })}>Details</button>}
-      {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate({ page: 'build', packageName: entry.packageName })}>Builds</button>}
-      {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate({ page: 'listing', packageName: entry.packageName })}>Listing</button>}
-      {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate({ page: 'accounts', packageName: entry.packageName })}>Accounts</button>}
-    </div>}
+    <div className="play-package-footer">
+      <p className="play-package-meta">
+        {entry.loading ? 'Reading Play data…' : snapshot ? `${snapshotTitle}Read ${formatDate(entry.fetchedAt)}` : 'No snapshot read yet.'}
+        {entry.stale && <span className="play-stale-label"> · stale after a failed refresh</span>}
+        {entry.error && <span className="play-error-label"> · {entry.error.message}</span>}
+      </p>
+      {snapshot && onNavigate && <div className="play-package-actions">
+        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'details', packageName: entry.packageName })}>Details</button>
+        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'build', packageName: entry.packageName })}>Builds</button>
+        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'listing', packageName: entry.packageName })}>Listing</button>
+        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'accounts', packageName: entry.packageName })}>Accounts</button>
+      </div>}
+    </div>
   </div>;
 }
 
@@ -173,17 +176,19 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
 }) {
   const titleId = useId();
   const busy = reply.phase === 'preparing' || reply.phase === 'submitting';
+  const [touched, setTouched] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    if (!dialog) return;
+    return openNativeDialog(dialog);
   }, []);
   const dismiss = () => {
-    dialogRef.current?.close();
+    if (dialogRef.current?.open) dialogRef.current.close();
     onCancel();
   };
   const textReason = playReplyTextReason(reply.draftText);
+  const showTextError = touched && textReason !== null;
   const canPrepare = !busy && reply.phase !== 'review' && reply.phase !== 'submitted' && textReason === null && prepareReason === null;
   const canSubmit = reply.phase === 'review' && reply.acknowledged && !busy && submitReason === null;
   return <div className="play-modal-backdrop">
@@ -208,10 +213,14 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
         : <>
             <label className="play-reply-field">Reply text
               <textarea value={reply.draftText} maxLength={PLAY_REPLY_MAX_LENGTH} rows={6} disabled={busy || reply.phase === 'review'}
-                aria-invalid={textReason !== null} aria-describedby={`${titleId}-text-reason`}
-                onChange={(event) => onTextChange(event.target.value)} />
+                placeholder="Write a clear, helpful reply to this customer…"
+                aria-invalid={showTextError} aria-describedby={`${titleId}-text-reason`}
+                onBlur={() => setTouched(true)}
+                onChange={(event) => { setTouched(true); onTextChange(event.target.value); }} />
             </label>
-            <p id={`${titleId}-text-reason`} className="play-inline-reason">{textReason ?? `${reply.draftText.length} of ${PLAY_REPLY_MAX_LENGTH} characters. Obtain any required customer consent outside this app before replying.`}</p>
+            <p id={`${titleId}-text-reason`} className={showTextError ? 'play-inline-error' : 'save-note'}>
+              {showTextError ? textReason : `${reply.draftText.length} of ${PLAY_REPLY_MAX_LENGTH} characters. Obtain any required customer consent outside this app before replying.`}
+            </p>
             {reply.phase === 'review' && <div className="play-edit-warning">
               <Icon name="shield" size={19} />
               <div>
@@ -268,6 +277,28 @@ function ReleaseRow({ release, packageName, onNavigate }: { release: PlayRelease
   </li>;
 }
 
+function formatVitalValue(metric: { readonly key: string; readonly value: number | null; readonly unit: string | null }): string {
+  if (metric.value === null) return 'Not reported';
+  if (!metric.unit && /rate$/i.test(metric.key) && metric.value >= 0 && metric.value <= 1) {
+    return `${(metric.value * 100).toFixed(2)}%`;
+  }
+  return `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`;
+}
+
+function formatPurchaseType(value: string | null): string {
+  if (!value) return 'Not reported';
+  if (value === 'managedUser') return 'Managed product';
+  if (value === 'subscription') return 'Subscription';
+  return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+}
+
+function vitalStateLabel(state: string): string {
+  if (state === 'ok') return 'Within threshold';
+  if (state === 'warning') return 'Warning';
+  if (state === 'critical') return 'Above threshold';
+  return 'Threshold not reported';
+}
+
 function VitalsSection({ view }: { view: PlayPackageView }) {
   const snapshot = view.snapshot;
   if (!snapshot) return null;
@@ -280,11 +311,11 @@ function VitalsSection({ view }: { view: PlayPackageView }) {
       snapshot.vitals.metrics.length === 0
         ? <EmptyState compact icon="info" title="No vital metrics were returned" description="Check Android vitals in Play Console for crash and performance data." />
         : <div className="play-vitals">
-            <p className="play-section-note">Period: {snapshot.vitals.period ?? 'not reported'}</p>
+            {snapshot.vitals.period && <p className="play-section-note">Period: {snapshot.vitals.period}</p>}
             <div className="play-vital-grid">{snapshot.vitals.metrics.map((metric) => <div className="play-vital" key={metric.key}>
               <span className="play-vital-label">{metric.label}</span>
-              <strong>{metric.value === null ? 'Not reported' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong>
-              <Badge tone={metric.state === 'critical' ? 'danger' : metric.state === 'warning' ? 'warning' : metric.state === 'ok' ? 'info' : 'neutral'}>{metric.state}</Badge>
+              <strong>{formatVitalValue(metric)}</strong>
+              <Badge tone={metric.state === 'critical' ? 'danger' : metric.state === 'warning' ? 'warning' : metric.state === 'ok' ? 'info' : 'neutral'}>{vitalStateLabel(metric.state)}</Badge>
             </div>)}</div>
           </div>)}
     {section('Anomalies and error issues', 'Provider-reported records are separate from snapshot warnings.',
@@ -316,9 +347,10 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
           : <div className="store-console-table-wrap"><table className="store-console-table">
               <thead><tr><th>Product</th><th>Status</th><th>Price</th><th>Type</th></tr></thead>
               <tbody>{snapshot.products.map((product) => <tr key={product.productId}>
-                <td><strong>{product.title}</strong><code>{product.productId}</code></td><td>{product.status}</td>
+                <td><strong>{product.title}</strong>{product.title !== product.productId && <code>{product.productId}</code>}</td>
+                <td><Badge tone={product.status.toLowerCase() === 'active' ? 'info' : 'neutral'}>{statusLabel(product.status)}</Badge></td>
                 <td>{product.price === null ? 'Not reported' : `${product.price}${product.currency ? ` ${product.currency}` : ''}`}</td>
-                <td>{product.purchaseType ?? 'Not reported'}</td>
+                <td>{formatPurchaseType(product.purchaseType)}</td>
               </tr>)}</tbody>
             </table></div>}
       </div>
@@ -328,7 +360,8 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
           : <div className="store-console-table-wrap"><table className="store-console-table">
               <thead><tr><th>Subscription</th><th>Status</th><th>Base plans</th></tr></thead>
               <tbody>{snapshot.subscriptions.map((subscription) => <tr key={subscription.productId}>
-                <td><strong>{subscription.title}</strong><code>{subscription.productId}</code></td><td>{subscription.status}</td>
+                <td><strong>{subscription.title}</strong>{subscription.title !== subscription.productId && <code>{subscription.productId}</code>}</td>
+                <td><Badge tone={subscription.status.toLowerCase() === 'active' ? 'info' : 'neutral'}>{statusLabel(subscription.status)}</Badge></td>
                 <td>{subscription.basePlans.length > 0 ? subscription.basePlans.join(', ') : 'Not reported'}</td>
               </tr>)}</tbody>
             </table></div>}
@@ -359,7 +392,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
     <div className="store-console-heading">
       <div>
         <span className="eyebrow">GOOGLE PLAY</span>
-        <h1 id={titleId}>{snapshot?.details.title ?? selected?.label ?? 'Play portfolio'}</h1>
+        <h2 id={titleId}>{snapshot?.details.title ?? selected?.label ?? 'Play portfolio'}</h2>
         <p>See your release tracks, listings and customer reviews.</p>
       </div>
       <div className="store-console-heading-actions">
@@ -375,14 +408,16 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
     </div>
 
     <div className={`play-read-consent${state.readEditConsent ? ' acknowledged' : ''}`}>
-      <Icon name="shield" size={19} />
+      <Icon name="shield" size={17} />
       <div>
         <label>
           <input type="checkbox" checked={state.readEditConsent} disabled={!actions.acknowledgeReadEditRisk}
             onChange={(event) => actions.acknowledgeReadEditRisk?.(event.target.checked)} />
-          <span>I understand that reading Play publisher data opens a temporary Google Play edit. The dashboard never commits it; it asks Google Play to delete it when the read finishes.</span>
+          <span>{state.readEditConsent
+            ? 'I understand that reading Play publisher data opens a temporary Google Play edit (never committed; deleted after read).'
+            : 'I understand that reading Play publisher data opens a temporary Google Play edit. The dashboard never commits it; it asks Google Play to delete it when the read finishes.'}</span>
         </label>
-        <p id={readConsentId}>If Google Play cannot confirm deletion, check the edit in Play Console before refreshing again.</p>
+        {!state.readEditConsent && <p id={readConsentId}>If Google Play cannot confirm deletion, check the edit in Play Console before refreshing again.</p>}
       </div>
     </div>
 
@@ -424,59 +459,6 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
         {!selected?.loading && !selected?.error && !snapshot && selected && <div className="card"><EmptyState icon="refresh" title="No Play snapshot has been read" description={state.readEditConsent ? 'Choose Refresh selected to load this app from Google Play.' : 'Review the temporary edit notice above, then choose Refresh selected.'} /></div>}
 
         {snapshot && selected && <>
-          <section className="store-console-section play-overview">
-            <SectionHeading title="Overview" description="Details reported by the selected Play response. This is not a live or release-ready assessment.">
-              <div className="store-console-heading-actions">
-                {onNavigate && <button type="button" className="button small secondary" onClick={() => onNavigate({ page: 'details', packageName: selected.packageName })}>Details</button>}
-                {onNavigate && <button type="button" className="button small secondary" onClick={() => onNavigate({ page: 'listing', packageName: selected.packageName })}>Listing</button>}
-                <ConsoleLink packageName={selected.packageName} area="overview" label="Open overview" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
-              </div>
-            </SectionHeading>
-            <div className="play-overview-grid">
-              <div className="play-overview-facts">
-                <dl>
-                  <div><dt>Package</dt><dd><code>{snapshot.packageName}</code></dd></div>
-                  <div><dt>Details</dt><dd>{snapshot.details.available
-                    ? <>{snapshot.details.developerName || 'Developer name not reported'}{(snapshot.details.developerEmail || snapshot.details.developerPhone) && <><br /><span>{[snapshot.details.developerEmail, snapshot.details.developerPhone].filter(Boolean).join(' · ')}</span></>}{snapshot.details.developerWebsite && <><br /><span>{snapshot.details.developerWebsite}</span></>}</>
-                    : snapshot.details.error ? <span className="play-error-label">Unavailable: {snapshot.details.error.message}</span> : 'Not reported'}</dd></div>
-                  <div><dt>Category</dt><dd>{snapshot.details.category || 'Not reported'}</dd></div>
-                  <div><dt>Default language</dt><dd>{snapshot.details.defaultLanguage || 'Not reported'}</dd></div>
-                  <div><dt>Provider status</dt><dd>{snapshot.details.status ? statusLabel(snapshot.details.status) : 'Not reported'}</dd></div>
-                  <div><dt>Authentication</dt><dd>{selected.authMode === 'vault' ? 'Vault credential' : 'Application default credentials'}</dd></div>
-                </dl>
-              </div>
-              <div className="play-overview-metrics">
-                <div><span>Rating</span><strong>{snapshot.reviewSummary.averageRating === null ? 'Not reported' : `${snapshot.reviewSummary.averageRating} / 5`}</strong></div>
-                <div><span>Reviews</span><strong>{snapshot.reviewSummary.available ? snapshot.reviewSummary.total.toLocaleString() : 'Unavailable'}</strong><small>{snapshot.reviewSummary.available ? `${snapshot.reviewSummary.unanswered.toLocaleString()} unanswered` : snapshot.reviewSummary.error?.message ?? 'No review summary was returned'}</small></div>
-                <div><span>Release tracks</span><strong>{snapshot.tracks.length}</strong><small>{snapshot.bundles.length} bundle{snapshot.bundles.length === 1 ? '' : 's'} · {snapshot.apks.length} APK{snapshot.apks.length === 1 ? '' : 's'}</small></div>
-                <div><span>Listings</span><strong>{snapshot.listings.length}</strong><small>{new Set(snapshot.countries.flatMap((entry) => entry.countries)).size} countr{new Set(snapshot.countries.flatMap((entry) => entry.countries)).size === 1 ? 'y' : 'ies'} across {snapshot.countries.length} track{snapshot.countries.length === 1 ? '' : 's'}</small></div>
-              </div>
-            </div>
-            {latestRelease && <div className="play-latest-release">
-              <span>Latest reported release</span>
-              <strong>{latestRelease.name || latestRelease.versionCodes.join(', ') || 'Unnamed release'}</strong>
-              <Badge tone={releaseTone(latestRelease.status)} dot>{statusLabel(latestRelease.status)}</Badge>
-              <span>{latestRelease.userFraction === null ? 'Rollout not reported' : `${Math.round(latestRelease.userFraction * 100)}% rollout`}</span>
-            </div>}
-            <div className="play-capabilities technical-only">
-              <Badge tone={snapshot.capabilities.snapshot ? 'info' : 'neutral'}>Snapshot {snapshot.capabilities.snapshot ? 'reported' : 'not reported'}</Badge>
-              <Badge tone={snapshot.capabilities.prepareReply ? 'info' : 'neutral'}>Prepare reply {snapshot.capabilities.prepareReply ? 'available' : 'not reported'}</Badge>
-              <Badge tone={snapshot.capabilities.submitReply ? 'info' : 'neutral'}>Submit reply {snapshot.capabilities.submitReply ? 'available' : 'not reported'}</Badge>
-              <Badge tone={snapshot.capabilities.temporaryEdit.cleanupError ? 'danger' : snapshot.capabilities.temporaryEdit.deleted ? 'info' : 'warning'}>
-                Temporary read edit {snapshot.capabilities.temporaryEdit.created
-                  ? snapshot.capabilities.temporaryEdit.deleted ? 'deleted in cleanup' : 'cleanup not confirmed'
-                  : 'not reported'}
-              </Badge>
-              {snapshot.capabilities.runtimePartial && <Badge tone="warning">Partial read</Badge>}
-              {snapshot.capabilities.authModes.map((mode) => <Badge tone="neutral" key={mode}>{mode === 'vault' ? 'Vault' : 'ADC'} reported</Badge>)}
-            </div>
-            {snapshot.capabilities.temporaryEdit.cleanupError && <div className="notice notice-danger" role="alert">
-              <Icon name="info" /><div><strong>Temporary Play edit cleanup needs attention</strong>
-                <p>{snapshot.capabilities.temporaryEdit.cleanupError.message}</p>
-                <p>Do not assume the read-only edit was deleted. Check Play Console before another refresh.</p></div>
-            </div>}
-          </section>
-
           <Tabs defaultValue="tracks">
             <TabsList aria-label="Google Play sections">
               <TabsTrigger value="tracks">Release tracks &amp; rollouts</TabsTrigger>
@@ -568,7 +550,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
                   <div className="play-rating-bars">{[5, 4, 3, 2, 1].map((star) => {
                     const count = snapshot.reviewSummary.ratingCounts[star as 1 | 2 | 3 | 4 | 5];
                     const total = Object.values(snapshot.reviewSummary.ratingCounts).reduce((sum, value) => sum + value, 0);
-                    return <div key={star}><span>{star}★</span><span className="play-rating-bar"><progress className="play-rating-meter" max={100} value={total === 0 ? 0 : Math.round((count / total) * 100)} aria-hidden="true" /></span><span>{count}</span></div>;
+                    return <div key={star}><span>{star} star</span><span className="play-rating-bar"><progress className="play-rating-meter" max={100} value={total === 0 ? 0 : Math.round((count / total) * 100)} aria-hidden="true" /></span><span>{count}</span></div>;
                   })}</div>
                 </div>}
                 <RatingCounts filters={reviewFilters} onChange={setReviewFilters} />
@@ -595,12 +577,12 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
             </TabsContent>
             <TabsContent value="capabilities">
               <section className="store-console-section">
-                <SectionHeading title="Limitations and console links" description="This frontend is not the Play Console and does not add unreported capabilities." />
+                <SectionHeading title="Limitations and console links" description="This dashboard is not the Play Console and does not add unreported capabilities." />
                 <ul className="play-limitations">
                   <li><strong>Snapshot, not live state.</strong> A successful read is bounded in time. Release percentages, reviews and policy issues can change immediately after it returns.</li>
-                  <li><strong>Temporary read edit.</strong> Publisher details, tracks, artifacts, listings, images, countries and testers are read through a temporary Play edit. The native owner never commits it and deletes it in cleanup; a cleanup failure is shown instead of treated as success.</li>
+                  <li><strong>Temporary read edit.</strong> Publisher details, tracks, artifacts, listings, images, countries and testers are read through a temporary Play edit. Mobile Release Kit never commits it and deletes it in cleanup; a cleanup failure is shown instead of treated as success.</li>
                   <li><strong>No automatic write.</strong> A review reply is a separate prepare + exact confirmation step. It publishes Store content but does not commit the read edit. Nothing is submitted until the approval checkbox is checked.</li>
-                  <li><strong>No credential display.</strong> ADC and vault selection are sent to the native owner. Tokens, service-account JSON and vault contents are never rendered here.</li>
+                  <li><strong>No credential display.</strong> Credential selection is handled by the local desktop service. Tokens, service-account JSON and stored credentials are never rendered here.</li>
                   <li><strong>Unsupported writes stay in Console.</strong> Uploads, release creation, rollout changes, listing/image edits, pricing, product configuration and review deletion have no controls in this dashboard.</li>
                   <li><strong>Capabilities are reported, not assumed.</strong> If a snapshot does not report reply preparation or submission, the reply control is disabled with an explicit reason.</li>
                   <li><strong>Error and empty states come from actual data.</strong> Missing lists, malformed records and failed refreshes are not filled with examples or treated as passes. A failed review read is unavailable, not zero reviews.</li>
@@ -613,6 +595,59 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
               </section>
             </TabsContent>
           </Tabs>
+
+          <section className="store-console-section play-overview">
+            <SectionHeading title="Overview" description="Details reported by the selected Play response. This is not a live or release-ready assessment.">
+              <div className="store-console-heading-actions">
+                {onNavigate && <button type="button" className="button small secondary" onClick={() => onNavigate({ page: 'details', packageName: selected.packageName })}>Details</button>}
+                {onNavigate && <button type="button" className="button small secondary" onClick={() => onNavigate({ page: 'listing', packageName: selected.packageName })}>Listing</button>}
+                <ConsoleLink packageName={selected.packageName} area="overview" label="Open overview" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
+              </div>
+            </SectionHeading>
+            <div className="play-overview-grid">
+              <div className="play-overview-facts">
+                <dl>
+                  <div><dt>Package</dt><dd><code>{snapshot.packageName}</code></dd></div>
+                  <div><dt>Details</dt><dd>{snapshot.details.available
+                    ? <>{snapshot.details.developerName || 'Developer name not reported'}{(snapshot.details.developerEmail || snapshot.details.developerPhone) && <><br /><span>{[snapshot.details.developerEmail, snapshot.details.developerPhone].filter(Boolean).join(' · ')}</span></>}{snapshot.details.developerWebsite && <><br /><span>{snapshot.details.developerWebsite}</span></>}</>
+                    : snapshot.details.error ? <span className="play-error-label">Unavailable: {snapshot.details.error.message}</span> : 'Not reported'}</dd></div>
+                  <div><dt>Category</dt><dd>{snapshot.details.category || 'Not reported'}</dd></div>
+                  <div><dt>Default language</dt><dd>{snapshot.details.defaultLanguage || 'Not reported'}</dd></div>
+                  <div><dt>Provider status</dt><dd>{snapshot.details.status ? statusLabel(snapshot.details.status) : 'Not reported'}</dd></div>
+                  <div><dt>Authentication</dt><dd>{selected.authMode === 'vault' ? 'Saved credential' : 'Application default credentials'}</dd></div>
+                </dl>
+              </div>
+              <div className="play-overview-metrics">
+                <div><span>Rating</span><strong>{snapshot.reviewSummary.averageRating === null ? 'Not reported' : `${snapshot.reviewSummary.averageRating} / 5`}</strong></div>
+                <div><span>Reviews</span><strong>{snapshot.reviewSummary.available ? snapshot.reviewSummary.total.toLocaleString() : 'Unavailable'}</strong><small>{snapshot.reviewSummary.available ? `${snapshot.reviewSummary.unanswered.toLocaleString()} unanswered` : snapshot.reviewSummary.error?.message ?? 'No review summary was returned'}</small></div>
+                <div><span>Release tracks</span><strong>{snapshot.tracks.length}</strong><small>{snapshot.bundles.length} bundle{snapshot.bundles.length === 1 ? '' : 's'} · {snapshot.apks.length} APK{snapshot.apks.length === 1 ? '' : 's'}</small></div>
+                <div><span>Listings</span><strong>{snapshot.listings.length}</strong><small>{new Set(snapshot.countries.flatMap((entry) => entry.countries)).size} countr{new Set(snapshot.countries.flatMap((entry) => entry.countries)).size === 1 ? 'y' : 'ies'} across {snapshot.countries.length} track{snapshot.countries.length === 1 ? '' : 's'}</small></div>
+              </div>
+            </div>
+            {latestRelease && <div className="play-latest-release">
+              <span>Latest reported release</span>
+              <strong>{latestRelease.name || latestRelease.versionCodes.join(', ') || 'Unnamed release'}</strong>
+              <Badge tone={releaseTone(latestRelease.status)} dot>{statusLabel(latestRelease.status)}</Badge>
+              <span>{latestRelease.userFraction === null ? 'Rollout not reported' : `${Math.round(latestRelease.userFraction * 100)}% rollout`}</span>
+            </div>}
+            <div className="play-capabilities technical-only">
+              <Badge tone={snapshot.capabilities.snapshot ? 'info' : 'neutral'}>Snapshot {snapshot.capabilities.snapshot ? 'reported' : 'not reported'}</Badge>
+              <Badge tone={snapshot.capabilities.prepareReply ? 'info' : 'neutral'}>Prepare reply {snapshot.capabilities.prepareReply ? 'available' : 'not reported'}</Badge>
+              <Badge tone={snapshot.capabilities.submitReply ? 'info' : 'neutral'}>Submit reply {snapshot.capabilities.submitReply ? 'available' : 'not reported'}</Badge>
+              <Badge tone={snapshot.capabilities.temporaryEdit.cleanupError ? 'danger' : snapshot.capabilities.temporaryEdit.deleted ? 'info' : 'warning'}>
+                Temporary read edit {snapshot.capabilities.temporaryEdit.created
+                  ? snapshot.capabilities.temporaryEdit.deleted ? 'deleted in cleanup' : 'cleanup not confirmed'
+                  : 'not reported'}
+              </Badge>
+              {snapshot.capabilities.runtimePartial && <Badge tone="warning">Partial read</Badge>}
+              {snapshot.capabilities.authModes.map((mode) => <Badge tone="neutral" key={mode}>{mode === 'vault' ? 'Vault' : 'ADC'} reported</Badge>)}
+            </div>
+            {snapshot.capabilities.temporaryEdit.cleanupError && <div className="notice notice-danger" role="alert">
+              <Icon name="info" /><div><strong>Temporary Play edit cleanup needs attention</strong>
+                <p>{snapshot.capabilities.temporaryEdit.cleanupError.message}</p>
+                <p>Do not assume the read-only edit was deleted. Check Play Console before another refresh.</p></div>
+            </div>}
+          </section>
         </>}
       </>}
 
@@ -621,7 +656,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
       onAcknowledge={(checked) => actions.acknowledgeEditRisk?.(checked)} onSubmit={() => actions.submitReply?.()}
       onCancel={() => {
         actions.cancelReply?.();
-        replyTrigger.current?.focus();
+        if (replyTrigger.current?.isConnected) replyTrigger.current.focus();
       }} />}
   </section>;
 }

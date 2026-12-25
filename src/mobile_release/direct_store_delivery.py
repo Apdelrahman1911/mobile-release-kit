@@ -33,11 +33,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import http.client
+import io
 import json
+import os
+from pathlib import Path
 import re
 import ssl
+import stat
+import tempfile
 from typing import Any, Callable, Mapping, Protocol
 from urllib.parse import quote, urlencode, urlsplit
+import zipfile
 
 from ._desktop_github_engine import _decode_json, _JsonError
 
@@ -202,7 +208,7 @@ class HardenedStoreHttpTransport:
             resp = conn.getresponse()
             raw = resp.read(MAX_RESPONSE_BYTES + 1)
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
-        except OSError:
+        except (OSError, http.client.HTTPException):
             raise DirectDeliveryError("network-error", "HTTPS request to Store origin failed") from None
         finally:
             conn.close()
@@ -400,10 +406,88 @@ def confirm_delivery(
     return plan
 
 
+class ReplayFence:
+    """Durable 0600 file-backed single-use confirmation digest store."""
+
+    MAX_DIGESTS = 2048
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def claim(self, digest: str, *, provider: str) -> None:
+        _need(type(digest) is str and len(digest) == 64, "invalid-digest", "Invalid confirmation digest", provider=provider)
+        parent = self._path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(parent, 0o700)
+        except OSError:
+            pass
+        if self._path.is_symlink():
+            raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must not be a symlink", provider=provider)
+        digests: list[str] = []
+        if self._path.exists():
+            try:
+                raw = self._path.read_bytes()
+                parsed = _safe_json_loads(raw, provider=provider)
+                if isinstance(parsed, dict) and isinstance(parsed.get("consumed"), list):
+                    digests = [d for d in parsed["consumed"] if isinstance(d, str) and len(d) == 64]
+            except (OSError, DirectDeliveryError):
+                raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
+        if digest in digests:
+            raise DirectDeliveryError("plan-consumed", "Prepared delivery confirmation digest was already executed", provider=provider)
+        digests.append(digest)
+        if len(digests) > self.MAX_DIGESTS:
+            digests = digests[-self.MAX_DIGESTS:]
+        payload = _canonical_json({"schemaVersion": 1, "consumed": digests})
+        fd, tmp_name = tempfile.mkstemp(prefix=".mrk-replay-", dir=str(parent))
+        try:
+            try:
+                os.chmod(tmp_name, 0o600)
+            except OSError:
+                pass
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self._path)
+        except OSError:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise DirectDeliveryError("replay-store-error", "Failed to persist direct delivery replay fence", provider=provider) from None
+
+
 def _validate_zip_artifact(data: bytes, *, ext: str, provider: str) -> tuple[str, int]:
     _need(type(data) is bytes and 4 <= len(data) <= MAX_ARTIFACT_BYTES,
           "invalid-artifact-bounds", f"{ext} artifact bytes out of bounds", provider=provider)
     _need(data[:4] == b"PK\x03\x04", "invalid-artifact-magic", f"{ext} artifact must be a valid ZIP archive", provider=provider)
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            names = zf.namelist()
+    except (zipfile.BadZipFile, RuntimeError, ValueError, OSError):
+        raise DirectDeliveryError("invalid-artifact-archive", f"{ext} artifact is not a valid ZIP archive", provider=provider) from None
+    if ext == "aab":
+        _need(
+            "BundleConfig.pb" in names or "base/manifest/AndroidManifest.xml" in names,
+            "invalid-aab-structure",
+            "AAB archive is missing BundleConfig.pb / base/manifest/AndroidManifest.xml",
+            provider=provider,
+        )
+    elif ext == "apk":
+        _need(
+            "AndroidManifest.xml" in names,
+            "invalid-apk-structure",
+            "APK archive is missing AndroidManifest.xml",
+            provider=provider,
+        )
+    elif ext == "ipa":
+        _need(
+            any(re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n) for n in names),
+            "invalid-ipa-structure",
+            "IPA archive is missing Payload/<App>.app/Info.plist",
+            provider=provider,
+        )
     return _sha256(data), len(data)
 
 
@@ -429,11 +513,13 @@ class PlayDirectDelivery:
         *,
         token_provider: Callable[[], str],
         transport: WireTransport | None = None,
+        replay_store: Path | None = None,
     ) -> None:
         _need(callable(token_provider), "invalid-token-provider", "Google Play token provider must be callable", provider=self.PROVIDER)
         self._token_provider = token_provider
         self._transport: WireTransport = transport if transport is not None else HardenedStoreHttpTransport(frozenset({PLAY_HOST}))
         self._url_validator = HardenedStoreHttpTransport(frozenset({PLAY_HOST}))
+        self._replay_fence = ReplayFence(replay_store) if replay_store is not None else None
 
     def _auth_headers(self, *, content_type: str = "application/json") -> dict[str, str]:
         token = self._token_provider()
@@ -499,9 +585,11 @@ class PlayDirectDelivery:
         release_name: str | None = None,
         release_notes: Mapping[str, str] | None = None,
         mapping_bytes: bytes | None = None,
+        deobfuscation_type: str = "proguard",
         changes_in_review_behavior: str = PLAY_REQUIRED_REVIEW_BEHAVIOR,
         changes_not_sent_for_review: bool = False,
     ) -> PreparedDelivery:
+        _need(deobfuscation_type in ("proguard", "nativeCode"), "invalid-deobfuscation-type", "deobfuscation_type must be proguard or nativeCode", provider=self.PROVIDER)
         _need(capability.store_uploads_enabled, "capability-disabled", "storeUploads capability is disabled", provider=self.PROVIDER)
         _need(type(package_name) is str and _PACKAGE_RE.fullmatch(package_name) is not None,
               "invalid-package-name", "Invalid Android package name", provider=self.PROVIDER)
@@ -547,6 +635,7 @@ class PlayDirectDelivery:
             "artifactSha256": artifact_sha,
             "artifactBytes": artifact_len,
             "mappingSha256": mapping_sha,
+            "deobfuscationType": deobfuscation_type,
             "changesInReviewBehavior": changes_in_review_behavior,
             "changesNotSentForReview": changes_not_sent_for_review,
         }
@@ -567,6 +656,7 @@ class PlayDirectDelivery:
                 "artifactKind": artifact_kind,
                 "artifactBytes": artifact_bytes,
                 "mappingBytes": mapping_bytes,
+                "deobfuscationType": deobfuscation_type,
                 "track": track,
                 "releaseStatus": release_status,
                 "releaseName": release_name,
@@ -581,12 +671,15 @@ class PlayDirectDelivery:
               "invalid-plan", "Expected a Google Play PreparedDelivery", provider=self.PROVIDER)
         _need(plan._confirmed, "confirmation-required", "Prepared delivery must be confirmed before execute", provider=self.PROVIDER)
         _need(not plan._consumed, "plan-consumed", "Prepared delivery plan was already executed", provider=self.PROVIDER)
+        if self._replay_fence is not None:
+            self._replay_fence.claim(plan.confirmation_digest, provider=self.PROVIDER)
         plan._consumed = True
 
         p = plan.payload
         pkg = quote(p["packageName"], safe="")
         track_quoted = quote(p["track"], safe="")
         edit_id: str | None = None
+        commit_dispatched = False
         try:
             edit_obj = self._request("POST", f"{PLAY_API_BASE}/applications/{pkg}/edits", body=b"{}")
             _need(
@@ -607,16 +700,52 @@ class PlayDirectDelivery:
                 "Google Play artifact upload did not return a valid versionCode",
                 provider=self.PROVIDER,
             )
+            uploaded_sha = uploaded.get("sha256")
+            if isinstance(uploaded_sha, str) and uploaded_sha.strip():
+                _need(
+                    uploaded_sha.strip().lower() == str(plan.artifact_sha256 or "").lower(),
+                    "artifact-digest-mismatch",
+                    "Google Play uploaded artifact SHA-256 did not match local artifact",
+                    provider=self.PROVIDER,
+                )
             version_code = uploaded["versionCode"]
 
             mapping_uploaded = False
             if p["mappingBytes"] is not None:
+                deob_type = p.get("deobfuscationType") or "proguard"
                 map_url = (
                     f"{PLAY_UPLOAD_BASE}/applications/{pkg}/edits/{edit_q}"
-                    f"/apks/{version_code}/deobfuscationFiles/proguard?uploadType=media"
+                    f"/apks/{version_code}/deobfuscationFiles/{quote(deob_type, safe='')}?uploadType=media"
                 )
                 self._request("POST", map_url, body=p["mappingBytes"], content_type="application/octet-stream")
                 mapping_uploaded = True
+
+            # Preserve existing active/live releases on the target track before updating.
+            existing_releases: list[dict[str, Any]] = []
+            try:
+                existing_track = self._request(
+                    "GET",
+                    f"{PLAY_API_BASE}/applications/{pkg}/edits/{edit_q}/tracks/{track_quoted}",
+                )
+            except DirectDeliveryError as exc:
+                if exc.status != 404:
+                    raise
+                existing_track = {}
+            raw_existing = existing_track.get("releases", []) if isinstance(existing_track, dict) else []
+            _need(isinstance(raw_existing, list), "invalid-track-response", "Google Play track response releases must be a list", provider=self.PROVIDER)
+            for rel in raw_existing:
+                if not isinstance(rel, dict):
+                    continue
+                codes = [str(c) for c in rel.get("versionCodes", [])]
+                _need(
+                    str(version_code) not in codes,
+                    "duplicate-version-code",
+                    "Target Google Play track already contains this versionCode",
+                    provider=self.PROVIDER,
+                )
+                # Keep active/unrelated releases (e.g. live completed or inProgress rollouts).
+                if rel.get("status") != p["releaseStatus"]:
+                    existing_releases.append(rel)
 
             release_entry: dict[str, Any] = {
                 "status": p["releaseStatus"],
@@ -626,13 +755,17 @@ class PlayDirectDelivery:
                 release_entry["name"] = p["releaseName"]
             if p["releaseNotes"]:
                 release_entry["releaseNotes"] = p["releaseNotes"]
-            track_body = _canonical_json({"track": p["track"], "releases": [release_entry]})
+            merged_releases = existing_releases + [release_entry]
+            track_body = _canonical_json({"track": p["track"], "releases": merged_releases})
             self._request("PUT", f"{PLAY_API_BASE}/applications/{pkg}/edits/{edit_q}/tracks/{track_quoted}", body=track_body)
+
+            self._request("POST", f"{PLAY_API_BASE}/applications/{pkg}/edits/{edit_q}:validate", body=b"")
 
             commit_params = urlencode({
                 "changesInReviewBehavior": PLAY_REQUIRED_REVIEW_BEHAVIOR,
                 "changesNotSentForReview": "true" if p["changesNotSentForReview"] else "false",
             })
+            commit_dispatched = True
             committed = self._request("POST", f"{PLAY_API_BASE}/applications/{pkg}/edits/{edit_q}:commit?{commit_params}", body=b"")
             return DeliveryReceipt(
                 provider=self.PROVIDER,
@@ -647,17 +780,35 @@ class PlayDirectDelivery:
                     "versionCode": version_code,
                     "artifactSha256": plan.artifact_sha256,
                     "mappingUploaded": mapping_uploaded,
+                    "preservedReleases": len(existing_releases),
                     "changesInReviewBehavior": PLAY_REQUIRED_REVIEW_BEHAVIOR,
                     "committed": True,
                     "commitId": committed.get("id") if isinstance(committed, dict) else edit_id,
                 },
             )
-        except Exception:
-            if edit_id is not None:
+        except Exception as exc:
+            if edit_id is not None and not commit_dispatched:
                 try:
                     self._request("DELETE", f"{PLAY_API_BASE}/applications/{pkg}/edits/{quote(edit_id, safe='')}")
+                except DirectDeliveryError as cleanup_exc:
+                    if cleanup_exc.status != 404 and isinstance(exc, DirectDeliveryError):
+                        raise DirectDeliveryError(
+                            exc.code,
+                            f"{exc.message} (edit cleanup also failed)",
+                            status=exc.status,
+                            provider=exc.provider,
+                            reason=exc.reason,
+                        ) from None
                 except Exception:
                     pass
+            elif commit_dispatched and isinstance(exc, DirectDeliveryError) and (exc.code == "network-error" or (exc.status is not None and exc.status >= 500)):
+                raise DirectDeliveryError(
+                    "commit-outcome-ambiguous",
+                    "Google Play edit commit outcome is ambiguous; reconcile the track before retrying",
+                    status=exc.status,
+                    provider=self.PROVIDER,
+                    reason=exc.reason,
+                ) from None
             raise
 
     def reconcile(self, *, package_name: str, track: str, expected_version_code: int, expected_status: str) -> ReconcileReport:
@@ -676,6 +827,7 @@ class PlayDirectDelivery:
             provider=self.PROVIDER,
         )
         edit_id = edit_obj["id"]
+        cleanup_failed = False
         try:
             track_obj = self._request(
                 "GET",
@@ -684,8 +836,11 @@ class PlayDirectDelivery:
         finally:
             try:
                 self._request("DELETE", f"{PLAY_API_BASE}/applications/{pkg}/edits/{quote(edit_id, safe='')}")
+            except DirectDeliveryError as cleanup_exc:
+                if cleanup_exc.status != 404:
+                    cleanup_failed = True
             except Exception:
-                pass
+                cleanup_failed = True
 
         releases = track_obj.get("releases", []) if isinstance(track_obj, dict) else []
         matched = False
@@ -698,12 +853,15 @@ class PlayDirectDelivery:
             observed_releases.append({"status": status, "versionCodes": codes})
             if str(expected_version_code) in codes and status == expected_status:
                 matched = True
+        observed_payload: dict[str, Any] = {"track": track, "releases": observed_releases}
+        if cleanup_failed:
+            observed_payload["cleanupFailed"] = True
         return ReconcileReport(
             provider=self.PROVIDER,
             app_identifier=package_name,
             target=track,
             matched=matched,
-            observed={"track": track, "releases": observed_releases},
+            observed=observed_payload,
         )
 
 
@@ -717,11 +875,13 @@ class AscDirectDelivery:
         *,
         token_provider: Callable[[], str],
         transport: WireTransport | None = None,
+        replay_store: Path | None = None,
     ) -> None:
         _need(callable(token_provider), "invalid-token-provider", "ASC JWT provider must be callable", provider=self.PROVIDER)
         self._token_provider = token_provider
         self._transport: WireTransport = transport if transport is not None else HardenedStoreHttpTransport(frozenset({ASC_HOST}))
         self._url_validator = HardenedStoreHttpTransport(frozenset({ASC_HOST}))
+        self._replay_fence = ReplayFence(replay_store) if replay_store is not None else None
 
     def _auth_headers(self) -> dict[str, str]:
         jwt_token = self._token_provider()
@@ -769,6 +929,7 @@ class AscDirectDelivery:
             )
             if not allow_unverified_build_uploads_api:
                 blockers.append("unverified-build-uploads-api-opt-in-required")
+            blockers.append("ipa-build-upload-not-implemented")
         return PreflightReport(
             provider=self.PROVIDER,
             ready=len(blockers) == 0,
@@ -887,6 +1048,8 @@ class AscDirectDelivery:
               "invalid-plan", "Expected an App Store Connect PreparedDelivery", provider=self.PROVIDER)
         _need(plan._confirmed, "confirmation-required", "Prepared delivery must be confirmed before execute", provider=self.PROVIDER)
         _need(not plan._consumed, "plan-consumed", "Prepared delivery plan was already executed", provider=self.PROVIDER)
+        if self._replay_fence is not None:
+            self._replay_fence.claim(plan.confirmation_digest, provider=self.PROVIDER)
         plan._consumed = True
 
         p = plan.payload
@@ -905,10 +1068,35 @@ class AscDirectDelivery:
             resp = self._request("PATCH", f"{ASC_API_BASE}/betaBuildLocalizations/{loc_id}", body=body)
             outcome = {"betaLocalizationId": p["betaLocalizationId"], "updated": True, "resourceId": resp.get("data", {}).get("id") if isinstance(resp, dict) else p["betaLocalizationId"]}
         elif op == "testflight-group-assign":
+            bld_id = quote(p["buildId"], safe="")
+            detail_resp = self._request("GET", f"{ASC_API_BASE}/builds/{bld_id}/buildBetaDetail")
+            detail_id = detail_resp.get("data", {}).get("id") if isinstance(detail_resp, dict) else None
+            _need(
+                type(detail_id) is str and _ASC_ID_RE.fullmatch(detail_id) is not None,
+                "invalid-beta-detail-id",
+                "ASC buildBetaDetail lookup did not return a valid id",
+                provider=self.PROVIDER,
+            )
+            patch_body = _canonical_json({
+                "data": {
+                    "type": "buildBetaDetails",
+                    "id": detail_id,
+                    "attributes": {"autoNotifyEnabled": False},
+                }
+            })
+            patched = self._request("PATCH", f"{ASC_API_BASE}/buildBetaDetails/{quote(detail_id, safe='')}", body=patch_body)
+            patched_attrs = patched.get("data", {}).get("attributes", {}) if isinstance(patched, dict) else {}
+            if "autoNotifyEnabled" in patched_attrs:
+                _need(
+                    patched_attrs.get("autoNotifyEnabled") is False,
+                    "auto-notify-not-disabled",
+                    "ASC refused to disable TestFlight autoNotifyEnabled before group assignment",
+                    provider=self.PROVIDER,
+                )
             grp_id = quote(p["betaGroupId"], safe="")
             body = _canonical_json({"data": [{"type": "builds", "id": p["buildId"]}]})
             self._request("POST", f"{ASC_API_BASE}/betaGroups/{grp_id}/relationships/builds", body=body)
-            outcome = {"betaGroupId": p["betaGroupId"], "buildId": p["buildId"], "assigned": True}
+            outcome = {"betaGroupId": p["betaGroupId"], "buildId": p["buildId"], "assigned": True, "autoNotifyEnabled": False}
         elif op == "app-store-version-manual-draft":
             body = _canonical_json({
                 "data": {
@@ -927,44 +1115,11 @@ class AscDirectDelivery:
             created_id = resp.get("data", {}).get("id") if isinstance(resp, dict) else None
             outcome = {"appStoreVersionId": created_id, "versionString": p["versionString"], "releaseType": "MANUAL"}
         elif op == "ipa-build-upload":
-            upload_req = _canonical_json({
-                "data": {
-                    "type": "buildUploads",
-                    "attributes": {
-                        "cfBundleShortVersionString": p["versionString"],
-                        "platform": p["platform"],
-                    },
-                    "relationships": {
-                        "app": {"data": {"type": "apps", "id": p["appId"]}},
-                    },
-                }
-            })
-            upload_resp = self._request("POST", f"{ASC_API_BASE}/buildUploads", body=upload_req)
-            upload_id = upload_resp.get("data", {}).get("id") if isinstance(upload_resp, dict) else None
-            _need(type(upload_id) is str and _ASC_ID_RE.fullmatch(upload_id) is not None,
-                  "invalid-build-upload-id", "ASC buildUploads did not return a valid id", provider=self.PROVIDER)
-            file_req = _canonical_json({
-                "data": {
-                    "type": "buildUploadFiles",
-                    "attributes": {
-                        "assetType": "ASSET",
-                        "fileName": p["ipaFilename"],
-                        "fileSize": p["ipaBytes"],
-                        "uti": "com.apple.ipa",
-                    },
-                    "relationships": {
-                        "buildUpload": {"data": {"type": "buildUploads", "id": upload_id}},
-                    },
-                }
-            })
-            file_resp = self._request("POST", f"{ASC_API_BASE}/buildUploadFiles", body=file_req)
-            file_id = file_resp.get("data", {}).get("id") if isinstance(file_resp, dict) else None
-            outcome = {
-                "buildUploadId": upload_id,
-                "buildUploadFileId": file_id,
-                "ipaSha256": p["ipaSha256"],
-                "verificationStatus": ASC_BUILD_UPLOAD_VERIFICATION_STATUS,
-            }
+            raise DirectDeliveryError(
+                "ipa-build-upload-not-implemented",
+                "Direct ASC IPA chunked binary upload is not implemented; use macOS Transporter or the GitHub release workflow",
+                provider=self.PROVIDER,
+            )
         else:
             raise DirectDeliveryError("invalid-operation", "Unsupported ASC operation", provider=self.PROVIDER)
 

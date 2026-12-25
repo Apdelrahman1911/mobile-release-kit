@@ -76,7 +76,3 @@ mobile_release = ["data/apple-profile-roots.pem", "api/data/*.json"]
 "share/mobile-release-kit/templates" = ["templates/mobile-release.json"]
 "share/mobile-release-kit/templates/workflows" = ["templates/workflows/*.yml"]
 "share/mobile-release-kit/schemas" = ["schemas/*.json"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests/unit"]
-addopts = "-q"

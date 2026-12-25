@@ -70,7 +70,7 @@ for asset in MobileReleaseKit-0.2.13-macos-arm64-Install.dmg \
     --repo Apdelrahman1911/mobile-release-kit \
     --source-ref refs/heads/main --source-digest SOURCE_COMMIT \
     --deny-self-hosted-runners \
-    --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml || exit 1
+    --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/macos-release-linux.yml || exit 1
 done
 ```
 

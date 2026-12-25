@@ -55,7 +55,7 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
   onReviewReadAccess: () => void;
   onShowReleases: () => void;
 }) {
-  const readState = readAccess.getSnapshot();
+  const readState = useSyncExternalStore(readAccess.subscribe, readAccess.getSnapshot, readAccess.getSnapshot);
   const readSummary = readAccess.summary();
   const preparation = useSyncExternalStore(storePreparation.subscribe, storePreparation.getSnapshot, storePreparation.getSnapshot);
   const store = useSyncExternalStore(storeAccess.subscribe, storeAccess.getSnapshot, storeAccess.getSnapshot);
@@ -132,7 +132,7 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
       <div className="automation-grants-heading">
         <div><h2 id="automation-grants-heading">Review each original request</h2>
           <p>Approve one request at a time. Run the command separately.</p></div>
-        <button type="button" className="button small secondary" onClick={onShowReleases}><Icon name="history" size={15} />Open Build &amp; release</button>
+        <button type="button" className="button small secondary" onClick={onShowReleases}><Icon name="rocket" size={15} />Open Build &amp; release</button>
       </div>
       <div className="automation-grant-stack">
         <AgentStorePreparation controller={storePreparation} />

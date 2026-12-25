@@ -11,21 +11,29 @@
 //! * Symlink / reparse-point refusal on durable vault record files.
 #![cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
 
 const ENTROPY_DOMAIN: &[u8] = b"dev.mobile-release-kit.desktop/vault/dpapi/v1\0";
 const MAX_SECRET_BYTES: usize = 64 * 1024;
 const MAX_CIPHERTEXT_BYTES: usize = 256 * 1024;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VaultError {
@@ -182,17 +190,22 @@ pub fn dpapi_unprotect(
         return Err(VaultError::UnprotectFailed);
     }
     let len = data_out.cbData as usize;
-    let result = if len == 0 || len > MAX_SECRET_BYTES {
+    let result = if len == 0 {
         Err(VaultError::Bounds)
     } else {
         // SAFETY: DPAPI returned success with pbData valid for len bytes.
         let slice = unsafe { std::slice::from_raw_parts_mut(data_out.pbData, len) };
-        let copied = slice.to_vec();
+        let res = if len > MAX_SECRET_BYTES {
+            Err(VaultError::Bounds)
+        } else {
+            SecretBytes::new(slice.to_vec())
+        };
         for b in slice.iter_mut() {
-            // SAFETY: scrubbing DPAPI-allocated plaintext before LocalFree.
+            // SAFETY: always scrub DPAPI-allocated plaintext before LocalFree (including oversize errors).
             unsafe { std::ptr::write_volatile(b, 0) };
         }
-        SecretBytes::new(copied)
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        res
     };
     // SAFETY: DPAPI allocates pbData with LocalAlloc; LocalFree releases it.
     unsafe { LocalFree(data_out.pbData as _) };
@@ -243,25 +256,43 @@ impl WindowsDpapiVault {
         }
     }
 
+    fn wide_nul(path: &Path) -> Vec<u16> {
+        OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
     pub fn store(&self, record_id: &str, secret: &SecretBytes) -> Result<(), VaultError> {
         let path = self.record_path(record_id)?;
         Self::verify_not_reparse(&path)?;
         let ciphertext = dpapi_protect(&self.vault_id, record_id, secret)?;
-        let tmp = self.root.join(format!("{record_id}.dpapi.tmp"));
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = self.root.join(format!("{record_id}.{}.{seq}.dpapi.tmp", std::process::id()));
         Self::verify_not_reparse(&tmp)?;
         let mut f = OpenOptions::new()
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&tmp)
             .map_err(|_| VaultError::IoFailed)?;
-        f.write_all(&ciphertext).map_err(|_| VaultError::IoFailed)?;
-        f.sync_all().map_err(|_| VaultError::IoFailed)?;
+        let write_result = f.write_all(&ciphertext).and_then(|()| f.sync_all());
         drop(f);
-        if path.exists() {
-            fs::remove_file(&path).map_err(|_| VaultError::IoFailed)?;
+        if write_result.is_err() {
+            let _ = fs::remove_file(&tmp);
+            return Err(VaultError::IoFailed);
         }
-        fs::rename(&tmp, &path).map_err(|_| VaultError::IoFailed)?;
+        let src_w = Self::wide_nul(&tmp);
+        let dst_w = Self::wide_nul(&path);
+        // SAFETY: Both pointers are NUL-terminated UTF-16 paths valid for the synchronous FFI call.
+        let moved = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if moved == 0 {
+            let _ = fs::remove_file(&tmp);
+            return Err(VaultError::IoFailed);
+        }
         Ok(())
     }
 
@@ -359,5 +390,18 @@ mod tests {
         let secret = SecretBytes::new(b"ok".to_vec()).unwrap();
         assert_eq!(vault.store("..\\escape", &secret).err(), Some(VaultError::InvalidInput));
         assert_eq!(vault.read("bad/id").err(), Some(VaultError::InvalidInput));
+    }
+
+    #[test]
+    fn dpapi_vault_enforces_bounds_corrupt_blobs_and_idempotent_delete() {
+        let scratch = Scratch::new();
+        let vault = WindowsDpapiVault::open(scratch.0.join("v2"), "vault-02").unwrap();
+        assert_eq!(SecretBytes::new(Vec::new()).err(), Some(VaultError::Bounds));
+        assert_eq!(SecretBytes::new(vec![0u8; MAX_SECRET_BYTES + 1]).err(), Some(VaultError::Bounds));
+        assert_eq!(vault.delete("missing-record"), Ok(()));
+
+        let corrupt_path = scratch.0.join("v2/corrupt.dpapi");
+        fs::write(&corrupt_path, b"not-valid-dpapi-ciphertext").unwrap();
+        assert_eq!(vault.read("corrupt").err(), Some(VaultError::UnprotectFailed));
     }
 }

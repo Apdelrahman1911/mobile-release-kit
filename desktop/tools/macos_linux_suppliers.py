@@ -123,9 +123,10 @@ def android_support(args):
         audit = tool.zip_data(body)
         for role, member, *_ in spec["members"]:
             need(audit["native"][member] == signed[role], "support-final-extraction-" + role)
-            final = Path(tempfile.mkdtemp(), "native")
-            final.write_bytes(audit["native"][member])
-            rcodesign_verify(role + "-final-verify", final)
+            with tempfile.TemporaryDirectory(prefix="mrk-supplier-verify-") as verify_dir:
+                final = Path(verify_dir, "native")
+                final.write_bytes(audit["native"][member])
+                rcodesign_verify(role + "-final-verify", final)
         (out / spec["name"]).write_bytes(body)
         (out / spec["name"]).chmod(0o444)
         archive_rows.append({"name": spec["name"], "upstreamUrl": spec["url"], "originalBytes": spec["size"],

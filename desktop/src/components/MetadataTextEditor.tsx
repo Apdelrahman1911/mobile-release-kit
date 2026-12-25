@@ -11,7 +11,7 @@ import type { MetadataApplyBinding, MetadataDiscardBinding, MetadataRetainedDraf
 import { normalMetadataTextResult } from '../metadataTextProtocol.ts';
 import type { ProjectSession } from '../drafts.ts';
 import type { HelpContent } from '../types.ts';
-import { Badge, EmptyState, ErrorNotice, HelpButton, SectionHeading } from './Common.tsx';
+import { Badge, EmptyState, ErrorNotice, HelpButton, SectionHeading, openNativeDialog } from './Common.tsx';
 import { Icon } from './Icon.tsx';
 
 function ActionHelp({ state, id, onHelp }: { state: MetadataTextState; id: MetadataActionId; onHelp: (help: HelpContent) => void }) {
@@ -42,8 +42,8 @@ function FileReview({ view }: { view: PreparedMetadataTextView }) {
 function SaveConfirmation({ view, allowed, onCancel, onConfirm }: { view: PreparedMetadataTextView; allowed: boolean; onCancel: () => void; onConfirm: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null); const titleId = useId();
   const [reviewed, setReviewed] = useState(false);
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => { if (element?.open) element.close(); }; }, []);
-  return <dialog ref={dialog} className="confirm-dialog metadata-confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}><div className="dialog-content">
+  useEffect(() => { const element = dialog.current; if (!element) return; return openNativeDialog(element); }, []);
+  return <dialog ref={dialog} className="confirm-dialog metadata-confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}><div className="dialog-content">
     <h2 id={titleId}>{metadataNoOp(view) ? 'Confirm unchanged text?' : 'Save your Store text?'}</h2>
     <p>Saves the text you reviewed for <strong>{view.platform} / {view.locale}</strong> to your project. Nothing is sent to a Store. Closing this keeps your draft.</p>
     <details><summary>Files that will change</summary><ul className="metadata-confirm-files">{view.files.map((file) => <li key={file.id}><code>{file.path}</code> — {file.action}</li>)}</ul></details>
@@ -68,8 +68,8 @@ function RecoveryConfirmation<D extends SavedTextRecoveryDomain>({ binding, allo
 }) {
   const dialog = useRef<HTMLDialogElement>(null), mounted = useRef(false), titleId = useId(), inputId = useId();
   const [reviewed, setReviewed] = useState(false), [confirmation, setConfirmation] = useState('');
-  useEffect(() => { mounted.current = true; const element = dialog.current; element?.showModal(); return () => { mounted.current = false; if (element?.open) element.close(); }; }, []);
-  return <dialog ref={dialog} className="confirm-dialog saved-text-recovery-confirm" aria-labelledby={titleId} onCancel={onCancel}><div className="dialog-content">
+  useEffect(() => { mounted.current = true; const element = dialog.current; const close = element ? openNativeDialog(element) : undefined; return () => { mounted.current = false; close?.(); }; }, []);
+  return <dialog ref={dialog} className="confirm-dialog saved-text-recovery-confirm" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}><div className="dialog-content">
     <h2 id={titleId}>{savedTextRecoveryActionLabel[binding.action]}?</h2>
     <p>Project <code>{binding.projectId}</code> · {binding.domain === 'metadata_text' ? 'Public-text' : 'Saved-version'} journal <code>{binding.transactionId}</code>.</p>
     <RecoveryFileFacts view={binding.view} />
@@ -216,8 +216,8 @@ export function MetadataTextSave({ state, controller, detailed, onShowProject, o
 
 function DiscardConfirmation({ label, blocked, onCancel, onConfirm }: { label: string; blocked: string | null; onCancel: () => void; onConfirm: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null); const title = useId();
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => { if (element?.open) element.close(); }; }, []);
-  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby={title} onCancel={onCancel}><div className="dialog-content"><h2 id={title}>{label}?</h2>
+  useEffect(() => { const element = dialog.current; if (!element) return; return openNativeDialog(element); }, []);
+  return <dialog ref={dialog} className="confirm-dialog" aria-modal="true" aria-labelledby={title} onCancel={(event) => { event.preventDefault(); onCancel(); }}><div className="dialog-content"><h2 id={title}>{label}?</h2>
     <p>Only this in-memory public-text bundle is affected. Configuration, other locale drafts and files on disk are unchanged. No native review is closed and no text is saved by discard.</p>
     {blocked && <p className="review-caution" role="alert">{blocked}</p>}<div className="button-row"><button autoFocus type="button" className="button secondary" onClick={onCancel}>Keep draft</button><button type="button" className="button danger" disabled={blocked !== null} onClick={onConfirm}>{label}</button></div></div></dialog>;
 }
@@ -235,10 +235,10 @@ function RetainedDraftConfirmation({ review, blocked, onCancel, onConfirm }: {
   const dialog = useRef<HTMLDialogElement>(null); const mounted = useRef(false); const titleId = useId();
   const [reviewed, setReviewed] = useState(false);
   useEffect(() => {
-    mounted.current = true; const element = dialog.current; element?.showModal();
-    return () => { mounted.current = false; if (element?.open) element.close(); };
+    mounted.current = true; const element = dialog.current; const close = element ? openNativeDialog(element) : undefined;
+    return () => { mounted.current = false; close?.(); };
   }, []);
-  return <dialog ref={dialog} className="confirm-dialog metadata-confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}><div className="dialog-content">
+  return <dialog ref={dialog} className="confirm-dialog metadata-confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}><div className="dialog-content">
     <h2 id={titleId}>Review retained draft for current settings</h2>
     <p><strong>{review.projectName}</strong> · project <code>{review.target.projectId}</code> · {review.target.platform} / {review.target.locale} · <code>{review.target.metadataRoot}</code></p>
     <p>Reuse {review.changes.length} edited public-text {review.changes.length === 1 ? 'field' : 'fields'} from configuration baseline {review.source.configBaselineGeneration} in the selected current baseline {review.target.configBaselineGeneration}. Every edited field still matches its original path and exact text or absence. Newly observed, untouched fields stay as they are.</p>

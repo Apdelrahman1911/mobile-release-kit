@@ -273,9 +273,9 @@ module MobileReleaseKit
       base = current["production"] || current["liveReference"] || {}
       info = current["appInfo"] || current["appInfoReference"] || {}
       # Do not silently ignore files that Deliver would interpret differently.
-      Dir.glob(File.join(@root, "**", "*"), File::FNM_DOTMATCH).each do |path|
+      Dir.glob(File.join("**", "*"), File::FNM_DOTMATCH, base: @root).each do |relative|
+        path = File.join(@root, relative)
         next if File.directory?(path) && !File.symlink?(path)
-        relative = path.delete_prefix(@root + "/")
         next if relative == ".gitkeep" || relative.end_with?("/.gitkeep")
         parts = relative.split("/")
         allowed = (parts.length == 1 && (CATEGORY_FIELDS.keys + ["copyright.txt"]).include?(parts.first)) ||
@@ -331,7 +331,10 @@ module MobileReleaseKit
 
     def local_screenshots(nonce)
       raise ContractError, "Screenshot operation nonce is invalid" unless nonce.match?(/\A[a-f0-9]{32}\z/)
-      paths = Dir.glob(File.join(@root, "screenshots", "**", "*" )).select { |path| File.file?(path) && File.basename(path) != ".gitkeep" }.sort
+      paths = Dir.glob(File.join("screenshots", "**", "*"), base: @root)
+        .map { |rel| File.join(@root, rel) }
+        .select { |path| File.file?(path) && !File.symlink?(path) && File.basename(path) != ".gitkeep" }
+        .sort
       values = paths.map do |path|
         relative = path.delete_prefix(@root + "/")
         parts = relative.split("/")
@@ -784,7 +787,7 @@ module MobileReleaseKit
       @wrote = true
       begin
         yield
-      rescue AppleCreateRetry::Denied
+      rescue AppleCreateRetry::Denied, ContractError, NameError, NoMethodError, TypeError, ArgumentError, KeyError
         raise
       rescue Interrupt, SystemExit => error
         @journal.call("cancelled", { "failureClass" => error.class.name }) rescue nil
@@ -880,14 +883,16 @@ module MobileReleaseKit
         if shot.fetch("deliveryState") == "FAILED" || expired
           raise ContractError, "Only the final incomplete owned screenshot reservation can be replaced" unless index == suffix.length - 1
           raise ContractError, "Screenshot replacement already failed in this execution; retain the intent" if @replacements[target.fetch("localPath")]
-          @create_guard.permit_replacement!(
-            @create_guard.node("appScreenshots", locator: shot_locator(snapshot, target), parent: @create_guard.present("appScreenshotSets", set.fetch("id")), target: target),
-            shot.fetch("id"),
-          )
-          @replacements[target.fetch("localPath")] = true
-          @removing_id = shot.fetch("id")
           return ["production-expired-screenshot-removal", ->(value) { sets_by_key(value["production"]).fetch(key).fetch("screenshots").none? { |item| item.fetch("id") == shot.fetch("id") } },
-                  -> { @client.tunes_request_client.mrk_delete_owned_screenshot(shot.fetch("id")) }]
+                  lambda {
+                    @create_guard.permit_replacement!(
+                      @create_guard.node("appScreenshots", locator: shot_locator(snapshot, target), parent: @create_guard.present("appScreenshotSets", set.fetch("id")), target: target),
+                      shot.fetch("id"),
+                    )
+                    @replacements[target.fetch("localPath")] = true
+                    @removing_id = shot.fetch("id")
+                    @client.tunes_request_client.mrk_delete_owned_screenshot(shot.fetch("id"))
+                  }]
         end
         return [:upload, target, shot, ranges]
       end
@@ -1039,8 +1044,11 @@ module MobileReleaseKit
             current = upload_screenshot(snapshot, current, *action.drop(1))
           else
             phase, complete, write = action
-            current = mutate(phase, snapshot, current, complete: complete, &write)
-            @removing_id = nil
+            begin
+              current = mutate(phase, snapshot, current, complete: complete, &write)
+            ensure
+              @removing_id = nil
+            end
           end
         else
           sleep(5)

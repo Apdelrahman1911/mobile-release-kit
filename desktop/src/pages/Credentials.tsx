@@ -56,15 +56,15 @@ function VaultStatus({ state }: { state: AssetDisplayState }) {
   const reason = status?.capability.reason;
   return <section className="card rp-vault-card" aria-label="Vault status">
     <SectionHeading title="Vault status" description="Store signing files here, then assign them to a project when needed.">
-      <Badge tone={state.blocked || state.observationFailed ? 'warning' : state.mode === 'native' ? 'info' : 'neutral'}>
-        {state.mode === 'native' ? 'Native session' : state.mode === 'preview' ? 'Example only' : 'Unavailable'}
+      <Badge tone={state.blocked || state.observationFailed ? 'warning' : state.mode === 'native' && status?.capability.available ? 'info' : 'neutral'}>
+        {state.mode === 'native' ? (status?.capability.available ? 'Native session' : 'Storage closed') : state.mode === 'preview' ? 'Example only' : 'Unavailable'}
       </Badge>
     </SectionHeading>
     <div className="rp-kpi-grid rp-kpi-grid-compact">
-      <div className="rp-stat"><span>Storage mode</span><strong>{storageModeLabel(status?.mode)}</strong><p className={reason && reason !== 'none' ? undefined : 'technical-only'}>{status?.capability.available ? 'Private-input capability is available for this session.' : reason && reason !== 'none' ? ASSET_REASON_HELP[reason] : 'No native capability observed.'}</p></div>
+      <div className="rp-stat"><span>Storage mode</span><strong>{storageModeLabel(status?.mode)}</strong><p className="technical-only">{status?.capability.available ? 'Private-input capability is available for this session.' : reason && reason !== 'none' ? ASSET_REASON_HELP[reason] : 'No native capability observed.'}</p></div>
       <div className="rp-stat"><span>Vault persistence</span><strong>{persistenceLabel(status?.persistence?.state)}</strong><p className="technical-only">Key access: {keyAccessLabel(status?.persistence?.keyAccess)}</p></div>
       <div className="rp-stat"><span>Stored records</span><strong>{records.length}</strong><p className="technical-only">{assigned} assigned to the current context; storage is not assignment.</p></div>
-      <div className="rp-stat"><span>Backup support</span><strong>{!status ? 'Not observed' : backup ? backup.available ? 'Available' : 'Unavailable' : 'Not reported'}</strong><p className={backup && !backup.available ? undefined : 'technical-only'}>{backup && !backup.available ? ASSET_REASON_HELP[backup.reason] : 'Backup action availability is separate from whether a backup exists.'}</p></div>
+      <div className="rp-stat"><span>Backup support</span><strong>{!status ? 'Not observed' : backup ? backup.available ? 'Available' : 'Unavailable' : 'Not reported'}</strong><p className="technical-only">{backup && !backup.available ? ASSET_REASON_HELP[backup.reason] : 'Backup action availability is separate from whether a backup exists.'}</p></div>
     </div>
     <div className="rp-badge-row technical-only" aria-label="Security boundaries">
       <Badge tone="info">Private inputs are not project settings</Badge>
@@ -113,7 +113,7 @@ function PlatformReference({ tab, guide, requirements, onHelp }: {
     <section className="card rp-reference-card">
       <SectionHeading title="Signing requirements" description="See which steps may need each credential. Your files haven’t been checked." />
       {catalogRows.length === 0
-        ? <EmptyState compact icon="key" title="No catalogue rows for this area" description="The connected core did not return credential names for this platform. This is not proof that no credential is ever needed." />
+        ? <EmptyState compact icon="key" title="No catalog rows for this area" description="The connected core did not return credential names for this platform. This is not proof that no credential is ever needed." />
         : <div className="rp-table-wrap"><table className="rp-table">
           <thead><tr><th scope="col">Requirement</th><th scope="col">Kind</th><th scope="col">Stages</th><th scope="col">Status</th></tr></thead>
           <tbody>{catalogRows.map((entry, index) => <tr key={`${entry.name}-${index}`}>

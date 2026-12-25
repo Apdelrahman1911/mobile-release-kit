@@ -747,7 +747,18 @@ def _inspect_aab_contents(path: Path, findings: list[Finding], *, expected_appli
                     category="android-artifact",
                 )
             )
-        elif expected_fingerprint and fingerprint != expected_fingerprint.replace(":", "").lower():
+        elif expected_fingerprint is None:
+            findings.append(
+                Finding(
+                    "android.aab.signer",
+                    Status.FAIL if require_tools else Status.SKIP,
+                    "Approved upload certificate fingerprint is required to verify final AAB signing."
+                    if require_tools
+                    else "AAB signer fingerprint was inspected, but no approved upload certificate fingerprint is configured.",
+                    category="android-artifact",
+                )
+            )
+        elif not expected_fingerprint.strip() or fingerprint != expected_fingerprint.replace(":", "").lower():
             findings.append(
                 Finding(
                     "android.aab.signer",
@@ -766,19 +777,6 @@ def _inspect_aab_contents(path: Path, findings: list[Finding], *, expected_appli
                 )
             )
     return findings
-
-
-def _copy_unique(pattern: str, destination: Path, *, required: bool) -> Path | None:
-    matches = [path for path in Path().glob(pattern) if path.is_file() and not path.is_symlink()]
-    if len(matches) > 1:
-        raise ValidationError(f"multiple release outputs match {pattern}")
-    if not matches:
-        if required:
-            raise ValidationError(f"no release output matches {pattern}")
-        return None
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(matches[0], destination)
-    return destination
 
 
 def _bundle_task(module: str, variant: str) -> str:
@@ -860,8 +858,12 @@ def run_android_build(config: ReleaseConfig, *, signed: bool, execution_source=N
                 cancellation=cancellation,
                 execution_scope=None if execution_source is None else execution_source.new_scope(),
             )
-        except (subprocess.TimeoutExpired, OSError) as error:
+        except subprocess.TimeoutExpired as error:
             raise ValidationError("Android release build exceeded 45 minutes") from error
+        except OSError as error:
+            raise ValidationError(
+                f"Failed to execute Android release build: {error.strerror or type(error).__name__}"
+            ) from error
         if result.returncode:
             raise ValidationError(f"Android release task failed: {task}")
 

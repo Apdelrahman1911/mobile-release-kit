@@ -422,12 +422,21 @@ test('TTL is scoped per account/provider/package and a scoped force refreshes on
 test('concurrent loads share one in-flight package read and Play snapshots never overlap', async () => {
   let active = 0;
   let maxActive = 0;
+  let releaseFirst;
+  let firstStarted;
+  const firstEntered = new Promise((resolve) => { firstStarted = resolve; });
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
   const play = playHarness({
     packageNames: [PACKAGE_ONE, PACKAGE_TWO],
     handler: async (packageName) => {
       active += 1;
       maxActive = Math.max(maxActive, active);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (packageName === PACKAGE_ONE) {
+        firstStarted();
+        await firstGate;
+      } else {
+        await Promise.resolve();
+      }
       active -= 1;
       return { packageName, fromCache: false, snapshot: playSnapshot(packageName), error: null };
     },
@@ -441,7 +450,11 @@ test('concurrent loads share one in-flight package read and Play snapshots never
     { packageName: PACKAGE_ONE, authMode: 'adc' },
     { packageName: PACKAGE_TWO, authMode: 'adc' },
   ]);
-  const [left, right] = await Promise.all([loader(ctx), loader(ctx)]);
+  const leftPromise = loader(ctx);
+  await firstEntered;
+  const rightPromise = loader(ctx);
+  releaseFirst();
+  const [left, right] = await Promise.all([leftPromise, rightPromise]);
   assert.equal(left.google.snapshots.length, 2);
   assert.equal(right.google.snapshots.length, 2);
   assert.equal(play.calls.length, 2, 'deduplicated across concurrent loads');

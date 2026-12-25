@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { WorkflowRecoveryView } from '../githubWorkflowEditTypes.ts';
 import type { WorkflowRecoveryApplyBinding } from '../githubWorkflowEdit.ts';
+import { openNativeDialog } from './Common.tsx';
 
 function summary(value: WorkflowRecoveryView['files'][number]['before']) {
   return value === null ? 'Absent / not staged' : <>{value.size.toLocaleString()} bytes · mode {value.mode.toString(8).padStart(4, '0')}<code>{value.sha256}</code></>;
@@ -39,10 +40,10 @@ export function WorkflowRecoveryConfirmation({ view, binding, allowed, onCancel,
   const [reviewed, setReviewed] = useState(false);
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
-    return () => { if (element?.open) element.close(); };
+    if (!element) return;
+    return openNativeDialog(element);
   }, []);
-  return <dialog ref={dialog} className="save-confirm-dialog workflow-confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}>
+  return <dialog ref={dialog} className="save-confirm-dialog workflow-confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}>
     <div className="dialog-content">
       <span className="eyebrow">EXPLICIT CURRENT-INSPECTION RECOVERY</span><h2 id={titleId}>Recover only this inspected journal?</h2>
       <p>This confirmation is bound to the original native recovery session and revision <code>{binding.revision}</code>. It is not an old Apply token. A changed inspection cannot silently replace it.</p>

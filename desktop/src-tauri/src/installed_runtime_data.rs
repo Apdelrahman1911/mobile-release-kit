@@ -186,8 +186,22 @@ fn kernel_suffix(suffix: &str) -> bool {
         return debian.strip_suffix("-amd64").is_some_and(kernel_number);
     }
     let Some(build) = suffix.strip_prefix('-') else { return false };
+    // Debian 13 stock kernels (e.g. 6.12.27-amd64)
+    if build == "amd64" {
+        return true;
+    }
+    // Manjaro kernels (e.g. 6.12.4-1-MANJARO); strict numeric ABI only, preserves Generic/GENERIC rejection
+    if let Some(abi) = build.strip_suffix("-MANJARO") {
+        return kernel_number(abi);
+    }
     if let Some(arch) = build.strip_prefix("arch") {
         return arch.split_once('-').is_some_and(|(patch, abi)| kernel_number(patch) && kernel_number(abi));
+    }
+    // Arch linux-zen / linux-hardened (e.g. 6.14.4-zen1-1-zen, 6.14.4-hardened1-1-hardened)
+    for (prefix, tail) in [("zen", "-zen"), ("hardened", "-hardened")] {
+        if let Some(rest) = build.strip_prefix(prefix).and_then(|s| s.strip_suffix(tail)) {
+            return rest.split_once('-').is_some_and(|(patch, abi)| kernel_number(patch) && kernel_number(abi));
+        }
     }
     if let Some(rpm) = build.strip_suffix(".x86_64") {
         let Some((abi, distro)) = rpm.rsplit_once('.') else { return false };
@@ -202,7 +216,7 @@ fn kernel_suffix(suffix: &str) -> bool {
     if let Some(abi) = build.strip_suffix("-default") {
         return abi.split('.').all(kernel_number);
     }
-    // Ubuntu GA, HWE and cloud flavours.
+    // Ubuntu GA, HWE, CachyOS and cloud flavours.
     let mut fields = build.split('-');
     fields.next().is_some_and(kernel_number) && fields.all(|field| !field.is_empty()
         && field.len() <= 16 && field.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
@@ -499,8 +513,9 @@ mod kernel_profile_tests {
     fn accepts_supported_kernel_releases() {
         for release in [b"7.0.0-1017-azure".as_slice(), b"7.0.0-1018-azure", b"6.17.0-1022-azure",
             b"6.8.0-31-generic", b"6.11.0-29-generic", b"6.14.0-37-generic", b"6.8.0-91-lowlatency", b"6.8.0", b"7.1.3-2-aws",
-            b"6.12.31+deb13-amd64", b"7.0.1-300.fc45.x86_64", b"6.12.0-55.2.1.el10_1.x86_64",
-            b"6.12.8-160000.3-default", b"6.14.4-arch1-1", b"6.8.0-91-generic"] {
+            b"6.12.31+deb13-amd64", b"6.12.27-amd64", b"7.0.1-300.fc45.x86_64", b"6.12.0-55.2.1.el10_1.x86_64",
+            b"6.12.8-160000.3-default", b"6.14.4-arch1-1", b"6.14.4-zen1-1-zen", b"6.14.4-hardened1-1-hardened",
+            b"6.12.4-1-MANJARO", b"6.14.2-2-cachyos", b"6.8.0-91-generic"] {
             assert!(supported_kernel(b"Linux", b"x86_64", release), "{release:?}");
         }
     }

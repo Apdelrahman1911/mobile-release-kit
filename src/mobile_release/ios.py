@@ -1162,6 +1162,52 @@ def _validate_generated_tree(
                     raise ValidationError(f"{label} exceeds its generated-size safety bound")
 
 
+def _extract_archive_bounded(
+    archive: zipfile.ZipFile,
+    destination: Path,
+    *,
+    deadline: InspectionDeadline,
+    cancellation: DefaultCancellation | None = None,
+) -> None:
+    """Extract validated ZIP entries incrementally while honoring deadline & cancellation."""
+    dest_root = destination.resolve()
+    chunk_bytes = 1024 * 1024
+    for info in archive.infolist():
+        deadline.check()
+        if cancellation is not None:
+            cancellation.check()
+        target = (destination / info.filename).resolve()
+        try:
+            target.relative_to(dest_root)
+        except ValueError:
+            raise ValidationError(f"archive member escapes destination: {info.filename}") from None
+        if info.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(str(target), flags, 0o600)
+        try:
+            with archive.open(info, "r") as src, os.fdopen(fd, "wb") as dst:
+                while True:
+                    deadline.check()
+                    if cancellation is not None:
+                        cancellation.check()
+                    block = src.read(chunk_bytes)
+                    if not block:
+                        break
+                    dst.write(block)
+        except BaseException:
+            try:
+                os.unlink(target)
+            except OSError:
+                pass
+            raise
+        mode = (info.external_attr >> 16) & 0o777
+        if mode & 0o111:
+            os.chmod(target, 0o700)
+
+
 def _validate_ipa(
     path: Path,
     *,
@@ -1244,7 +1290,7 @@ def _validate_ipa(
                          if current is None else current.validation_view(path))
             with workspace as (temporary, cancellation):
                 if current is None:
-                    archive.extractall(temporary)
+                    _extract_archive_bounded(archive, temporary, deadline=deadline, cancellation=cancellation)
                 deadline.check()
                 app_path = temporary / app_prefix.rstrip("/")
                 profile_path = app_path / "embedded.mobileprovision"
@@ -1316,8 +1362,13 @@ def _validate_ipa(
                             category="ios-artifact",
                         )
                     )
-                elif expected_fingerprint and fingerprint != expected_fingerprint.replace(":", "").lower():
+                elif expected_fingerprint is not None and (
+                    not expected_fingerprint.strip()
+                    or fingerprint != expected_fingerprint.replace(":", "").lower()
+                ):
                     raise ValidationError("IPA signer does not match the approved distribution certificate")
+                elif expected_fingerprint is None and require_tools:
+                    raise ValidationError("Approved distribution certificate fingerprint is required to verify IPA signing")
                 elif profile_fingerprints is not None and fingerprint not in profile_fingerprints:
                     raise ValidationError(
                         "IPA signer certificate is not authorized by the embedded provisioning profile"
@@ -1340,8 +1391,10 @@ def _validate_ipa(
                     findings.append(
                         Finding(
                             "ios.ipa.signer",
-                            Status.PASS,
-                            "IPA and every bounded nested-code identity match the approved signer/team.",
+                            Status.PASS if expected_fingerprint is not None else Status.SKIP,
+                            "IPA and every bounded nested-code identity match the approved signer/team."
+                            if expected_fingerprint is not None
+                            else "IPA and nested code signatures were inspected, but no approved distribution certificate fingerprint is configured.",
                             category="ios-artifact",
                         )
                     )
@@ -1458,7 +1511,7 @@ def ipa_signing_evidence(path: Path, *, deadline: InspectionDeadline | None = No
             raise ValidationError("IPA must contain exactly one application")
         app_prefix = plist_entries[0].filename.removesuffix("Info.plist")
         with _native_scratch(prefix="mobile-release-profile-", cancellation=cancellation) as (temporary, cancellation):
-            archive.extractall(temporary)
+            _extract_archive_bounded(archive, temporary, deadline=deadline, cancellation=cancellation)
             deadline.check()
             app_path = temporary / app_prefix.rstrip("/")
             profile_path = app_path / "embedded.mobileprovision"
@@ -1671,8 +1724,19 @@ def run_ios_build(config: ReleaseConfig, *, signed: bool, signing_session: Signi
     ios = config.section("ios")
     release = config.release_version()
     if prepare := ios.get("prepareCommand"):
-        _run_checked(list(prepare), config.root, 10 * 60, signing_session=signing_session,
-                     execution_source=execution_source, cancellation=cancellation)
+        _run_checked(
+            list(prepare),
+            config.root,
+            10 * 60,
+            environment_overrides={
+                "MOBILE_RELEASE_VERSION_NAME": release.name,
+                "MOBILE_RELEASE_BUILD_NUMBER": str(release.build),
+                "MOBILE_RELEASE_DEFER_EXTERNAL_UPLOADS": "1",
+            },
+            signing_session=signing_session,
+            execution_source=execution_source,
+            cancellation=cancellation,
+        )
         discovered = discover_project(config.root, include_git=False)
         container = selected_ios_container(config, discovered)
         if not container:

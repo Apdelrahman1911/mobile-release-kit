@@ -66,7 +66,7 @@ export function GitHubConnection({ state, controller, onHelp, repositoryInput, o
       {state.retirementPending && <p className="save-note" role="status">The original connection is still ending. Keep the app open. Its own result must identify what to disconnect; no replacement connection is started.</p>}
       <div className="field-label-row"><label htmlFor={repositoryId}>Your app’s GitHub repository</label><Badge>Required for connection</Badge>
         {repositoryHelp && <HelpButton content={helpContent(repositoryHelp)} onHelp={onHelp} />}</div>
-      <input id={repositoryId} type="text" disabled={!projectSelected} value={repositoryInput} onChange={(event) => onRepository(event.target.value)}
+      <input id={repositoryId} className="github-repo-input" type="text" disabled={!projectSelected} value={repositoryInput} onChange={(event) => onRepository(event.target.value)}
         placeholder="OWNER/REPO" maxLength={140} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby={`${repositoryId}-help`} />
       <p id={`${repositoryId}-help`} className="save-note">Enter OWNER/REPO from GitHub, or the intended name for a new repository below, without https://github.com/ or .git. OWNER is your username or organization; REPO is the repository name. This is a manual choice, not automatic repository discovery. Changing it ends use of the original connection. Do not paste credentials here.</p>
       {repositoryInput !== '' && !connectionRepository(repositoryInput) && <p className="review-caution" role="status">Use OWNER/REPO, not a URL, path or token. A malformed target cannot start a connection.</p>}
@@ -97,7 +97,7 @@ export function GitHubConnection({ state, controller, onHelp, repositoryInput, o
         <button type="submit" className="button primary"><Icon name="key" size={17} />Connect for read-only observations</button>
       </form>}
         {!entryReady && <button type="button" className="button secondary" disabled aria-describedby={reasonId}><Icon name="key" size={17} />Token connection unavailable</button>}
-        <p className="save-note">Browser/device-code sign-in inside this app is not available. Disconnecting here does not revoke a token on GitHub.</p>
+        <p className="save-note">Use the GitHub Account card above for Device Flow sign-in, or enter a session-only token here. Disconnecting here does not revoke a token on GitHub.</p>
       </details>
       {state.helpState !== 'current' && <p className="review-caution" role="status">{state.helpState === 'previous' ? 'Previously loaded help is retained for reading only; it does not enable entry.' : 'Core connection help is unavailable; entry remains disabled.'}</p>}
       <details className="progressive-disclosure">

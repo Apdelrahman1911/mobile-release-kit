@@ -123,7 +123,15 @@ def main():
         run('cmake-configure',configure_args(vs,src/NATIVE_SOURCE,'native-build',out))
         run('cmake-build',['cmake','--build','native-build','--config','Release','--parallel','1'])
         import shutil
-        shutil.copyfile(out/'native-build/Release/MrkInstallerTransaction.dll',out/'MrkInstallerTransaction.dll')
+        dll_out = out / 'MrkInstallerTransaction.dll'
+        shutil.copyfile(out / 'native-build/Release/MrkInstallerTransaction.dll', dll_out)
+        sign_script = os.environ.get('MRK_WINDOWS_SIGN_SCRIPT', '').strip()
+        signed_msi = False
+        if sign_script and os.environ.get('WINDOWS_SIGNING_CERT_PFX_BASE64', '').strip():
+            run('sign-transaction-dll', [
+                'pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', sign_script,
+                '-Targets', str(dll_out),
+            ], timeout=300)
         toolchain={}
         for tool in ('cmake','wix','python','cargo','rustc','node','npm'):
             selected=Path(shutil.which(tool) or '')
@@ -149,10 +157,17 @@ def main():
         # Build the ordinary versioned production MSI and verify its compiled
         # Property and LaunchCondition tables without generating any transform.
         run('wix-build',['wix','build','Package.wxs','-arch','x64','-o',msi_name])
+        if sign_script and os.environ.get('WINDOWS_SIGNING_CERT_PFX_BASE64', '').strip():
+            run('sign-msi', [
+                'pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', sign_script,
+                '-Targets', str(out / msi_name),
+                '-ReportPath', str(out / 'authenticode-report.json'),
+            ], timeout=300)
+            signed_msi = True
         run('verify-msi-properties',['python',str(src/'desktop/tools/create_windows_validation_transform.py'),'--verify-only','--msi',str(out/msi_name)])
         artifacts={n:hashlib.sha256((out/n).read_bytes()).hexdigest() for n in
                    ('MrkInstallerTransaction.dll',msi_name,'binding.h','Package.wxs')}
         (out/'native-build-result.json').write_text(json.dumps({'msiFilename':msi_name,'artifacts':artifacts,
             'launchCondition0Removed':True,'transformRequired':False,
-            'nativeLifecycleAccepted':False,'signatureVerified':False},indent=2)+'\n')
+            'nativeLifecycleAccepted':False,'signatureVerified':signed_msi},indent=2)+'\n')
 if __name__=='__main__': main()

@@ -45,6 +45,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mobile-release-preflight-${{ github.ref }}-${{ inputs.platform }}-${{ inputs.ios_runner }}
+  cancel-in-progress: true
+
 env:
   PYTHONPATH: ${{ github.workspace }}/tooling/src
   PYTHONSAFEPATH: '1'
@@ -299,7 +303,7 @@ jobs:
           echo "$install_root/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Set up darwinkit iOS toolchain on Linux (xtool, x86sim, rcodesign)
         if: inputs.ios_runner == 'linux-darwinkit'
-        uses: ios-linux/darwinkit/actions/setup-toolchain@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        uses: ios-linux/darwinkit/actions/setup-toolchain@12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
         with:
           install_xtool: 'true'
           install_x86sim: 'true'
@@ -307,15 +311,20 @@ jobs:
           install_packaging_tools: 'false'
       - name: Set up darwinkit Apple SDK on Linux
         if: inputs.ios_runner == 'linux-darwinkit'
-        uses: ios-linux/darwinkit/actions/setup-apple-sdk@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
         with:
           platform: ios
           sdk_mode: auto
           xcode_sdk_url: ${{ inputs.xcode_sdk_tar_zst_url }}
       - name: Run credential-free iOS preflight
         working-directory: app
+        env:
+          MOBILE_RELEASE_IOS_RUNNER: ${{ inputs.ios_runner }}
         run: |
           set -euo pipefail
+          if [[ "$MOBILE_RELEASE_IOS_RUNNER" == "linux-darwinkit" ]]; then
+            unset DEVELOPER_DIR
+          fi
           build_flag=--run-builds
           if jq -e '.source.projectReadTokenRequired == true' release/mobile-release.json >/dev/null; then
             build_flag=--skip-builds

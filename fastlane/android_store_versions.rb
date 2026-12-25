@@ -72,7 +72,7 @@ module MobileReleaseKit
         File.open(path, File::RDONLY | File::NOFOLLOW) do |file|
           original = file.stat
           AndroidStoreVersions.need(original.file? && original.size.between?(1, SMALL_LIMIT) &&
-            original.uid == Process.uid && (original.mode & 0o077).zero?)
+            original.uid == Process.euid && (original.mode & 0o7177).zero?)
           @json = file.read(SMALL_LIMIT + 1)
           AndroidStoreVersions.need(@json.bytesize == original.size && file.read(1).nil? && file_facts(file.stat) == file_facts(original))
         end

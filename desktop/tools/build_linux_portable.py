@@ -23,14 +23,26 @@ set -euo pipefail
 PREFIX="${1:-${HOME}/.local}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-mkdir -p "$PREFIX/bin" "$PREFIX/lib/mobile-release-kit" "$PREFIX/share/applications" "$PREFIX/share/metainfo" "$PREFIX/share/doc/mobile-release-kit"
+mkdir -p "$PREFIX/bin" "$PREFIX/lib/mobile-release-kit" "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/scalable/apps" "$PREFIX/share/metainfo" "$PREFIX/share/doc/mobile-release-kit"
 install -m 0755 "$HERE/bin/mobile-release-kit-desktop" "$PREFIX/bin/mobile-release-kit-desktop"
 install -m 0755 "$HERE/bin/mrk" "$PREFIX/bin/mrk"
 cp -a "$HERE/lib/mobile-release-kit/." "$PREFIX/lib/mobile-release-kit/"
 cp -a "$HERE/share/doc/mobile-release-kit/." "$PREFIX/share/doc/mobile-release-kit/"
 install -m 0644 "$HERE/LICENSE" "$PREFIX/share/doc/mobile-release-kit/LICENSE"
-sed "s|^Exec=.*|Exec=$PREFIX/bin/mobile-release-kit-desktop|" \
-  "$HERE/share/applications/mobile-release-kit.desktop" > "$PREFIX/share/applications/mobile-release-kit.desktop"
+if [[ -f "$HERE/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg" ]]; then
+  install -m 0644 "$HERE/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg" \
+    "$PREFIX/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
+fi
+{
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      Exec=*) printf 'Exec=%s\n' "$PREFIX/bin/mobile-release-kit-desktop" ;;
+      TryExec=*) printf 'TryExec=%s\n' "$PREFIX/bin/mobile-release-kit-desktop" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done
+} < "$HERE/share/applications/mobile-release-kit.desktop" > "$PREFIX/share/applications/mobile-release-kit.desktop"
+chmod 0644 "$PREFIX/share/applications/mobile-release-kit.desktop"
 install -m 0644 "$HERE/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml" \
   "$PREFIX/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml"
 
@@ -42,14 +54,19 @@ UNINSTALL_SH = """#!/usr/bin/env bash
 set -euo pipefail
 PREFIX="${1:-${HOME}/.local}"
 
+echo "Note: retained user settings, caches, and credentials are preserved by default (OD-05c)."
+if [[ -x "$PREFIX/bin/mrk" ]]; then
+  echo "If you want to remove retained user data, run this BEFORE uninstalling or keep a copy of mrk:"
+  echo "  $PREFIX/bin/mrk remove-data --confirm DELETE-MY-MOBILE-RELEASE-KIT-DATA"
+fi
+
 rm -f "$PREFIX/bin/mobile-release-kit-desktop" "$PREFIX/bin/mrk"
 rm -f "$PREFIX/share/applications/mobile-release-kit.desktop"
+rm -f "$PREFIX/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
 rm -f "$PREFIX/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml"
 rm -rf "$PREFIX/lib/mobile-release-kit" "$PREFIX/share/doc/mobile-release-kit"
 
 echo "Removed Mobile Release Kit binaries and runtime from $PREFIX."
-echo "Retained user settings and caches under XDG directories were preserved (OD-05c)."
-echo "To remove retained user data explicitly, run: mrk remove-data --confirm DELETE-MY-MOBILE-RELEASE-KIT-DATA"
 """
 
 
@@ -80,6 +97,7 @@ def build_portable_from_dir(
         (bundle_root / "bin").mkdir(parents=True)
         (bundle_root / "lib/mobile-release-kit").mkdir(parents=True)
         (bundle_root / "share/applications").mkdir(parents=True)
+        (bundle_root / "share/icons/hicolor/scalable/apps").mkdir(parents=True)
         (bundle_root / "share/metainfo").mkdir(parents=True)
         (bundle_root / "share/doc/mobile-release-kit").mkdir(parents=True)
 
@@ -90,6 +108,9 @@ def build_portable_from_dir(
             extracted_usr / "share/applications/mobile-release-kit.desktop",
             bundle_root / "share/applications/mobile-release-kit.desktop",
         )
+        icon_src = extracted_usr / "share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
+        if icon_src.is_file():
+            shutil.copy2(icon_src, bundle_root / "share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg")
         shutil.copy2(
             extracted_usr / "share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml",
             bundle_root / "share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml",

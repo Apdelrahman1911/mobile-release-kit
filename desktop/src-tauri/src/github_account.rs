@@ -97,7 +97,7 @@ fn identify(token: &str) -> Result<View> {
     struct User { login: String }
     if !valid_token(token) { return Err(REAUTH); }
     let (user, header, _): (User, _, _) = request(client()?.get("https://api.github.com/user").bearer_auth(token), false)?;
-    if !(1..=39).contains(&user.login.len()) || !user.login.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+    if !(1..=39).contains(&user.login.len()) || !user.login.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err(REFUSED);
     }
     let scopes = header.map(|raw| {
@@ -123,11 +123,38 @@ pub(crate) fn saved<T>(use_token: impl FnOnce(&str) -> Result<T>) -> Result<T> {
     use_token(&token)
 }
 
-#[derive(Deserialize)]
-struct DeviceCode { device_code: String, user_code: String, verification_uri: String, expires_in: u64, interval: Option<u64> }
+fn deserialize_zeroizing_string<'de, D>(deserializer: D) -> std::result::Result<Zeroizing<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Zeroizing::new)
+}
+
+fn deserialize_opt_zeroizing_string<'de, D>(deserializer: D) -> std::result::Result<Option<Zeroizing<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(|opt| opt.map(Zeroizing::new))
+}
 
 #[derive(Deserialize)]
-struct Poll { access_token: Option<String>, token_type: Option<String>, error: Option<String>, interval: Option<u64> }
+struct DeviceCode {
+    #[serde(deserialize_with = "deserialize_zeroizing_string")]
+    device_code: Zeroizing<String>,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Poll {
+    #[serde(default, deserialize_with = "deserialize_opt_zeroizing_string")]
+    access_token: Option<Zeroizing<String>>,
+    token_type: Option<String>,
+    error: Option<String>,
+    interval: Option<u64>,
+}
 
 fn begin(client_id: &str, now: Instant) -> Result<Device> {
     let (reply, _, _): (DeviceCode, _, _) = request(client()?.post("https://github.com/login/device/code").form(&[("client_id", client_id)]), false)?;
@@ -138,12 +165,14 @@ fn begin(client_id: &str, now: Instant) -> Result<Device> {
         return Err(REFUSED);
     }
     let interval = Duration::from_secs(interval.max(5));
-    Ok(Device { secret: Zeroizing::new(reply.device_code), code: reply.user_code, expires: now + Duration::from_secs(reply.expires_in), next: Instant::now() + interval, interval })
+    Ok(Device { secret: reply.device_code, code: reply.user_code, expires: now + Duration::from_secs(reply.expires_in), next: Instant::now() + interval, interval })
 }
 
 impl Device {
     fn pending(&self) -> View {
-        View::Pending { code: self.code.clone(), seconds: self.next.saturating_duration_since(Instant::now()).as_secs() + 1 }
+        let remaining = self.next.saturating_duration_since(Instant::now());
+        let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+        View::Pending { code: self.code.clone(), seconds }
     }
 }
 
@@ -176,7 +205,13 @@ fn update(active: &mut Option<Device>, vault: &impl CredentialVault, provider: &
     match action {
         "status" => vault.load()?.map_or(Ok(View::SignedOut), |token| provider.identify(&token)),
         "cancel" => { *active = None; Ok(View::SignedOut) }
-        "signOut" => { disconnect()?; vault.remove()?; *active = None; Ok(View::SignedOut) }
+        "signOut" => {
+            *active = None;
+            let disconnected = disconnect();
+            vault.remove()?;
+            disconnected?;
+            Ok(View::SignedOut)
+        }
         "pat" => {
             let view = sign_in(vault, input.ok_or(REAUTH)?, |token| provider.identify(token))?;
             *active = None;
@@ -208,8 +243,9 @@ fn update(active: &mut Option<Device>, vault: &impl CredentialVault, provider: &
                 Some(_) => { *active = None; Err("GitHub authorization ended. Request a new code to sign in.") }
                 None => {
                     *active = None;
-                    if reply.token_type.as_deref() != Some("bearer") { return Err(REFUSED); }
-                    sign_in(vault, &Zeroizing::new(reply.access_token.ok_or(REFUSED)?), |token| provider.identify(token))
+                    if !reply.token_type.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("bearer")) { return Err(REFUSED); }
+                    let token = reply.access_token.ok_or(REFUSED)?;
+                    sign_in(vault, &token, |token| provider.identify(token))
                 }
             }
         }
@@ -242,8 +278,8 @@ mod tests {
         fn poll(&self, code: &str) -> Result<Poll> {
             assert_eq!(code, "test-device");
             self.polls.set(self.polls.get()+1);
-            Ok(Poll { access_token: self.outcome.is_none().then(|| "private-test-value".into()),
-                token_type: Some("bearer".into()), error: self.outcome.map(str::to_owned), interval: None })
+            Ok(Poll { access_token: self.outcome.is_none().then(|| Zeroizing::new("private-test-value".into())),
+                token_type: Some("Bearer".into()), error: self.outcome.map(str::to_owned), interval: None })
         }
     }
     #[test]
@@ -316,5 +352,37 @@ mod tests {
         let mut restarted_device = None;
         let restored = update(&mut restarted_device, &vault, &mock, "status", None, || Ok(())).unwrap();
         assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::json!({"state":"signedIn","login":"fixture","scopes":[]}));
+    }
+
+    #[test]
+    fn sign_out_removes_vault_credential_even_if_disconnect_fails() {
+        let vault = Vault::default();
+        vault.save("private-test-value").unwrap();
+        let mock = Mock { polls: Cell::new(0), outcome: None };
+        let mut device = None;
+        let err = update(&mut device, &vault, &mock, "signOut", None, || Err("Disconnect failed")).err();
+        assert_eq!(err, Some("Disconnect failed"));
+        assert!(vault.load().unwrap().is_none(), "Sign-out must remove stored credential even when session disconnect fails");
+    }
+
+    #[test]
+    fn zeroizing_serde_deserializers_handle_device_code_and_optional_poll_token() {
+        let dc: DeviceCode = serde_json::from_str(
+            r#"{"device_code":"dev-secret","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#
+        ).unwrap();
+        assert_eq!(dc.device_code.as_str(), "dev-secret");
+        assert_eq!(dc.user_code, "ABCD-1234");
+
+        let pending: Poll = serde_json::from_str(r#"{"error":"authorization_pending"}"#).unwrap();
+        assert!(pending.access_token.is_none());
+        assert_eq!(pending.error.as_deref(), Some("authorization_pending"));
+
+        let null_tok: Poll = serde_json::from_str(r#"{"access_token":null,"error":"slow_down","interval":10}"#).unwrap();
+        assert!(null_tok.access_token.is_none());
+        assert_eq!(null_tok.interval, Some(10));
+
+        let granted: Poll = serde_json::from_str(r#"{"access_token":"gho_secret","token_type":"bearer"}"#).unwrap();
+        assert_eq!(granted.access_token.as_deref().map(String::as_str), Some("gho_secret"));
+        assert_eq!(granted.token_type.as_deref(), Some("bearer"));
     }
 }

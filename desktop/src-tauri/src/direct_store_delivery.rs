@@ -17,10 +17,10 @@
 //!   target, and release mode; replay fails closed.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::Read;
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use crate::error::BridgeError;
 
@@ -42,9 +42,9 @@ struct PreparedPlan {
     verification_status: String,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct DirectDeliveryState {
-    pending: Mutex<Option<PreparedPlan>>,
+    pending: Arc<Mutex<Option<PreparedPlan>>>,
 }
 
 fn valid_package(value: &str) -> bool {
@@ -71,7 +71,64 @@ fn valid_asc_id(value: &str) -> bool {
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+fn reject_ancestor_symlinks(path: &Path) -> Result<(), BridgeError> {
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component);
+        if matches!(component, std::path::Component::Prefix(_) | std::path::Component::RootDir) {
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(&current)
+            .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Selected artifact path could not be inspected."))?;
+        if meta.file_type().is_symlink() {
+            return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact path must not traverse symbolic links."));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x0400 != 0 {
+                return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact path must not traverse reparse points."));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn open_regular_no_follow(path: &Path) -> Result<std::fs::File, BridgeError> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts.open(path)
+        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact file could not be opened safely."))?;
+    let meta = file.metadata()
+        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Opened artifact metadata unavailable."))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact must be a regular non-symlink file."));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x0400 != 0 {
+            return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact must not be a reparse point."));
+        }
+    }
+    Ok(file)
+}
+
 fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<(String, u64), BridgeError> {
+    if path_str.contains('\0') {
+        return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact path contains NUL."));
+    }
     let path = Path::new(path_str);
     if !path.is_absolute() {
         return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact path must be absolute."));
@@ -81,17 +138,14 @@ fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<(String, u64
     if !ext_ok {
         return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact file extension does not match the selected target."));
     }
-    let meta = std::fs::symlink_metadata(path)
-        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Selected artifact file could not be inspected."))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact must be a regular non-symlink file."));
-    }
-    let size = meta.len();
+    reject_ancestor_symlinks(path)?;
+    let mut file = open_regular_no_follow(path)?;
+    let size = file.metadata()
+        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact metadata could not be read."))?
+        .len();
     if size == 0 || size > MAX_ARTIFACT_BYTES {
         return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact file size is outside supported bounds."));
     }
-    let mut file = File::open(path)
-        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact file could not be opened."))?;
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic)
         .map_err(|_| BridgeError::new("direct_delivery_invalid_artifact", "Artifact file is unreadable or truncated."))?;
@@ -268,6 +322,7 @@ pub(crate) fn handle_request(
             if !allow_unverified {
                 blockers.push("unverified-build-uploads-api-opt-in-required");
             }
+            blockers.push("ipa-build-upload-not-implemented");
         }
 
         if phase == "preflight" {
@@ -355,6 +410,14 @@ pub(crate) fn handle_request(
         let plan = slot.take().ok_or_else(|| {
             BridgeError::new("direct_delivery_unprepared", "Prepare a direct delivery plan before executing.")
         })?;
+        let req_app_id = if provider == "google-play" {
+            obj.get("packageName").and_then(Value::as_str).unwrap_or("")
+        } else {
+            obj.get("appId").and_then(Value::as_str).unwrap_or("")
+        };
+        if plan.provider != provider || plan.app_identifier != req_app_id {
+            return Err(BridgeError::new("direct_delivery_confirmation_mismatch", "Prepared delivery plan does not match the active app or provider."));
+        }
         if !explicit || expected != plan.confirmation_digest {
             return Err(BridgeError::new("direct_delivery_confirmation_mismatch", "Explicit confirmation matching the prepared digest is required."));
         }

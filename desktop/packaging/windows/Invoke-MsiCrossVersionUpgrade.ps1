@@ -28,8 +28,15 @@ function Get-Input([string] $Root) {
     if ($msis.Count -ne 1 -or $bindings.Count -ne 1) { throw "Expected one MSI and one binding.json under $Root (found $($msis.Count), $($bindings.Count))." }
     $binding = Get-Content -Raw -LiteralPath $bindings[0].FullName | ConvertFrom-Json
     if ($msis[0].Name -cne "MobileReleaseKit-$($binding.version)-windows-x64.msi") { throw "MSI name does not match its binding: $($msis[0].Name)" }
+    $priorMetaFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter 'prior-meta.json')
+    $repackaged = $false
+    if ($priorMetaFiles.Count -eq 1) {
+        $meta = Get-Content -Raw -LiteralPath $priorMetaFiles[0].FullName | ConvertFrom-Json
+        $repackaged = [bool]$meta.priorIsRepackagedCurrent
+    }
     [ordered]@{ path = $msis[0].FullName; name = $msis[0].Name; version = [string]$binding.version
-                sha256 = (Get-FileHash -LiteralPath $msis[0].FullName -Algorithm SHA256).Hash }
+                sha256 = (Get-FileHash -LiteralPath $msis[0].FullName -Algorithm SHA256).Hash
+                repackagedCurrent = $repackaged }
 }
 
 function Get-Installed {
@@ -94,6 +101,7 @@ try {
     if ($r.exitCode -ne 0) { throw "N-1 install failed ($($r.exitCode))." }
     $installed = @(Get-Installed)
     if ($installed.Count -ne 1 -or $installed[0].version -cne $priorInput.version) { throw "N-1 not installed as $($priorInput.version): $($installed | ConvertTo-Json -Compress)" }
+    $priorProductCode = $installed[0].productCode
     Assert-Cli 'N-1'
     $priorBinaries = Get-Binaries
     Record 'install-prior' @{ exitCode = $r.exitCode; installed = $installed; binaries = $priorBinaries }
@@ -114,8 +122,9 @@ try {
     if ($r.exitCode -ne 0) { throw "Upgrade to N failed ($($r.exitCode))." }
     $installed = @(Get-Installed)
     if ($installed.Count -ne 1 -or $installed[0].version -cne $currentInput.version) { throw "Upgrade did not leave exactly N installed: $($installed | ConvertTo-Json -Compress)" }
+    if ($installed[0].productCode -ceq $priorProductCode) { throw "Upgrade did not transition ProductCode ($priorProductCode)." }
     $upgraded = Get-Binaries
-    if ($upgraded.desktopSha256 -ceq $priorBinaries.desktopSha256) { throw 'Desktop binary was not replaced by the upgrade.' }
+    if (-not $priorInput.repackagedCurrent -and $upgraded.desktopSha256 -ceq $priorBinaries.desktopSha256) { throw 'Desktop binary was not replaced by the upgrade.' }
     if ($upgraded.desktopProductVersion -notlike "$($currentInput.version)*") { throw "Installed desktop version resource is $($upgraded.desktopProductVersion), expected $($currentInput.version)." }
     if (-not $upgraded.machinePathHasApp) { throw 'mrk.exe install folder missing from the machine PATH after upgrade.' }
     Assert-Cli 'N'

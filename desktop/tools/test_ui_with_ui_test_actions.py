@@ -1,6 +1,6 @@
 """Interact with the Vite browser preview via ui-test-actions' loopback WebDriver transport.
 
-Run with --action /path/to/v5.6.0 --driver /path/to/chromedriver --browser /path/to/chrome.
+Run with --action /path/to/v5.8.2 --driver /path/to/chromedriver --browser /path/to/chrome.
 The browser and ChromeDriver must match. Install desktop's locked npm dependencies first.
 """
 import argparse
@@ -781,7 +781,7 @@ def launch(stack, argv, pattern, **kwargs):
 @contextmanager
 def preview_browser(action, driver, browser):
     revision = subprocess.check_output(["git", "-C", action, "rev-parse", "HEAD"], text=True).strip()
-    require(revision == UI_TEST_ACTION_REVISION, "Expected pinned ui-test-actions v5.6.0")
+    require(revision == UI_TEST_ACTION_REVISION, "Expected pinned ui-test-actions v5.8.2")
     subprocess.run(["git", "-C", action, "diff", "--quiet", "HEAD", "--",
                     "webdriver_driver.py", "semantics.py", "snapshot_engine.py"], check=True)
     sys.path.insert(0, str(action.resolve()))

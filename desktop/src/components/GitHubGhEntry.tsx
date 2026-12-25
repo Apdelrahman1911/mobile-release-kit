@@ -29,7 +29,7 @@ export function GitHubGhEntry({ controller, compact = false, originalProjectName
   return <section className={compact ? 'card' : 'github-form'} aria-label="Use a GitHub CLI account">
     {!compact && <>
       <h3>Use a GitHub CLI account</h3>
-      <p>Already signed in with GitHub CLI on this Mac? Read its local account names, then choose which account to use. This does not sign in, contact GitHub or switch your CLI’s default account.</p>
+      <p>Already signed in with GitHub CLI on this computer? Read its local account names, then choose which account to use. This does not sign in, contact GitHub or switch your CLI’s default account.</p>
       <button type="button" className="button secondary" disabled={findReason !== null} aria-describedby={`${accountsId}-help`}
         onClick={() => controller.findAccounts()}><Icon name="refresh" size={16} />{state.accounts ? 'Read local accounts again' : 'Find local GitHub accounts'}</button>
       <p id={`${accountsId}-help`} className="save-note">{findReason ?? 'Reads names from the supported local GitHub CLI configuration only. Tokens and configuration files stay in the native app.'}</p>

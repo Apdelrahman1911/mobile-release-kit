@@ -93,8 +93,12 @@ export function TabsList({ className, onKeyDown, children, ...props }: TabsListP
     );
     if (tabs.length === 0) return;
 
-    const forward = orientation === 'horizontal' ? 'ArrowRight' : 'ArrowDown';
-    const backward = orientation === 'horizontal' ? 'ArrowLeft' : 'ArrowUp';
+    const isRtl =
+      orientation === 'horizontal' &&
+      typeof getComputedStyle === 'function' &&
+      getComputedStyle(event.currentTarget).direction === 'rtl';
+    const forward = orientation === 'horizontal' ? (isRtl ? 'ArrowLeft' : 'ArrowRight') : 'ArrowDown';
+    const backward = orientation === 'horizontal' ? (isRtl ? 'ArrowRight' : 'ArrowLeft') : 'ArrowUp';
     const isForward = event.key === forward;
     const isBackward = event.key === backward;
     const isHome = event.key === 'Home';

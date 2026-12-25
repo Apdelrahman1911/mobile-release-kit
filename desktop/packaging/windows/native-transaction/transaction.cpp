@@ -190,20 +190,24 @@ std::string prefix(){return std::string("MRK-MSI-COMPLETION-1\n")+AssemblyBindin
 struct Paths {std::wstring app,root,control,start,complete,pending;Paths(){app=child(known(FOLDERID_ProgramFiles),L"Mobile Release Kit");root=child(app,std::wstring(L"versions\\x86_64-pc-windows-msvc\\")+RuntimeManifestW);control=child(known(FOLDERID_ProgramData),L"Mobile Release Kit Installer");start=child(control,std::wstring(RuntimeManifestW)+L".started");complete=child(control,std::wstring(RuntimeManifestW)+L".complete");pending=child(control,std::wstring(RuntimeManifestW)+L".pending");}};
 struct Lock {Handle h;bool owned=false;Lock():h(CreateMutexW(nullptr,FALSE,L"Global\\MobileReleaseKit.MSI.Transaction.v1")){
 win32_need(h.h && h.h!=INVALID_HANDLE_VALUE);
-wait_need(WaitForSingleObject(h.h,0),WAIT_OBJECT_0);owned=true;}void settled(){
+DWORD wait=WaitForSingleObject(h.h,0);
+if(wait==WAIT_ABANDONED){ReleaseMutex(h.h);checked(false,__func__,__LINE__,"wait",wait);}
+wait_need(wait,WAIT_OBJECT_0);owned=true;}void settled(){
 need(owned);
 win32_need(ReleaseMutex(h.h));owned=false;h.settled();}~Lock(){if(owned)ReleaseMutex(h.h);}};
+bool lower_hex(const std::string& v,size_t len){return v.size()==len&&std::all_of(v.begin(),v.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});}
 std::string completed(Paths& p){
  if(absent(p.complete)){
 need(absent(p.start)&&absent(p.pending));return {};}
  
-need(absent(p.pending));auto c=open(p.complete,false,true);auto s=open(p.start,false,true);auto begin=read(s.h),end=read(c.h);auto fixed=prefix();
- 
-need(begin.size()>fixed.size()+65 && begin.compare(0,fixed.size(),fixed)==0);
- auto nonce=begin.substr(fixed.size(),64);
-need(std::all_of(nonce.begin(),nonce.end(),[](char v){return (v>='0'&&v<='9')||(v>='a'&&v<='f');}));
- 
-need(begin==fixed+nonce+"\nSTART-ID "+identity(s.h)+"\n");
+need(absent(p.pending));auto c=open(p.complete,false,true);auto s=open(p.start,false,true);auto begin=read(s.h),end=read(c.h);
+ // Verify completion header, binding/commit/tree syntax, EXACT RuntimeManifest
+ // match (allowing MajorUpgrade across releases sharing an immutable runtime),
+ // valid 64-hex nonce, original START-ID, full verified runtime file walk,
+ // and original COMPLETE-ID.
+ std::vector<std::string> lines;size_t pos=0;
+ while(pos<begin.size()){auto nl=begin.find('\n',pos);need(nl!=std::string::npos);lines.push_back(begin.substr(pos,nl-pos));pos=nl+1;}
+ need(lines.size()==7&&lines[0]=="MRK-MSI-COMPLETION-1"&&lower_hex(lines[1],64)&&lower_hex(lines[2],40)&&lower_hex(lines[3],40)&&lines[4]==RuntimeManifest&&lower_hex(lines[5],64)&&lines[6]=="START-ID "+identity(s.h));
  auto originalRecord=identity(c.h);auto nativeIdentities=fullwalk(p.root);
  
 need(end==begin+"ORIGINAL_EXIT_0_SETTLED\n"+nativeIdentities+"COMPLETE-ID "+originalRecord+"\n");
@@ -220,7 +224,7 @@ win32_need(job.h!=nullptr);JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};limit.Ba
 win32_need(SetInformationJobObject(job.h,JobObjectExtendedLimitInformation,&limit,sizeof(limit)));
  SECURITY_ATTRIBUTES pipeSecurity{sizeof(pipeSecurity),nullptr,TRUE};HANDLE inputRaw=nullptr,outputRaw=nullptr;
  
-win32_need(CreatePipe(&inputRaw,&outputRaw,&pipeSecurity,4096)!=FALSE);Handle pipeRead(inputRaw),pipeWrite(outputRaw);
+win32_need(CreatePipe(&inputRaw,&outputRaw,&pipeSecurity,16384)!=FALSE);Handle pipeRead(inputRaw),pipeWrite(outputRaw);
  
 win32_need(SetHandleInformation(pipeRead.h,HANDLE_FLAG_INHERIT,0)!=FALSE);
  Handle nullInput(CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&pipeSecurity,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
@@ -243,15 +247,29 @@ need(false);}
  pipeWrite.settled();nullInput.settled();DWORD previous=ResumeThread(thread.h);
 win32_need(previous!=DWORD(-1));
 need(previous==1);
- // Timeout is always UNKNOWN. Closing the kill-on-close job terminates the
- // child; the durable started record survives and forbids adoption/retry.
- 
-wait_need(WaitForSingleObject(process.h,120000),WAIT_OBJECT_0);DWORD exit=STILL_ACTIVE;
-win32_need(GetExitCodeProcess(process.h,&exit));
+ // Drain pipe concurrently while enforcing the 120s deadline so child output
+ // >4096 bytes can never deadlock on the OS pipe buffer.
   std::string originalIdentities;std::array<char,4096> output{};
-  while(true){DWORD count=0;if(!ReadFile(pipeRead.h,output.data(),DWORD(output.size()),&count,nullptr)){
-last_error_need(ERROR_BROKEN_PIPE);break;}
-need(count>0 && originalIdentities.size()+count<4096);originalIdentities.append(output.data(),count);}
+  const ULONGLONG deadline=GetTickCount64()+120000ULL;
+  while(true){
+   DWORD avail=0;
+   if(!PeekNamedPipe(pipeRead.h,nullptr,0,nullptr,&avail,nullptr)){
+    DWORD err=GetLastError();if(err==ERROR_BROKEN_PIPE)break;checked(false,__func__,__LINE__,"win32",err);}
+   if(avail>0){
+    DWORD count=0;DWORD want=avail<DWORD(output.size())?avail:DWORD(output.size());
+    if(!ReadFile(pipeRead.h,output.data(),want,&count,nullptr)){last_error_need(ERROR_BROKEN_PIPE);break;}
+    need(count>0 && originalIdentities.size()+count<16384);originalIdentities.append(output.data(),count);
+    continue;}
+   DWORD exited=WaitForSingleObject(process.h,25);
+   if(exited==WAIT_OBJECT_0){
+    while(true){DWORD count=0;if(!ReadFile(pipeRead.h,output.data(),DWORD(output.size()),&count,nullptr)){last_error_need(ERROR_BROKEN_PIPE);break;}
+     need(count>0 && originalIdentities.size()+count<16384);originalIdentities.append(output.data(),count);}
+    break;}
+   if(exited!=WAIT_TIMEOUT){checked(false,__func__,__LINE__,"wait",exited);}
+   checked(GetTickCount64()<deadline,__func__,__LINE__,"wait",WAIT_TIMEOUT);
+  }
+  wait_need(WaitForSingleObject(process.h,5000),WAIT_OBJECT_0);DWORD exit=STILL_ACTIVE;
+win32_need(GetExitCodeProcess(process.h,&exit));
   if(exit!=0){for(char ch:originalIdentities){if(childDiagnostic.size()>=480)break;childDiagnostic+=(ch>=0x20&&ch<0x7f)?ch:' ';}}
 checked(exit==0,__func__,__LINE__,"exit",exit);
   // Job accounting may lag the signalled process handle; allow a bounded settle.
@@ -263,6 +281,7 @@ need(account.ActiveProcesses==0);
   pipeRead.settled();thread.settled();process.settled();job.settled();image.settled();settle(ancestors);return originalIdentities;
 }
 void stage_publication(Paths& p,std::vector<Handle>& roots,Lock& lock){
+need(lock.owned);
  unsigned char nonce[32];
 status_need(BCryptGenRandom(nullptr,nonce,sizeof(nonce),BCRYPT_USE_SYSTEM_PREFERRED_RNG),"ntstatus");
  auto begin=durable(p.start,prefix()+hex(nonce,sizeof(nonce))+"\n","START-ID ");
@@ -270,8 +289,9 @@ status_need(BCryptGenRandom(nullptr,nonce,sizeof(nonce),BCRYPT_USE_SYSTEM_PREFER
 need(nativeIdentities==originalIdentities);
  durable(p.pending,begin+"ORIGINAL_EXIT_0_SETTLED\n"+nativeIdentities,"COMPLETE-ID ");
  // The pending record cannot authenticate completion. Every coordinator-owned
- // critical original must close successfully BEFORE terminal name exposure.
- settle(roots);lock.settled();
+ // directory handle must close BEFORE terminal name exposure; the transaction
+ // mutex stays held across MoveFileExW and is released by run() immediately after.
+ settle(roots);
 }
 UINT run(bool publish,MSIHANDLE session=0){clear_failure();try{Lock lock;Paths p;std::vector<Handle> roots;chain(known(FOLDERID_ProgramData),roots);make_private(p.control);roots.push_back(open(p.control,true,true));
  if(!completed(p).empty()){settle(roots);lock.settled();return ERROR_SUCCESS;}
@@ -280,6 +300,7 @@ need(absent(p.root));if(!publish){settle(roots);lock.settled();return ERROR_SUCC
  stage_publication(p,roots,lock);
  
 win32_need(MoveFileExW(p.pending.c_str(),p.complete.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE);
+ lock.settled();
  return ERROR_SUCCESS;
  }catch(...){emit_failure(session);return ERROR_INSTALL_FAILURE;}}
 

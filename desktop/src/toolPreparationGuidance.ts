@@ -6,9 +6,9 @@ import type { ToolPreparationPlan } from './toolPreparationTypes.ts';
 export interface ToolPreparationGuidance { title: string; body: string; nextLabel: string | null; steps: string[] }
 
 export function xcodePreparationSteps(pin: { version: string; build: string } | null): string[] {
-  const expected = pin ? `Xcode ${pin.version}, build ${pin.build}` : 'the exact Xcode version and build shown in the current project requirements';
+  const target = pin ? `an existing full Xcode ${pin.version}, build ${pin.build}` : 'the exact full Xcode version and build shown in the current project requirements';
   return [
-    `Look for an existing full ${expected} first. If it is genuinely missing, obtain that exact Apple release from Apple Developer Downloads (https://developer.apple.com/download/all/), not an automatic update to the newest Xcode. Command Line Tools alone are not enough.`,
+    `Look for ${target} first. If it is genuinely missing, obtain that exact Apple release from Apple Developer Downloads (https://developer.apple.com/download/all/), not an automatic update to the newest Xcode. Command Line Tools alone are not enough.`,
     'Open the original Xcode and complete Apple’s first-launch setup, review and accept its license yourself, and install the iOS platform support your project needs. Keep the original installation; do not change global xcode-select settings to bypass the app’s checks.',
     'For a protected copy, finish other builds and quit Mobile Release Kit. Use only the signed Prepare Xcode.pkg companion verified for this app release and macOS version. Allow space for a second full logical Xcode copy plus the installer’s reserve, and review the administrator prompt yourself.',
     'On macOS 27, an older companion restricted to macOS 26 will not work. A working main app is not companion or iOS-build verification. If the matching verified companion is not available, request it; do not use an older installer or remover as a workaround.',

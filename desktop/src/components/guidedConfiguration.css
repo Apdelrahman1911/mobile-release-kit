@@ -4,7 +4,7 @@
 .guided-config-intro { margin: 24px 0 16px; }
 .guided-config-intro h2 { font-size: 21px; margin-bottom: 7px; }
 .guided-config-intro p, .guided-config-review p { font-size: 14.5px; line-height: 1.65; }
-.guided-config-review { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 9px; background: var(--subtle); }
+.guided-config-review { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; margin-bottom: 10px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 9px; background: var(--subtle); }
 .guided-config-review strong { font-size: 15.5px; }
 .guided-config-review p { margin-top: 7px; }
 .guided-config-review .button { flex-shrink: 0; }
@@ -14,7 +14,8 @@
 .guided-config-stages button { display: flex; gap: 9px; align-items: center; border: 1px solid var(--line); border-radius: 7px; padding: 12px; background: var(--c-ffffff); text-align: left; font-size: 14.5px; }
 .guided-config-stages button.active { color: var(--primary); border-color: var(--primary); background: var(--c-eff7f3); font-weight: 600; }
 .guided-config-stages button:disabled { opacity: .6; }
-.guided-config-stage-number { display: grid; place-items: center; flex-shrink: 0; width: 23px; height: 23px; border-radius: 50%; background: var(--subtle); font-size: 14px; }
+.guided-config-stage-number { display: grid; place-items: center; flex-shrink: 0; width: 23px; height: 23px; border-radius: 50%; background: var(--subtle); color: var(--muted-foreground); font-size: 13px; font-weight: 600; }
+.guided-config-stages button.active .guided-config-stage-number { background: var(--primary); color: var(--primary-foreground); }
 .guided-config-search { justify-content: flex-start; margin-bottom: 17px; }
 .guided-config-search > span { color: var(--muted-foreground); font-size: 14px; }
 .guided-config-search input { width: 195px; }

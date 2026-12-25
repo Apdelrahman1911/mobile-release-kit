@@ -93,7 +93,7 @@ export function DraftEditor({ catalog, session, metadataOnly = false, projectScr
         </div>)}</div>
       </section>
       {count === 0 && <div className="card"><EmptyState compact icon="search" title="No matching metadata settings" description="Try a different term." /></div>}
-    </div> : <Suspense fallback={<p role="status">Loading configuration fields…</p>}>
+    </div> : <Suspense fallback={<p className="loading-panel-fallback" role="status">Loading configuration fields…</p>}>
       <GuidedConfigurationFields catalog={catalog} session={session} preview={preview} pathPicker={pathPicker} reviewReason={reviewReason} onReview={onReview} onProjectIdentity={onProjectIdentity} onEdit={onEdit} onHelp={onHelp} />
     </Suspense>}
     {!metadataOnly && projectScripts}

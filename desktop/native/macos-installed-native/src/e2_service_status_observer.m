@@ -204,7 +204,7 @@ static int cocoa_main(int argc, char **argv) {
             pending = 0;
             if (pool != allocated) { state.uncertain = 1; pool = nil; break; }
             pool_ready = 1;
-            if (![NSThread isMainThread] || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion != 26)
+            if (![NSThread isMainThread] || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 15)
                 break;
             NSBundle *bundle = [NSBundle mainBundle];
             NSString *expected_bundle = [NSString stringWithUTF8String:bundle_paths[selected]];
@@ -378,7 +378,7 @@ int main(int argc, char **argv) {
             pending_acquisition = 0;
             if (pool != allocated) { uncertain = 1; pool = nil; break; }
             pool_ready = 1;
-            if (![NSThread isMainThread] || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion != 26)
+            if (![NSThread isMainThread] || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 15)
                 break;
 
             NSBundle *bundle = [NSBundle mainBundle];

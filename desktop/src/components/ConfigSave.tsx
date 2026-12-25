@@ -6,7 +6,7 @@ import { valueSummary } from '../preparation.ts';
 import { sameJson } from '../catalog.ts';
 import { savedSetupRevision } from '../setupGuidance.ts';
 import type { Catalog, HelpContent, PreparedConfigView, ConfigRecoveryView } from '../types.ts';
-import { Badge, HelpButton, SectionHeading } from './Common.tsx';
+import { Badge, HelpButton, SectionHeading, openNativeDialog } from './Common.tsx';
 import { Icon } from './Icon.tsx';
 import { ProgressiveDisclosure } from './ProgressiveDisclosure.tsx';
 
@@ -40,8 +40,8 @@ function ApplyConfirmation({ view, binding, projectPath, allowed, onCancel, onCo
   const checkboxId = useId();
   const [reviewed, setReviewed] = useState(false);
   const noOp = noOpPlan(view);
-  useEffect(() => { const element = dialog.current; if (element && !element.open) element.showModal(); return () => { if (element?.open) element.close(); }; }, []);
-  return <dialog ref={dialog} className="save-confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}>
+  useEffect(() => { const element = dialog.current; if (!element) return; return openNativeDialog(element); }, []);
+  return <dialog ref={dialog} className="save-confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}>
     <div className="dialog-content"><span className="eyebrow">EXPLICIT NATIVE REVIEW</span><h2 id={titleId}>{noOp ? 'Confirm the no-op plan?' : 'Apply this configuration save?'}</h2>
       <p>This confirms submitted draft revision {binding.draftRevision}, not any later edits. {noOp ? 'The native owner must recheck and settle before no changes can be confirmed.' : 'These two fixed destinations are the complete plan. No release, workflow or metadata-file setup is included.'}</p>
       <p className="save-project-path">Project folder: {projectPath ? <code>{projectPath}</code> : 'Not available — this review cannot be applied.'}</p>
@@ -143,8 +143,8 @@ function RecoveryFiles({ view }: { view: ConfigRecoveryView }) {
 function RecoveryConfirmation({ view, binding, allowed, onCancel, onConfirm }: { view: ConfigRecoveryView; binding: ConfigRecoveryApplyBinding; allowed: boolean; onCancel: () => void; onConfirm: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null), title = useId(), checkbox = useId();
   const [checked, setChecked] = useState(false);
-  useEffect(() => { const node = dialog.current; if (node && !node.open) node.showModal(); return () => { if (node?.open) node.close(); }; }, []);
-  return <dialog ref={dialog} className="save-confirm-dialog" aria-labelledby={title} onCancel={onCancel}><div className="dialog-content">
+  useEffect(() => { const node = dialog.current; if (!node) return; return openNativeDialog(node); }, []);
+  return <dialog ref={dialog} className="save-confirm-dialog" aria-modal="true" aria-labelledby={title} onCancel={(event) => { event.preventDefault(); onCancel(); }}><div className="dialog-content">
     <h2 id={title}>Confirm configuration recovery?</h2><p>One inspected <strong>{binding.action}</strong> operation, not a Save of your draft. The original files and journal must still match.</p>
     <RecoveryFiles view={view} /><label htmlFor={checkbox}><input id={checkbox} type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} />I reviewed these exact restore/remove/preserve effects and private cleanup. This does not save my draft.</label>
     {!allowed && <p role="alert">The project, observation, service or confirmation context changed. This review cannot be applied.</p>}

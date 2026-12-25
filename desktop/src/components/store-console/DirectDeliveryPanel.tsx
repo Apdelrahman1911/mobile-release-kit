@@ -31,24 +31,71 @@ interface PreparedData {
 export interface DirectDeliveryPanelProps {
   androidApplicationId: string;
   iosBundleId: string;
+  iosAppStoreAppId?: string;
   preview: boolean;
   onOpenAccounts: () => void;
 }
 
+const BLOCKER_LABELS: Record<string, string> = {
+  'asc-numeric-app-id-required': 'Enter a numeric App Store Connect App ID (e.g. 1234567890).',
+  'production-requires-draft-only': 'Production releases must use draft status.',
+  'unverified-build-uploads-api-opt-in-required': 'Acknowledge the unverified API 4.1 notice before uploading an IPA.',
+  'ipa-build-upload-not-implemented': 'IPA build upload requires live Build Uploads API 4.1 verification (#64).',
+  'production-track-draft-only:requires-separate-production-confirmation': 'Production track uploads stay in draft and require separate production confirmation.',
+};
+
+function humanizeDeliveryCode(code: string): string {
+  return BLOCKER_LABELS[code] ?? code.replace(/[:_-]+/g, ' ');
+}
+
+export function sanitizeDirectDeliveryError(err: unknown): string {
+  const fallback = 'Direct Store delivery request did not complete.';
+  let raw = '';
+  if (typeof err === 'string') {
+    raw = err;
+  } else if (err instanceof Error) {
+    raw = err.message;
+  } else if (typeof err === 'object' && err !== null && 'message' in err) {
+    const candidate = (err as { message: unknown }).message;
+    if (typeof candidate === 'string') raw = candidate;
+  }
+  const normalized = raw
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '[REDACTED]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+  if (!normalized || normalized === '[object Object]') return fallback;
+  return normalized.length > 300 ? `${normalized.slice(0, 297)}...` : normalized;
+}
+
+function cleanConfigId(value: string): string {
+  const trimmed = value.trim();
+  return !trimmed || trimmed.toLowerCase() === 'not configured' ? '' : trimmed;
+}
+
+function verificationBadgeLabel(status: string): string {
+  if (status === 'unverified_until_live_64') return 'Unverified API 4.1';
+  if (status === 'cross-platform-rest-ready-awaiting-live-64') return 'Cross-platform REST';
+  return status;
+}
+
 export function DirectDeliveryPanel({
   androidApplicationId,
-  iosBundleId,
+  iosBundleId: _iosBundleId,
+  iosAppStoreAppId = '',
   preview,
   onOpenAccounts,
 }: DirectDeliveryPanelProps) {
+  const initialAndroidId = cleanConfigId(androidApplicationId);
+  const initialIosAppId = cleanConfigId(iosAppStoreAppId);
   const [provider, setProvider] = useState<Provider>('google-play');
-  const [packageName, setPackageName] = useState(androidApplicationId);
+  const [packageName, setPackageName] = useState(initialAndroidId);
   const [track, setTrack] = useState('internal');
   const [releaseStatus, setReleaseStatus] = useState('draft');
   const [artifactKind, setArtifactKind] = useState<'aab' | 'apk'>('aab');
   const [artifactPath, setArtifactPath] = useState('');
 
-  const [appId, setAppId] = useState(iosBundleId ? '1234567890' : '');
+  const [appId, setAppId] = useState(initialIosAppId);
   const [ascOperation, setAscOperation] = useState<AscOperation>('testflight-beta-notes');
   const [versionString, setVersionString] = useState('1.0.0');
   const [betaLocalizationId, setBetaLocalizationId] = useState('');
@@ -66,8 +113,14 @@ export function DirectDeliveryPanel({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (androidApplicationId && !packageName) setPackageName(androidApplicationId);
+    const clean = cleanConfigId(androidApplicationId);
+    if (clean && !packageName) setPackageName(clean);
   }, [androidApplicationId, packageName]);
+
+  useEffect(() => {
+    const clean = cleanConfigId(iosAppStoreAppId);
+    if (clean && !appId) setAppId(clean);
+  }, [iosAppStoreAppId, appId]);
 
   useEffect(() => {
     if (!isTauri() || preview) {
@@ -138,8 +191,14 @@ export function DirectDeliveryPanel({
           if (provider === 'google-play' && track === 'production' && releaseStatus !== 'draft') {
             blockers.push('production-requires-draft-only');
           }
-          if (provider === 'app-store-connect' && ascOperation === 'ipa-build-upload' && !allowUnverifiedIpa) {
-            blockers.push('unverified-build-uploads-api-opt-in-required');
+          if (provider === 'app-store-connect' && !/^[0-9]{1,20}$/.test(appId.trim())) {
+            blockers.push('asc-numeric-app-id-required');
+          }
+          if (provider === 'app-store-connect' && ascOperation === 'ipa-build-upload') {
+            if (!allowUnverifiedIpa) {
+              blockers.push('unverified-build-uploads-api-opt-in-required');
+            }
+            blockers.push('ipa-build-upload-not-implemented');
           }
           if (provider === 'google-play' && track === 'production') {
             warnings.push('production-track-draft-only:requires-separate-production-confirmation');
@@ -154,12 +213,16 @@ export function DirectDeliveryPanel({
               : 'cross-platform-rest-ready-awaiting-live-64',
             platformOs: 'preview',
           });
-          setStatusMessage('Preview preflight completed. No live Store request was sent.');
+          setStatusMessage(
+            blockers.length > 0
+              ? 'Preview preflight found blockers to resolve before preparing. No live Store request was sent.'
+              : 'Preview preflight completed. No live Store request was sent.',
+          );
         } else if (phase === 'prepare') {
           setPrepared({
             provider,
             operation: provider === 'google-play' ? 'play-bundle-upload' : ascOperation,
-            appIdentifier: provider === 'google-play' ? (packageName || 'com.example.app') : (appId || '1234567890'),
+            appIdentifier: provider === 'google-play' ? (packageName || 'com.example.app') : (appId.trim() || 'Not configured'),
             target: provider === 'google-play' ? `track:${track}` : `app-store-version:IOS:${versionString}`,
             releaseMode: provider === 'google-play' ? releaseStatus : 'MANUAL',
             artifactSha256: 'preview-digest-00000000000000000000000000000000000000000000000000',
@@ -194,10 +257,7 @@ export function DirectDeliveryPanel({
         setPrepared(null);
       }
     } catch (err) {
-      const msg = typeof err === 'object' && err !== null && 'message' in err
-        ? String((err as { message: unknown }).message)
-        : String(err);
-      setErrorMessage(msg || 'Direct Store delivery request did not complete.');
+      setErrorMessage(sanitizeDirectDeliveryError(err));
     } finally {
       setBusy(false);
     }
@@ -282,16 +342,16 @@ export function DirectDeliveryPanel({
         <div className="form-grid direct-delivery-grid">
           <label className="direct-delivery-field">
             <span>App Store Connect App ID</span>
-            <input type="text" value={appId} placeholder="1234567890"
+            <input type="text" value={appId} placeholder="e.g. 1234567890"
               onChange={(e) => { setAppId(e.target.value); resetReview(); }} />
           </label>
           <label className="direct-delivery-field">
-            <span>Operation (MANUAL release type only)</span>
+            <span>Operation (manual release only)</span>
             <select value={ascOperation} onChange={(e) => { setAscOperation(e.target.value as AscOperation); resetReview(); }}>
               <option value="testflight-beta-notes">TestFlight beta notes</option>
               <option value="testflight-group-assign">TestFlight beta group assignment</option>
               <option value="app-store-version-manual-draft">App Store manual draft version</option>
-              <option value="ipa-build-upload">IPA build upload (API 4.1 · unverified_until_live_64)</option>
+              <option value="ipa-build-upload">IPA build upload (API 4.1 · unverified)</option>
             </select>
           </label>
           {ascOperation === 'app-store-version-manual-draft' && (
@@ -344,14 +404,21 @@ export function DirectDeliveryPanel({
       {preflight && (
         <div className="session-progress direct-delivery-status" role="status">
           <div className="button-row">
-            <Badge tone={preflight.ready ? 'neutral' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
-            <Badge>{preflight.verificationStatus}</Badge>
+            <Badge tone={preflight.ready ? 'info' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
+            <Badge tone="info">{verificationBadgeLabel(preflight.verificationStatus)}</Badge>
+            <code className="technical-only">{preflight.verificationStatus}</code>
           </div>
           {preflight.blockers.length > 0 && (
-            <p className="review-caution">Blockers: {preflight.blockers.join(', ')}</p>
+            <p className="review-caution">
+              Blockers: {preflight.blockers.map(humanizeDeliveryCode).join(' ')}
+              <code className="technical-only"> ({preflight.blockers.join(', ')})</code>
+            </p>
           )}
           {preflight.warnings.length > 0 && (
-            <p className="save-note">Warnings: {preflight.warnings.join(', ')}</p>
+            <p className="save-note">
+              Warnings: {preflight.warnings.map(humanizeDeliveryCode).join(' ')}
+              <code className="technical-only"> ({preflight.warnings.join(', ')})</code>
+            </p>
           )}
         </div>
       )}
@@ -359,9 +426,9 @@ export function DirectDeliveryPanel({
       {prepared && (
         <div className="session-progress direct-delivery-status">
           <div className="button-row">
-            <Badge>Prepared · single-use digest</Badge>
-            <Badge>{prepared.releaseMode}</Badge>
-            <Badge>{prepared.verificationStatus}</Badge>
+            <Badge tone="info">Prepared · single-use digest</Badge>
+            <Badge tone="neutral">{prepared.releaseMode.replace(/[_-]+/g, ' ').replace(/^([A-Z]+)$/, (m) => m.charAt(0) + m.slice(1).toLowerCase()).replace(/^./, (c) => c.toUpperCase())}</Badge>
+            <code className="technical-only">{prepared.verificationStatus}</code>
           </div>
           <p className="save-note">
             Target: <code>{prepared.target}</code> · App: <code>{prepared.appIdentifier}</code>

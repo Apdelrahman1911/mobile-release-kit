@@ -13,21 +13,47 @@ export function HelpButton({ content, onHelp }: { content: HelpContent; onHelp: 
   return <button type="button" className="help-button" aria-label={`Help: ${content.label}`} onClick={() => onHelp(content)}>?</button>;
 }
 
+export function openNativeDialog(element: HTMLDialogElement): () => void {
+  const opener = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null;
+  if (!element.open) {
+    if (typeof element.showModal === 'function') {
+      try {
+        element.showModal();
+      } catch {
+        element.setAttribute('open', '');
+      }
+    } else {
+      element.setAttribute('open', '');
+    }
+  }
+  return () => {
+    if (element.open) {
+      if (typeof element.close === 'function') {
+        try {
+          element.close();
+        } catch {
+          element.removeAttribute('open');
+        }
+      } else {
+        element.removeAttribute('open');
+      }
+    }
+    if (opener?.isConnected) opener.focus();
+  };
+}
+
 export function HelpDialog({ content, onClose }: { content: HelpContent | null; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
     const element = dialog.current;
-    if (!content || !element || element.open) return;
-    const opener = document.activeElement;
-    element.showModal();
-    return () => {
-      if (element.open) element.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
+    if (!content || !element) return;
+    return openNativeDialog(element);
   }, [content]);
   if (!content) return null;
-  return <dialog ref={dialog} className="help-dialog" aria-labelledby={titleId} onCancel={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+  return <dialog ref={dialog} className="help-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose(); }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="dialog-content">
       <div className="dialog-heading"><span className="eyebrow">FIELD GUIDE</span><button autoFocus type="button" className="icon-button" aria-label="Close help" onClick={onClose}><Icon name="close" /></button></div>
       <h2 id={titleId}>{content.label}</h2>
@@ -48,8 +74,12 @@ export function HelpDialog({ content, onClose }: { content: HelpContent | null; 
 export function ConfirmDialog({ onCancel, onConfirm, blockedReason = null, observationPredatesSave = false }: { onCancel: () => void; onConfirm: () => void; blockedReason?: string | null; observationPredatesSave?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close(); }, []);
-  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}>
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    return openNativeDialog(element);
+  }, []);
+  return <dialog ref={dialog} className="confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}>
     <div className="dialog-content"><h2 id={titleId}>Discard this in-memory draft?</h2><p>This project’s draft, review and retained undo copies will be discarded. Its latest static observation will become the draft and comparison baseline. That observation is not a current file revision. This action does not write files or close a native save session.</p>
       {observationPredatesSave && <p className="review-caution">That observation predates the last settled save check. Cancel and refresh first if you want a newer observation; this action does not fetch one.</p>}
       {blockedReason && <p className="review-caution" role="alert">{blockedReason}</p>}

@@ -1,8 +1,10 @@
-"""Programmatic UI geometry, CSP, interactive-flow, and screenshot audit via ui-test-actions v5.6.0.
+"""Programmatic UI geometry, CSP, interactive-flow, and 100%-screen screenshot audit via ui-test-actions v5.8.2.
 
 Drives the live Vite browser preview through ui-test-actions' loopback WebDriver transport
-across all 11 workspace pages, all tabs (including Direct Delivery #79), disclosures, modals,
-3 viewport sizes (1440x900, 1280x840, 920x640), and Light/Dark themes.
+across ALL 11 workspace pages, ALL 33 tabs & sub-tabs (including all 7 App Store Connect
+sub-tabs, all 6 Google Play sub-tabs, Direct Delivery Google Play & ASC), disclosures,
+modals (Quick Jump, HelpDialog, ASC MutationDialog, Play Review Reply Approval), sidebar
+collapse, 3 viewport sizes (1440x900, 1280x840, 920x640), and Light/Dark themes.
 """
 from __future__ import annotations
 
@@ -10,11 +12,12 @@ import argparse
 import base64
 import json
 from pathlib import Path
+import re
 import sys
 import time
 
-from macos_release_ui import PAGE_HEADINGS, UI_TEST_ACTION_REVISION
-from test_ui_with_ui_test_actions import PAGE_TABS, load_example, preview_browser
+from macos_release_ui import UI_TEST_ACTION_REVISION
+from test_ui_with_ui_test_actions import ASC_TABS, PAGE_TABS, PLAY_SECTIONS, load_example, preview_browser
 
 GEOMETRY_JS = r"""
 const label = arguments[0];
@@ -84,7 +87,6 @@ for (const [parent, children] of byParent.entries()) {
         overlappingControls.push({ a: describe(children[i]), b: describe(children[j]), area: Math.round(ix * iy) });
         continue;
       }
-      // Same horizontal row: vertical overlap >= 8px (skip intentional segmented tab/theme bars)
       if (!isSegmented && iy >= 8) {
         const gapX = Math.max(b.left - a.right, a.left - b.right);
         if (gapX >= 0 && gapX < 3) {
@@ -124,6 +126,10 @@ return {
 """
 
 
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower().replace("&", "and")).strip("-")
+
+
 def set_viewport(ui, width: int, height: int) -> None:
     ui.post("/goog/cdp/execute", {
         "cmd": "Emulation.setDeviceMetricsOverride",
@@ -132,7 +138,10 @@ def set_viewport(ui, width: int, height: int) -> None:
     time.sleep(0.12)
 
 
-def capture(ui, out_dir: Path, slug: str, findings: list[dict], *, screenshot: bool = True) -> dict:
+def capture(ui, out_dir: Path, slug: str, findings: list[dict], *, screenshot: bool = True, reset_scroll: bool = True) -> dict:
+    if reset_scroll:
+        ui.read("window.scrollTo(0, 0); const m = document.querySelector('main'); if (m) m.scrollTop = 0; return true;")
+        time.sleep(0.05)
     start = time.monotonic()
     metrics = ui.read(GEOMETRY_JS, slug)
     metrics["auditMs"] = round((time.monotonic() - start) * 1000, 1)
@@ -145,14 +154,24 @@ def capture(ui, out_dir: Path, slug: str, findings: list[dict], *, screenshot: b
     return metrics
 
 
+def wait_for_page_ready(ui, page: str) -> None:
+    if page == "Project settings":
+        end = time.monotonic() + 8.0
+        while time.monotonic() < end:
+            ready = ui.read("return Boolean(document.querySelector('nav[aria-label=\"Configuration groups\"]'))")
+            if ready:
+                break
+            time.sleep(0.08)
+
+
 def set_theme(ui, theme_name: str) -> None:
     aria_map = {
         "Light": "Use light appearance",
         "Dark": "Use dark appearance",
         "System": "Follow system appearance",
     }
-    ui.click('aside.app-sidebar button', aria_map[theme_name])
-    time.sleep(0.1)
+    ui.click("aside.app-sidebar button", aria_map[theme_name])
+    time.sleep(0.12)
 
 
 def run_audit(ui, out_dir: Path) -> dict:
@@ -160,7 +179,7 @@ def run_audit(ui, out_dir: Path) -> dict:
     findings: list[dict] = []
     timings: dict[str, float] = {}
 
-    # 1. Default 1280x840 Light audit across all 11 pages + key tabs + disclosures.
+    # 1. Default 1280x840 Light audit across ALL 11 pages, ALL 33 tabs/sub-tabs, disclosures & modals.
     set_viewport(ui, 1280, 840)
     load_example(ui)
     set_theme(ui, "Light")
@@ -172,38 +191,94 @@ def run_audit(ui, out_dir: Path) -> dict:
     for page in pages:
         t0 = time.monotonic()
         ui.page(page)
+        wait_for_page_ready(ui, page)
         timings[f"nav:{page}"] = round((time.monotonic() - t0) * 1000, 1)
-        slug = "light-1280-" + page.lower().replace("&", "and").replace(" ", "-")
+        slug = "light-1280-" + slugify(page)
         capture(ui, out_dir, slug, findings, screenshot=True)
 
-        # Exercise every tab on tabbed pages
+        # Exercise AND screenshot EVERY tab on tabbed pages (including default tab when GitHub auto-focuses Workflows & CI)
         if page in PAGE_TABS:
-            for tab in PAGE_TABS[page][1:]:
+            tabs_to_visit = PAGE_TABS[page] if page == "GitHub" else PAGE_TABS[page][1:]
+            for tab in tabs_to_visit:
                 ui.tab(tab)
-                tab_slug = f"{slug}--{tab.lower().replace('&', 'and').replace(' ', '-')}"
-                capture(ui, out_dir, tab_slug, findings, screenshot=(tab in {"Local Builds", "Workflows & CI", "Local Git & Branches", "Store text"}))
+                time.sleep(0.1)
+                capture(ui, out_dir, f"{slug}--{slugify(tab)}", findings, screenshot=True)
 
-        # Exercise Store Console tabs including Direct Delivery (#79)
+        # Exercise Store Console: Portfolio + all 7 ASC sub-tabs + ASC modal + all 6 Play sub-tabs + Play modal + Direct Delivery
         if page == "Store Console":
-            for sc_tab in ("App Store Connect", "Google Play", "Direct Delivery"):
-                ui.tab(sc_tab, '[aria-label="Store console views"] ')
-                sc_slug = f"{slug}--{sc_tab.lower().replace(' ', '-')}"
-                capture(ui, out_dir, sc_slug, findings, screenshot=True)
-            # Exercise Direct Delivery Google Play preflight + prepare + production confirmation
-            ui.click('[role="tabpanel"] button', '1. Run preflight')
+            # App Store Connect + all 7 sub-tabs + review MutationDialog
+            ui.tab("App Store Connect", '[aria-label="Store console views"] ')
             time.sleep(0.15)
-            ui.click('[role="tabpanel"] button', '2. Prepare plan & digest')
+            capture(ui, out_dir, f"{slug}--app-store-connect", findings, screenshot=True)
+            for asc_tab in ASC_TABS:
+                ui.tab(asc_tab, '[aria-label="Store console sections"] ')
+                time.sleep(0.12)
+                capture(ui, out_dir, f"{slug}--asc--{slugify(asc_tab)}", findings, screenshot=True)
+                if asc_tab == "Ratings & Reviews":
+                    # Open ASC compose form -> MutationDialog modal cleanly
+                    opened_asc_modal = ui.read("""
+                        const respond = [...document.querySelectorAll('.asc-dashboard button')].find(
+                          b => b.checkVisibility() && !b.disabled && b.innerText.trim() === 'Respond'
+                        );
+                        if (!respond) return false;
+                        respond.click();
+                        return true;
+                    """)
+                    if opened_asc_modal:
+                        time.sleep(0.15)
+                        ui.enter(".asc-compose textarea", "Thank you for the helpful review.")
+                        ui.click(".asc-dashboard button", "Review response")
+                        time.sleep(0.2)
+                        capture(ui, out_dir, f"{slug}--modal-asc-review-response", findings, screenshot=True)
+                        ui.key("Escape")
+                        time.sleep(0.12)
+
+            # Google Play + all 6 sub-tabs + Play Review Reply Approval modal
+            ui.tab("Google Play", '[aria-label="Store console views"] ')
+            ui.read("if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;")
+            time.sleep(0.15)
+            capture(ui, out_dir, f"{slug}--google-play", findings, screenshot=True)
+            for play_tab in PLAY_SECTIONS:
+                # Reviews tab label includes an unanswered count badge; match prefix safely
+                ui.read("""
+                    const target = arguments[0];
+                    const tabs = [...document.querySelectorAll('[aria-label="Google Play sections"] [role="tab"]')];
+                    const hit = tabs.find(t => t.innerText.trim().startsWith(target));
+                    if (hit) { hit.click(); hit.blur(); }
+                """, play_tab)
+                time.sleep(0.12)
+                capture(ui, out_dir, f"{slug}--play--{slugify(play_tab)}", findings, screenshot=True)
+                if play_tab == "Reviews":
+                    opened_play_modal = ui.read("""
+                        const btn = [...document.querySelectorAll('.play-dashboard button')].find(
+                          b => b.checkVisibility() && !b.disabled && /prepare a reply|prepare an updated reply/i.test(b.innerText)
+                        );
+                        if (btn) { btn.click(); return true; }
+                        return false;
+                    """)
+                    if opened_play_modal:
+                        time.sleep(0.2)
+                        capture(ui, out_dir, f"{slug}--modal-play-review-reply", findings, screenshot=True)
+                        ui.key("Escape")
+                        time.sleep(0.12)
+
+            # Direct Delivery (Google Play prepared + ASC preflight + ASC IPA blocked)
+            ui.tab("Direct Delivery", '[aria-label="Store console views"] ')
+            time.sleep(0.15)
+            capture(ui, out_dir, f"{slug}--direct-delivery", findings, screenshot=True)
+            ui.click('[role="tabpanel"] button', "1. Run preflight")
+            time.sleep(0.15)
+            ui.click('[role="tabpanel"] button', "2. Prepare plan & digest")
             time.sleep(0.15)
             capture(ui, out_dir, f"{slug}--direct-delivery-play-prepared", findings, screenshot=True)
-            # Switch to App Store Connect + IPA upload opt-in blocker state
-            ui.click('[role="tabpanel"] button', 'App Store Connect')
+            ui.click('[role="tabpanel"] button', "App Store Connect")
             time.sleep(0.15)
-            ui.click('[role="tabpanel"] button', '1. Run preflight')
+            ui.click('[role="tabpanel"] button', "1. Run preflight")
             time.sleep(0.15)
             capture(ui, out_dir, f"{slug}--direct-delivery-asc", findings, screenshot=True)
 
-        # Exercise ProgressiveDisclosure expansion on Build tools
-        if page == "Build tools":
+        # Exercise ProgressiveDisclosure expansion on Build tools & Project settings
+        if page in ("Build tools", "Project settings"):
             ui.read("""
                 for (const d of document.querySelectorAll('main details')) {
                   d.open = true;
@@ -211,8 +286,20 @@ def run_audit(ui, out_dir: Path) -> dict:
             """)
             time.sleep(0.15)
             capture(ui, out_dir, f"{slug}--disclosures-open", findings, screenshot=True)
+            if page == "Project settings":
+                # Open HelpDialog modal via first visible HelpButton (?)
+                opened_help = ui.read("""
+                    const btn = [...document.querySelectorAll('button.help-button')].find(b => b.checkVisibility());
+                    if (btn) { btn.click(); return true; }
+                    return false;
+                """)
+                if opened_help:
+                    time.sleep(0.15)
+                    capture(ui, out_dir, "light-1280-modal-help-dialog", findings, screenshot=True)
+                    ui.key("Escape")
+                    time.sleep(0.12)
 
-    # 2. Quick Jump command palette + Help dialog modals
+    # 2. Quick Jump command palette modal + Collapsed sidebar state
     ui.page("Overview")
     ui.click("button", "Quick jump")
     time.sleep(0.15)
@@ -220,24 +307,33 @@ def run_audit(ui, out_dir: Path) -> dict:
     ui.key("Escape")
     time.sleep(0.1)
 
-    # 3. Dark theme at default 1280x840 across representative screens
+    ui.click("button.shell-collapse-button", "Collapse sidebar")
+    time.sleep(0.15)
+    capture(ui, out_dir, "light-1280-sidebar-collapsed", findings, screenshot=True)
+    ui.click("button.shell-collapse-button", "Expand sidebar")
+    time.sleep(0.15)
+
+    # 3. Dark theme at default 1280x840 across ALL 11 pages + Direct Delivery
     set_theme(ui, "Dark")
-    for page in ("Overview", "Store Console", "Build tools", "Project settings", "GitHub"):
+    for page in pages:
         ui.page(page)
-        slug = "dark-1280-" + page.lower().replace("&", "and").replace(" ", "-")
+        wait_for_page_ready(ui, page)
+        slug = "dark-1280-" + slugify(page)
         capture(ui, out_dir, slug, findings, screenshot=True)
         if page == "Store Console":
             ui.tab("Direct Delivery", '[aria-label="Store console views"] ')
+            time.sleep(0.12)
             capture(ui, out_dir, f"{slug}--direct-delivery", findings, screenshot=True)
 
     # 4. Compact minimum window size (920x640) & wide (1440x900) in Light theme
     set_theme(ui, "Light")
     for width, height, tag in ((920, 640, "compact-920"), (1440, 900, "wide-1440")):
         set_viewport(ui, width, height)
-        for page in ("Overview", "Build & release", "Store Console", "Project settings", "Build tools"):
+        for page in ("Overview", "Build & release", "Store Console", "Project settings", "Build tools", "GitHub"):
             ui.page(page)
-            slug = f"light-{tag}-" + page.lower().replace("&", "and").replace(" ", "-")
-            capture(ui, out_dir, slug, findings, screenshot=(tag == "compact-920" or page in {"Overview", "Project settings"}))
+            wait_for_page_ready(ui, page)
+            slug = f"light-{tag}-" + slugify(page)
+            capture(ui, out_dir, slug, findings, screenshot=True)
 
     # Summarize defects
     totals = {
@@ -251,7 +347,7 @@ def run_audit(ui, out_dir: Path) -> dict:
         "unstyledPanelEvents": sum(len(f["unstyledPanels"]) for f in findings),
     }
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "uiTestActionsRevision": UI_TEST_ACTION_REVISION,
         "statesAudited": len(findings),
         "totals": totals,
@@ -282,6 +378,8 @@ def main() -> int:
             report["totals"]["overflowStates"]
             + report["totals"]["overlappingControlEvents"]
             + report["totals"]["touchingControlEvents"]
+            + report["totals"]["clippedControlEvents"]
+            + report["totals"]["inlineStyleNodeEvents"]
             + report["totals"]["rawUnstyledButtonEvents"]
             + report["totals"]["unstyledPanelEvents"]
         )
