@@ -175,7 +175,7 @@ class Case:
         self.provider_calls.append(platform); self.events.append(("child", platform))
         env = kwargs["environ"]
         self.test.assertIs(kwargs["cancellation"], self.source.guard)
-        self.test.assertEqual((kwargs["text"], kwargs["output_limit"]), (False, 2 * 1024 * 1024))
+        self.test.assertEqual((kwargs["text"], kwargs["output_limit"]), (False, (ios if platform == "ios" else android).FRAME_LIMIT))
         self.test.assertFalse({h.TOKEN_ENV, "GH_TOKEN", "HTTPS_PROXY", "RUBYOPT", store._GOOGLE} & env.keys())
         self.test.assertLessEqual(kwargs["timeout"], self.source.end - self.clock)
         if platform == "ios":

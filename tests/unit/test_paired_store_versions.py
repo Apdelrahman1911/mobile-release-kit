@@ -178,7 +178,7 @@ class PairedStoreOwnerTests(unittest.TestCase):
             self.assertLessEqual(kwargs['timeout'],60)
             if n==0: return subprocess.CompletedProcess(argv,0,stdout='',stderr='')
             if n not in (6,12): return subprocess.CompletedProcess(argv,0,stdout=probes[(n-1)%6],stderr='')
-            self.assertFalse(kwargs['text']); self.assertEqual(kwargs['output_limit'],2*1024*1024)
+            self.assertFalse(kwargs['text']); self.assertEqual(kwargs['output_limit'],ios.FRAME_LIMIT if n==6 else android.FRAME_LIMIT)
             env=kwargs['environ']
             if n==6:
                 self.assertNotIn('GOOGLE_APPLICATION_CREDENTIALS',env)
