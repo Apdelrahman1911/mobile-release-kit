@@ -128,17 +128,55 @@ fn remove_safe_tree(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn clear_github_keyring_entry() {
-    #[cfg(all(feature = "desktop-shell", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn clear_platform_credentials() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
     {
-        if let Ok(entry) = os_keyring::Entry::new("dev.mobile-release-kit.desktop.github", "github.com") {
-            let _ = entry.delete_credential();
+        for service in [
+            "dev.mobile-release-kit.desktop/vault/wrapping-key/v1",
+            "dev.mobile-release-kit.desktop/local-release/key/v1",
+            "dev.mobile-release-kit.desktop/local-release/checkpoint/v1",
+            "dev.mobile-release-kit.desktop.github",
+        ] {
+            for _ in 0..128 {
+                let output = std::process::Command::new("/usr/bin/security")
+                    .args(["delete-generic-password", "-s", service])
+                    .output()
+                    .map_err(|_| "Failed to execute macOS Keychain cleanup".to_string())?;
+                match output.status.code() {
+                    Some(44) => break, // errSecItemNotFound
+                    Some(0) => continue,
+                    _ => return Err("macOS Keychain refused credential removal".into()),
+                }
+            }
         }
     }
+    #[cfg(all(
+        any(feature = "desktop-shell", feature = "installed-cli"),
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    {
+        let entry = os_keyring::Entry::new("dev.mobile-release-kit.desktop.github", "github.com")
+            .map_err(|_| "OS credential store could not be opened for cleanup".to_string())?;
+        match entry.delete_credential() {
+            Ok(()) | Err(os_keyring::Error::NoEntry) => {}
+            Err(_) => return Err("OS credential store refused GitHub credential removal".into()),
+        }
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        all(
+            any(feature = "desktop-shell", feature = "installed-cli"),
+            any(target_os = "linux", target_os = "windows")
+        )
+    )))]
+    {
+        return Err("OS credential store cleanup is unavailable in this build configuration".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn preview() -> RetainedDataReport {
-    run_with_locations(false, None)
+    run_with_locations(false, None, clear_platform_credentials)
 }
 
 pub(crate) fn remove(confirm_token: &str) -> RetainedDataReport {
@@ -153,10 +191,14 @@ pub(crate) fn remove(confirm_token: &str) -> RetainedDataReport {
             error: Some("Explicit confirmation token DELETE-MY-MOBILE-RELEASE-KIT-DATA is required.".into()),
         };
     }
-    run_with_locations(true, None)
+    run_with_locations(true, None, clear_platform_credentials)
 }
 
-fn run_with_locations(apply: bool, override_scope: Option<(PathBuf, Vec<PathBuf>)>) -> RetainedDataReport {
+fn run_with_locations(
+    apply: bool,
+    override_scope: Option<(PathBuf, Vec<PathBuf>)>,
+    clear_credentials: impl FnOnce() -> Result<(), String>,
+) -> RetainedDataReport {
     let mode = if apply { "remove" } else { "dry-run" };
     let (home, candidates) = match override_scope {
         Some(v) => v,
@@ -199,7 +241,17 @@ fn run_with_locations(apply: bool, override_scope: Option<(PathBuf, Vec<PathBuf>
     let mut removed = Vec::new();
     let mut credentials_checked = false;
     if apply {
-        clear_github_keyring_entry();
+        if let Err(err) = clear_credentials() {
+            return RetainedDataReport {
+                mode,
+                status: "incomplete",
+                credential_store: platform_credential_store(),
+                present,
+                removed,
+                credentials_checked: false,
+                error: Some(err),
+            };
+        }
         credentials_checked = true;
         for path in &existing {
             if let Err(err) = remove_safe_tree(path) {
@@ -262,13 +314,23 @@ mod tests {
         fs::create_dir_all(&project_dir).unwrap();
         fs::write(project_dir.join("keep.txt"), b"safe").unwrap();
 
-        let dry = run_with_locations(false, Some((scratch.0.clone(), vec![app_dir.clone()])));
+        let dry = run_with_locations(false, Some((scratch.0.clone(), vec![app_dir.clone()])), || Ok(()));
         assert_eq!(dry.status, "complete");
         assert_eq!(dry.present.len(), 1);
         assert!(app_dir.exists());
 
-        let applied = run_with_locations(true, Some((scratch.0.clone(), vec![app_dir.clone()])));
+        let failed_creds = run_with_locations(
+            true,
+            Some((scratch.0.clone(), vec![app_dir.clone()])),
+            || Err("keyring locked".into()),
+        );
+        assert_eq!(failed_creds.status, "incomplete");
+        assert!(!failed_creds.credentials_checked);
+        assert!(app_dir.exists(), "Directories must not be deleted when credential removal fails");
+
+        let applied = run_with_locations(true, Some((scratch.0.clone(), vec![app_dir.clone()])), || Ok(()));
         assert_eq!(applied.status, "complete");
+        assert!(applied.credentials_checked);
         assert_eq!(applied.removed.len(), 1);
         assert!(!app_dir.exists());
         assert_eq!(fs::read_to_string(project_dir.join("keep.txt")).unwrap(), "safe");

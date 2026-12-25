@@ -37,6 +37,7 @@ def stage_from_deb(deb_path: Path, stage_root: Path) -> None:
         "usr/bin/mrk",
         "usr/lib/mobile-release-kit",
         "usr/share/applications/mobile-release-kit.desktop",
+        "usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg",
         "usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml",
         "usr/share/doc/mobile-release-kit",
         "LICENSE",

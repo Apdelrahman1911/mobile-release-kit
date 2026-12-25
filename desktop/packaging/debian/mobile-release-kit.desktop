@@ -9,3 +9,4 @@ Terminal=false
 Categories=Development;
 Keywords=Android;iOS;Release;
 StartupNotify=true
+StartupWMClass=mobile-release-kit-desktop

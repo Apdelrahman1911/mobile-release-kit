@@ -30,8 +30,6 @@ pub(crate) use apple_profile::{ReservedAppleProfile, PROFILE_BYTES as APPLE_PROF
 type WrappingKeyCandidate = secret_service::checked_lookup::WrappingKeyCandidate;
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 type WrappingKeyCandidate = crate::vault_keyring_macos::WrappingKeyCandidate;
-#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-type WrappingKeyCandidate = mrk_windows_installed_native::vault_dpapi::KeyCandidate;
 
 include!("vault_crypto_error_data.rs");
 type Result<T> = std::result::Result<T, Error>;

@@ -6,6 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -25,6 +26,7 @@ WIN_CRED_PREFIXES = (
     APP + "/vault/",
     APP + "/local-release/",
     APP + ".github",
+    "github.com." + APP + ".github",
 )
 
 
@@ -202,7 +204,18 @@ def credentials(platform):
     elif platform == "linux":
         # The app creates wrapping keys in the login collection. Do not fetch
         # secret bytes or enumerate unrelated items in the user's keyring.
-        import secretstorage
+        try:
+            import secretstorage
+        except ImportError:
+            secret_tool = shutil.which("secret-tool")
+            require(secret_tool is not None, "Linux Secret Service cleanup requires python-secretstorage or secret-tool")
+            for attrs in (ATTRIBUTES, GITHUB_ATTRIBUTES):
+                argv = [secret_tool, "clear"]
+                for k, v in attrs.items():
+                    argv.extend([k, v])
+                res = subprocess.run(argv, capture_output=True)
+                require(res.returncode == 0, "secret-tool refused keyring cleanup")
+            return
         with closing(secretstorage.dbus_init()) as bus:
             collection = secretstorage.Collection(bus, "/org/freedesktop/secrets/collection/login")
             for item in collection.search_items(ATTRIBUTES):
@@ -260,7 +273,7 @@ def _delete_windows_credentials():
     count = wintypes.DWORD(0)
     creds = POINTER(POINTER(CREDENTIALW))()
     targets = []
-    if advapi.CredEnumerateW(APP + "*", 0, byref(count), byref(creds)):
+    if advapi.CredEnumerateW("*" + APP + "*", 0, byref(count), byref(creds)):
         try:
             for index in range(count.value):
                 entry = creds[index].contents

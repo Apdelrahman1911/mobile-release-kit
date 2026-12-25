@@ -16,7 +16,7 @@ fn main() -> std::process::ExitCode {
             // Bounded closed DATA from the actual settled original, not a new
             // observer. The coordinator admits it only with original exit0.
             let mut output = std::io::stdout().lock();
-            if lines.len() < 4096 && std::io::Write::write_all(&mut output, lines.as_bytes()).is_ok()
+            if lines.len() < 16384 && std::io::Write::write_all(&mut output, lines.as_bytes()).is_ok()
                 && std::io::Write::flush(&mut output).is_ok() {
                 std::process::ExitCode::SUCCESS
             } else { std::process::ExitCode::FAILURE }

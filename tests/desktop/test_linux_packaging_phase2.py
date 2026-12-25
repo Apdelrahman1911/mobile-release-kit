@@ -120,12 +120,14 @@ class LinuxPackaging(unittest.TestCase):
         self.assertEqual(fields["ExclusiveArch"].strip(), "x86_64")
         self.assertEqual(fields["URL"].strip(), "https://github.com/Apdelrahman1911/mobile-release-kit")
         scriptlets, files = sections.split("%files\n")
-        self.assertEqual([line for line in scriptlets.splitlines() if line.startswith("%")], ["%install", "%postun"])
+        self.assertEqual([line for line in scriptlets.splitlines() if line.startswith("%")], ["%install", "%post", "%postun"])
         self.assertIn("%{mrk_stage_root}", scriptlets)
+        self.assertIn("mrk-runtime-publish", scriptlets)
         self.assertNotIn("exit 1", scriptlets)
         self.assertEqual(set(files.splitlines()), {
             "%{_bindir}/mrk", "%{_bindir}/mobile-release-kit-desktop", "%{_prefix}/lib/mobile-release-kit/",
             "%{_datadir}/applications/mobile-release-kit.desktop",
+            "%{_datadir}/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg",
             "%{_datadir}/metainfo/dev.mobile_release_kit.desktop.metainfo.xml",
             "%{_docdir}/mobile-release-kit/", "%license %{_licensedir}/%{name}/LICENSE",
         })
@@ -140,12 +142,16 @@ class LinuxPackaging(unittest.TestCase):
             (usr / "bin").mkdir(parents=True)
             (usr / "lib/mobile-release-kit").mkdir(parents=True)
             (usr / "share/applications").mkdir(parents=True)
+            (usr / "share/icons/hicolor/scalable/apps").mkdir(parents=True)
             (usr / "share/metainfo").mkdir(parents=True)
             (usr / "share/doc/mobile-release-kit").mkdir(parents=True)
             (usr / "bin/mobile-release-kit-desktop").write_bytes(b"#!/bin/sh\n")
             (usr / "bin/mrk").write_bytes(b"#!/bin/sh\n")
             (usr / "lib/mobile-release-kit/runtime.txt").write_text("ok")
-            (usr / "share/applications/mobile-release-kit.desktop").write_text("[Desktop Entry]\nExec=/usr/bin/mobile-release-kit-desktop\n")
+            (usr / "share/applications/mobile-release-kit.desktop").write_text(
+                "[Desktop Entry]\nExec=/usr/bin/mobile-release-kit-desktop\nTryExec=/usr/bin/mobile-release-kit-desktop\n"
+            )
+            (usr / "share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg").write_text("<svg/>")
             (usr / "share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml").write_text("<component/>")
             (usr / "share/doc/mobile-release-kit/copyright").write_text("MIT")
 
@@ -157,7 +163,10 @@ class LinuxPackaging(unittest.TestCase):
             self.assertTrue(tar_path.is_file())
             with tarfile.open(tar_path, "r:gz") as tf:
                 names = set(tf.getnames())
+                install_script = tf.extractfile("mobile-release-kit-desktop-0.2.14-linux-x86_64/install.sh").read().decode()
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/install.sh", names)
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/uninstall.sh", names)
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/bin/mrk", names)
+            self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg", names)
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/LICENSE", names)
+            self.assertIn("TryExec=", install_script)

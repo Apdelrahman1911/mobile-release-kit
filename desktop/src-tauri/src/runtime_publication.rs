@@ -611,11 +611,36 @@ impl Publisher {
         self.admin_context(root)?;
         let usr = self.keep_child(root, "usr")?;
         let lib = self.keep_child(usr, "lib")?;
-        let os_release = self.open(Some(lib), "os-release", read_flags(false), beneath())?;
+        let mut os_release_dir: Option<Slot> = None;
+        let os_release = match fs::statat(self.originals.fd(lib)?, "os-release", fs::AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) if FileType::from_raw_mode(st.st_mode) == FileType::Symlink => {
+                let mut target_buf = [0u8; 256];
+                let len = fs::readlinkat_raw(self.originals.fd(lib)?, "os-release", &mut target_buf).map_err(native)?;
+                let target = std::str::from_utf8(&target_buf[..len]).map_err(|_| PublicationError::Profile)?;
+                let trimmed = target.strip_prefix("./").unwrap_or(target);
+                let Some((dir_name, leaf)) = trimmed.split_once('/') else {
+                    return Err(PublicationError::Profile);
+                };
+                require(
+                    dir_name == "os.release.d" && !leaf.is_empty() && leaf.len() <= 128 && !leaf.contains('/')
+                        && leaf != "." && leaf != ".."
+                        && leaf.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+                    PublicationError::Profile,
+                )?;
+                let dir_slot = self.open(Some(lib), dir_name, read_flags(true), beneath())?;
+                self.protected(dir_slot, FileType::Directory, None)?;
+                os_release_dir = Some(dir_slot);
+                self.open(Some(dir_slot), leaf, read_flags(false), beneath())?
+            }
+            _ => self.open(Some(lib), "os-release", read_flags(false), beneath())?,
+        };
         let os_stat = self.protected(os_release, FileType::RegularFile, None)?;
         let os_size = u64::try_from(os_stat.st_size).map_err(|_| PublicationError::Bounds)?;
         policy::supported_linux_os_release(&self.read_bytes(os_release, STATUS_LIMIT, Some(os_size))?).map_err(|_| PublicationError::Profile)?;
         self.originals.close(os_release)?;
+        if let Some(dir_slot) = os_release_dir {
+            self.originals.close(dir_slot)?;
+        }
         Ok((root, lib))
     }
     fn run(&mut self, release: &Release<'_>, completion: Option<&[u8]>) -> Result<()> {

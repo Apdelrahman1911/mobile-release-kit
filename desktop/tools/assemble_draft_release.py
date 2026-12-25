@@ -111,6 +111,13 @@ def packages(platform, root, version, sha, tree, run_id, attempt):
     msix_candidates = [root / "msix" / msix_name, root / msix_name]
     for msix_file in msix_candidates:
         if msix_file.is_file():
+            report_path = msix_file.parent / "msix-qualification-report.json"
+            if report_path.is_file():
+                msix_report = mac.json_data(report_path, 256 * 1024)
+                known_gaps = msix_report.get("knownGaps")
+                if isinstance(known_gaps, list) and len(known_gaps) > 0:
+                    # Never attach a non-runnable MSIX with open knownGaps to a release draft.
+                    break
             files.append(msix_file)
             break
     return files

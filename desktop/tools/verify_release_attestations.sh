@@ -9,6 +9,7 @@ dir=$1; source_sha=$2
 [[ $source_sha =~ ^[0-9a-f]{40}$ ]] || { echo "source SHA must be 40 hex digits" >&2; exit 2; }
 repo=${GITHUB_REPOSITORY:?}
 out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
 cd "$dir"
 if [[ -f SHA256SUMS ]]; then sha256sum --strict -c SHA256SUMS; fi
 

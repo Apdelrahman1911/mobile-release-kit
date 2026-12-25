@@ -1794,11 +1794,35 @@ impl OriginalDescriptorBook {
     fn inspect_os_release(&mut self, root: SlotId, end: Instant, stop: &watch::Receiver<bool>) -> AdmissionResult<()> {
         // Never /etc/os-release (usually a symlink), PATH, distro environment,
         // project location, relocated archive or administrator-elevation helper.
+        // Fedora commonly symlinks /usr/lib/os-release -> os.release.d/<name>;
+        // allow ONLY that bounded same-mount relative target under /usr/lib.
         let usr = self.acquire_child(root, "usr", true, Purpose::OsDirectory, end, stop)?;
         self.inspect_protected(usr, FileType::Directory, None, end, stop)?;
         let lib = self.acquire_child(usr, "lib", true, Purpose::OsDirectory, end, stop)?;
         self.inspect_protected(lib, FileType::Directory, None, end, stop)?;
-        let release = self.acquire_child(lib, "os-release", false, Purpose::OsIdentity, end, stop)?;
+        let mut os_release_dir: Option<SlotId> = None;
+        let release = match fs::statat(fd_at(&self.records, lib)?, "os-release", fs::AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) if FileType::from_raw_mode(st.st_mode) == FileType::Symlink => {
+                let mut target_buf = [0u8; 256];
+                let len = fs::readlinkat_raw(fd_at(&self.records, lib)?, "os-release", &mut target_buf)
+                    .map_err(native_error)?;
+                let target = std::str::from_utf8(&target_buf[..len]).map_err(|_| AdmissionFailure::UnsupportedPlatform)?;
+                let trimmed = target.strip_prefix("./").unwrap_or(target);
+                let Some((dir_name, leaf)) = trimmed.split_once('/') else {
+                    return Err(AdmissionFailure::UnsupportedPlatform);
+                };
+                if dir_name != "os.release.d" || leaf.is_empty() || leaf.len() > 128 || leaf.contains('/')
+                    || leaf == "." || leaf == ".."
+                    || !leaf.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
+                    return Err(AdmissionFailure::UnsupportedPlatform);
+                }
+                let dir_slot = self.acquire_child(lib, dir_name, true, Purpose::OsDirectory, end, stop)?;
+                self.inspect_protected(dir_slot, FileType::Directory, None, end, stop)?;
+                os_release_dir = Some(dir_slot);
+                self.acquire_child(dir_slot, leaf, false, Purpose::OsIdentity, end, stop)?
+            }
+            _ => self.acquire_child(lib, "os-release", false, Purpose::OsIdentity, end, stop)?,
+        };
         self.inspect_protected(release, FileType::RegularFile, None, end, stop)?;
         let size = self.records[release.0].identity.ok_or(AdmissionFailure::LedgerInvariant)?.size;
         let size = u64::try_from(size).map_err(|_| AdmissionFailure::Bounds)?;
@@ -1806,6 +1830,10 @@ impl OriginalDescriptorBook {
         supported_linux_os_release(&self.work.data)?;
         self.inspect_protected(release, FileType::RegularFile, Some(size), end, stop)?;
         self.close_finished(release)?;
+        if let Some(dir_slot) = os_release_dir {
+            self.inspect_protected(dir_slot, FileType::Directory, None, end, stop)?;
+            self.close_finished(dir_slot)?;
+        }
         self.inspect_protected(lib, FileType::Directory, None, end, stop)?;
         self.close_finished(lib)?;
         self.inspect_protected(usr, FileType::Directory, None, end, stop)?;

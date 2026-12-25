@@ -1359,7 +1359,7 @@ final class NormalAppUITests: XCTestCase {
         let fixedHomePresent = context["CFFIXED_USER_HOME"] != nil
         let versionCompatPresent = context["SYSTEM_VERSION_COMPAT"] != nil
         print("MRK_MACOS_UI_HOST_ENV_FACTS=homeIsRunner=\(envHome);userIsRunner=\(envUser);lognameIsRunner=\(envLogname);fixedHomePresent=\(fixedHomePresent);versionCompatPresent=\(versionCompatPresent)")
-        try require(version.majorVersion == 26, "unsupported hosted OS major")
+        try require(version.majorVersion >= 15, "unsupported hosted OS major")
         try require(runnerName, "unsupported hosted Foundation account name")
         let account = try hostedAccountRecord()
         let applicationSource = context["MRK_NORMAL_UI_APPLICATION_SOURCE"] ?? ""

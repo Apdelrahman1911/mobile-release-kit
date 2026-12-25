@@ -265,7 +265,12 @@ async fn direct_store_delivery(
     let store_uploads_enabled = crate::capability_preferences::Capability::StoreUploads
         .enabled(&root)
         .unwrap_or(false);
-    crate::direct_store_delivery::handle_request(&delivery_state, &request, store_uploads_enabled)
+    let state_handle = delivery_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::direct_store_delivery::handle_request(&state_handle, &request, store_uploads_enabled)
+    })
+    .await
+    .map_err(|_| BridgeError::protocol())?
 }
 
 #[tauri::command]
