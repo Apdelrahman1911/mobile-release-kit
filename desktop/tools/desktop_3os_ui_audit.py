@@ -1,8 +1,10 @@
-"""Unified 3-OS native desktop UI audit observer using ui-test-actions v5.6.0 (local loopback).
+"""Unified 3-OS native desktop UI audit observer using ui-test-actions v5.8.2 (local loopback).
 
 Runs on macOS (macos_ax), Windows (windows_uia_worker), and Linux (linux_atspi_worker),
 capturing launch timings, native accessibility trees, high-resolution screenshots across
-screens/themes/window dimensions, and installed CLI capability telemetry.
+ALL 11 workspace screens, Store Console tabs, Quick Jump modal, Light/Dark themes, sidebar
+collapse, 3 window dimensions, and installed CLI capability telemetry. Fails closed if
+window discovery, navigation, screenshot capture, or CLI verification fails.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ import subprocess
 import sys
 import time
 
-PINNED_UI_ACTION_SHA = "aade6360de4e7c91c26607ce370ec293f663fd6a"  # v5.6.0
+PINNED_UI_ACTION_SHA = "90ee90a4519805aa5075b50d58a0639474278b28"  # v5.8.2
 
 QUICK_JUMP_ROUTES = [
     ("project-settings", "Project settings"),
@@ -31,6 +33,13 @@ QUICK_JUMP_ROUTES = [
     ("recover-work", "Recover work"),
     ("automation", "Automation"),
     ("overview", "Overview"),
+]
+
+STORE_CONSOLE_TABS = [
+    ("app-store", "App Store Connect"),
+    ("google-play", "Google Play"),
+    ("direct-delivery", "Direct Delivery"),
+    ("portfolio", "Portfolio"),
 ]
 
 
@@ -82,14 +91,20 @@ def call_cmd(client, name: str, **params):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def require_cmd(client, name: str, **params):
+    resp = call_cmd(client, name, **params)
+    require(bool(resp.get("ok")), f"{name}-failed:{resp.get('error')}")
+    return resp
+
+
 def capture_screen(client, evidence: Path, slug: str) -> dict:
     t0 = time.monotonic()
     resp = call_cmd(client, "screenshot.capture", bind_snapshot=True, timeout_ms=10000)
-    if not resp.get("ok"):
-        return {"ok": False, "error": resp.get("error")}
+    require(bool(resp.get("ok")), f"screenshot-capture-failed:{slug}:{resp.get('error')}")
     meta = resp.get("result") or {}
     png = client.fetch("/v2/screenshot/latest")
     require(png.startswith(b"\x89PNG\r\n\x1a\n"), f"invalid-png:{slug}")
+    require(len(png) >= 4096, f"suspiciously-small-png:{slug}:{len(png)}")
     actual = hashlib.sha256(png).hexdigest()
     out_file = evidence / f"{slug}.png"
     out_file.write_bytes(png)
@@ -106,7 +121,7 @@ def capture_screen(client, evidence: Path, slug: str) -> dict:
 
 def capture_tree(client, evidence: Path, slug: str) -> dict:
     t0 = time.monotonic()
-    resp = call_cmd(client, "tree.snapshot", format="compact", limit=250)
+    resp = call_cmd(client, "tree.snapshot", format="compact", limit=350)
     if not resp.get("ok"):
         return {"ok": False, "error": resp.get("error")}
     tree = resp.get("result") or {}
@@ -131,12 +146,41 @@ def find_app_window(client) -> dict | None:
         owner = str(win.get("owner_app") or win.get("app") or "")
         if "Mobile Release Kit" in title or "mobile-release-kit" in owner.lower() or "mobile release kit" in owner.lower():
             return win
-    return windows[0] if windows else None
+    return None
+
+
+def try_click_named_control(client, label: str) -> bool:
+    """Attempt to locate and click a named button/tab via native AX/UIA/AT-SPI."""
+    for role in ("tab", "button"):
+        resp = call_cmd(client, "element.find", name=label, role=role, timeout_ms=2500)
+        if not resp.get("ok"):
+            continue
+        res = resp.get("result") or {}
+        node = res.get("node") if isinstance(res, dict) else None
+        if not isinstance(node, dict):
+            nodes = res.get("nodes") if isinstance(res, dict) else None
+            node = nodes[0] if isinstance(nodes, list) and nodes else None
+        if not isinstance(node, dict):
+            continue
+        node_id = node.get("id")
+        if node_id:
+            click = call_cmd(client, "element.click", id=str(node_id))
+            if click.get("ok"):
+                return True
+        bounds = node.get("bounds")
+        if isinstance(bounds, dict) and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0:
+            cx = int(bounds["x"] + bounds["width"] / 2)
+            cy = int(bounds["y"] + bounds["height"] / 2)
+            click = call_cmd(client, "pointer.click", x=cx, y=cy)
+            if click.get("ok"):
+                return True
+    return False
 
 
 def probe_cli(cli_path: Path | None) -> dict:
-    if cli_path is None or not cli_path.is_file():
+    if cli_path is None:
         return {"checked": False, "reason": "cli-not-provided"}
+    require(cli_path.is_file(), f"cli-missing:{cli_path}")
     out: dict[str, object] = {"checked": True, "path": str(cli_path)}
     for label, argv in (("version", [str(cli_path), "--version"]), ("capabilities", [str(cli_path), "capabilities"])):
         t0 = time.monotonic()
@@ -147,7 +191,23 @@ def probe_cli(cli_path: Path | None) -> dict:
             "stdoutHead": proc.stdout.strip()[:400],
             "stderrHead": proc.stderr.strip()[:200],
         }
+        require(proc.returncode == 0, f"cli-{label}-failed:{proc.returncode}:{proc.stderr.strip()[:200]}")
     return out
+
+
+def navigate_quick_jump(client, mod: str, query: str, *, capture_open_modal: tuple[Path, str] | None = None) -> tuple[float, dict | None]:
+    t_nav = time.monotonic()
+    require_cmd(client, "keyboard.press", keys=[mod, "k"])
+    time.sleep(0.45)
+    modal_shot = None
+    if capture_open_modal is not None:
+        evidence, slug = capture_open_modal
+        modal_shot = capture_screen(client, evidence, slug)
+    require_cmd(client, "text.insert", text=query)
+    time.sleep(0.3)
+    require_cmd(client, "keyboard.press", keys=["Return"])
+    time.sleep(0.85)
+    return round((time.monotonic() - t_nav) * 1000, 1), modal_shot
 
 
 def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) -> int:
@@ -163,12 +223,14 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
     connect_ms = round((time.monotonic() - t_connect) * 1000, 1)
 
     report: dict[str, object] = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "target": target,
         "uiTestActionsRevision": PINNED_UI_ACTION_SHA,
         "connectWaitMs": connect_ms,
         "cli": probe_cli(cli_path),
         "screens": {},
+        "storeConsoleTabs": {},
+        "modals": {},
         "resizes": {},
         "themes": {},
     }
@@ -182,18 +244,19 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
             "backend": capabilities.get("backend"),
         }
 
-        # Wait up to 20s for the Mobile Release Kit window to appear and settle.
+        # Wait up to 30s for the Mobile Release Kit window to appear and settle.
         app_win = None
         t_win_start = time.monotonic()
-        for _ in range(40):
+        for _ in range(60):
             app_win = find_app_window(client)
             if app_win and "Mobile Release Kit" in str(app_win.get("title") or ""):
                 break
             time.sleep(0.5)
         report["windowDetectMs"] = round((time.monotonic() - t_win_start) * 1000, 1)
         report["initialWindow"] = app_win
+        require(app_win is not None, f"mobile-release-kit-window-not-detected:{target}")
 
-        if app_win and app_win.get("id"):
+        if app_win.get("id"):
             call_cmd(client, "windows.focus", id=str(app_win["id"]))
             time.sleep(0.8)
 
@@ -203,63 +266,73 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
             "tree": capture_tree(client, evidence, f"{target}-00-launch"),
         }
 
-        # Click inside the window center once to guarantee webview keyboard focus
-        if app_win and isinstance(app_win.get("bounds"), dict):
+        # Click inside the window content area once to guarantee webview keyboard focus
+        if isinstance(app_win.get("bounds"), dict):
             b = app_win["bounds"]
             cx = int(b.get("x", 0) + b.get("width", 1200) * 0.5)
             cy = int(b.get("y", 0) + min(120, b.get("height", 800) * 0.15))
             call_cmd(client, "pointer.click", x=cx, y=cy)
-            time.sleep(0.3)
-
-        # Navigate across workspace screens via Quick Jump (Cmd/Ctrl+K -> type -> Return)
-        for idx, (slug, query) in enumerate(QUICK_JUMP_ROUTES, start=1):
-            t_nav = time.monotonic()
-            call_cmd(client, "keyboard.press", keys=[mod, "k"])
             time.sleep(0.35)
-            call_cmd(client, "text.insert", text=query)
-            time.sleep(0.25)
-            call_cmd(client, "keyboard.press", keys=["Return"])
-            time.sleep(0.75)
-            nav_ms = round((time.monotonic() - t_nav) * 1000, 1)
+
+        # Navigate across ALL 11 workspace screens via Quick Jump (Cmd/Ctrl+K -> type -> Return)
+        route_hashes: set[str] = set()
+        for idx, (slug, query) in enumerate(QUICK_JUMP_ROUTES, start=1):
+            modal_target = (evidence, f"{target}-modal-quick-jump") if idx == 1 else None
+            nav_ms, modal_shot = navigate_quick_jump(client, mod, query, capture_open_modal=modal_target)
+            if modal_shot is not None:
+                report["modals"]["quick-jump"] = modal_shot
             prefix = f"{target}-{idx:02d}-{slug}"
+            shot = capture_screen(client, evidence, prefix)
+            route_hashes.add(shot["sha256"])
             report["screens"][slug] = {
                 "navMs": nav_ms,
-                "screenshot": capture_screen(client, evidence, prefix),
+                "screenshot": shot,
                 "tree": capture_tree(client, evidence, prefix),
             }
 
+            # While on Store Console, exercise Store Console tabs via native AX/UIA/AT-SPI if exposed
+            if slug == "store-console":
+                for tab_slug, tab_label in STORE_CONSOLE_TABS:
+                    clicked = try_click_named_control(client, tab_label)
+                    time.sleep(0.45)
+                    report["storeConsoleTabs"][tab_slug] = {
+                        "clicked": clicked,
+                        "screenshot": capture_screen(client, evidence, f"{target}-store-console--{tab_slug}") if clicked else None,
+                    }
+
+        report["distinctPageScreenshots"] = len(route_hashes)
+        require(
+            len(route_hashes) >= 6,
+            f"navigation-did-not-render-distinct-pages:got-{len(route_hashes)}-of-{len(QUICK_JUMP_ROUTES)}",
+        )
+
         # Sidebar collapse / expand shortcut (Cmd/Ctrl+B)
-        call_cmd(client, "keyboard.press", keys=[mod, "b"])
-        time.sleep(0.4)
+        require_cmd(client, "keyboard.press", keys=[mod, "b"])
+        time.sleep(0.45)
         report["screens"]["sidebar-collapsed"] = {
             "screenshot": capture_screen(client, evidence, f"{target}-sidebar-collapsed"),
         }
-        call_cmd(client, "keyboard.press", keys=[mod, "b"])
-        time.sleep(0.35)
+        require_cmd(client, "keyboard.press", keys=[mod, "b"])
+        time.sleep(0.4)
 
-        # Dark theme via Quick Jump -> "Dark theme"
-        call_cmd(client, "keyboard.press", keys=[mod, "k"])
-        time.sleep(0.3)
-        call_cmd(client, "text.insert", text="Dark theme")
-        time.sleep(0.2)
-        call_cmd(client, "keyboard.press", keys=["Return"])
-        time.sleep(0.5)
-        report["themes"]["dark"] = capture_screen(client, evidence, f"{target}-theme-dark")
+        # Dark theme via Quick Jump -> "Dark theme", then inspect 3 distinct dark screens
+        navigate_quick_jump(client, mod, "Dark theme")
+        report["themes"]["dark-overview"] = capture_screen(client, evidence, f"{target}-theme-dark-overview")
+        navigate_quick_jump(client, mod, "Store Console")
+        report["themes"]["dark-store-console"] = capture_screen(client, evidence, f"{target}-theme-dark-store-console")
+        navigate_quick_jump(client, mod, "Project settings")
+        report["themes"]["dark-project-settings"] = capture_screen(client, evidence, f"{target}-theme-dark-project-settings")
 
-        # Return to Light theme
-        call_cmd(client, "keyboard.press", keys=[mod, "k"])
-        time.sleep(0.3)
-        call_cmd(client, "text.insert", text="Light theme")
-        time.sleep(0.2)
-        call_cmd(client, "keyboard.press", keys=["Return"])
-        time.sleep(0.45)
+        # Return to Light theme + Overview for resize pass
+        navigate_quick_jump(client, mod, "Light theme")
+        navigate_quick_jump(client, mod, "Overview")
 
         # Window resizing across compact (920x640), default (1280x840), and wide (1440x900)
-        if app_win and app_win.get("id"):
+        if app_win.get("id"):
             wid = str(app_win["id"])
             for label, w, h in (("compact-920x640", 920, 640), ("default-1280x840", 1280, 840), ("wide-1440x900", 1440, 900)):
                 res = call_cmd(client, "windows.move_resize", id=wid, x=20, y=40, width=w, height=h)
-                time.sleep(0.45)
+                time.sleep(0.5)
                 report["resizes"][label] = {
                     "resizeOk": bool(res.get("ok")),
                     "screenshot": capture_screen(client, evidence, f"{target}-size-{label}"),
@@ -269,7 +342,10 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
         (evidence / f"{target}-ui-audit-report.json").write_text(
             json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
-        print(f"DESKTOP_3OS_UI_AUDIT_OK target={target} screens={len(report['screens'])}")
+        print(
+            f"DESKTOP_3OS_UI_AUDIT_OK target={target} screens={len(report['screens'])} "
+            f"distinctPages={report['distinctPageScreenshots']}"
+        )
         return 0
     except Exception as exc:
         report["passed"] = False

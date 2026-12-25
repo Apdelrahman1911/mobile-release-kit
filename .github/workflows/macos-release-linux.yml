@@ -75,7 +75,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IOL_SHA: 0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+  IOL_SHA: 12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
@@ -1799,10 +1799,11 @@ jobs:
             --expect-same-as "$W/product-audit-unsigned.json" > "$W/package-audit.json"
           cat "$W/package-audit.json"
       - name: Wipe the signing key material
+        id: wipe_keys
         if: always()
         uses: ./.github/actions/macos-linux-wipe-keys
       - name: Keep the Install package (stapled, or signed-only for diagnosis) and its audits
-        if: always() && steps.product_signed.outcome == 'success'
+        if: always() && steps.product_signed.outcome == 'success' && steps.wipe_keys.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -1811,12 +1812,13 @@ jobs:
           [ -f "$W/package-audit.json" ] && cp "$W/package-audit.json" "$out/"
           { grep -E '^MRK_' "$RUNNER_TEMP/in/macos-notarized-app-linux/notarize-env.txt"; } > "$out/package-env.txt"
           (cd "$out" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
-      - uses: ./.github/actions/macos-linux-artifact-guard
-        if: always() && steps.product_signed.outcome == 'success'
+      - id: artifact_guard
+        uses: ./.github/actions/macos-linux-artifact-guard
+        if: always() && steps.product_signed.outcome == 'success' && steps.wipe_keys.outcome == 'success'
         with:
           path: ${{ runner.temp }}/package-out
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: always() && steps.product_signed.outcome == 'success'
+        if: always() && steps.product_signed.outcome == 'success' && steps.wipe_keys.outcome == 'success' && steps.artifact_guard.outcome == 'success'
         with:
           name: macos-install-package-linux
           path: ${{ runner.temp }}/package-out/
@@ -3280,11 +3282,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 5
       - name: Fetch the two pinned historical catalogue preimages
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" \
-            fetch --no-tags --depth=1 origin 648c8f1c0966606d219e576a49d5b992727c2200 a59110f4a7599917debc16778d10668e07374151
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=http.extraheader \
+          GIT_CONFIG_VALUE_0="$auth_header" \
+            git fetch --no-tags --depth=1 origin 648c8f1c0966606d219e576a49d5b992727c2200 a59110f4a7599917debc16778d10668e07374151
       - name: Download the signed capsule from the supplier run
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:

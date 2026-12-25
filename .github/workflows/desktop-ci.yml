@@ -127,6 +127,9 @@ jobs:
           python -B desktop/tools/parallel_unittest.py --workers 4 \
             --shard test_local_release_source:3 \
             test_desktop_version_and_capabilities test_macos_third_party_notices \
+            test_github_connection_native_contract test_draft_release_assembly \
+            test_retained_data_cleanup test_macos_linux_package \
+            test_linux_packaging_phase2 test_windows_packaging_phase2 test_workflow_secret_custody \
             test_api test_config_edit test_credential_guide test_credential_policy test_environment \
             test_github_connection test_github_connection_transport \
             test_github_preflight test_github_preflight_frames test_github_release \
@@ -154,6 +157,8 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - run: npm run test:github-dispatch-delegation
+      - run: npm run test:vite-chunks
       - name: Remove disposable frontend outputs
         if: always() && steps.checkout.outcome == 'success'
         run: rm -rf -- node_modules dist
@@ -240,14 +245,14 @@ jobs:
           path: desktop/dist
           merge-multiple: true
       - name: Set up darwinkit cross-compilation toolchain
-        uses: ios-linux/darwinkit/actions/setup-toolchain@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        uses: ios-linux/darwinkit/actions/setup-toolchain@12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
           install_rcodesign: ${{ matrix.mode == 'libtest' && github.event_name == 'workflow_dispatch' && (inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel' || inputs.platform == 'all-with-macos') }}
           install_packaging_tools: 'false'
       - name: Set up Apple MacOSX SDK (apple-clt)
-        uses: ios-linux/darwinkit/actions/setup-apple-sdk@0190696c4c14714aaa158a0ca23920141156e450 # v1.1.8
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
         with:
           platform: macos
           sdk_mode: apple-clt

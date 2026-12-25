@@ -23,7 +23,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if($env:GITHUB_REPOSITORY -cne 'Apdelrahman1911/mobile-release-kit' -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REF -cne 'refs/heads/verify/desktop-windows-installer-candidate-014'){throw 'Exact hosted source/workflow/run admission refused'}
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: core.autocrlf
@@ -78,7 +78,7 @@ jobs:
           $buildExit=$LASTEXITCODE
           if(Test-Path "$env:RUNNER_TEMP\mrk-transaction-build"){Copy-Item "$env:RUNNER_TEMP\mrk-source-run-binding.json" "$env:RUNNER_TEMP\mrk-transaction-build\source-run-binding.json"}
           if($buildExit){throw 'Native build failed'}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: windows-native-transaction-build
@@ -107,7 +107,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if($env:GITHUB_REPOSITORY -cne 'Apdelrahman1911/mobile-release-kit' -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REF -cne 'refs/heads/verify/desktop-windows-installer-candidate-014'){throw 'Exact hosted source/workflow/run admission refused'}
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: core.autocrlf
@@ -115,7 +115,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: windows-native-transaction-build
           path: ${{ runner.temp }}/mrk-transaction-build
@@ -153,7 +153,7 @@ jobs:
             do {Start-Sleep -Seconds 1;$state=Get-ScheduledTask -TaskName 'MRKNativeTransactionValidation';$info=Get-ScheduledTaskInfo -TaskName 'MRKNativeTransactionValidation'} while($state.State -eq 'Running' -and [DateTime]::UtcNow -lt $until)
             if($state.State -eq 'Running' -or $info.LastTaskResult -ne 0 -or !(Test-Path "$evidence\result.json")){throw 'Original SYSTEM lifecycle failed or timed out'}
           } finally {Unregister-ScheduledTask -TaskName 'MRKNativeTransactionValidation' -Confirm:$false}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: windows-native-lifecycle-${{ matrix.scenario }}
@@ -173,7 +173,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if($env:GITHUB_REPOSITORY -cne 'Apdelrahman1911/mobile-release-kit' -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REF -cne 'refs/heads/verify/desktop-windows-installer-candidate-014'){throw 'Exact hosted source/workflow/run admission refused'}
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: core.autocrlf
@@ -181,7 +181,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: windows-native-transaction-build
           path: ${{ runner.temp }}/mrk-transaction-build
@@ -195,7 +195,7 @@ jobs:
           # Read-only record (job log) of the parent-folder permissions the installer guard checks.
           foreach($d in @('C:\', $env:ProgramData, $env:ProgramFiles)){ Write-Host "== $d"; icacls $d | Write-Host }
           & desktop/packaging/windows/Invoke-InstalledAppSmoke.ps1 -Stage "$env:RUNNER_TEMP\mrk-transaction-build\msi" -Evidence "$env:RUNNER_TEMP\mrk-installed-app"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: windows-installed-app-observation

@@ -91,6 +91,33 @@ jobs:
         errors = custody.audit_workflow_text("hardened.yml", wf)
         self.assertEqual(errors, [])
 
+    def test_rejects_always_upload_bypassing_wipe_and_guard_in_macos_signing_job(self):
+        wf = """
+name: Unsafe Always Upload
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    environment: macos-developer-id
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: wipe_keys
+        if: always()
+        uses: ./.github/actions/macos-linux-wipe-keys
+      - id: artifact_guard
+        if: always()
+        uses: ./.github/actions/macos-linux-artifact-guard
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && steps.signed.outcome == 'success'
+"""
+        errors = custody.audit_workflow_text("unsafe-always.yml", wf)
+        self.assertTrue(any("always()-gated upload-artifact" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()

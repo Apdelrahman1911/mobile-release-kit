@@ -23,17 +23,57 @@ runs:
         # a complete PEM private-key block (header, base64 body lines, END line) or a JSON
         # "private_key" field holding a PEM value (service-account form), in any file or archive member.
         python3 -I -S - "$GUARD_PATH" <<'PY'
-        import os, re, sys
-        pem = re.compile(rb"-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----\r?\n(?:[A-Za-z0-9+/=]{1,80}\r?\n){2,}-----END ([A-Z ]+ )?PRIVATE KEY-----")
+        import fnmatch, os, re, sys, tarfile, zipfile
+        pem = re.compile(rb"-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----\r?\n(?:[A-Za-z0-9+/=]{1,80}\r?\n){2,}-----END ([A-Z0-9 ]+ )?PRIVATE KEY-----")
         field = re.compile(rb'"private_key"\s*:\s*"-----BEGIN')
+        bad_member_globs = ("*.p12", "*.pfx", "*.p8", "*.pw", "*.key", "notary.json", "AuthKey_*")
+        MAX_ARCHIVE_MEMBER_BYTES = 128 * 1024 * 1024
+
+        def is_sensitive_member(member_name: str) -> bool:
+            base = os.path.basename(member_name.rstrip("/")).lower()
+            if not base:
+                return False
+            return any(fnmatch.fnmatch(base, pat.lower()) for pat in bad_member_globs)
+
+        def has_key_material(body: bytes) -> bool:
+            return bool(pem.search(body) or field.search(body))
+
         hits = []
         for directory, _names, files in os.walk(sys.argv[1]):
             for name in files:
                 path = os.path.join(directory, name)
+                rel = os.path.relpath(path, sys.argv[1])
                 with open(path, "rb") as stream:
                     body = stream.read()
-                if pem.search(body) or field.search(body):
-                    hits.append(os.path.relpath(path, sys.argv[1]))
+                if has_key_material(body):
+                    hits.append(rel)
+                    continue
+                lower = name.lower()
+                if lower.endswith(".zip") and zipfile.is_zipfile(path):
+                    with zipfile.ZipFile(path, "r") as zf:
+                        for info in zf.infolist():
+                            if info.is_dir():
+                                continue
+                            if is_sensitive_member(info.filename):
+                                hits.append(f"{rel}!{info.filename} (sensitive-name)")
+                            elif info.file_size <= MAX_ARCHIVE_MEMBER_BYTES:
+                                data = zf.read(info)
+                                if has_key_material(data):
+                                    hits.append(f"{rel}!{info.filename}")
+                elif lower.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")):
+                    try:
+                        with tarfile.open(path, "r:*") as tf:
+                            for member in tf.getmembers():
+                                if not member.isfile():
+                                    continue
+                                if is_sensitive_member(member.name):
+                                    hits.append(f"{rel}!{member.name} (sensitive-name)")
+                                elif member.size <= MAX_ARCHIVE_MEMBER_BYTES:
+                                    extracted = tf.extractfile(member)
+                                    if extracted is not None and has_key_material(extracted.read()):
+                                        hits.append(f"{rel}!{member.name}")
+                    except tarfile.TarError:
+                        pass
         if hits:
             print("::error::private-key material found in the artifact: " + ", ".join(hits))
             raise SystemExit(1)

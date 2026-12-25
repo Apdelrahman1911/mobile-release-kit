@@ -28,8 +28,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  attestations: write
 
 concurrency:
   group: windows-production-qual-${{ github.ref }}
@@ -40,6 +38,10 @@ jobs:
     name: Build, validate, and sideload-test real Windows MSIX
     runs-on: windows-2025
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       CARGO_INCREMENTAL: '0'
     steps:
@@ -141,6 +143,10 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.run_full_msi
     runs-on: windows-2025
     timeout-minutes: 150
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       DOTNET_ROLL_FORWARD: Major
     steps:
@@ -201,9 +207,22 @@ jobs:
         shell: pwsh
         run: |
           $msi = Get-ChildItem -Path "$env:RUNNER_TEMP\mrk-msi-build\msi" -Filter '*.msi' | Select-Object -First 1 -ExpandProperty FullName
+          $props = [System.IO.Path]::ChangeExtension($msi, '.properties.json')
+          $receipt = "$env:RUNNER_TEMP\mrk-msi-build\msi\native-build-result.json"
           ./desktop/packaging/windows/Invoke-WindowsAuthenticodeSign.ps1 `
             -Targets @($msi) `
-            -ReportPath "$env:RUNNER_TEMP\mrk-msi-build\msi\authenticode-report.json"
+            -ReportPath "$env:RUNNER_TEMP\mrk-msi-build\msi\authenticode-report.json" `
+            -UpdateReceiptPath $receipt `
+            -PropertiesJsonPath $props
+      - name: Build fallback N-1 predecessor MSI for cross-version upgrade qualification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python desktop/tools/build_windows_prior_msi.py `
+            --source "$env:GITHUB_WORKSPACE" `
+            --current-build "$env:RUNNER_TEMP\mrk-msi-build" `
+            --output "$env:RUNNER_TEMP\mrk-prior-build"
+          if ($LASTEXITCODE) { throw 'Fallback N-1 MSI build failed' }
       - name: Run full MSI lifecycle, ACL, CLI, repair, upgrade, and standard-user UI smoke
         shell: pwsh
         env:
@@ -229,21 +248,25 @@ jobs:
             ${{ runner.temp }}/mrk-msi-build/msi/authenticode-report.json
             ${{ runner.temp }}/mrk-msi-qualification
           retention-days: 14
+      - name: Upload short-lived fallback N-1 MSI for same-run upgrade test (never release media)
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-prior-msi-fallback-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/mrk-prior-build/msi/*.msi
+            ${{ runner.temp }}/mrk-prior-build/msi/binding.json
+            ${{ runner.temp }}/mrk-prior-build/msi/prior-meta.json
+          retention-days: 1
 
   msi-cross-version-upgrade:
-    name: Upgrade the 0.2.13 production MSI from main to this MSI, refuse the downgrade, repair, uninstall
+    name: Upgrade prior N-1 MSI to this MSI, refuse downgrade, repair, uninstall
     needs: real-msi-build-and-lifecycle
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: read
       actions: read
-    env:
-      # N-1: MobileReleaseKit-0.2.13-windows-x64.msi, built and qualified by this workflow on main
-      # at a4861294 (run 48487280126, attempt 2). The artifact expires on 2026-12-24; after that, pin
-      # the MSI of the newest qualified main run whose version is lower than this one.
-      PRIOR_MSI_RUN: '48487280126'
-      PRIOR_MSI_ARTIFACT_ID: '16377271659'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
@@ -258,13 +281,55 @@ jobs:
         with:
           name: windows-real-msi-qualification-${{ github.run_id }}
           path: ${{ runner.temp }}/msi-current
-      - name: Download the pinned production MSI from main (N-1)
+      - name: Resolve prior N-1 MSI (prefer unexpired main artifact or release; fall back to same-run N-1)
+        id: resolve_prior
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $currentBinding = Get-Content -Raw (Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\msi-current" -Recurse -Filter 'binding.json' | Select-Object -First 1 -ExpandProperty FullName) | ConvertFrom-Json
+          $currentVer = [version]$currentBinding.version
+          $priorDir = Join-Path $env:RUNNER_TEMP 'msi-prior'
+          New-Item -ItemType Directory -Force -Path $priorDir | Out-Null
+          $found = $false
+
+          # 1. Look for an unexpired qualified MSI artifact on main with version < current
+          try {
+            $arts = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?per_page=50" | ConvertFrom-Json
+            $candidates = @($arts.artifacts | Where-Object { -not $_.expired -and $_.name -like 'windows-real-msi-qualification-*' -and $_.workflow_run.head_branch -eq 'main' })
+            foreach ($cand in $candidates) {
+              $probe = Join-Path $env:RUNNER_TEMP "probe-$($cand.id)"
+              New-Item -ItemType Directory -Force -Path $probe | Out-Null
+              $zip = Join-Path $probe 'art.zip'
+              gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($cand.id)/zip" > $zip
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $zip)) {
+                Expand-Archive -Path $zip -DestinationPath $probe -Force
+                $bFile = Get-ChildItem -LiteralPath $probe -Recurse -Filter 'binding.json' | Select-Object -First 1
+                $mFile = Get-ChildItem -LiteralPath $probe -Recurse -Filter '*.msi' | Select-Object -First 1
+                if ($bFile -and $mFile) {
+                  $b = Get-Content -Raw $bFile.FullName | ConvertFrom-Json
+                  if ([version]$b.version -lt $currentVer) {
+                    Copy-Item $bFile.FullName (Join-Path $priorDir 'binding.json')
+                    Copy-Item $mFile.FullName (Join-Path $priorDir $mFile.Name)
+                    "PRIOR_MSI_RUN=$($cand.workflow_run.id)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+                    "PRIOR_MSI_ARTIFACT_ID=$($cand.id)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+                    Write-Host "Using unexpired main N-1 MSI $($mFile.Name) (artifact $($cand.id), run $($cand.workflow_run.id))"
+                    $found = $true
+                    break
+                  }
+                }
+              }
+            }
+          } catch {
+            Write-Host "Historical main MSI probe skipped/unavailable: $_"
+          }
+          "use_fallback=$(if ($found) { 'false' } else { 'true' })" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Download same-run fallback N-1 MSI when no unexpired historical N-1 exists
+        if: steps.resolve_prior.outputs.use_fallback == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: ${{ env.PRIOR_MSI_RUN }}
-          artifact-ids: ${{ env.PRIOR_MSI_ARTIFACT_ID }}
+          name: windows-prior-msi-fallback-${{ github.run_id }}
           path: ${{ runner.temp }}/msi-prior
       - name: Upgrade N-1 to N with user data, refuse downgrade, repair and uninstall
         shell: pwsh

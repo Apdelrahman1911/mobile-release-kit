@@ -95,14 +95,19 @@ def _snapshot(root):
 def _change_same_byte_facts(path, *, ctime_only):
     """Real private-fixture metadata change, never an invented stat return."""
     before, raw = path.stat(), path.read_bytes()
-    time.sleep(0.002)  # Fixed separation from the just-returned original rename.
     if ctime_only:
         mode = stat.S_IMODE(before.st_mode)
-        path.chmod(mode ^ 0o100)
-        path.chmod(mode)
+        deadline = time.monotonic() + 1.0
+        while True:
+            path.chmod(mode ^ 0o100)
+            path.chmod(mode)
+            after = path.stat()
+            if after.st_ctime_ns != before.st_ctime_ns or time.monotonic() >= deadline:
+                break
+            time.sleep(0.005)
     else:
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
-    after = path.stat()
+        after = path.stat()
     assert path.read_bytes() == raw and after.st_ino == before.st_ino and after.st_dev == before.st_dev
     if ctime_only:
         assert (after.st_mode, after.st_uid, after.st_gid, after.st_nlink, after.st_size, after.st_mtime_ns) == (
