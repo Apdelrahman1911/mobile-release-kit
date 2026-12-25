@@ -45,7 +45,7 @@
 .store-console-table thead th { background: var(--sc-surface-muted); color: var(--sc-ink); font-size: 12px; font-weight: 600; }
 .store-console-table tbody tr:last-child > * { border-bottom: none; }
 .store-console-table td strong { color: var(--sc-ink); font-weight: 600; }
-.store-console-table td code { display: block; margin-top: 3px; font-size: 11.5px; }
+.store-console-table td code { display: block; width: fit-content; max-width: 100%; margin-top: 3px; font-size: 11.5px; }
 .store-console-table td small { display: block; margin-top: 3px; font-size: 11.5px; color: var(--sc-muted); }
 
 .play-account-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; border: 1px solid var(--sc-line); border-radius: 10px; background: var(--sc-surface); padding: 7px 14px; margin-bottom: 8px; }
@@ -70,7 +70,7 @@
 .play-package { border: 1px solid var(--sc-line); border-radius: 10px; background: var(--sc-surface); padding: 9px 13px; }
 .play-package.selected { border-color: var(--sc-accent); box-shadow: 0 0 0 1px var(--sc-accent) inset; }
 .play-package-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.play-package-select { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; border: 0; padding: 0; background: transparent; text-align: left; color: var(--sc-ink); }
+.play-package-select { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 24px; border: 0; padding: 0; background: transparent; text-align: left; color: var(--sc-ink); }
 .play-package-select span { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .play-package-select code { font-size: 11.5px; color: var(--sc-muted); }
 .play-package-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
