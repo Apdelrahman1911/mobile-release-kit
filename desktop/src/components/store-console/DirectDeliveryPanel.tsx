@@ -36,7 +36,7 @@ export interface DirectDeliveryPanelProps {
   onOpenAccounts: () => void;
 }
 
-export const BLOCKER_LABELS: Record<string, string> = {
+const BLOCKER_LABELS: Record<string, string> = {
   'asc-numeric-app-id-required': 'Enter a numeric App Store Connect App ID (e.g. 1234567890).',
   'production-requires-draft-only': 'Production releases must use draft status.',
   'unverified-build-uploads-api-opt-in-required': 'Acknowledge the unverified API 4.1 notice before uploading an IPA.',
@@ -48,7 +48,7 @@ function humanizeDeliveryCode(code: string): string {
   return BLOCKER_LABELS[code] ?? code.replace(/[:_-]+/g, ' ');
 }
 
-function sanitizeDirectDeliveryError(err: unknown): string {
+export function sanitizeDirectDeliveryError(err: unknown): string {
   const fallback = 'Direct Store delivery request did not complete.';
   let raw = '';
   if (typeof err === 'string') {
@@ -404,7 +404,7 @@ export function DirectDeliveryPanel({
       {preflight && (
         <div className="session-progress direct-delivery-status" role="status">
           <div className="button-row">
-            <Badge tone={preflight.ready ? 'success' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
+            <Badge tone={preflight.ready ? 'info' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
             <Badge tone="info">{verificationBadgeLabel(preflight.verificationStatus)}</Badge>
             <code className="technical-only">{preflight.verificationStatus}</code>
           </div>

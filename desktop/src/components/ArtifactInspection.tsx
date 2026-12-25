@@ -83,7 +83,7 @@ export function ArtifactInspection({state,controller,projectName,onHelp,compact=
   const prepareReason=controller.prepareReason(),runReason=controller.runReason();
   const statusBannerText = state.status ? artifactAvailabilityText[state.status.availability] : 'Waiting for original native status.';
   const shortStatusText = !state.status ? 'Waiting for native status'
-    : state.status.availability === 'unavailable' ? 'Unavailable on this host'
+    : state.status.availability === 'unsupported-platform' || state.status.availability === 'runtime-unqualified' ? 'Unavailable on this host'
       : state.status.availability === 'available' ? 'Ready to inspect'
         : state.status.availability === 'busy' ? 'Inspection in progress'
           : statusBannerText;
