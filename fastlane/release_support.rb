@@ -126,9 +126,13 @@ module MobileReleaseKit
   def self.deep_sort(value)
     case value
     when Hash
-      value.keys.map(&:to_s).sort.each_with_object({}) do |key, result|
-        source = value.key?(key) ? key : value.keys.find { |candidate| candidate.to_s == key }
-        result[key] = deep_sort(value.fetch(source))
+      pairs = value.each_with_object({}) do |(raw_key, entry), seen|
+        key = raw_key.to_s
+        raise ContractError, "Duplicate canonical JSON key after string coercion: #{key}" if seen.key?(key)
+        seen[key] = entry
+      end
+      pairs.keys.sort.each_with_object({}) do |key, result|
+        result[key] = deep_sort(pairs.fetch(key))
       end
     when Array
       value.map { |item| deep_sort(item) }

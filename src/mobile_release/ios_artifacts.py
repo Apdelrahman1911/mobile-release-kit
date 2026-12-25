@@ -648,8 +648,8 @@ class _IOSSnapshotOwner(FiniteScratch):
                     _require(type(block) is bytes, "snapshot chunk is not immutable bytes")
                     count += len(block)
                     _require(count <= maximum <= MAX_FILE_BYTES, "snapshot output exceeds its bound")
-                    if count == len(block):
-                        magic = block[:4]
+                    if len(magic) < 4:
+                        magic += block[: 4 - len(magic)]
                     digest.update(block)
                     view = memoryview(block)
                     while view:
@@ -681,8 +681,8 @@ class _IOSSnapshotOwner(FiniteScratch):
                 budget.tick(len(data))
                 count += len(data)
                 _require(count <= before.st_size, "input grew during snapshotting")
-                if count == len(data):
-                    magic = data[:4]
+                if len(magic) < 4:
+                    magic += data[: 4 - len(magic)]
                 digest.update(data)
                 yield data
         if target is None:
@@ -1071,8 +1071,8 @@ def _copy_file(fd: int, target: Path | None, budget: _Budget, *, owner=None) -> 
             budget.tick(len(data))
             count += len(data)
             _require(count <= before.st_size, "input grew during snapshotting")
-            if count == len(data):
-                magic = data[:4]
+            if len(magic) < 4:
+                magic += data[: 4 - len(magic)]
             digest.update(data)
             if output is not None:
                 output.write(data)

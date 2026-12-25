@@ -7,9 +7,9 @@ require_relative "apple_provisioning_bundle_read"
 
 module MobileReleaseKit
   module AppleStoreVersions
-    RAW_LIMIT = 128 * 1024
-    RAW_TOTAL_LIMIT = 1024 * 1024
-    FRAME_LIMIT = 2 * 1024 * 1024
+    RAW_LIMIT = 512 * 1024
+    RAW_TOTAL_LIMIT = 2 * 1024 * 1024
+    FRAME_LIMIT = 4 * 1024 * 1024
     MAX_REQUESTS = 8
     QUERY_SECONDS = 60
     COLLECTIONS = %w[builds buildUploads appStoreVersions].freeze

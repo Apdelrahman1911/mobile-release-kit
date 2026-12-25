@@ -805,7 +805,6 @@ class AscTransport:
                 else:
                     conditional = entry.get("etag") or None
                     if conditional is None:
-                        entry["expires"] = self._now() + self.cache_ttl
                         return copy.deepcopy(entry["value"])
         headers = {
             "Accept": media_type,

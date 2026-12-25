@@ -435,6 +435,8 @@ def parse_android_sources(
             continue
         relative_parent = PurePosixPath(relative).parent
         module = ":" + ":".join(relative_parent.parts) if relative_parent.parts else ":"
+        if not re.fullmatch(r"^:$|^:[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)*$", module):
+            continue
         app_id_match = re.search(
             r"applicationId\s*(?:=\s*)?[\"']([A-Za-z][A-Za-z0-9_.]+)[\"']", text
         )

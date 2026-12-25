@@ -8,7 +8,9 @@ JSON and never echoed in outputs, errors, or reprs.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 from typing import Any, Mapping
 
@@ -18,30 +20,79 @@ from .direct_store_delivery import (
     DirectDeliveryError,
     PlayDirectDelivery,
     WireTransport,
+    _safe_json_loads,
     confirm_delivery,
 )
 
 MAX_STDIN_BYTES = 128 * 1024
+_READ_CHUNK_BYTES = 1024 * 1024
+
+
+def _default_replay_store() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    return base / "mobile-release-kit" / "direct-delivery-replay.json"
+
+
+def _reject_ancestor_symlinks(path: Path, *, field: str, provider: str) -> None:
+    parts = path.parts
+    if not parts:
+        raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider)
+    current = Path(parts[0])
+    for part in parts[1:]:
+        current = current / part
+        try:
+            if current.is_symlink():
+                raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider)
+        except OSError:
+            raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider) from None
 
 
 def _read_optional_file(path_value: Any, *, field: str, provider: str, max_bytes: int) -> bytes | None:
     if path_value is None:
         return None
-    if not isinstance(path_value, str) or not path_value.strip():
+    if not isinstance(path_value, str) or not path_value.strip() or "\x00" in path_value:
         raise DirectDeliveryError(f"invalid-{field}", f"Invalid {field}", provider=provider)
     path = Path(path_value)
-    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+    if not path.is_absolute():
         raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider)
-    size = path.stat().st_size
-    if size <= 0 or size > max_bytes:
-        raise DirectDeliveryError(f"invalid-{field}-size", f"{field} exceeds allowed bounds", provider=provider)
-    return path.read_bytes()
+    _reject_ancestor_symlinks(path, field=field, provider=provider)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(str(path), flags)
+    except OSError:
+        raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider) from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise DirectDeliveryError(f"missing-{field}", f"Regular non-symlink {field} file required", provider=provider)
+        if info.st_size <= 0 or info.st_size > max_bytes:
+            raise DirectDeliveryError(f"invalid-{field}-size", f"{field} exceeds allowed bounds", provider=provider)
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(_READ_CHUNK_BYTES, max_bytes - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise DirectDeliveryError(f"invalid-{field}-size", f"{field} exceeds allowed bounds", provider=provider)
+            chunks.append(chunk)
+        if total <= 0:
+            raise DirectDeliveryError(f"invalid-{field}-size", f"{field} exceeds allowed bounds", provider=provider)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 
 
 def dispatch(
     envelope: Mapping[str, Any],
     *,
     transport: WireTransport | None = None,
+    trusted_capability: CapabilityContext | None = None,
+    replay_store: Path | None = None,
 ) -> dict[str, Any]:
     """Execute one bounded direct-delivery request and return a sanitized dict."""
     if not isinstance(envelope, Mapping):
@@ -53,10 +104,15 @@ def dispatch(
     if phase not in ("preflight", "prepare", "execute", "reconcile"):
         return {"ok": False, "error": {"code": "invalid-phase", "message": "Phase must be preflight, prepare, execute, or reconcile"}}
 
-    capability = CapabilityContext(
-        store_uploads_enabled=bool(envelope.get("storeUploadsEnabled", False)),
-        platform_os=str(envelope.get("platformOs") or sys.platform),
-    )
+    if trusted_capability is not None:
+        capability = trusted_capability
+    else:
+        host_allowed = os.environ.get("MRK_ALLOW_STORE_UPLOADS") == "1"
+        capability = CapabilityContext(
+            store_uploads_enabled=host_allowed and bool(envelope.get("storeUploadsEnabled", False)),
+            platform_os=sys.platform,
+        )
+    effective_replay_store = replay_store if replay_store is not None else (_default_replay_store() if phase == "execute" else None)
     token = envelope.get("accessToken")
     token_str = token if isinstance(token, str) and token.strip() else None
 
@@ -71,7 +127,11 @@ def dispatch(
 
     try:
         if provider == "google-play":
-            client = PlayDirectDelivery(token_provider=_token_provider, transport=transport)
+            client = PlayDirectDelivery(
+                token_provider=_token_provider,
+                transport=transport,
+                replay_store=effective_replay_store,
+            )
             package_name = envelope.get("packageName", "")
             track = envelope.get("track") or "internal"
             release_status = envelope.get("releaseStatus") or "draft"
@@ -123,6 +183,7 @@ def dispatch(
                 release_name=envelope.get("releaseName"),
                 release_notes=envelope.get("releaseNotes"),
                 mapping_bytes=mapping,
+                deobfuscation_type=str(envelope.get("deobfuscationType") or "proguard"),
                 changes_in_review_behavior=review_behavior,
                 changes_not_sent_for_review=bool(envelope.get("changesNotSentForReview", False)),
             )
@@ -140,7 +201,11 @@ def dispatch(
             return {"ok": True, "phase": "execute", "data": receipt.as_dict()}
 
         # App Store Connect
-        client = AscDirectDelivery(token_provider=_token_provider, transport=transport)
+        client = AscDirectDelivery(
+            token_provider=_token_provider,
+            transport=transport,
+            replay_store=effective_replay_store,
+        )
         operation = str(envelope.get("operation") or "")
         app_id = envelope.get("appId", "")
         release_type = str(envelope.get("releaseType") or "MANUAL")
@@ -217,8 +282,8 @@ def main() -> int:
         sys.stdout.write(json.dumps({"ok": False, "error": {"code": "request-too-large", "message": "Input exceeded size bound"}}) + "\n")
         return 1
     try:
-        envelope = json.loads(raw.decode("utf-8"))
-    except Exception:
+        envelope = _safe_json_loads(raw, provider="engine")
+    except DirectDeliveryError:
         sys.stdout.write(json.dumps({"ok": False, "error": {"code": "invalid-json", "message": "Request must be valid UTF-8 JSON"}}) + "\n")
         return 1
     result = dispatch(envelope)

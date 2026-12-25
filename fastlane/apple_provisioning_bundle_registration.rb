@@ -236,5 +236,5 @@ if $PROGRAM_NAME == __FILE__
   rescue Exception
     code = 70 # No private Ruby exception/backtrace after fatal interruption.
   end
-  exit(code)
+  Process.exit!(code)
 end

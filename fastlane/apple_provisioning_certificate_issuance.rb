@@ -222,5 +222,5 @@ if $PROGRAM_NAME == __FILE__
   rescue Exception
     code = 70 # Fatal interruption never renders a private exception/backtrace.
   end
-  exit(code)
+  Process.exit!(code)
 end

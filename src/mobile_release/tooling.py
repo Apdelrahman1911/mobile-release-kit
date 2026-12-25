@@ -16,6 +16,7 @@ REQUIRED_TOOLING_FILES = (
     "Gemfile.lock",
     "fastlane/Fastfile",
     "fastlane/play_store.rb",
+    "fastlane/play_edit_recovery.rb",
     "fastlane/apple_store.rb",
     "fastlane/apple_provisioning.rb",
     "fastlane/apple_provisioning_bundle_read.rb",

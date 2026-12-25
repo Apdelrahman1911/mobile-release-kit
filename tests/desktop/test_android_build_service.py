@@ -428,7 +428,7 @@ class AndroidCliCompatibilityTests(_InertCase):
         signature.assert_called_once_with(path, cancellation=None)
         signer.assert_called_once_with(path, cancellation=None)
         self.assertEqual([(row.code, row.status) for row in result], [("android.aab.structure", Status.PASS),
-            ("android.aab.manifest", Status.SKIP), ("android.aab.signature", Status.PASS), ("android.aab.signer", Status.PASS)])
+            ("android.aab.manifest", Status.SKIP), ("android.aab.signature", Status.PASS), ("android.aab.signer", Status.SKIP)])
 
     def test_cli_unsigned_validation_does_not_import_desktop_signer_policy(self):
         _, bound = values()

@@ -248,6 +248,7 @@ def build_parser() -> argparse.ArgumentParser:
     local_recover = local_commands.add_parser("recover", help="Reconcile original owned resources after all account signing work is idle.")
     local_recover.add_argument("--session", required=True)
     local_recover.add_argument("--confirm", required=True)
+    local_recover.add_argument("--manual", action="store_true", help="Hold the lease during exceptional owner inspection; requires an interactive TTY.")
 
     deliver_parser = commands.add_parser(
         "deliver",
@@ -283,7 +284,6 @@ def build_parser() -> argparse.ArgumentParser:
     deliver_parser.add_argument("--allow-unverified-ipa-upload", action="store_true", help="Explicit opt-in for unverified_until_live_64 ASC IPA upload API.")
     deliver_parser.add_argument("--credentials-stdin", action="store_true", help="Read JSON {\"accessToken\": \"...\"} strictly from stdin.")
     deliver_parser.add_argument("--format", choices=("human", "json"), default="json")
-    local_recover.add_argument("--manual", action="store_true", help="Hold the lease during exceptional owner inspection; requires an interactive TTY.")
 
     inputs_parser = commands.add_parser(
         "build-inputs", help="Inspect or recover owned project build inputs; never build or contact Stores.",
@@ -1435,6 +1435,7 @@ def _build_inputs(args: argparse.Namespace) -> int:
 
 def _deliver(args: argparse.Namespace) -> int:
     from ._desktop_direct_store_delivery_engine import dispatch
+    from .direct_store_delivery import CapabilityContext
 
     access_token: str | None = None
     if args.credentials_stdin:
@@ -1447,6 +1448,11 @@ def _deliver(args: argparse.Namespace) -> int:
             raise ValidationError("deliver: --credentials-stdin must supply non-empty string accessToken")
         access_token = parsed["accessToken"]
 
+    def _abs_preserving_symlinks(path: Path | None) -> str | None:
+        if path is None:
+            return None
+        return str(path if path.is_absolute() else Path.cwd() / path)
+
     envelope: dict[str, Any] = {
         "provider": args.provider,
         "phase": args.phase,
@@ -1455,9 +1461,9 @@ def _deliver(args: argparse.Namespace) -> int:
         "packageName": args.package_name or "",
         "track": args.track,
         "releaseStatus": args.release_status,
-        "artifactPath": str(args.artifact.resolve()) if args.artifact else None,
+        "artifactPath": _abs_preserving_symlinks(args.artifact),
         "artifactKind": args.artifact_kind,
-        "mappingPath": str(args.mapping.resolve()) if args.mapping else None,
+        "mappingPath": _abs_preserving_symlinks(args.mapping),
         "appId": args.app_id or "",
         "operation": args.operation or "",
         "versionString": args.version_string,
@@ -1476,7 +1482,11 @@ def _deliver(args: argparse.Namespace) -> int:
         "allowUnverifiedBuildUploadsApi": bool(args.allow_unverified_ipa_upload),
         "accessToken": access_token,
     }
-    result = dispatch(envelope)
+    trusted_cap = CapabilityContext(
+        store_uploads_enabled=bool(args.allow_store_uploads),
+        platform_os=sys.platform,
+    )
+    result = dispatch(envelope, trusted_capability=trusted_cap)
     if args.format == "json":
         print(json.dumps(result, sort_keys=True))
     else:

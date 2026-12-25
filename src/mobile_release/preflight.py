@@ -48,10 +48,11 @@ from .stores import online_preflight_findings
 from .toolchain_policy import XCODE_BUILD, XCODE_VERSION, xcode_host_guidance
 
 ANDROID_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
-IOS_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
-FINGERPRINT_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+ANDROID_MODULE_RE = re.compile(r"^:$|^:[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)*$")
+IOS_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*)+$")
+FINGERPRINT_RE = re.compile(r"^(?!0{64}$)[0-9a-fA-F]{64}$")
 TEAM_ID_RE = re.compile(r"^[A-Z0-9]{10}$")
-APP_STORE_ID_RE = re.compile(r"^[0-9]+$")
+APP_STORE_ID_RE = re.compile(r"^[1-9][0-9]{0,19}$")
 
 
 def _normalized_fingerprint(value: str | None) -> str | None:
@@ -121,7 +122,7 @@ def _effective_android_identity_finding(config: ReleaseConfig, *, project_read_t
                                   execution_source=execution_source)
     module = selected_android_module(config, discovered)
     wrapper = config.root / "gradlew"
-    if not module or wrapper.is_symlink() or not wrapper.is_file():
+    if not module or not ANDROID_MODULE_RE.fullmatch(module) or wrapper.is_symlink() or not wrapper.is_file():
         return Finding(
             "android.debug-identity.effective",
             Status.BLOCKED,
@@ -129,7 +130,7 @@ def _effective_android_identity_finding(config: ReleaseConfig, *, project_read_t
             category="identity",
         )
     script = """
-def mobileReleaseTargetPath = '__MODULE__'
+def mobileReleaseTargetPath = System.getenv('MOBILE_RELEASE_TARGET_MODULE')
 def mobileReleaseModernApi = false
 
 gradle.beforeProject { project ->
@@ -160,11 +161,12 @@ gradle.projectsEvaluated {
         }
     }
 }
-""".replace("__MODULE__", module)
+"""
     release = config.release_version()
     environment = _identity_query_environment(config, project_read_token=project_read_token)
     environment.update(
         {
+            "MOBILE_RELEASE_TARGET_MODULE": module,
             "MOBILE_RELEASE_VERSION_NAME": release.name,
             "MOBILE_RELEASE_BUILD_NUMBER": str(release.build),
         }
@@ -757,7 +759,7 @@ def doctor(config: ReleaseConfig, platforms: Iterable[str] | None = None, *, exe
         text = budget.read(gitignore, limit=10 * 1024 * 1024, errors="replace")
         ignored = text is not None and any(
             line.strip().rstrip("/") in {".mobile-release", "/.mobile-release"} for line in _iter_text_lines(text))
-    elif gitignore.is_file():
+    elif not gitignore.is_symlink() and gitignore.is_file() and gitignore.stat().st_size <= 10 * 1024 * 1024:
         ignored = any(
             line.strip().rstrip("/") in {".mobile-release", "/.mobile-release"}
             for line in gitignore.read_text(encoding="utf-8", errors="replace").splitlines()

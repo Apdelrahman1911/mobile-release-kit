@@ -46,6 +46,7 @@ def project_config
   return @project_config if @project_config
 
   path = safe_app_path(required_env("MOBILE_RELEASE_CONFIG_PATH"))
+  UI.user_error!("Invalid mobile release configuration: symlink or oversized file") if File.symlink?(path) || !File.file?(path) || File.size(path) > 512 * 1024
   @project_config = JSON.parse(File.read(path, encoding: "UTF-8"))
 rescue JSON::ParserError => e
   UI.user_error!("Invalid mobile release configuration: #{e.message}")
@@ -501,7 +502,11 @@ def local_play_metadata_target(before)
   images = target.fetch("images")
   configured.each do |language|
     Supply::IMAGES_TYPES.each do |image_type|
-      paths = Dir.glob(File.join(root, language, Supply::IMAGES_FOLDER_NAME, "#{image_type}.{png,jpg,jpeg}"), File::FNM_EXTGLOB | File::FNM_CASEFOLD).sort
+      pattern = File.join(language, Supply::IMAGES_FOLDER_NAME, "#{image_type}.{png,jpg,jpeg}")
+      paths = Dir.glob(pattern, File::FNM_EXTGLOB | File::FNM_CASEFOLD, base: root)
+        .map { |rel| MobileReleaseKit.safe_path(root, rel) }
+        .select { |path| File.file?(path) && !File.symlink?(path) }
+        .sort
       UI.user_error!("Multiple Google Play single-image assets are ambiguous") if paths.length > 1
       next if paths.empty?
       local = { "language" => language, "type" => image_type, "order" => 0, "sha256" => Digest::SHA256.file(paths.first).hexdigest, "size" => File.size(paths.first) }
@@ -509,7 +514,11 @@ def local_play_metadata_target(before)
       images << local
     end
     Supply::SCREENSHOT_TYPES.each do |image_type|
-      paths = Dir.glob(File.join(root, language, Supply::IMAGES_FOLDER_NAME, image_type, "*.{png,jpg,jpeg}"), File::FNM_EXTGLOB | File::FNM_CASEFOLD).sort
+      pattern = File.join(language, Supply::IMAGES_FOLDER_NAME, image_type, "*.{png,jpg,jpeg}")
+      paths = Dir.glob(pattern, File::FNM_EXTGLOB | File::FNM_CASEFOLD, base: root)
+        .map { |rel| MobileReleaseKit.safe_path(root, rel) }
+        .select { |path| File.file?(path) && !File.symlink?(path) }
+        .sort
       next if paths.empty?
       images.reject! { |item| item["language"] == language && item["type"] == image_type }
       paths.each_with_index do |path, order|
@@ -1802,7 +1811,7 @@ def apple_mutate_once!(phase, read:, complete:, timeout: 300)
   write_apple_state_journal("#{phase}-dispatched")
   begin
     yield
-  rescue MobileReleaseKit::AppleCreateRetry::Denied
+  rescue MobileReleaseKit::AppleCreateRetry::Denied, MobileReleaseKit::ContractError, NameError, NoMethodError, TypeError, ArgumentError, KeyError
     raise
   rescue Interrupt, SystemExit => error
     write_apple_state_journal("cancelled", "failureClass" => error.class.name) rescue nil
@@ -1825,9 +1834,10 @@ def apple_mutate_once!(phase, read:, complete:, timeout: 300)
 end
 
 def normalized_external_state(state)
+  UI.user_error!("External TestFlight readback does not confirm group assignment") unless state.fetch(:assigned)
   external = state.fetch(:external_state).to_s.upcase.tr(" ", "_")
   review = state.fetch(:review_state).to_s.upcase.tr(" ", "_")
-  return "available-to-testers" if state.fetch(:assigned) && external == "IN_BETA_TESTING"
+  return "available-to-testers" if external == "IN_BETA_TESTING"
   return "approved" if %w[BETA_APPROVED READY_FOR_BETA_TESTING].include?(external) || %w[BETA_APPROVED APPROVED].include?(review)
   return "in-review" if %w[IN_BETA_REVIEW IN_REVIEW].include?(external) || %w[IN_BETA_REVIEW IN_REVIEW].include?(review)
   if %w[WAITING_FOR_BETA_REVIEW WAITING_FOR_REVIEW SUBMITTED].include?(external) ||

@@ -219,5 +219,5 @@ if $PROGRAM_NAME == __FILE__
   rescue Exception
     status = 1 # Do not print fatal exceptions/private input in a backtrace.
   end
-  exit status
+  Process.exit!(status)
 end

@@ -103,4 +103,11 @@ module MRKProvisioningP12
   end
 end
 
-exit MRKProvisioningP12.main(ARGV) if $PROGRAM_NAME == __FILE__
+if $PROGRAM_NAME == __FILE__
+  begin
+    status = MRKProvisioningP12.main(ARGV)
+  rescue Exception
+    status = 1 # No fatal exception or private input backtrace on stderr/stdout.
+  end
+  Process.exit!(status)
+end

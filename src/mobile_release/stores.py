@@ -1072,6 +1072,7 @@ def _validate_online_readback(
         or raw["schemaVersion"] != 1
         or raw["platform"] != platform
         or raw["appIdentity"] != config.section(platform).get(identity_key)
+        or type(raw["buildNumber"]) is not int
         or raw["buildNumber"] != release.build
         or raw["buildUnused"] is not True
     ):

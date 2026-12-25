@@ -967,6 +967,16 @@ class PlayDashboardClient:
         _require(type(review_filters) is dict, "The review filter was refused")
         warnings: list[str] = []
         edit = None
+        if review_filters:
+            try:
+                filter_reviews([], **review_filters)
+            except (PlayDashboardError, ValueError, TypeError) as error:
+                _require(False, str(error))
+        if review_sort is not None:
+            try:
+                sort_reviews([], review_sort)
+            except (PlayDashboardError, ValueError, TypeError) as error:
+                _require(False, str(error))
         temporary = {"created": False, "deleted": False, "consented": edit_consent}
         base = {
             "packageName": package,
