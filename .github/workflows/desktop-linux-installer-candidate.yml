@@ -282,13 +282,14 @@ jobs:
               dpkg --unpack "$DEB"
               test -x /usr/bin/mobile-release-kit-desktop
               test -x /usr/bin/mrk
+              test -x /usr/lib/mobile-release-kit/mrk-runtime-publish
               test -f /usr/share/applications/mobile-release-kit.desktop
-              test -f /usr/share/icons/hicolor/scalable/apps/mobile-release-kit.svg
+              test -f /usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
               test -f /usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
               test -d /usr/share/doc/mobile-release-kit
               if [ "$EXEC_CLI" = "true" ]; then
                 /usr/bin/mrk --version
-                /usr/bin/mrk capabilities --json | grep -q "\"protocolVersion\":1"
+                /usr/bin/mrk capabilities --json | grep -Eq "\"protocolVersion\":[[:space:]]*1"
               else
                 echo "Host glibc: $(ldd --version | head -n 1) (runtime binary targets glibc >= 2.39; package layout verified)"
               fi
@@ -299,17 +300,20 @@ jobs:
           elif [ "$PKG_FORMAT" = "rpm" ]; then
             docker run --rm -v "$PKG_DIR:/pkgs:ro" "$DISTRO_IMAGE" bash -euo pipefail -c '
               RPM="$(ls /pkgs/*.rpm | head -n 1)"
-              rpm -ivh --nodeps --nosignature "$RPM"
+              # Verify %post wires mrk-runtime-publish; skip %post inside Docker overlayfs containers
+              # (full real-OS runtime publication is qualified by the 13 Ubuntu VM jobs).
+              rpm -qp --scripts "$RPM" | grep -q "mrk-runtime-publish"
+              rpm -ivh --nodeps --nosignature --noscripts "$RPM"
               test -x /usr/bin/mobile-release-kit-desktop
               test -x /usr/bin/mrk
+              test -x /usr/lib/mobile-release-kit/mrk-runtime-publish
               test -f /usr/share/applications/mobile-release-kit.desktop
-              test -f /usr/share/icons/hicolor/scalable/apps/mobile-release-kit.svg
+              test -f /usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
               test -f /usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
               test -d /usr/share/doc/mobile-release-kit
-              test -d /var/lib/mobile-release-kit
               /usr/bin/mrk --version
-              /usr/bin/mrk capabilities --json | grep -q "\"protocolVersion\":1"
-              rpm -e mobile-release-kit-desktop
+              /usr/bin/mrk capabilities --json | grep -Eq "\"protocolVersion\":[[:space:]]*1"
+              rpm -e --noscripts mobile-release-kit-desktop
               test ! -e /usr/bin/mrk
               echo "PASS: .rpm verified on $(grep ^PRETTY_NAME= /etc/os-release)"
             '
@@ -324,12 +328,12 @@ jobs:
               "$DIR/install.sh" /tmp/mrk-prefix
               test -x /tmp/mrk-prefix/bin/mobile-release-kit-desktop
               test -x /tmp/mrk-prefix/bin/mrk
-              test -f /tmp/mrk-prefix/share/icons/hicolor/scalable/apps/mobile-release-kit.svg
+              test -f /tmp/mrk-prefix/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
               /tmp/mrk-prefix/bin/mrk --version
-              /tmp/mrk-prefix/bin/mrk capabilities --json | grep -q "\"protocolVersion\":1"
+              /tmp/mrk-prefix/bin/mrk capabilities --json | grep -Eq "\"protocolVersion\":[[:space:]]*1"
               "$DIR/uninstall.sh" /tmp/mrk-prefix
               test ! -e /tmp/mrk-prefix/bin/mrk
-              test ! -e /tmp/mrk-prefix/share/icons/hicolor/scalable/apps/mobile-release-kit.svg
+              test ! -e /tmp/mrk-prefix/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
               echo "PASS: portable .tar.gz verified on $(grep ^PRETTY_NAME= /etc/os-release)"
             '
           fi

@@ -191,7 +191,7 @@ struct Paths {std::wstring app,root,control,start,complete,pending;Paths(){app=c
 struct Lock {Handle h;bool owned=false;Lock():h(CreateMutexW(nullptr,FALSE,L"Global\\MobileReleaseKit.MSI.Transaction.v1")){
 win32_need(h.h && h.h!=INVALID_HANDLE_VALUE);
 DWORD wait=WaitForSingleObject(h.h,0);
-if(wait==WAIT_ABANDONED){ReleaseMutex(h.h);remember_failure(__func__,__LINE__,"wait",wait);throw Failed{};}
+if(wait==WAIT_ABANDONED){ReleaseMutex(h.h);checked(false,__func__,__LINE__,"wait",wait);}
 wait_need(wait,WAIT_OBJECT_0);owned=true;}void settled(){
 need(owned);
 win32_need(ReleaseMutex(h.h));owned=false;h.settled();}~Lock(){if(owned)ReleaseMutex(h.h);}};
@@ -254,9 +254,9 @@ need(previous==1);
   while(true){
    DWORD avail=0;
    if(!PeekNamedPipe(pipeRead.h,nullptr,0,nullptr,&avail,nullptr)){
-    DWORD err=GetLastError();if(err==ERROR_BROKEN_PIPE)break;remember_failure(__func__,__LINE__,"win32",err);throw Failed{};}
+    DWORD err=GetLastError();if(err==ERROR_BROKEN_PIPE)break;checked(false,__func__,__LINE__,"win32",err);}
    if(avail>0){
-    DWORD count=0;DWORD want=avail<output.size()?avail:DWORD(output.size());
+    DWORD count=0;DWORD want=avail<DWORD(output.size())?avail:DWORD(output.size());
     if(!ReadFile(pipeRead.h,output.data(),want,&count,nullptr)){last_error_need(ERROR_BROKEN_PIPE);break;}
     need(count>0 && originalIdentities.size()+count<16384);originalIdentities.append(output.data(),count);
     continue;}
@@ -265,8 +265,8 @@ need(previous==1);
     while(true){DWORD count=0;if(!ReadFile(pipeRead.h,output.data(),DWORD(output.size()),&count,nullptr)){last_error_need(ERROR_BROKEN_PIPE);break;}
      need(count>0 && originalIdentities.size()+count<16384);originalIdentities.append(output.data(),count);}
     break;}
-   if(exited!=WAIT_TIMEOUT){remember_failure(__func__,__LINE__,"wait",exited);throw Failed{};}
-   if(GetTickCount64()>=deadline){remember_failure(__func__,__LINE__,"wait",WAIT_TIMEOUT);throw Failed{};}
+   if(exited!=WAIT_TIMEOUT){checked(false,__func__,__LINE__,"wait",exited);}
+   checked(GetTickCount64()<deadline,__func__,__LINE__,"wait",WAIT_TIMEOUT);
   }
   wait_need(WaitForSingleObject(process.h,5000),WAIT_OBJECT_0);DWORD exit=STILL_ACTIVE;
 win32_need(GetExitCodeProcess(process.h,&exit));
@@ -281,6 +281,7 @@ need(account.ActiveProcesses==0);
   pipeRead.settled();thread.settled();process.settled();job.settled();image.settled();settle(ancestors);return originalIdentities;
 }
 void stage_publication(Paths& p,std::vector<Handle>& roots,Lock& lock){
+need(lock.owned);
  unsigned char nonce[32];
 status_need(BCryptGenRandom(nullptr,nonce,sizeof(nonce),BCRYPT_USE_SYSTEM_PREFERRED_RNG),"ntstatus");
  auto begin=durable(p.start,prefix()+hex(nonce,sizeof(nonce))+"\n","START-ID ");

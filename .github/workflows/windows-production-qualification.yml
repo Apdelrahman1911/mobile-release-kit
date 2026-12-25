@@ -196,6 +196,18 @@ jobs:
             --source-tree $tree `
             --output "$env:RUNNER_TEMP\mrk-msi-build"
           if ($LASTEXITCODE) { throw 'Real MSI build failed' }
+      - name: Dump native MSI build failure diagnostics
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($dir in @("$env:RUNNER_TEMP\mrk-msi-build\logs", "$env:RUNNER_TEMP\mrk-msi-build\msi\command-logs")) {
+            if (Test-Path -LiteralPath $dir -PathType Container) {
+              Get-ChildItem -LiteralPath $dir -File | Sort-Object LastWriteTime | ForEach-Object {
+                Write-Host "=== $($_.FullName) ==="
+                Get-Content -LiteralPath $_.FullName -Tail 80 -ErrorAction SilentlyContinue
+              }
+            }
+          }
       - name: Test #81 elevated allowlist and #37 native Windows DPAPI vault
         shell: pwsh
         run: |
