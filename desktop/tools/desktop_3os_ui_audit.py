@@ -84,16 +84,16 @@ def load_ui_client(action_dir: Path, connection_path: Path, token_path: Path, ex
     return connection, client
 
 
-def call_cmd(client, name: str, **params):
+def call_cmd(client, command_name: str, /, **params):
     try:
-        return client.command(name, params)
+        return client.command(command_name, params)
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def require_cmd(client, name: str, **params):
-    resp = call_cmd(client, name, **params)
-    require(bool(resp.get("ok")), f"{name}-failed:{resp.get('error')}")
+def require_cmd(client, command_name: str, /, **params):
+    resp = call_cmd(client, command_name, **params)
+    require(bool(resp.get("ok")), f"{command_name}-failed:{resp.get('error')}")
     return resp
 
 

@@ -1085,9 +1085,9 @@ main input[type="checkbox"], main input[type="radio"] { accent-color: var(--mrk-
 .field-label-row { margin-bottom: 6px; }
 .field-bottom p { color: var(--mrk-muted-foreground); font-size: 11.5px; }
 .requiredness { font-size: 11px; }
-.search-field { background: var(--mrk-card); border-color: var(--mrk-border); border-radius: 8px; padding: 7px 10px; }
+.search-field { background: var(--mrk-card); border-color: var(--mrk-border); border-radius: 8px; padding: 4px 10px; }
 main .search-field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-.search-field input { border: 0; box-shadow: none; background: transparent; min-height: auto; padding: 0; margin: 0; }
+.search-field input { border: 0; box-shadow: none; background: transparent; min-height: 26px; padding: 0; margin: 0; }
 .search-field:focus-within { outline: 2px solid var(--mrk-ring); outline-offset: 2px; }
 main .search-field input:focus,
 .search-field input:focus { outline: none; border-color: transparent; }

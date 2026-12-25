@@ -410,13 +410,9 @@ function DashboardHeader({ store, state, app, versions }: {
             <select id={selectId} value={current} disabled={apps.status === 'loading'}
               onChange={(event) => store.selectApp(event.target.value || null)}>
               <option value="">{apps.status === 'loading' ? 'Loading apps…' : 'Choose an app'}</option>
-              {apps.items.map((item) => {
-                const name = appName(item);
-                const duplicateName = apps.items.filter((other) => appName(other) === name).length > 1;
-                return (
-                  <option key={item.id} value={item.id}>{name}{duplicateName && appBundleId(item) ? ` · ${appBundleId(item)}` : ''}</option>
-                );
-              })}
+              {apps.items.map((item) => (
+                <option key={item.id} value={item.id}>{appName(item)}{appBundleId(item) ? ` · ${appBundleId(item)}` : ''}</option>
+              ))}
             </select>
           </div>
         </div>
