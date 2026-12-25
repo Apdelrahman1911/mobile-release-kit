@@ -40,7 +40,7 @@ export function LocalStorePreflight({state,controller,compact=false,onCredential
  return <section className="card" aria-label={`Local ${store} access check`}>
   <div className="inline-heading"><h2>{store} access · This computer</h2>{compact&&<button onClick={onShow}>Show check</button>}</div>
   {!compact&&<>
-   <p>Check that this Mac can access your saved {apple?'iOS app in App Store Connect':'Android app in Google Play'}. Uses your assigned {apple?'App Store Connect key':'service-account file'} and bundled release tools; no GitHub connection is needed.</p>
+   <p>Check that {apple ? 'this Mac' : 'this computer'} can access your saved {apple?'iOS app in App Store Connect':'Android app in Google Play'}. Uses your assigned {apple?'App Store Connect key':'service-account file'} and bundled release tools; no GitHub connection is needed.</p>
    {apple?<details><summary>Help: where do I get the Apple key and IDs?</summary>
     <p>In App Store Connect → Users and Access → Integrations → App Store Connect API, an Account Holder or Admin can create a team API key with permission to read this app. Download its private .p8 file and copy the Key ID and Issuer ID shown there. Apple allows the private-key download only once; keep your original safe.</p>
     <p>In Credentials choose This computer → iOS → Store (or Full), use Select File for the P8, enter the matching Key ID (10 uppercase letters/digits) and Issuer ID (UUID), then keep and assign the key. All three are required. This is not your Developer ID certificate, notarization configuration or provisioning profile.</p>

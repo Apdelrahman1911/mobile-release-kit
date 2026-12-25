@@ -75,12 +75,25 @@ function Kpi({ label, value, detail }: { label: string; value: string | number; 
 }
 
 function KpiGrid({ kpis }: { kpis: UnifiedStoreKpis }) {
+  const attentionParts: string[] = [];
+  if (kpis.unansweredReviews > 0) {
+    attentionParts.push(`${kpis.unansweredReviews.toLocaleString()} unanswered ${kpis.unansweredReviews === 1 ? 'review' : 'reviews'}`);
+  }
+  if (kpis.warningCount > 0 || attentionParts.length === 0) {
+    attentionParts.push(`${kpis.warningCount} ${kpis.warningCount === 1 ? 'warning' : 'warnings'}`);
+  }
+  if (kpis.taskCount > 0 || attentionParts.length < 2) {
+    attentionParts.push(`${kpis.taskCount} ${kpis.taskCount === 1 ? 'task' : 'tasks'}`);
+  }
+  if (kpis.issueCount > 0 || attentionParts.length < 3) {
+    attentionParts.push(`${kpis.issueCount} ${kpis.issueCount === 1 ? 'issue' : 'issues'}`);
+  }
   return <div className="unified-kpis" aria-label="Store portfolio key figures">
     <Kpi label="Apps" value={kpis.totalApps} detail={`${kpis.appleApps} App Store · ${kpis.googleApps} Google Play`} />
     <Kpi label="Live" value={kpis.liveApps} detail={`${kpis.inReviewApps} in review · ${kpis.pendingReleaseApps} pending`} />
     <Kpi label="Reviews" value={kpis.totalReviews.toLocaleString()} detail={`${kpis.unansweredReviews.toLocaleString()} unanswered`} />
     <Kpi label="Average rating" value={kpis.averageRating === null ? 'Not reported' : `${kpis.averageRating} / 5`} detail={kpis.averageRating === null ? 'No rated app reported' : 'Weighted by reported review counts'} />
-    <Kpi label="Attention" value={kpis.needsAttentionApps} detail={`${kpis.warningCount} warnings · ${kpis.taskCount} tasks · ${kpis.issueCount} issues`} />
+    <Kpi label="Attention" value={kpis.needsAttentionApps} detail={attentionParts.join(' · ')} />
   </div>;
 }
 

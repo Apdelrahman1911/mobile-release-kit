@@ -25,6 +25,9 @@
   gap: 14px;
   margin: 0 0 22px;
 }
+@media (min-width: 640px) and (max-width: 1120px) {
+  .rp-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .rp-kpi-grid-compact { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 .rp-kpi, .rp-stat {
   min-width: 0;

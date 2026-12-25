@@ -98,7 +98,7 @@ html { scroll-padding-top: 68px; }
 
 /* Workspace and project switcher */
 
-.shell-switcher { flex-shrink: 0; padding: 11px 11px 3px; }
+.shell-switcher { flex-shrink: 0; padding: 11px 11px 10px; border-bottom: 1px solid var(--shell-border); }
 
 .shell-switcher-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 5px 7px; }
 .shell-switcher-label { color: var(--shell-subtle); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }

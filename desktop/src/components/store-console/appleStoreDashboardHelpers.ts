@@ -560,8 +560,8 @@ export function reviewStatistics(reviews: readonly AscItem[]): AscReviewStatisti
 }
 
 export function metricValue(item: AscItem | null | undefined): string {
-  const value = itemNumber(item, 'value', 'metricValue', 'count');
-  if (value === null) return itemText(item, 'value', 'metricValue', 'count') || '—';
+  const value = itemNumber(item, 'value', 'metricValue', 'latestValue', 'count');
+  if (value === null) return itemText(item, 'value', 'metricValue', 'latestValue', 'count') || '—';
   return formatNumber(value);
 }
 

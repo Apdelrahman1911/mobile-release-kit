@@ -97,7 +97,7 @@ export function GitHubConnection({ state, controller, onHelp, repositoryInput, o
         <button type="submit" className="button primary"><Icon name="key" size={17} />Connect for read-only observations</button>
       </form>}
         {!entryReady && <button type="button" className="button secondary" disabled aria-describedby={reasonId}><Icon name="key" size={17} />Token connection unavailable</button>}
-        <p className="save-note">Browser/device-code sign-in inside this app is not available. Disconnecting here does not revoke a token on GitHub.</p>
+        <p className="save-note">Use the GitHub Account card above for Device Flow sign-in, or enter a session-only token here. Disconnecting here does not revoke a token on GitHub.</p>
       </details>
       {state.helpState !== 'current' && <p className="review-caution" role="status">{state.helpState === 'previous' ? 'Previously loaded help is retained for reading only; it does not enable entry.' : 'Core connection help is unavailable; entry remains disabled.'}</p>}
       <details className="progressive-disclosure">

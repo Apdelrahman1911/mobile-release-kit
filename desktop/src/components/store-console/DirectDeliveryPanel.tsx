@@ -56,6 +56,17 @@ export function sanitizeDirectDeliveryError(err: unknown): string {
   return normalized.length > 300 ? `${normalized.slice(0, 297)}...` : normalized;
 }
 
+function cleanConfigId(value: string): string {
+  const trimmed = value.trim();
+  return !trimmed || trimmed.toLowerCase() === 'not configured' ? '' : trimmed;
+}
+
+function verificationBadgeLabel(status: string): string {
+  if (status === 'unverified_until_live_64') return 'Unverified API 4.1';
+  if (status === 'cross-platform-rest-ready-awaiting-live-64') return 'Cross-platform REST';
+  return status;
+}
+
 export function DirectDeliveryPanel({
   androidApplicationId,
   iosBundleId: _iosBundleId,
@@ -63,14 +74,16 @@ export function DirectDeliveryPanel({
   preview,
   onOpenAccounts,
 }: DirectDeliveryPanelProps) {
+  const initialAndroidId = cleanConfigId(androidApplicationId);
+  const initialIosAppId = cleanConfigId(iosAppStoreAppId);
   const [provider, setProvider] = useState<Provider>('google-play');
-  const [packageName, setPackageName] = useState(androidApplicationId);
+  const [packageName, setPackageName] = useState(initialAndroidId);
   const [track, setTrack] = useState('internal');
   const [releaseStatus, setReleaseStatus] = useState('draft');
   const [artifactKind, setArtifactKind] = useState<'aab' | 'apk'>('aab');
   const [artifactPath, setArtifactPath] = useState('');
 
-  const [appId, setAppId] = useState(iosAppStoreAppId.trim());
+  const [appId, setAppId] = useState(initialIosAppId);
   const [ascOperation, setAscOperation] = useState<AscOperation>('testflight-beta-notes');
   const [versionString, setVersionString] = useState('1.0.0');
   const [betaLocalizationId, setBetaLocalizationId] = useState('');
@@ -88,12 +101,13 @@ export function DirectDeliveryPanel({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (androidApplicationId && !packageName) setPackageName(androidApplicationId);
+    const clean = cleanConfigId(androidApplicationId);
+    if (clean && !packageName) setPackageName(clean);
   }, [androidApplicationId, packageName]);
 
   useEffect(() => {
-    const trimmed = iosAppStoreAppId.trim();
-    if (trimmed && !appId) setAppId(trimmed);
+    const clean = cleanConfigId(iosAppStoreAppId);
+    if (clean && !appId) setAppId(clean);
   }, [iosAppStoreAppId, appId]);
 
   useEffect(() => {
@@ -164,6 +178,9 @@ export function DirectDeliveryPanel({
           const warnings: string[] = [];
           if (provider === 'google-play' && track === 'production' && releaseStatus !== 'draft') {
             blockers.push('production-requires-draft-only');
+          }
+          if (provider === 'app-store-connect' && !/^[0-9]{1,20}$/.test(appId.trim())) {
+            blockers.push('asc-numeric-app-id-required');
           }
           if (provider === 'app-store-connect' && ascOperation === 'ipa-build-upload') {
             if (!allowUnverifiedIpa) {
@@ -372,7 +389,8 @@ export function DirectDeliveryPanel({
         <div className="session-progress direct-delivery-status" role="status">
           <div className="button-row">
             <Badge tone={preflight.ready ? 'neutral' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
-            <Badge>{preflight.verificationStatus}</Badge>
+            <Badge>{verificationBadgeLabel(preflight.verificationStatus)}</Badge>
+            <code className="technical-only">{preflight.verificationStatus}</code>
           </div>
           {preflight.blockers.length > 0 && (
             <p className="review-caution">Blockers: {preflight.blockers.join(', ')}</p>
@@ -388,7 +406,7 @@ export function DirectDeliveryPanel({
           <div className="button-row">
             <Badge>Prepared · single-use digest</Badge>
             <Badge>{prepared.releaseMode}</Badge>
-            <Badge>{prepared.verificationStatus}</Badge>
+            <code className="technical-only">{prepared.verificationStatus}</code>
           </div>
           <p className="save-note">
             Target: <code>{prepared.target}</code> · App: <code>{prepared.appIdentifier}</code>

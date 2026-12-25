@@ -233,13 +233,13 @@ export function MetadataImagesEditor({ state, controller, session, onShowProject
         <span className="listing-counter"><strong>{localeCount}</strong>{localeCount === 1 ? 'saved locale' : 'saved locales'}</span>
         <span className="listing-counter"><strong>{state.choices.length}</strong>{state.choices.length === 1 ? 'image slot' : 'image slots'}</span>
         <span className="listing-counter"><strong>{limits ? limits.maxFiles : '—'}</strong>files per batch</span>
-        <span className="listing-counter"><strong>{limits ? `${limits.maxFileBytes / 1024 / 1024} MiB` : '—'}</strong>per file</span>
+        <span className="listing-counter"><strong>{limits ? `${limits.maxFileBytes / 1024 / 1024} MiB` : '—'}</strong>max per file</span>
       </div>
-      {state.mode !== 'native' && <p className="review-caution">Native image selection and writing are unavailable here. Browser preview has no file input, image-byte transport, CLI or raw-path escape.</p>}
+      {state.mode !== 'native' && <p className="review-caution">Image selection and file writes require the installed desktop app.</p>}
       {state.catalogError && <ErrorNotice error={state.catalogError} title="Shared image guide unavailable" />}
       {!state.catalog && <div className="button-row"><button type="button" className="button small secondary" disabled={state.mode !== 'native' || state.catalogPending}
         onClick={() => void controller.loadCatalog()}>{state.catalogPending ? 'Loading shared image guide…' : 'Reload shared image guide'}</button>
-        <span>Catalogue DATA does not qualify the native picker or writer.</span></div>}
+        <span className="save-note">Catalog guidance does not authorize native file selection or writes.</span></div>}
       <AgentMetadataImagesPreparation controller={controller} state={state} />
       <div className="image-picker-grid">
         <div><label htmlFor={platformId}>Listing platform <FieldHelp state={state} id="platform" onHelp={onHelp} /></label>
@@ -252,11 +252,11 @@ export function MetadataImagesEditor({ state, controller, session, onShowProject
             <option value="" disabled>Choose a saved locale</option>{locales.map((row) => <option value={row.locale} key={row.key}>{row.locale}</option>)}</select><FieldHint state={state} id="locale" /></div>
         <div><label htmlFor={typeId}>Image slot / Apple device size <FieldHelp state={state} id="assetType" onHelp={onHelp} /></label>
           <select id={typeId} value={state.selectedType ?? ''} disabled={!types.length || state.mode !== 'native'} onChange={(event) => controller.selectAssetType(event.target.value)}>
-            <option value="" disabled>Choose a catalogue image type</option>{types.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}</select>
+            <option value="" disabled>Choose an image type</option>{types.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}</select>
           <FieldHint state={state} id="assetType" />{type && <p>{type.description}</p>}</div>
       </div>
       <p className="save-note">These choices come from saved settings for {session?.project.name ?? 'the registered project'}, not the configuration draft.
-        Add missing platforms/locales above and save them before selecting images.</p>
+        Add missing platforms or locales in Locale settings and save them before selecting images.</p>
       {limits && <p>Native capture limit: {limits.maxFiles} files, {limits.maxFileBytes / 1024 / 1024} MiB per file, {limits.maxBatchBytes / 1024 / 1024} MiB total.
         No batch is truncated or partly imported to fit.</p>}
       <div className="button-row"><button type="button" className="button primary" disabled={chooseReason !== null} onClick={() => controller.choose()}>

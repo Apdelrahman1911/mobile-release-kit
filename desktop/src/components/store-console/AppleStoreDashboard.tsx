@@ -397,7 +397,7 @@ function DashboardHeader({ store, state, app, versions }: {
     <header className="asc-hero">
       <div className="asc-hero__copy">
         <p className="asc-eyebrow">App Store Connect</p>
-        <h1>Store console</h1>
+        <h2>{app ? appName(app) : 'App Store Connect'}</h2>
         <p>Choose an app to see its versions and customer reviews.</p>
       </div>
       <div className="asc-portfolio">
@@ -410,9 +410,13 @@ function DashboardHeader({ store, state, app, versions }: {
             <select id={selectId} value={current} disabled={apps.status === 'loading'}
               onChange={(event) => store.selectApp(event.target.value || null)}>
               <option value="">{apps.status === 'loading' ? 'Loading apps…' : 'Choose an app'}</option>
-              {apps.items.map((item) => (
-                <option key={item.id} value={item.id}>{appName(item)}{appBundleId(item) ? ` · ${appBundleId(item)}` : ''}</option>
-              ))}
+              {apps.items.map((item) => {
+                const name = appName(item);
+                const duplicateName = apps.items.filter((other) => appName(other) === name).length > 1;
+                return (
+                  <option key={item.id} value={item.id}>{name}{duplicateName && appBundleId(item) ? ` · ${appBundleId(item)}` : ''}</option>
+                );
+              })}
             </select>
           </div>
         </div>
@@ -782,7 +786,7 @@ function ReviewDistribution({ items, onSelectRating }: {
       <ul className="asc-distribution">
         {distribution.ratings.map((bucket) => (
           <li key={bucket.rating}>
-            <button type="button" onClick={() => onSelectRating(bucket.rating)}
+            <button type="button" className="asc-distribution__row" onClick={() => onSelectRating(bucket.rating)}
               aria-label={`${bucket.rating} star, ${formatNumber(bucket.count)} ${bucket.count === 1 ? 'review' : 'reviews'} (${bucket.percent} percent). Filter reviews`}>
               <span className="asc-distribution__label">{bucket.rating} star</span>{' '}
               <span className="asc-distribution__track" aria-hidden="true">
@@ -1031,7 +1035,7 @@ function MonetizationTab({ store, appId }: {
             <div className="asc-card-grid">
               {items.map((item) => (
                 <article className="asc-mini-card" key={item.id}>
-                  <div><strong>{itemText(item, 'referenceName', 'productId', 'name', 'inAppPurchaseType') || `Purchase ${item.id}`}</strong>
+                  <div><strong>{itemText(item, 'referenceName', 'name', 'productId', 'inAppPurchaseType') || `Purchase ${item.id}`}</strong>
                     {itemText(item, 'state', 'status', 'inAppPurchaseType') && <Badge value={itemText(item, 'state', 'status', 'inAppPurchaseType')} />}</div>
                   <code>{itemText(item, 'productId') || item.id}</code>
                   <DetailList item={item} omit={['id', 'referenceName', 'productId', 'name', 'state', 'status', 'type', 'inAppPurchaseType']} />
@@ -1255,7 +1259,7 @@ function AnalyticsTab({ store, appId }: {
                 const first = rows[0];
                 return (
                   <article className="asc-mini-card asc-metric" key={item.id}>
-                    <span>{itemText(item, 'name', 'title', 'metric', 'metricCategory') || humanizeField(item.id)}</span>
+                    <span>{humanizeField(itemText(item, 'name', 'title', 'metric', 'metricCategory') || item.id)}</span>
                     {first
                       ? (
                         <>
@@ -1372,7 +1376,7 @@ function CapabilitiesTab({ store, appId, app }: {
                       )}
                       {roles.length > 0 && (
                         <div className="asc-chip-list" aria-label={`Roles for ${label}`}>
-                          {roles.map((role) => <span className="asc-chip" key={role}><strong>{role}</strong></span>)}
+                          {roles.map((role) => <span className="asc-role-pill" key={role}>{role}</span>)}
                         </div>
                       )}
                       {stringList(item.endpoints).map((endpoint) => (
@@ -1477,6 +1481,7 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
     }
   };
   const publish = prepared.kind === 'publish-response';
+  const appRecord = findById(store.getSnapshot().apps.items, prepared.appId);
   const review = store.resource('reviews', { appId: prepared.appId }).items.find((item) => item.id === prepared.reviewId);
   return (
     <div className="asc-dialog-backdrop" onMouseDown={(event) => {
@@ -1484,11 +1489,16 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
     }} onKeyDown={onKeyDown}>
       <div className="asc-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}
         ref={dialogRef} tabIndex={-1}>
-        <p className="asc-eyebrow">{success ? 'Completed' : 'Review then explicitly approve'}</p>
-        <h2 id={titleId}>
-          {success ? (publish ? 'Response submitted' : 'Response deleted')
-            : (publish ? 'Review response before publishing' : 'Review response before deleting')}
-        </h2>
+        <div className="asc-dialog__head">
+          <div>
+            <p className="asc-eyebrow">{success ? 'Completed' : 'Review then explicitly approve'}</p>
+            <h2 id={titleId}>
+              {success ? (publish ? 'Response submitted' : 'Response deleted')
+                : (publish ? 'Review response before publishing' : 'Review response before deleting')}
+            </h2>
+          </div>
+          <button type="button" className="icon-button" aria-label="Close review approval" disabled={submitting} onClick={close}>×</button>
+        </div>
         <p id={descriptionId}>
           {success
             ? mutation.message
@@ -1497,8 +1507,8 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
               : 'Approve deletion to remove this developer response.'}
         </p>
         <dl className="asc-detail-list">
-          <div><dt>App</dt><dd>{prepared.appId}</dd></div>
-          <div><dt>Review</dt><dd>{prepared.reviewId ?? 'Not returned'}</dd></div>
+          <div><dt>App</dt><dd>{appRecord ? `${appName(appRecord)} (${prepared.appId})` : prepared.appId}</dd></div>
+          <div><dt>Review</dt><dd>{review ? [itemText(review, 'title'), itemText(review, 'reviewerNickname')].filter(Boolean).join(' · ') || prepared.reviewId : (prepared.reviewId ?? 'Not returned')}<code className="technical-only"> {prepared.reviewId}</code></dd></div>
           {review && <div><dt>Customer review</dt><dd>
             <strong>{itemText(review, 'title')}</strong>
             <p>{itemText(review, 'body')}</p>
@@ -1522,11 +1532,12 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
               : 'I reviewed the app and the exact response to delete.'}</span>
           </label>
         )}
+        {!success && !error && <p className="asc-note">No automatic retry occurs. If the reply is uncertain, refresh before preparing another change.</p>}
         <div className="asc-dialog__actions">
           {success || error
             ? <button type="button" className="asc-button asc-button--secondary" onClick={close}>Done</button>
             : <>
-              <button type="button" className="asc-button asc-button--quiet" disabled={submitting} onClick={close}>Cancel</button>
+              <button type="button" className="asc-button asc-button--secondary" disabled={submitting} onClick={close}>Cancel</button>
               <button type="button"
                 className={`asc-button ${publish ? 'asc-button--primary' : 'asc-button--danger'}`}
                 disabled={!reviewed || submitting}
@@ -1535,7 +1546,6 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
               </button>
             </>}
         </div>
-        {!success && !error && <p className="asc-note">No automatic retry occurs. If the reply is uncertain, refresh before preparing another change.</p>}
       </div>
     </div>
   );

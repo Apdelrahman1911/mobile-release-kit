@@ -41,9 +41,11 @@ export function GitHubActivity({ controller, state, branchSuggestion = null, com
       {compact && onShow && <button type="button" className="button small" onClick={onShow}>Show GitHub activity</button>}
     </div>
     {!compact && <>
-      <label htmlFor={`${id}-branch`}>Branch (optional)</label>
-      <input id={`${id}-branch`} value={state.branchDraft} maxLength={200} disabled={!!busy} placeholder="All branches" onChange={e => controller.setBranch(e.target.value)} />
-      <p className="save-note">Leave blank for recent activity across the repository. Enter a branch name such as main, not a URL. A branch filter shows this repository’s own branch, not a fork with the same name.</p>
+      <div className="form-field">
+        <div className="field-label-row"><label htmlFor={`${id}-branch`}>Branch (optional)</label></div>
+        <input id={`${id}-branch`} value={state.branchDraft} maxLength={200} disabled={!!busy} placeholder="All branches" onChange={e => controller.setBranch(e.target.value)} />
+        <p className="save-note">Leave blank for recent activity across the repository. Enter a branch name such as main, not a URL. A branch filter shows this repository’s own branch, not a fork with the same name.</p>
+      </div>
       {branchSuggestion && <button type="button" className="button small secondary" disabled={!!busy} onClick={() => controller.setBranch(branchSuggestion)}>Use last-read local branch: {branchSuggestion}</button>}
       {branchSuggestion && <p className="save-note">This suggestion is from your last local Git read, not a new GitHub check.</p>}
       {reason && <p className="save-note" role="status">{reason}</p>}

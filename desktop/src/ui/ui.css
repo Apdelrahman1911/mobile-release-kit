@@ -1531,12 +1531,12 @@
 .command-palette .ui-modal__surface { gap: 0; padding: 0; }
 .command-search { padding: .8rem 1rem; border-bottom: 1px solid var(--border); color: var(--muted-foreground); }
 .command-search input[role="combobox"] {
-  flex: 1; width: 0; min-width: 0; padding: .3rem 0; border: 0; outline: none;
+  flex: 1; width: 0; min-width: 0; padding: .35rem .55rem; border: 0; outline: none;
   box-shadow: none; background: transparent; color: var(--foreground); font-size: 14px;
 }
 .command-search input[role="combobox"]:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: 1px;
   border-radius: var(--radius-sm);
 }
 .command-option[aria-selected="true"] {
@@ -1558,7 +1558,7 @@
 .command-hints > span + span::before { content: "·" / ""; margin-inline-end: .5rem; }
 .command-hints kbd { background: var(--card); }
 .command-dismiss { border: 0; background: transparent; padding: 4px; cursor: pointer; }
-.command-list { max-height: min(23rem, calc(100dvh - 7rem)); overflow-y: auto; overscroll-behavior: contain; }
+.command-list { max-height: min(21.25rem, calc(100dvh - 8rem)); overflow-y: auto; overscroll-behavior: contain; }
 .command-list [role="group"] { padding: .35rem; }
 .command-list [role="group"] + [role="group"] { border-top: 1px solid var(--border); }
 .command-group-title { font-size: 12px; font-weight: 600; color: var(--muted-foreground); padding: .45rem .55rem; }

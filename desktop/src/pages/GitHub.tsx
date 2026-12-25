@@ -201,7 +201,7 @@ export function GitHub({ session, state, controller, loading, onReload, onNaviga
               <p>Branch protection is checked separately.</p>
               <div className="button-row">
                 <button type="button" className="button small secondary" onClick={() => onNavigate('settings')}>Review project settings<Icon name="arrow" size={15} /></button>
-                <button type="button" className="button small secondary" onClick={() => onNavigate('credentials')}>Open Credentials &amp; Signing<Icon name="arrow" size={15} /></button>
+                <button type="button" className="button small secondary" onClick={() => onNavigate('credentials')}>Open Signing &amp; accounts<Icon name="arrow" size={15} /></button>
               </div>
               <p className="github-scope-note technical-only">Credentials &amp; Signing shows current native input availability and scope. Local session assets are not automatically GitHub secrets. This passive preview never selects files or provisions secrets. The separate remote setup card can use eligible assigned inputs after explicit review and confirmation.</p>
             </div>

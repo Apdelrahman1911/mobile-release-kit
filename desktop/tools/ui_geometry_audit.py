@@ -138,7 +138,10 @@ def set_viewport(ui, width: int, height: int) -> None:
     time.sleep(0.12)
 
 
-def capture(ui, out_dir: Path, slug: str, findings: list[dict], *, screenshot: bool = True) -> dict:
+def capture(ui, out_dir: Path, slug: str, findings: list[dict], *, screenshot: bool = True, reset_scroll: bool = True) -> dict:
+    if reset_scroll:
+        ui.read("window.scrollTo(0, 0); const m = document.querySelector('main'); if (m) m.scrollTop = 0; return true;")
+        time.sleep(0.05)
     start = time.monotonic()
     metrics = ui.read(GEOMETRY_JS, slug)
     metrics["auditMs"] = round((time.monotonic() - start) * 1000, 1)
@@ -149,6 +152,16 @@ def capture(ui, out_dir: Path, slug: str, findings: list[dict], *, screenshot: b
         metrics["screenshot"] = png_path.name
     findings.append(metrics)
     return metrics
+
+
+def wait_for_page_ready(ui, page: str) -> None:
+    if page == "Project settings":
+        end = time.monotonic() + 8.0
+        while time.monotonic() < end:
+            ready = ui.read("return Boolean(document.querySelector('nav[aria-label=\"Configuration groups\"]'))")
+            if ready:
+                break
+            time.sleep(0.08)
 
 
 def set_theme(ui, theme_name: str) -> None:
@@ -178,13 +191,15 @@ def run_audit(ui, out_dir: Path) -> dict:
     for page in pages:
         t0 = time.monotonic()
         ui.page(page)
+        wait_for_page_ready(ui, page)
         timings[f"nav:{page}"] = round((time.monotonic() - t0) * 1000, 1)
         slug = "light-1280-" + slugify(page)
         capture(ui, out_dir, slug, findings, screenshot=True)
 
-        # Exercise AND screenshot EVERY tab on tabbed pages
+        # Exercise AND screenshot EVERY tab on tabbed pages (including default tab when GitHub auto-focuses Workflows & CI)
         if page in PAGE_TABS:
-            for tab in PAGE_TABS[page][1:]:
+            tabs_to_visit = PAGE_TABS[page] if page == "GitHub" else PAGE_TABS[page][1:]
+            for tab in tabs_to_visit:
                 ui.tab(tab)
                 time.sleep(0.1)
                 capture(ui, out_dir, f"{slug}--{slugify(tab)}", findings, screenshot=True)
@@ -220,6 +235,7 @@ def run_audit(ui, out_dir: Path) -> dict:
 
             # Google Play + all 6 sub-tabs + Play Review Reply Approval modal
             ui.tab("Google Play", '[aria-label="Store console views"] ')
+            ui.read("if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true;")
             time.sleep(0.15)
             capture(ui, out_dir, f"{slug}--google-play", findings, screenshot=True)
             for play_tab in PLAY_SECTIONS:
@@ -228,7 +244,7 @@ def run_audit(ui, out_dir: Path) -> dict:
                     const target = arguments[0];
                     const tabs = [...document.querySelectorAll('[aria-label="Google Play sections"] [role="tab"]')];
                     const hit = tabs.find(t => t.innerText.trim().startsWith(target));
-                    if (hit) hit.click();
+                    if (hit) { hit.click(); hit.blur(); }
                 """, play_tab)
                 time.sleep(0.12)
                 capture(ui, out_dir, f"{slug}--play--{slugify(play_tab)}", findings, screenshot=True)
@@ -301,6 +317,7 @@ def run_audit(ui, out_dir: Path) -> dict:
     set_theme(ui, "Dark")
     for page in pages:
         ui.page(page)
+        wait_for_page_ready(ui, page)
         slug = "dark-1280-" + slugify(page)
         capture(ui, out_dir, slug, findings, screenshot=True)
         if page == "Store Console":
@@ -314,6 +331,7 @@ def run_audit(ui, out_dir: Path) -> dict:
         set_viewport(ui, width, height)
         for page in ("Overview", "Build & release", "Store Console", "Project settings", "Build tools", "GitHub"):
             ui.page(page)
+            wait_for_page_ready(ui, page)
             slug = f"light-{tag}-" + slugify(page)
             capture(ui, out_dir, slug, findings, screenshot=True)
 

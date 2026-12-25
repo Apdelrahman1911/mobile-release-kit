@@ -2085,7 +2085,7 @@ export function App() {
     return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
-  const navigate = (next: Page) => { if (next !== page) gitLocal.beforeContextIntent(); externalObserver.beforeWorkspaceAction(); initialization.setVisible(next==='dashboard'); workflowEdit.setVisible(next==='github'); configEdit.setRecoveryVisible(next === 'settings' || next === 'metadata'); metadataText.setVisible(next === 'metadata'); metadataImages.setVisible(next === 'metadata'); versionEdit.setVisible(next === 'dashboard'); retirePathPicker(); artifactInspection.setVisible(next === 'artifacts'); offlinePreflight.setVisible(next === 'releases'); localStore.setVisible(next === 'releases'); localStorePrepare.setVisible(next === 'releases'); localStoreExecute.setVisible(next === 'releases'); localStoreReconcile.setVisible(next === 'releases'); localHistory.setVisible(next === 'releases'); appleProvisioning.setVisible(next === 'dashboard'); androidBuild.setVisible(next === 'releases'); androidBuild.setToolSetupVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); projectRecovery.setVisible(next === 'recovery'); iosArchive.setVisible(next === 'releases'); iosArchive.setRecoveryVisible(next === 'recovery'); diagnostics.setVisible(next === 'environment'); toolAcquisition.setVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); if (next !== 'settings') { setCliAccessReveal(0); setIdentityReveal(0); } setReleaseCheckFocus(null); setPage(next); if (next !== page) globalThis.scrollTo?.(0, 0); main.current?.focus({ preventScroll: true }); };
+  const navigate = (next: Page) => { if (next !== page) gitLocal.beforeContextIntent(); externalObserver.beforeWorkspaceAction(); initialization.setVisible(next==='dashboard'); workflowEdit.setVisible(next==='github'); configEdit.setRecoveryVisible(next === 'settings' || next === 'metadata'); metadataText.setVisible(next === 'metadata'); metadataImages.setVisible(next === 'metadata'); versionEdit.setVisible(next === 'dashboard'); retirePathPicker(); artifactInspection.setVisible(next === 'artifacts'); offlinePreflight.setVisible(next === 'releases'); localStore.setVisible(next === 'releases'); localStorePrepare.setVisible(next === 'releases'); localStoreExecute.setVisible(next === 'releases'); localStoreReconcile.setVisible(next === 'releases'); localHistory.setVisible(next === 'releases'); appleProvisioning.setVisible(next === 'dashboard'); androidBuild.setVisible(next === 'releases'); androidBuild.setToolSetupVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); projectRecovery.setVisible(next === 'recovery'); iosArchive.setVisible(next === 'releases'); iosArchive.setRecoveryVisible(next === 'recovery'); diagnostics.setVisible(next === 'environment'); toolAcquisition.setVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); if (next !== 'settings') { setCliAccessReveal(0); setIdentityReveal(0); } setReleaseCheckFocus(null); setPage(next); globalThis.scrollTo?.(0, 0); main.current?.scrollTo?.(0, 0); main.current?.focus({ preventScroll: true }); };
   const reviewCredentialChecks = (kind: 'offline' | 'android-signing' | 'store-access') => {
     if (savedCommandBusy() || diagnosticsOwnerReason(diagnostics.getSnapshot())) return;
     // Navigation selects a review only. The existing controller still owns
@@ -2434,9 +2434,9 @@ export function App() {
     : bootError ? bootError.message
       : info?.runtime.reason ?? (info?.runtime.state === 'available' ? 'Local engine connected. No browser fallback or mock engine is enabled.' : 'A trusted packaged runtime has not been supplied.');
   const savedConfigData = session?.snapshot?.config.data ?? null;
-  const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'));
-  const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'));
-  const configuredIosAppStoreAppId = textValue(getValue(savedConfigData, 'ios.appStoreAppId'));
+  const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'), '');
+  const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'), '');
+  const configuredIosAppStoreAppId = textValue(getValue(savedConfigData, 'ios.appStoreAppId'), '');
   const configurationSave = <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings' || page === 'metadata'} onReviewVersion={showVersionProject}
     onInspectRecovery={(projectId) => configEdit.inspectRecovery(projectId)} onRecoveryApply={(binding) => configEdit.applyRecovery(binding)}
     recoveryReason={workspace.selectedId ? configEdit.inspectRecoveryReason(workspace.selectedId) : 'Select an original registered project first.'}
@@ -2472,7 +2472,7 @@ export function App() {
         </button>
       </div>
       <div className="shell-switcher">
-        <div className="shell-switcher-head"><span className="shell-switcher-label">Workspace</span><span className="shell-switcher-count">{Object.keys(workspace.projects).length || 'No'} {Object.keys(workspace.projects).length === 1 ? 'project' : 'projects'}</span></div>
+        <div className="shell-switcher-head"><span className="shell-switcher-label">Project</span><span className="shell-switcher-count">{Object.keys(workspace.projects).length || 'No'} {Object.keys(workspace.projects).length === 1 ? 'project' : 'projects'}</span></div>
         <div className="shell-switcher-control">
           <span className="shell-switcher-icon"><Icon name="folder" size={16} /></span>
           <label className="sr-only" htmlFor="project-switch">Current project</label>

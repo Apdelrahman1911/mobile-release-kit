@@ -101,7 +101,7 @@ export function GuidedConfigurationFields({ catalog, session, preview, pathPicke
         {session.reviewRequest ? 'Checking draft…' : 'Check what’s needed'}
       </button>
     </div>
-    <p className="toolbar-reason" id={`${id}-review-reason`}>{reviewReason ?? (pending ? 'Finish the existing file selection before checking the draft.' :
+    <p className="standalone-note" id={`${id}-review-reason`}>{reviewReason ?? (pending ? 'Finish the existing file selection before checking the draft.' :
       'Checks your draft without saving files or checking tools or accounts.')}</p>
     {layout.attention.length > 0 && <div className="guided-config-attention" aria-label="Settings needing attention across all groups">
       {layout.sections.filter((section) => section.attention.length > 0).map((section) => <button type="button" className="text-button" key={section.id}
