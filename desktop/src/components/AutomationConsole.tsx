@@ -55,7 +55,7 @@ export function AutomationConsole({ storePreparation, storeAccess, localHistory,
   onReviewReadAccess: () => void;
   onShowReleases: () => void;
 }) {
-  const readState = readAccess.getSnapshot();
+  const readState = useSyncExternalStore(readAccess.subscribe, readAccess.getSnapshot, readAccess.getSnapshot);
   const readSummary = readAccess.summary();
   const preparation = useSyncExternalStore(storePreparation.subscribe, storePreparation.getSnapshot, storePreparation.getSnapshot);
   const store = useSyncExternalStore(storeAccess.subscribe, storeAccess.getSnapshot, storeAccess.getSnapshot);

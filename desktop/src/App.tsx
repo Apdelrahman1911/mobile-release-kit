@@ -157,7 +157,6 @@ import { LocalGitRead, LocalGitReadControls } from './components/LocalGitRead.ts
 import { GitHubConnectionController } from './githubConnectionController.ts';
 import { GitHubDeviceConnectionController } from './githubDeviceConnectionController.ts';
 import type { GitHubDeviceApi } from './githubDeviceConnectionProtocol.ts';
-import { GitHubDeviceConnection } from './components/GitHubDeviceConnection.tsx';
 import { GitHubGhEntryController } from './githubGhEntryController.ts';
 import type { GitHubGhApi } from './githubGhEntryProtocol.ts';
 import { GitHubPreflightController, githubPreflightOwnerReason } from './githubPreflightController.ts';
@@ -2053,7 +2052,7 @@ export function App() {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'b') return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]')) return;
       event.preventDefault();
       setSidebarCollapsed((collapsed) => !collapsed);
     };
@@ -2437,6 +2436,7 @@ export function App() {
   const savedConfigData = session?.snapshot?.config.data ?? null;
   const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'));
   const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'));
+  const configuredIosAppStoreAppId = textValue(getValue(savedConfigData, 'ios.appStoreAppId'));
   const configurationSave = <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings' || page === 'metadata'} onReviewVersion={showVersionProject}
     onInspectRecovery={(projectId) => configEdit.inspectRecovery(projectId)} onRecoveryApply={(binding) => configEdit.applyRecovery(binding)}
     recoveryReason={workspace.selectedId ? configEdit.inspectRecoveryReason(workspace.selectedId) : 'Select an original registered project first.'}
@@ -2624,7 +2624,6 @@ export function App() {
         {page !== 'environment' && <EnvironmentDiagnostics state={diagnosticsState} controller={diagnostics} compact onShow={() => navigate('environment')} />}
         {(page !== 'environment' || environmentState.platform !== 'android' || environmentState.operation !== 'build') &&
           <PrepareBuildEnvironment {...toolPreparationView} compact />}
-        {page !== 'github' && <GitHubDeviceConnection controller={githubDevice} compact onShow={() => navigate('github')} />}
         {page !== 'github' && <GitHubGhEntry controller={githubGhEntry} compact
           originalProjectName={githubGhState.originalProjectId ? workspace.projects[githubGhState.originalProjectId]?.project.name : undefined}
           onShow={() => navigate('github')} />}
@@ -2768,8 +2767,8 @@ export function App() {
             <GitHubConnection state={connectionState} controller={githubConnection} onHelp={setHelp} nativeBusyReason={savedCommandBusy()}
             repositoryInput={applicationRepository} onRepository={changeApplicationRepository} projectSelected={session !== null && !choosing}
             handoff={connectionHandoffRef.current}
-            ghEntry={<><GitHubGhEntry controller={githubGhEntry}
-              originalProjectName={githubGhState.originalProjectId ? workspace.projects[githubGhState.originalProjectId]?.project.name : undefined} /><GitHubDeviceConnection controller={githubDevice} /></>} />
+            ghEntry={<GitHubGhEntry controller={githubGhEntry}
+              originalProjectName={githubGhState.originalProjectId ? workspace.projects[githubGhState.originalProjectId]?.project.name : undefined} />} />
             {connectionState.helpState !== 'current' && <div className="button-row"><button type="button" className="button small secondary" disabled={loading} onClick={() => void bootstrap()}>Reload service and connection guidance</button></div>}
             <GitHubRepositoryCreate controller={repositoryCreate} state={repositoryCreateState} />
             <ProgressiveDisclosure title="Let a command-line tool do this" description="Optional. Give a command-line tool on this computer one-time permission for one GitHub action." needsAttention={!!agentGithubAction.ownerReason()}><AgentGithubActionAccess controller={agentGithubAction} /></ProgressiveDisclosure>
@@ -2879,7 +2878,7 @@ export function App() {
             onCredentials={() => navigate('credentials')} onSettings={() => navigate('settings')} onRecovery={() => navigate('recovery')} /><AgentIOSArchiveAccess controller={agentIOSArchive} archive={iosArchiveState} /></section>} />}
         {page === 'store-console' && (
           <Suspense fallback={<section className="card" aria-busy="true"><p>Loading Store Console…</p></section>}>
-            <LazyStoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} preview={preview} onNavigate={navigate} />
+            <LazyStoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} iosAppStoreAppId={configuredIosAppStoreAppId} preview={preview} onNavigate={navigate} />
           </Suspense>
         )}
         {page === 'artifacts' && <><Artifacts state={evidenceState} controller={releaseEvidence} inspectionState={artifactInspectionState} inspectionController={artifactInspection} projectName={session?.project.name ?? null} onHelp={setHelp} />

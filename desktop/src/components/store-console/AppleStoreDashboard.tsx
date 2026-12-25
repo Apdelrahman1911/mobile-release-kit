@@ -1449,7 +1449,7 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
     const trigger = returnFocus.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setReviewed(false);
     dialogRef.current?.focus();
-    return () => { trigger?.focus(); };
+    return () => { if (trigger?.isConnected) trigger.focus(); };
   }, [prepared.token, returnFocus]);
   const close = (): void => { store.discardPrepared(); };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -1463,7 +1463,11 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
       'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href]');
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
-    if (!first || !last) return;
+    if (!first || !last) {
+      event.preventDefault();
+      dialogRef.current?.focus();
+      return;
+    }
     if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
       event.preventDefault();
       last.focus();
@@ -1582,10 +1586,13 @@ export function AppleStoreDashboard({
   }, [store, state.apps.status, state.apps.items, state.apps.hasMore, state.selectedAppId]);
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const isRtl = typeof getComputedStyle === 'function' && getComputedStyle(event.currentTarget).direction === 'rtl';
+    const forwardKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+    const backwardKey = isRtl ? 'ArrowRight' : 'ArrowLeft';
     const current = ASC_TABS.indexOf(state.tab);
     let next = current;
-    if (event.key === 'ArrowRight') next = (current + 1) % ASC_TABS.length;
-    else if (event.key === 'ArrowLeft') next = (current - 1 + ASC_TABS.length) % ASC_TABS.length;
+    if (event.key === forwardKey) next = (current + 1) % ASC_TABS.length;
+    else if (event.key === backwardKey) next = (current - 1 + ASC_TABS.length) % ASC_TABS.length;
     else if (event.key === 'Home') next = 0;
     else if (event.key === 'End') next = ASC_TABS.length - 1;
     else return;

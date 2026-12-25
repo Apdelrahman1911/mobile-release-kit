@@ -31,13 +31,35 @@ interface PreparedData {
 export interface DirectDeliveryPanelProps {
   androidApplicationId: string;
   iosBundleId: string;
+  iosAppStoreAppId?: string;
   preview: boolean;
   onOpenAccounts: () => void;
 }
 
+export function sanitizeDirectDeliveryError(err: unknown): string {
+  const fallback = 'Direct Store delivery request did not complete.';
+  let raw = '';
+  if (typeof err === 'string') {
+    raw = err;
+  } else if (err instanceof Error) {
+    raw = err.message;
+  } else if (typeof err === 'object' && err !== null && 'message' in err) {
+    const candidate = (err as { message: unknown }).message;
+    if (typeof candidate === 'string') raw = candidate;
+  }
+  const normalized = raw
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '[REDACTED]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+  if (!normalized || normalized === '[object Object]') return fallback;
+  return normalized.length > 300 ? `${normalized.slice(0, 297)}...` : normalized;
+}
+
 export function DirectDeliveryPanel({
   androidApplicationId,
-  iosBundleId,
+  iosBundleId: _iosBundleId,
+  iosAppStoreAppId = '',
   preview,
   onOpenAccounts,
 }: DirectDeliveryPanelProps) {
@@ -48,7 +70,7 @@ export function DirectDeliveryPanel({
   const [artifactKind, setArtifactKind] = useState<'aab' | 'apk'>('aab');
   const [artifactPath, setArtifactPath] = useState('');
 
-  const [appId, setAppId] = useState(iosBundleId ? '1234567890' : '');
+  const [appId, setAppId] = useState(iosAppStoreAppId.trim());
   const [ascOperation, setAscOperation] = useState<AscOperation>('testflight-beta-notes');
   const [versionString, setVersionString] = useState('1.0.0');
   const [betaLocalizationId, setBetaLocalizationId] = useState('');
@@ -68,6 +90,11 @@ export function DirectDeliveryPanel({
   useEffect(() => {
     if (androidApplicationId && !packageName) setPackageName(androidApplicationId);
   }, [androidApplicationId, packageName]);
+
+  useEffect(() => {
+    const trimmed = iosAppStoreAppId.trim();
+    if (trimmed && !appId) setAppId(trimmed);
+  }, [iosAppStoreAppId, appId]);
 
   useEffect(() => {
     if (!isTauri() || preview) {
@@ -138,8 +165,11 @@ export function DirectDeliveryPanel({
           if (provider === 'google-play' && track === 'production' && releaseStatus !== 'draft') {
             blockers.push('production-requires-draft-only');
           }
-          if (provider === 'app-store-connect' && ascOperation === 'ipa-build-upload' && !allowUnverifiedIpa) {
-            blockers.push('unverified-build-uploads-api-opt-in-required');
+          if (provider === 'app-store-connect' && ascOperation === 'ipa-build-upload') {
+            if (!allowUnverifiedIpa) {
+              blockers.push('unverified-build-uploads-api-opt-in-required');
+            }
+            blockers.push('ipa-build-upload-not-implemented');
           }
           if (provider === 'google-play' && track === 'production') {
             warnings.push('production-track-draft-only:requires-separate-production-confirmation');
@@ -159,7 +189,7 @@ export function DirectDeliveryPanel({
           setPrepared({
             provider,
             operation: provider === 'google-play' ? 'play-bundle-upload' : ascOperation,
-            appIdentifier: provider === 'google-play' ? (packageName || 'com.example.app') : (appId || '1234567890'),
+            appIdentifier: provider === 'google-play' ? (packageName || 'com.example.app') : (appId.trim() || 'Not configured'),
             target: provider === 'google-play' ? `track:${track}` : `app-store-version:IOS:${versionString}`,
             releaseMode: provider === 'google-play' ? releaseStatus : 'MANUAL',
             artifactSha256: 'preview-digest-00000000000000000000000000000000000000000000000000',
@@ -194,10 +224,7 @@ export function DirectDeliveryPanel({
         setPrepared(null);
       }
     } catch (err) {
-      const msg = typeof err === 'object' && err !== null && 'message' in err
-        ? String((err as { message: unknown }).message)
-        : String(err);
-      setErrorMessage(msg || 'Direct Store delivery request did not complete.');
+      setErrorMessage(sanitizeDirectDeliveryError(err));
     } finally {
       setBusy(false);
     }
@@ -282,7 +309,7 @@ export function DirectDeliveryPanel({
         <div className="form-grid direct-delivery-grid">
           <label className="direct-delivery-field">
             <span>App Store Connect App ID</span>
-            <input type="text" value={appId} placeholder="1234567890"
+            <input type="text" value={appId} placeholder="e.g. 1234567890"
               onChange={(e) => { setAppId(e.target.value); resetReview(); }} />
           </label>
           <label className="direct-delivery-field">

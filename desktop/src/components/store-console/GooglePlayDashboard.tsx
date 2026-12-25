@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Badge, EmptyState, SectionHeading } from '../Common.tsx';
+import { Badge, EmptyState, SectionHeading, openNativeDialog } from '../Common.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs.tsx';
 import { Icon } from '../Icon.tsx';
 import type { Tone } from '../../certainty.ts';
@@ -176,11 +176,11 @@ export function PlayReviewReplyApproval({ reply, onTextChange, onPrepare, onAckn
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    if (!dialog) return;
+    return openNativeDialog(dialog);
   }, []);
   const dismiss = () => {
-    dialogRef.current?.close();
+    if (dialogRef.current?.open) dialogRef.current.close();
     onCancel();
   };
   const textReason = playReplyTextReason(reply.draftText);
@@ -621,7 +621,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
       onAcknowledge={(checked) => actions.acknowledgeEditRisk?.(checked)} onSubmit={() => actions.submitReply?.()}
       onCancel={() => {
         actions.cancelReply?.();
-        replyTrigger.current?.focus();
+        if (replyTrigger.current?.isConnected) replyTrigger.current.focus();
       }} />}
   </section>;
 }

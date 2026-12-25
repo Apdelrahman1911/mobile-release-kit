@@ -23,6 +23,7 @@ export interface StoreConsoleProps {
   projectName: string | null;
   androidApplicationId: string;
   iosBundleId: string;
+  iosAppStoreAppId?: string;
   preview: boolean;
   onNavigate: (page: Page) => void;
 }
@@ -40,7 +41,7 @@ function mapPlayTarget(target: PlayNavigationTarget): Page {
 }
 
 export function StoreConsole(props: StoreConsoleProps) {
-  const { projectName, androidApplicationId, iosBundleId, preview, onNavigate } = props;
+  const { projectName, androidApplicationId, iosBundleId, iosAppStoreAppId = '', preview, onNavigate } = props;
   type StoreTab = 'portfolio' | 'app-store' | 'google-play' | 'direct-delivery';
   const [activeTab, setActiveTab] = useState<StoreTab>('portfolio');
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<StoreTab>>(() => new Set<StoreTab>(['portfolio']));
@@ -48,7 +49,7 @@ export function StoreConsole(props: StoreConsoleProps) {
     setActiveTab(next);
     setVisitedTabs((prev) => (prev.has(next) ? prev : new Set([...prev, next])));
   };
-  const [playAuthMode, setPlayAuthMode] = useState<PlayAuthMode>('vault');
+  const playAuthModeRef = useRef<PlayAuthMode>('vault');
 
   const accountId = useMemo(
     () => (preview ? 'preview-workspace' : (projectName?.trim() || 'workspace-default')),
@@ -58,6 +59,7 @@ export function StoreConsole(props: StoreConsoleProps) {
   const effectiveIosBundleId = iosBundleId.trim() || (preview ? 'com.example.northstar' : '');
 
   const controllers = useMemo(() => {
+    const initialAuthMode: PlayAuthMode = preview ? 'adc' : playAuthModeRef.current;
     const ascInvoker = preview
       ? createPreviewAscInvoker(effectiveIosBundleId, projectName ?? 'Northstar Notes')
       : DEFAULT_ASC_INVOKER;
@@ -70,7 +72,7 @@ export function StoreConsole(props: StoreConsoleProps) {
       invoke: playInvoker,
       account: { id: accountId, label: projectName ?? (preview ? 'Northstar Notes (Example)' : 'Workspace') },
       packages: effectiveAndroidId
-        ? [{ packageName: effectiveAndroidId, label: projectName ?? effectiveAndroidId, authMode: preview ? 'adc' : playAuthMode }]
+        ? [{ packageName: effectiveAndroidId, label: projectName ?? effectiveAndroidId, authMode: initialAuthMode }]
         : [],
       readEditConsent: preview,
     });
@@ -87,12 +89,12 @@ export function StoreConsole(props: StoreConsoleProps) {
         accountLabel: projectName ?? (preview ? 'Northstar Notes (Example)' : 'Workspace'),
         appleAppIds: [],
         googlePackages: effectiveAndroidId
-          ? [{ packageName: effectiveAndroidId, label: projectName ?? effectiveAndroidId, authMode: preview ? 'adc' : playAuthMode }]
+          ? [{ packageName: effectiveAndroidId, label: projectName ?? effectiveAndroidId, authMode: initialAuthMode }]
           : [],
       },
     });
     return { asc, play, unified };
-  }, [accountId, effectiveAndroidId, effectiveIosBundleId, playAuthMode, preview, projectName]);
+  }, [accountId, effectiveAndroidId, effectiveIosBundleId, preview, projectName]);
 
   useEffect(() => {
     if (preview) {
@@ -128,7 +130,7 @@ export function StoreConsole(props: StoreConsoleProps) {
     refresh: (pkg?: string, options?: { force?: boolean }) => { void controllers.play.refresh(pkg, options); },
     selectPackage: (pkg: string) => { controllers.play.selectPackage(pkg); },
     setAuthMode: (pkg: string, mode: PlayAuthMode) => {
-      setPlayAuthMode(mode);
+      playAuthModeRef.current = mode;
       controllers.play.setPackageAuthMode(pkg, mode);
     },
     acknowledgeReadEditRisk: (acknowledged: boolean) => { controllers.play.setReadEditConsent(acknowledged); },
@@ -219,6 +221,7 @@ export function StoreConsole(props: StoreConsoleProps) {
             <DirectDeliveryPanel
               androidApplicationId={effectiveAndroidId}
               iosBundleId={effectiveIosBundleId}
+              iosAppStoreAppId={iosAppStoreAppId}
               preview={preview}
               onOpenAccounts={() => onNavigate('credentials')}
             />

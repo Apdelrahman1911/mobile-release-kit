@@ -18,6 +18,8 @@ interface ModalContextValue {
   contentId: string;
   titleId: string;
   descriptionId: string;
+  hasDescription: boolean;
+  registerDescription: () => () => void;
 }
 
 const ModalContext = createContext<ModalContextValue | null>(null);
@@ -44,6 +46,7 @@ export function Modal({
   children,
 }: ModalProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  const [descriptionCount, setDescriptionCount] = useState(0);
   const controlled = open !== undefined;
   const actualOpen = controlled ? open : uncontrolledOpen;
   const contentId = useId();
@@ -58,9 +61,23 @@ export function Modal({
     [controlled, onOpenChange],
   );
 
+  const registerDescription = useCallback(() => {
+    setDescriptionCount((count) => count + 1);
+    return () => setDescriptionCount((count) => Math.max(0, count - 1));
+  }, []);
+
   const value = useMemo(
-    () => ({ open: actualOpen, setOpen, variant, contentId, titleId, descriptionId }),
-    [actualOpen, contentId, descriptionId, setOpen, titleId, variant],
+    () => ({
+      open: actualOpen,
+      setOpen,
+      variant,
+      contentId,
+      titleId,
+      descriptionId,
+      hasDescription: descriptionCount > 0,
+      registerDescription,
+    }),
+    [actualOpen, contentId, descriptionCount, descriptionId, registerDescription, setOpen, titleId, variant],
   );
 
   return <ModalContext.Provider value={value}>{children}</ModalContext.Provider>;
@@ -115,7 +132,7 @@ export function ModalContent({
   children,
   ...props
 }: ModalContentProps) {
-  const { open, setOpen, variant, titleId, descriptionId } = useModal('ModalContent');
+  const { open, setOpen, variant, titleId, descriptionId, hasDescription } = useModal('ModalContent');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
 
@@ -126,8 +143,8 @@ export function ModalContent({
       const active = document.activeElement;
       previousFocus.current = active instanceof HTMLElement ? active : null;
     }
+    let fallback = false;
     if (!element.open) {
-      let fallback = false;
       if (typeof element.showModal === 'function') {
         try {
           element.showModal();
@@ -152,14 +169,27 @@ export function ModalContent({
     }
     initialFocusRef?.current?.focus();
 
+    const onFallbackKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && closeOnEscape) {
+        event.preventDefault();
+        setOpen(false);
+      }
+    };
+    if (fallback && typeof window !== 'undefined') {
+      window.addEventListener('keydown', onFallbackKeyDown);
+    }
+
     return () => {
+      if (fallback && typeof window !== 'undefined') {
+        window.removeEventListener('keydown', onFallbackKeyDown);
+      }
       if (element.open) {
         if (typeof element.close === 'function') element.close();
         else element.removeAttribute('open');
       }
-      previousFocus.current?.focus?.();
+      if (previousFocus.current?.isConnected) previousFocus.current.focus();
     };
-  }, [initialFocusRef, open]);
+  }, [closeOnEscape, initialFocusRef, open, setOpen]);
 
   if (!open && !forceMount) return null;
 
@@ -178,7 +208,7 @@ export function ModalContent({
       data-state={open ? 'open' : 'closed'}
       role="dialog"
       aria-labelledby={titleId}
-      aria-describedby={descriptionId}
+      aria-describedby={hasDescription ? descriptionId : undefined}
       aria-modal="true"
       onCancel={(event) => {
         onCancel?.(event);
@@ -234,7 +264,8 @@ export function ModalTitle({ className, as: Heading = 'h2', ...props }: ModalTit
 export interface ModalDescriptionProps extends HTMLAttributes<HTMLParagraphElement> {}
 
 export function ModalDescription({ className, ...props }: ModalDescriptionProps) {
-  const { descriptionId } = useModal('ModalDescription');
+  const { descriptionId, registerDescription } = useModal('ModalDescription');
+  useEffect(() => registerDescription(), [registerDescription]);
   return <p id={descriptionId} className={cn('ui-modal__description', className)} {...props} />;
 }
 

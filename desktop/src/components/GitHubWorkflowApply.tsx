@@ -9,7 +9,7 @@ import type { WorkflowPreparedView } from '../githubWorkflowEditTypes.ts';
 import type { GitHubSetupState } from '../githubSetupController.ts';
 import type { ProjectSession } from '../drafts.ts';
 import type { HelpContent } from '../types.ts';
-import { Badge, HelpButton, SectionHeading } from './Common.tsx';
+import { Badge, HelpButton, SectionHeading, openNativeDialog } from './Common.tsx';
 import { Icon } from './Icon.tsx';
 import { WorkflowRecoveryConfirmation, WorkflowRecoveryReview } from './WorkflowRecoveryReview.tsx';
 
@@ -56,10 +56,10 @@ function WorkflowConfirmation({ view, binding, allowed, onCancel, onConfirm }: {
   const noOp = workflowNoOp(view);
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
-    return () => { if (element?.open) element.close(); };
+    if (!element) return;
+    return openNativeDialog(element);
   }, []);
-  return <dialog ref={dialog} className="save-confirm-dialog workflow-confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}>
+  return <dialog ref={dialog} className="save-confirm-dialog workflow-confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}>
     <div className="dialog-content"><span className="eyebrow">EXPLICIT LOCAL WORKFLOW REVIEW</span>
       <h2 id={titleId}>{noOp ? 'Confirm four unchanged callers?' : 'Apply this four-caller bundle?'}</h2>
       <p>This confirms the native plan made from draft revision {binding.draftRevision} and toolkit pin <code>{view.tooling.repository}@{view.tooling.sha}</code>, not later edits. {noOp ? 'The native owner must recheck and fully settle before unchanged is confirmed.' : 'Reviewed files may be created or canonically updated one by one. A late cancellation is not proof of rollback.'}</p>

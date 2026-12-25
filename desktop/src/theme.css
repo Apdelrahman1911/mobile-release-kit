@@ -98,7 +98,7 @@
     --accent-foreground: hsl(0 0% 98%);
     --destructive: hsl(0 62.8% 30.6%);
     --destructive-foreground: hsl(0 0% 98%);
-    --border: hsl(240 3.7% 15.9%);
+    --border: hsl(240 5% 28%);
     --input: hsl(240 4% 48%);
     --ring: hsl(240 4.9% 83.9%);
 
@@ -133,7 +133,7 @@
     --sidebar-primary-foreground: hsl(240 5.9% 10%);
     --sidebar-accent: hsl(240 3.7% 15.9%);
     --sidebar-accent-foreground: hsl(0 0% 98%);
-    --sidebar-border: hsl(240 3.7% 15.9%);
+    --sidebar-border: hsl(240 5% 28%);
     --sidebar-ring: hsl(240 4.9% 83.9%);
 
     --dialog-backdrop: rgb(0 0 0 / 0.62);
@@ -162,7 +162,7 @@
   --accent-foreground: hsl(0 0% 98%);
   --destructive: hsl(0 62.8% 30.6%);
   --destructive-foreground: hsl(0 0% 98%);
-  --border: hsl(240 3.7% 15.9%);
+  --border: hsl(240 5% 28%);
   --input: hsl(240 4% 48%);
   --ring: hsl(240 4.9% 83.9%);
 
@@ -197,7 +197,7 @@
   --sidebar-primary-foreground: hsl(240 5.9% 10%);
   --sidebar-accent: hsl(240 3.7% 15.9%);
   --sidebar-accent-foreground: hsl(0 0% 98%);
-  --sidebar-border: hsl(240 3.7% 15.9%);
+  --sidebar-border: hsl(240 5% 28%);
   --sidebar-ring: hsl(240 4.9% 83.9%);
 
   --dialog-backdrop: rgb(0 0 0 / 0.62);

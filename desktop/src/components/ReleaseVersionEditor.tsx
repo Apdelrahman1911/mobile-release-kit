@@ -8,7 +8,7 @@ import { currentVersionApplyBinding, versionDraftDirty, versionRetainsDraft } fr
 import type { ReleaseVersionEditController, VersionApplyBinding, VersionEditState, VersionResetBinding } from '../releaseVersionEditController.ts';
 import type { HelpContent } from '../types.ts';
 import { SavedTextRecoveryPanel } from './MetadataTextEditor.tsx';
-import { Badge, ErrorNotice, HelpButton, SectionHeading } from './Common.tsx';
+import { Badge, ErrorNotice, HelpButton, SectionHeading, openNativeDialog } from './Common.tsx';
 import { HostedVersionImportPanel } from './HostedVersionImportPanel.tsx';
 
 function RawVersion({ view, side }: { view: VersionPreparedView; side: 'before' | 'after' }) {
@@ -43,8 +43,8 @@ function Confirmation({ view, allowed, onCancel, onConfirm }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null), titleId = useId();
   const [reviewed, setReviewed] = useState(false);
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => { if (element?.open) element.close(); }; }, []);
-  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}><div className="dialog-content">
+  useEffect(() => { const element = dialog.current; if (!element) return; return openNativeDialog(element); }, []);
+  return <dialog ref={dialog} className="confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}><div className="dialog-content">
     <h2 id={titleId}>{versionNoOp(view) ? 'Confirm unchanged version?' : view.intent === 'create' ? 'Create the version file?' : 'Save the new version?'}</h2>
     <p>Version <strong>{view.values.name}</strong>, build <strong>{view.values.build}</strong> will be saved to your project. Nothing is built or released.</p>
     <details><summary>Details</summary><p>Only <code>{view.source}</code>. The original configuration, ignore proof, source and parents must still match. No configuration Save, native-project rewrite, build, Git/index operation, Store request or release is included. A submitted save may finish after cancellation.</p></details>
@@ -60,8 +60,8 @@ function ResetConfirmation({ action, allowed, onCancel, onConfirm }: {
   action: 'reload' | 'discard'; allowed: boolean; onCancel: () => void; onConfirm: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), titleId = useId();
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => { if (element?.open) element.close(); }; }, []);
-  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby={titleId} onCancel={onCancel}><div className="dialog-content">
+  useEffect(() => { const element = dialog.current; if (!element) return; return openNativeDialog(element); }, []);
+  return <dialog ref={dialog} className="confirm-dialog" aria-modal="true" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onCancel(); }}><div className="dialog-content">
     <h2 id={titleId}>{action === 'reload' ? 'Reload saved values and discard this draft?' : 'Discard these value changes?'}</h2>
     <p>{action === 'reload' ? 'Only a successful fresh Open replaces this exact draft and baseline. Failed or out-of-context reads keep the old draft.' :
       'Reset only the in-memory values to their retained original. This does not reread, recover or change any file.'} Submitted outcomes are retained.</p>
