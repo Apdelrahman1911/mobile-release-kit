@@ -15,16 +15,14 @@ No public release or live Store mutation is part of remediation verification.
 
 ## Desktop App & Store Console
 
-The separate [Rust desktop application](docs/desktop.md) is under development.
-It is not yet a standalone distribution or a production-ready alternative to the CLI;
-desktop capabilities and qualification are tracked separately from toolkit remediation.
+The companion [Rust/Tauri desktop application](docs/desktop.md) (`0.2.15` draft release candidate; published `desktop-v0.2.14` for macOS Apple Silicon) provides guided project setup, Store Console, Direct Store Delivery, and cross-platform packaging (macOS `.dmg`/`.pkg`, Windows `.msi`/`.msix`, Linux `.deb`/`.rpm`/portable `.tar.gz`).
 
-In Desktop, open **Store Console → Portfolio** and select an app to inspect its builds, releases and reviews. Browsing App Store Connect leaves store data unchanged. A live Google Play snapshot requires consent to open a temporary edit, which can invalidate another edit in progress. Publishing a review reply on either store requires explicit approval.
+In Desktop, open **Store Console → Portfolio** and select an app to inspect its builds, releases, and reviews, or use **Store Console → Direct Delivery** (and CLI `mobile-release deliver`) for explicit two-phase preflight/prepare/execute Store delivery. Browsing App Store Connect leaves store data unchanged. A live Google Play snapshot requires consent to open a temporary edit, which can invalidate another edit in progress. Publishing a review reply or executing direct delivery on either store requires explicit approval and never releases publicly automatically.
 
 - If credentials are missing, check the iOS Store assignment for Apple or select Vault or Application Default Credentials for Google Play. See the [Store Console capability matrix](docs/STORE-CONSOLE-CAPABILITY-MATRIX.md).
-- To explore the redesigned navigation and review approval screens, see the [Desktop UI test results](docs/UI-TEST-ACTIONS-UX-REVIEW.md).
+- To explore the navigation, 3-OS live visual QA, and review approval screens, see the [Desktop UI test results](docs/UI-TEST-ACTIONS-UX-REVIEW.md).
 - For measured Desktop bundle sizes and Python CLI startup times, see the [performance benchmarks](docs/PERFORMANCE-BASELINE-AND-OPTIMIZATIONS.md).
-- For platform targets and outstanding installed-app checks, see the [cross-platform roadmap](docs/CROSS-PLATFORM-ROADMAP.md).
+- For platform installation guides and remaining hardware/store acceptance items, see [docs/guides/](docs/guides/macos.md) and the [cross-platform roadmap](docs/CROSS-PLATFORM-ROADMAP.md).
 
 ## What lives here
 

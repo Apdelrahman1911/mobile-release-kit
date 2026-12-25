@@ -1,6 +1,6 @@
 # Development and operations runbook
 
-[Handover index](HANDOVER.md) · [Current state](PROJECT-STATUS.md) · [Verification](TEST-MATRIX.md)
+[Archived 0.2.13 Handover](docs/archive/0.2.13/HANDOVER.md) · [Changelog](CHANGELOG.md) · [macOS Release on Linux](docs/macos-release-on-linux.md)
 
 ## Recover the starting checkout
 
@@ -67,35 +67,29 @@ The Vite command builds the frontend only. Review the bundled tool build policy 
 | [Reusable preflight and candidate](.github/workflows/reusable-candidate.yml), [testing](.github/workflows/reusable-external-testing.yml), [production-submit](.github/workflows/reusable-production-submit.yml) | Project callers enforce protected version/project/source and exact committed build. Separate signing/build from Store/OIDC and publishing. | Current task allows only protected sandbox reads/fixture validation. These workflows have authority-sensitive inputs beyond Desktop publication. |
 | Sandbox [hosted runs](https://github.com/Apdelrahman1911/mobile-release-kit-sandbox-0213/actions) and [legacy replay](https://github.com/Apdelrahman1911/mobile-release-kit-legacy-acceptance-0213/actions) | Independently verified carrier/installed orchestration, original app and synthetic states, protected provider reads. Legacy pinned .014 fixture. | Each workflow has its own immutable URI, run, attempt and input schemas. Use the retained run's action metadata without inventing an invocation. |
 
-Exact current successful source/ref runs `46378388142` and `46378388428`, signing `46379704766`, preflight `46378421926` and carrier `46399475759` are linked in [the gate ledger](RELEASE-0213-STATUS.md). Main predecessor carrier `46302659259` refused default test group; the retry carried **the same** source bytes. Latest sampled actual sandbox success includes [branch creation and invalid image](https://github.com/Apdelrahman1911/mobile-release-kit-sandbox-0213/actions/runs/46417944024). Suite failures with valid individual subcases and explicit duplicate cancellations are indexed by [run roster](handover/EXACT-CANDIDATE-EVIDENCE.md#run-inventory). No queued jobs were observed. Prefer `gh run view RUN_ID --json status,conclusion,headSha,url`, exact artifact, then original job. Green branch CI is not an installed case. A source or docs branch push is not protected release authority.
+Exact current release history is tracked in [CHANGELOG.md](CHANGELOG.md) (and historical `0.2.13` evidence is archived under [docs/archive/0.2.13/](docs/archive/0.2.13/RELEASE-0213-STATUS.md)). Prefer `gh run view RUN_ID --json status,conclusion,headSha,url`, exact artifact, then original job. Green branch CI is not an installed case. A source or docs branch push is not protected release authority.
 
 - Batch by compatible user state and setup. One exact signed installation for workspace, metadata, CLI or Vault lanes. Independent Git, provider read, tool and host lanes can progress at once. Sequence fixture-dependent mutation, avoid shared state, retain smallest evidence. Use current exact package and scoped test harness to iterate. Trigger full protected/signing jobs once at a qualified coherent change. Source+installed-wheel control gates do not require any signing secret.
-- Original signing took roughly **2 h 11 min** with queue churn plus carrier **22 min**. If run metadata lags, re-read the same exact run and preserve custody instead of signing duplicate bytes. Requires actual-main provenance, even if a product commit matches a reviewed PR tree.
-- Source `3af23f78` pins UI Test Actions v4.4.2 in workflow and Python harness. The signed source's workflow pin is v4.2.4. Upstream latest observed in this handoff was [v4.5.2](https://github.com/ui-test-actions/ui-test-actions/releases/tag/v4.5.2) at signed `7c4cbb734494ebc7a11e1c4a0af9861dc84cd14d`. Evaluate compatibility and pass real original replay before changing pinned tools. Core product defects are not resolved by upstream tag changes.
+- Build, sign, notarize, staple, and package every macOS artifact on `ubuntu-24.04` using `.github/workflows/macos-release-linux.yml` with `ios-linux/darwinkit@v1.2.0` (`12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8`), reusing pinned supplier runs (`MRK_LINUX_*_RUN`) for unchanged stages.
+- UI audit workflows and Python harnesses pin `ui-test-actions/ui-test-actions@v5.8.2` (`90ee90a4519805aa5075b50d58a0639474278b28`). Evaluate compatibility and pass real replay before changing pinned tools.
 
 ## Protected release operations
 
-Use this command template **only after the applicable new approval**. Run separate commands sequentially and replace shell variables with verified returned IDs. The carrier must reuse the same protected signing result. See [release criteria](RELEASE-0213-STATUS.md#publication-sequence).
+Use this command template **only after the applicable owner approval**. Published releases and their source commits are immutable. See [docs/macos-release-on-linux.md](docs/macos-release-on-linux.md) and [docs/guides/draft-assembly.md](docs/guides/draft-assembly.md).
 
 ```sh
 repo=Apdelrahman1911/mobile-release-kit
-expected_sha=$(gh api "repos/$repo/branches/main" --jq '.commit.sha')
-target=aarch64-apple-darwin
-gh workflow run desktop-macos-installed.yml -R "$repo" --ref main \
-  -f operation=main-release-preflight -f expected_sha="$expected_sha" -f target="$target"
+# Build, sign, notarize, staple, verify on macos-26, and assemble draft media on main:
+gh workflow run macos-release-linux.yml -R "$repo" --ref main \
+  -f stages="[prepare] [build] [notarize] [package] [image] [remove] [live] [release]" \
+  -f skip_draft=true
 
-# After verifying exact successful preflight metadata and approval
-gh workflow run desktop-macos-installed.yml -R "$repo" --ref main \
-  -f operation=main-release-build -f expected_sha="$expected_sha" \
-  -f preflight_run="$preflight_run" -f target="$target"
-
-# After verifying exact successful signed build
-gh workflow run desktop-macos-installed.yml -R "$repo" --ref main \
-  -f operation=local-desktop-carrier -f prepared_source="$expected_sha" \
-  -f prepared_run="$build_run" -f test_group=service-cli -f target="$target"
+# Run 3-OS live UI & geometry audit against freshly built CI runs (or release tag):
+gh workflow run desktop-ui-audit-3os.yml -R "$repo" --ref main \
+  -f os_scope=all -f strict_geometry=true
 ```
 
-Verify artifact name/attempt, run ID, expected source commit, source tree, GitHub digest, size, unchanged signed bytes and manifest. Download via `gh api "repos/$repo/actions/artifacts/$artifact_id/zip" > "$private_zip"` or a successful `gh run download`; direct bounded API recovered prior timeout. Validate wrapper before any extraction. Exact per-file source/ref/signer workflow plus hosted requirement for attestations and local Apple role checks are in [candidate verification commands](handover/EXACT-CANDIDATE-EVIDENCE.md#continuation-commands-and-paths). Confirm no tag or draft publication. Install/uninstall only on authorized disposable profiles with real standard macOS prompts.
+Verify artifact name/attempt, run ID, expected source commit, source tree, GitHub digest, size, unchanged signed bytes, and manifest. Confirm no tag or production publication without explicit owner authorization. Install/uninstall only on authorized disposable profiles with real standard OS prompts.
 
 ### Protected input names
 
@@ -123,10 +117,19 @@ Names below come from the checked source. Treat each file as the owner of its tr
 | [desktop-macos-native-compatibility.yml](.github/workflows/desktop-macos-native-compatibility.yml) | macOS native lifecycle compatibility (Linux darwinkit static syntax + live macOS kernel probes) |
 | [desktop-session-gtk-compile.yml](.github/workflows/desktop-session-gtk-compile.yml) | Desktop GTK session compilation |
 | [desktop-ubuntu-publication.yml](.github/workflows/desktop-ubuntu-publication.yml) | Installed production shell verification |
-| [macos-release-linux.yml](.github/workflows/macos-release-linux.yml) | macOS release on Linux |
+| [desktop-ui-audit-3os.yml](.github/workflows/desktop-ui-audit-3os.yml) | Desktop 3-OS UI & Geometry Audit (`ui-test-actions v5.8.2`) |
+| [github-device-flow-tests.yml](.github/workflows/github-device-flow-tests.yml) | GitHub Device Flow unit tests |
+| [linux-multi-distro-qualification.yml](.github/workflows/linux-multi-distro-qualification.yml) | Linux multi-distro qualification |
+| [macos-compat-15-intel.yml](.github/workflows/macos-compat-15-intel.yml) | macOS 15 & Intel x86_64 Compatibility |
+| [macos-installed-acceptance.yml](.github/workflows/macos-installed-acceptance.yml) | macOS Installed Acceptance |
+| [macos-linux-signing-lab.yml](.github/workflows/macos-linux-signing-lab.yml) | macOS signing lab on Linux |
+| [macos-release-linux.yml](.github/workflows/macos-release-linux.yml) | macOS release on Linux (`darwinkit v1.2.0`) |
 | [release-attestation-verify.yml](.github/workflows/release-attestation-verify.yml) | Verify published Desktop release attestations |
 | [reusable-candidate.yml](.github/workflows/reusable-candidate.yml) | Reusable internal mobile candidate |
 | [reusable-external-testing.yml](.github/workflows/reusable-external-testing.yml) | Reusable external mobile testing promotion |
 | [reusable-preflight.yml](.github/workflows/reusable-preflight.yml) | Reusable mobile release preflight |
 | [reusable-production-submit.yml](.github/workflows/reusable-production-submit.yml) | Reusable mobile production preparation |
+| [rust-security-audit.yml](.github/workflows/rust-security-audit.yml) | Rust dependency security audit |
 | [windows-installer-native-transaction.yml](.github/workflows/windows-installer-native-transaction.yml) | Windows installer native transaction validation |
+| [windows-production-qualification.yml](.github/workflows/windows-production-qualification.yml) | Windows production MSI, MSIX, and UI qualification |
+| [windows-security-and-ui-checks.yml](.github/workflows/windows-security-and-ui-checks.yml) | Windows security boundaries and UI automation checks |

@@ -65,27 +65,21 @@ owned credential snapshot, and separate local provenance/recovery authority.
 
 ### Desktop credential storage boundary
 
-The Linux encrypted-vault implementation is **disabled pending independent
-implementation review and native qualification**. Compiling its source or
-passing codec tests does not make persistent credentials available. Session
-credentials and encrypted credentials are distinct modes; the application
-never treats a missing key as permission to replace or repair an existing vault.
+Persistent OS-backed credential storage is implemented per platform:
 
-The persistent Linux/GNOME profile assumes a trusted operating system, current
-ordinary desktop-user session, and original session bus. Its held package,
-process, and bus-owner checks are bounded profile/change-detection checkpoints,
-not atomic prevention of executable changes or cryptographic process attestation.
-It does not protect secrets from a compromised OS/session bus, malware in the
-same unlocked account, debuggers/memory access, swap/core dumps, or storage-history
-disclosure. Refused permissions or an unsupported provider fail closed; the app
-does not raise privileges or relax daemon protections to gain access.
+- **macOS:** Apple Keychain (`mrk-vault-keychain`) with private APFS vault storage and explicit key/checkpoint services (`dev.mobile-release-kit.desktop/vault/wrapping-key/v1`, `/local-release/key/v1`, `/local-release/checkpoint/v1`, `.github`).
+- **Windows:** Per-user DPAPI (`CryptProtectData` / `CryptUnprotectData`) encrypted vault storage with atomic `MoveFileExW` replacement, buffer zeroization on all exit paths, and Credential Manager scoping (`dev.mobile-release-kit.desktop*`). Launching the desktop GUI shell under an elevated token fails closed (`#81`, `docs/security/windows-elevated-mode-threat-model.md`).
+- **Linux:** Secret Service D-Bus keyring (`GNOME Keyring` / compatible Secret Service daemon) with `secret-tool` fallback in cleanup helpers. The persistent Linux/GNOME profile assumes a trusted operating system, current ordinary desktop-user session, and original session bus. Its held package, process, and bus-owner checks are bounded profile/change-detection checkpoints, not atomic prevention of executable changes or cryptographic process attestation.
 
-Vault lock revokes use immediately, but closure is reported only after actual
-original work and cleanup have joined. An affected encrypted operation's first
-failure/cancellation also requests relocking; durable files and uncertain state
-are preserved. Encryption does not certify that a credential is correct or that
-a Store/build operation is authorized. Saved descriptors require a separate
-stored-payload authentication, current assessment, and explicit assignment.
+Session credentials and encrypted credentials remain distinct modes; the application never treats a missing key as permission to replace or repair an existing vault. Credential storage does not protect secrets from a compromised OS/session bus, malware in the same unlocked account, debuggers/memory access, swap/core dumps, or storage-history disclosure. Refused permissions or an unsupported provider fail closed; the app does not raise privileges or relax daemon protections to gain access.
+
+Vault lock revokes use immediately, but closure is reported only after actual original work and cleanup have joined. An affected encrypted operation's first failure/cancellation also requests relocking; durable files and uncertain state are preserved. Encryption does not certify that a credential is correct or that a Store/build operation is authorized. Saved descriptors require a separate stored-payload authentication, current assessment, and explicit assignment.
+
+### Direct Store Delivery, capability gates, and retained-data removal
+
+- **Capability gates (`#82`):** Live direct Store uploads (`mobile-release deliver` / `DirectDeliveryPanel`) require both an explicit host-side `Capability::StoreUploads` allowlist grant (never renderer-forged) and a single-use SHA-256 confirmation digest recorded in a `0600` durable replay fence. Production targets are restricted to non-public drafts (`draft` on Google Play; `MANUAL` release type on App Store Connect) and require explicit confirmation echoing the exact target.
+- **Retained-data removal (`#83`):** `Settings → Remove app data` and `mrk remove-data` preview and remove only account-scoped application data and OS vault/keyring entries across macOS, Linux, and Windows, failing closed if keyring cleanup errors instead of reporting credentials cleared. Project repositories and unrelated credentials are never touched.
+- See [docs/security/security-review-0.2.15.md](docs/security/security-review-0.2.15.md) for the Desktop 0.2.15 security review.
 
 ## Credential rules
 

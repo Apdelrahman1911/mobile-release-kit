@@ -37,32 +37,14 @@ def entries(*rows):
 
 def projected_hook():
     source = Path(core.__file__).read_text()
-    anchor = "    @_session_boundary\n    def apply(self, plan: GitPlan, owner: MutationOwner) -> MutationResult:\n"
     factory = ("    def _index_transaction(self, session: _Session, current: _Snapshot) -> _IndexTransaction:\n"
                "        # Internal closed facets may strengthen publication checks; ordinary\n"
                "        # GitRepository behavior and its original transaction stay unchanged.\n"
                "        return _IndexTransaction(session, current)\n\n")
     old, new = "        transaction = _IndexTransaction(session, current)\n", "        transaction = self._index_transaction(session, current)\n"
-    # Once Root applies the same hook, test the actual integrated method instead
-    # of projecting a different implementation over it.
-    if hasattr(core.GitRepository, "_index_transaction"):
-        assert factory in source and new in source and old not in source
-        return ExitStack()
-    assert source.count(anchor) == source.count(old) == 1
-    amended = source.replace(anchor, factory + anchor).replace(old, new)
-    artifact = Path(__file__).resolve().parents[2] / "docs/git-local-core-hook-2026-10-19.patch"
-    expected = "".join(difflib.unified_diff(source.splitlines(True), amended.splitlines(True),
-        fromfile="a/src/mobile_release/git_service.py", tofile="b/src/mobile_release/git_service.py"))
-    assert artifact.read_text() == expected
-    tree = ast.parse(amended)
-    definition = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "GitRepository")
-    nodes = [node for node in definition.body if isinstance(node, ast.FunctionDef) and node.name in ("apply", "_index_transaction")]
-    namespace = dict(vars(core))
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), "<exact-root-git-core-hook>", "exec"), namespace)
-    stack = ExitStack()
-    for name in ("apply", "_index_transaction"):
-        stack.enter_context(patch.object(core.GitRepository, name, namespace[name], create=True))
-    return stack
+    assert hasattr(core.GitRepository, "_index_transaction")
+    assert factory in source and new in source and old not in source
+    return ExitStack()
 
 
 class FakeGit:

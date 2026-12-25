@@ -4,7 +4,7 @@ Since Desktop 0.2.14, every macOS release artifact is built, signed, notarized a
 
 ## Toolchain
 
-- [`ios-linux/darwinkit`](https://github.com/ios-linux/darwinkit) (`v1.1.8`), pinned by commit (`IOL_SHA`):
+- [`ios-linux/darwinkit`](https://github.com/ios-linux/darwinkit) (`v1.2.0`), pinned by commit (`IOL_SHA`):
   - `setup-toolchain` (cargo-zigbuild, rcodesign, packaging tools);
   - `setup-apple-sdk` with `sdk_mode: apple-clt` (Apple CLT `MacOSX.sdk`; the license is accepted in the workflow).
 - `rcodesign` handles Developer ID code signing (hardened runtime), Installer signing of flat packages, signing of UDIF images, notary submission and stapling.
@@ -50,4 +50,4 @@ The stages chain inside one run. When a commit omits an earlier stage, a later s
 
 - `live-media` / `live-install` (`update` and `fresh-published`) fetch the immediate predecessor published release's `Install.dmg` (currently `desktop-v0.2.14`) directly from the immutable GitHub Release (`releaseTag` + pinned `imageSha256` + `packageSha256`) rather than expiring GitHub Actions build artifacts.
 - The 27 retired Mac-runner build, signing, packaging, and `verify/*` workflows (`desktop-macos-*.yml`, excluding the active Linux/macOS hybrid `desktop-macos-native-compatibility.yml`) have been removed and superseded by `.github/workflows/macos-release-linux.yml`.
-- Cross-platform 3-OS UI & visual geometry verification (`.github/workflows/desktop-ui-audit-3os.yml`, using `ui-test-actions@v5.6.0`) is gated to `workflow_dispatch` so routine PRs stay at zero automatic `macos-*` runners.
+- Cross-platform 3-OS UI & visual geometry verification (`.github/workflows/desktop-ui-audit-3os.yml`, using `ui-test-actions@v5.8.2`) is gated to `workflow_dispatch` so routine PRs stay at zero automatic `macos-*` runners.
