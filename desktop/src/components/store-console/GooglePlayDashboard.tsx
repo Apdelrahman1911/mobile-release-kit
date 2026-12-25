@@ -414,7 +414,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
           <input type="checkbox" checked={state.readEditConsent} disabled={!actions.acknowledgeReadEditRisk}
             onChange={(event) => actions.acknowledgeReadEditRisk?.(event.target.checked)} />
           <span>{state.readEditConsent
-            ? 'Temporary Play read edit acknowledged (never committed; deleted when read finishes).'
+            ? 'I understand that reading Play publisher data opens a temporary Google Play edit (never committed; deleted after read).'
             : 'I understand that reading Play publisher data opens a temporary Google Play edit. The dashboard never commits it; it asks Google Play to delete it when the read finishes.'}</span>
         </label>
         {!state.readEditConsent && <p id={readConsentId}>If Google Play cannot confirm deletion, check the edit in Play Console before refreshing again.</p>}
