@@ -279,6 +279,7 @@ jobs:
             docker run --rm -e EXEC_CLI="$EXEC_CLI" -v "$PKG_DIR:/pkgs:ro" "$DISTRO_IMAGE" bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               DEB="$(ls /pkgs/*.deb | head -n 1)"
+              dpkg-deb -f "$DEB" Depends | grep -q "libdbus-1-3"
               dpkg --unpack "$DEB"
               test -x /usr/bin/mobile-release-kit-desktop
               test -x /usr/bin/mrk
@@ -288,6 +289,9 @@ jobs:
               test -f /usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
               test -d /usr/share/doc/mobile-release-kit
               if [ "$EXEC_CLI" = "true" ]; then
+                if [ ! -e /usr/lib/x86_64-linux-gnu/libdbus-1.so.3 ] && [ ! -e /lib/x86_64-linux-gnu/libdbus-1.so.3 ]; then
+                  apt-get update -qq && apt-get install -y -qq --no-install-recommends libdbus-1-3 >/dev/null
+                fi
                 /usr/bin/mrk --version
                 /usr/bin/mrk capabilities --json | grep -Eq "\"protocolVersion\":[[:space:]]*1"
               else
@@ -300,9 +304,10 @@ jobs:
           elif [ "$PKG_FORMAT" = "rpm" ]; then
             docker run --rm -v "$PKG_DIR:/pkgs:ro" "$DISTRO_IMAGE" bash -euo pipefail -c '
               RPM="$(ls /pkgs/*.rpm | head -n 1)"
-              # Verify %post wires mrk-runtime-publish; skip %post inside Docker overlayfs containers
-              # (full real-OS runtime publication is qualified by the 13 Ubuntu VM jobs).
+              # Verify %post wires mrk-runtime-publish and Requires declares D-Bus; skip %post inside
+              # Docker overlayfs containers (full real-OS runtime publication is qualified by Ubuntu VM jobs).
               rpm -qp --scripts "$RPM" | grep -q "mrk-runtime-publish"
+              rpm -qp --requires "$RPM" | grep -Eq "dbus-libs|libdbus"
               rpm -ivh --nodeps --nosignature --noscripts "$RPM"
               test -x /usr/bin/mobile-release-kit-desktop
               test -x /usr/bin/mrk
@@ -311,6 +316,9 @@ jobs:
               test -f /usr/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
               test -f /usr/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml
               test -d /usr/share/doc/mobile-release-kit
+              if [ ! -e /usr/lib64/libdbus-1.so.3 ] && [ ! -e /usr/lib/libdbus-1.so.3 ]; then
+                dnf install -y -q dbus-libs
+              fi
               /usr/bin/mrk --version
               /usr/bin/mrk capabilities --json | grep -Eq "\"protocolVersion\":[[:space:]]*1"
               rpm -e --noscripts mobile-release-kit-desktop
@@ -329,6 +337,10 @@ jobs:
               test -x /tmp/mrk-prefix/bin/mobile-release-kit-desktop
               test -x /tmp/mrk-prefix/bin/mrk
               test -f /tmp/mrk-prefix/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
+              grep -q "^Exec=/tmp/mrk-prefix/bin/mobile-release-kit-desktop$" /tmp/mrk-prefix/share/applications/mobile-release-kit.desktop
+              if [ ! -e /usr/lib64/libdbus-1.so.3 ] && [ ! -e /usr/lib/libdbus-1.so.3 ] && command -v zypper >/dev/null 2>&1; then
+                zypper -n -q install --no-recommends libdbus-1-3
+              fi
               /tmp/mrk-prefix/bin/mrk --version
               /tmp/mrk-prefix/bin/mrk capabilities --json | grep -Eq "\"protocolVersion\":[[:space:]]*1"
               "$DIR/uninstall.sh" /tmp/mrk-prefix

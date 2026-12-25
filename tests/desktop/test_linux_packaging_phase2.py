@@ -119,6 +119,7 @@ class LinuxPackaging(unittest.TestCase):
         self.assertEqual(fields["Release"].strip(), "1%{?dist}")
         self.assertEqual(fields["ExclusiveArch"].strip(), "x86_64")
         self.assertEqual(fields["URL"].strip(), "https://github.com/Apdelrahman1911/mobile-release-kit")
+        self.assertIn("dbus-libs", preamble)
         scriptlets, files = sections.split("%files\n")
         self.assertEqual([line for line in scriptlets.splitlines() if line.startswith("%")], ["%install", "%post", "%postun"])
         self.assertIn("%{mrk_stage_root}", scriptlets)
@@ -170,3 +171,21 @@ class LinuxPackaging(unittest.TestCase):
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg", names)
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/LICENSE", names)
             self.assertIn("TryExec=", install_script)
+            self.assertNotIn("awk ", install_script)
+
+            # Verify install.sh and uninstall.sh execute cleanly without awk.
+            import subprocess
+            extract_dir = root / "extracted"
+            prefix = root / "prefix"
+            extract_dir.mkdir()
+            with tarfile.open(tar_path, "r:gz") as tf:
+                tf.extractall(extract_dir, filter="data")
+            bundle_dir = extract_dir / "mobile-release-kit-desktop-0.2.14-linux-x86_64"
+            subprocess.run(["bash", str(bundle_dir / "install.sh"), str(prefix)], check=True, capture_output=True, text=True)
+            desktop_text = (prefix / "share/applications/mobile-release-kit.desktop").read_text()
+            self.assertIn(f"Exec={prefix}/bin/mobile-release-kit-desktop\n", desktop_text)
+            self.assertIn(f"TryExec={prefix}/bin/mobile-release-kit-desktop\n", desktop_text)
+            self.assertTrue((prefix / "share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg").is_file())
+            subprocess.run(["bash", str(bundle_dir / "uninstall.sh"), str(prefix)], check=True, capture_output=True, text=True)
+            self.assertFalse((prefix / "bin/mrk").exists())
+            self.assertFalse((prefix / "share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg").exists())

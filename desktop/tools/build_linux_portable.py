@@ -33,11 +33,16 @@ if [[ -f "$HERE/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
   install -m 0644 "$HERE/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg" \
     "$PREFIX/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
 fi
-awk -v bin="$PREFIX/bin/mobile-release-kit-desktop" '
-  /^Exec=/ { print "Exec=" bin; next }
-  /^TryExec=/ { print "TryExec=" bin; next }
-  { print }
-' "$HERE/share/applications/mobile-release-kit.desktop" > "$PREFIX/share/applications/mobile-release-kit.desktop"
+{
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      Exec=*) printf 'Exec=%s\n' "$PREFIX/bin/mobile-release-kit-desktop" ;;
+      TryExec=*) printf 'TryExec=%s\n' "$PREFIX/bin/mobile-release-kit-desktop" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done
+} < "$HERE/share/applications/mobile-release-kit.desktop" > "$PREFIX/share/applications/mobile-release-kit.desktop"
+chmod 0644 "$PREFIX/share/applications/mobile-release-kit.desktop"
 install -m 0644 "$HERE/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml" \
   "$PREFIX/share/metainfo/dev.mobile_release_kit.desktop.metainfo.xml"
 
