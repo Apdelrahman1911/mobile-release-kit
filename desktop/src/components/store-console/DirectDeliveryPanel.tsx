@@ -427,7 +427,7 @@ export function DirectDeliveryPanel({
         <div className="session-progress direct-delivery-status">
           <div className="button-row">
             <Badge tone="info">Prepared · single-use digest</Badge>
-            <Badge tone="neutral">{prepared.releaseMode}</Badge>
+            <Badge tone="neutral">{prepared.releaseMode.replace(/[_-]+/g, ' ').replace(/^([A-Z]+)$/, (m) => m.charAt(0) + m.slice(1).toLowerCase()).replace(/^./, (c) => c.toUpperCase())}</Badge>
             <code className="technical-only">{prepared.verificationStatus}</code>
           </div>
           <p className="save-note">

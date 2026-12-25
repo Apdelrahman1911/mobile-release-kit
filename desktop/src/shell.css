@@ -379,7 +379,7 @@ html { scroll-padding-top: 68px; }
 .automation-table tbody tr:hover { background: var(--accent); }
 .automation-table tbody th, .automation-table tbody td { padding: 10px 11px; vertical-align: top; text-align: left; }
 .automation-table tbody th { width: 185px; }
-.automation-table td:nth-child(3) { width: 125px; }
+.automation-table td:nth-child(3) { width: 155px; }
 .automation-table td:nth-child(4) { width: 170px; }
 .automation-table td:nth-child(5) { width: auto; min-width: 112px; white-space: nowrap; }
 .automation-scope { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
@@ -390,7 +390,7 @@ html { scroll-padding-top: 68px; }
 .automation-capability { display: block; color: var(--shell-muted); font-size: 11px; line-height: 1.5; }
 .automation-inbox, .automation-expiry { display: inline-flex; align-items: flex-start; gap: 4px; color: var(--shell-muted); font-size: 11px; line-height: 1.45; }
 .automation-inbox svg, .automation-expiry svg { flex-shrink: 0; margin-top: 1px; }
-.automation-table .badge { font-size: 11px; white-space: normal; }
+.automation-table .badge { font-size: 11px; white-space: nowrap; }
 .automation-footnote { display: flex; align-items: flex-start; gap: 6px; margin-top: 11px; color: var(--shell-subtle); font-size: 11px; line-height: 1.5; }
 .automation-footnote svg { flex-shrink: 0; margin-top: 1px; }
 

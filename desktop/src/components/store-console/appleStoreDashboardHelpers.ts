@@ -574,8 +574,20 @@ export function metricValue(item: AscItem | null | undefined): string {
   return formatNumber(value);
 }
 
+const SPECIAL_STATES: Readonly<Record<string, string>> = Object.freeze({
+  FOUR_PLUS: '4+',
+  NINE_PLUS: '9+',
+  TWELVE_PLUS: '12+',
+  SEVENTEEN_PLUS: '17+',
+  NON_CONSUMABLE: 'Non-consumable',
+  AUTO_RENEWABLE: 'Auto-renewable',
+  NON_RENEWING_SUBSCRIPTION: 'Non-renewing subscription',
+});
+
 export function humanizeState(value: string): string {
   if (!value) return 'Unknown';
+  const exact = SPECIAL_STATES[value.trim().toUpperCase()];
+  if (exact) return exact;
   if (/^[A-Z0-9_. -]+$/u.test(value)) {
     const normalized = value.replace(/[._-]+/gu, ' ').trim().toLowerCase();
     return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : 'Unknown';

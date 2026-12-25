@@ -151,34 +151,50 @@ def find_app_window(client) -> dict | None:
     return None
 
 
-def try_click_named_control(client, label: str) -> bool:
-    """Attempt to locate and click a named button/tab via native AX/UIA/AT-SPI."""
+def try_click_named_control(client, label: str) -> tuple[bool, str | None]:
+    """Attempt to locate and click a named button/tab via native AX/UIA/AT-SPI (ui-test-actions v5.8.2)."""
     # Map ARIA role="tab" across all 3 OS accessibility bridges:
-    # Windows UIA -> tabitem, Linux AT-SPI -> page tab, macOS AX -> radiobutton.
-    for role in ("tab", "tabitem", "page tab", "radiobutton", "button"):
-        resp = call_cmd(client, "element.find", name=label, role=role, timeout_ms=2500)
+    # Windows UIA -> tabitem, Linux AT-SPI -> page tab, macOS AX -> radiobutton,
+    # plus a role-agnostic selector fallback for WebKit/AT-SPI variants.
+    selectors: list[dict[str, str]] = [
+        {"label": label, "role": role}
+        for role in ("tab", "tabitem", "page tab", "radiobutton", "button")
+    ]
+    selectors.append({"label": label})
+    last_error: str | None = None
+    for selector in selectors:
+        resp = call_cmd(client, "element.find", selector=selector)
         if not resp.get("ok"):
+            last_error = str(resp.get("error") or "element.find-failed")
             continue
         res = resp.get("result") or {}
-        node = res.get("node") if isinstance(res, dict) else None
-        if not isinstance(node, dict):
-            nodes = res.get("nodes") if isinstance(res, dict) else None
-            node = nodes[0] if isinstance(nodes, list) and nodes else None
+        snapshot_id = res.get("snapshot_id") if isinstance(res, dict) else None
+        nodes = res.get("nodes") if isinstance(res, dict) else None
+        node = nodes[0] if isinstance(nodes, list) and nodes else (res.get("node") if isinstance(res, dict) else None)
         if not isinstance(node, dict):
             continue
         node_id = node.get("id")
-        if node_id:
-            click = call_cmd(client, "element.click", id=str(node_id))
+        if node_id and snapshot_id:
+            click = call_cmd(
+                client,
+                "element.click",
+                snapshot_id=str(snapshot_id),
+                id=str(node_id),
+                settle="fast",
+                settle_timeout_ms=1500,
+            )
             if click.get("ok"):
-                return True
+                return True, None
+            last_error = str(click.get("error") or "element.click-failed")
         bounds = node.get("bounds")
         if isinstance(bounds, dict) and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0:
             cx = int(bounds["x"] + bounds["width"] / 2)
             cy = int(bounds["y"] + bounds["height"] / 2)
             click = call_cmd(client, "pointer.click", x=cx, y=cy)
             if click.get("ok"):
-                return True
-    return False
+                return True, None
+            last_error = str(click.get("error") or "pointer.click-failed")
+    return False, last_error or "not-found"
 
 
 def probe_cli(cli_path: Path | None) -> dict:
@@ -307,10 +323,11 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
             # While on Store Console, exercise Store Console tabs via native AX/UIA/AT-SPI if exposed
             if slug == "store-console":
                 for tab_slug, tab_label in STORE_CONSOLE_TABS:
-                    clicked = try_click_named_control(client, tab_label)
+                    clicked, err = try_click_named_control(client, tab_label)
                     time.sleep(0.45)
                     report["storeConsoleTabs"][tab_slug] = {
                         "clicked": clicked,
+                        "error": err,
                         "screenshot": capture_screen(client, evidence, f"{target}-store-console--{tab_slug}") if clicked else None,
                     }
 

@@ -1453,6 +1453,8 @@ fieldset.native-panel > legend + * { clear: both; }
   margin-top: 10px;
 }
 
+.github-repo-input { width: min(100%, 380px); }
+
 /* WCAG 2.5.8 minimum 24x24 interactive target sizing. */
 .help-button { width: 24px; height: 24px; font-size: 12px; }
 .clear-field { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 24px; padding: 0 4px; }

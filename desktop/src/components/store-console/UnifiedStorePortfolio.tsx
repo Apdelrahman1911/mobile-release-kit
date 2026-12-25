@@ -151,6 +151,18 @@ function AppActions({ app, nav }: { app: UnifiedStoreApp; nav: Partial<UnifiedSt
   </div>;
 }
 
+function formatTestingStatus(raw: string): string {
+  if (!/^[a-z0-9_-]+\s*\([a-z0-9_-]+\)/i.test(raw)) return raw;
+  return raw.split(/\s*,\s*/).map((part) => {
+    const match = /^([a-z0-9_-]+)\s*\(([^)]+)\)$/i.exec(part.trim());
+    if (!match) return part;
+    const [, rawTrack = '', rawStatus = ''] = match;
+    const track = rawTrack.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    const status = rawStatus.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    return `${track} (${status})`;
+  }).join(' · ');
+}
+
 function AppTable({ apps, nav }: { apps: UnifiedStoreApp[]; nav: Partial<UnifiedStoreNavigation> }) {
   return <div className="store-console-table-wrap"><table className="store-console-table unified-table">
     <thead><tr><th>App</th><th>Status</th><th>Live version</th><th>Reviews</th><th>Attention</th><th>Updated</th><th>Open</th></tr></thead>
@@ -164,7 +176,7 @@ function AppTable({ apps, nav }: { apps: UnifiedStoreApp[]; nav: Partial<Unified
             <span className="technical-only">{platformLabel(app.platform)} · {app.accountLabel}</span>
           </div>
         </td>
-        <td><Badge tone={statusTone(app.status)}>{UNIFIED_STORE_STATUS_LABELS[app.status]}</Badge>{app.testingStatus && <small>{app.testingStatus}</small>}</td>
+        <td><Badge tone={statusTone(app.status)}>{UNIFIED_STORE_STATUS_LABELS[app.status]}</Badge>{app.testingStatus && <small>{formatTestingStatus(app.testingStatus)}</small>}</td>
         <td>{app.liveVersion ?? 'Not reported'}</td>
         <td>{app.rating === null ? 'No rating' : `${app.rating} / 5`}<small>{app.reviewCount.toLocaleString()} reviews · {app.unansweredReviews.toLocaleString()} unanswered</small></td>
         <td>{app.warningCount + app.taskCount + app.issueCount > 0
@@ -297,8 +309,7 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
   const filteredApps = state.apps;
   const reviews = state.reviews;
   const attention = state.attention;
-  const rawTitle = state.configuration?.accountLabel?.trim();
-  const title = rawTitle && rawTitle !== 'Workspace' ? rawTitle : 'Store portfolio';
+  const title = 'Store portfolio';
   const hasFilters = state.filters.provider !== 'all' || state.filters.platform !== 'all' || state.filters.status !== 'all'
     || state.filters.search !== '' || state.filters.updatedFrom !== '' || state.filters.updatedTo !== '';
 

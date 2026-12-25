@@ -1207,11 +1207,14 @@ function DiagnosticList({ resource, store }: {
         <ul className="asc-diagnostics">
           {items.map((item) => {
             const severity = itemText(item, 'severity', 'level', 'state') || 'info';
+            const rawTitle = itemText(item, 'title', 'name');
+            const rawType = itemText(item, 'diagnosticType', 'signature', 'code');
+            const heading = rawTitle || (rawType ? humanizeState(rawType) : `Diagnostic ${item.id}`);
             return (
               <li key={item.id}>
                 <Badge value={severity} />
                 <div>
-                  <strong>{itemText(item, 'title', 'name', 'diagnosticType', 'signature', 'code') || `Diagnostic ${item.id}`}</strong>
+                  <strong>{heading}</strong>
                   <p>{itemText(item, 'message', 'detail', 'description', 'insight', 'signature') || 'No detail returned.'}</p>
                 </div>
               </li>
