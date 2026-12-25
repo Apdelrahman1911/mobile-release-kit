@@ -6330,6 +6330,24 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
             owned_windows::before_webview(&startup)?;
             let window = window.build()?;
+            // Clamp initial dimensions to the monitor's usable work area so compact
+            // displays (e.g. 1024x768) never push bottom sidebar controls behind the taskbar.
+            if let Some(monitor) = window.current_monitor().ok().flatten().or_else(|| window.primary_monitor().ok().flatten()) {
+                let scale = monitor.scale_factor().max(1.0);
+                let work = monitor.work_area();
+                let max_w = (f64::from(work.size.width) / scale).max(640.0);
+                let max_h = (f64::from(work.size.height) / scale).max(480.0);
+                let target_w = 1280.0_f64.min((max_w - 16.0).max(640.0));
+                let target_h = 840.0_f64.min((max_h - 40.0).max(480.0));
+                if target_w < 1280.0 || target_h < 840.0 {
+                    let _ = window.set_min_size(Some(tauri::LogicalSize::new(
+                        920.0_f64.min(target_w),
+                        640.0_f64.min(target_h),
+                    )));
+                    let _ = window.set_size(tauri::LogicalSize::new(target_w, target_h));
+                    let _ = window.center();
+                }
+            }
             // The local acceptance owner starts this nonshipping test through
             // a LaunchAgent. Request ordinary OS focus; the observer must still
             // obtain its original-window witness from the actual native event.

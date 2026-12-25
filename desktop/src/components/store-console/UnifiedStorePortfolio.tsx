@@ -297,7 +297,8 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
   const filteredApps = state.apps;
   const reviews = state.reviews;
   const attention = state.attention;
-  const title = state.configuration?.accountLabel ?? 'Unified Store portfolio';
+  const rawTitle = state.configuration?.accountLabel?.trim();
+  const title = rawTitle && rawTitle !== 'Workspace' ? rawTitle : 'Store portfolio';
   const hasFilters = state.filters.provider !== 'all' || state.filters.platform !== 'all' || state.filters.status !== 'all'
     || state.filters.search !== '' || state.filters.updatedFrom !== '' || state.filters.updatedTo !== '';
 
@@ -305,7 +306,7 @@ export function UnifiedStorePortfolio({ state, actions = {}, onOpenDetails, onOp
     <div className="store-console-heading">
       <div>
         <span className="eyebrow technical-only">APP STORE + GOOGLE PLAY</span>
-        <h1 id={titleId}>{title}</h1>
+        <h2 id={titleId}>{title}</h2>
         <p className="technical-only">One normalized view of provider records. Provider status, versions, reviews and warnings remain separate facts; filtering never rewrites them.</p>
       </div>
       <div className="store-console-heading-actions">

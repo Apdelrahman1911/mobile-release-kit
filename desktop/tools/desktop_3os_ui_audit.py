@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -106,6 +107,7 @@ def capture_screen(client, evidence: Path, slug: str) -> dict:
     require(png.startswith(b"\x89PNG\r\n\x1a\n"), f"invalid-png:{slug}")
     require(len(png) >= 4096, f"suspiciously-small-png:{slug}:{len(png)}")
     actual = hashlib.sha256(png).hexdigest()
+    ihdr_w, ihdr_h = struct.unpack(">II", png[16:24]) if len(png) >= 24 else (None, None)
     out_file = evidence / f"{slug}.png"
     out_file.write_bytes(png)
     return {
@@ -114,8 +116,8 @@ def capture_screen(client, evidence: Path, slug: str) -> dict:
         "bytes": len(png),
         "sha256": actual,
         "elapsedMs": round((time.monotonic() - t0) * 1000, 1),
-        "width": meta.get("width"),
-        "height": meta.get("height"),
+        "width": meta.get("width") or ihdr_w,
+        "height": meta.get("height") or ihdr_h,
     }
 
 
@@ -151,7 +153,9 @@ def find_app_window(client) -> dict | None:
 
 def try_click_named_control(client, label: str) -> bool:
     """Attempt to locate and click a named button/tab via native AX/UIA/AT-SPI."""
-    for role in ("tab", "button"):
+    # Map ARIA role="tab" across all 3 OS accessibility bridges:
+    # Windows UIA -> tabitem, Linux AT-SPI -> page tab, macOS AX -> radiobutton.
+    for role in ("tab", "tabitem", "page tab", "radiobutton", "button"):
         resp = call_cmd(client, "element.find", name=label, role=role, timeout_ms=2500)
         if not resp.get("ok"):
             continue
@@ -258,7 +262,17 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
 
         if app_win.get("id"):
             call_cmd(client, "windows.focus", id=str(app_win["id"]))
-            time.sleep(0.8)
+            time.sleep(0.5)
+
+        # Wait up to 20s for the WebView DOM to finish initial mount & first paint
+        # so 00-launch captures the rendered Overview rather than an unmounted white frame.
+        for _ in range(40):
+            snap = call_cmd(client, "tree.snapshot", format="compact", limit=150)
+            text = str(((snap.get("result") or {}).get("text") or "")) if snap.get("ok") else ""
+            if "Overview" in text and ("Store Console" in text or "Project settings" in text):
+                break
+            time.sleep(0.5)
+        time.sleep(0.8)
 
         # Capture initial launch state
         report["screens"]["00-launch"] = {
@@ -306,14 +320,30 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
             f"navigation-did-not-render-distinct-pages:got-{len(route_hashes)}-of-{len(QUICK_JUMP_ROUTES)}",
         )
 
-        # Sidebar collapse / expand shortcut (Cmd/Ctrl+B)
-        require_cmd(client, "keyboard.press", keys=[mod, "b"])
-        time.sleep(0.45)
-        report["screens"]["sidebar-collapsed"] = {
-            "screenshot": capture_screen(client, evidence, f"{target}-sidebar-collapsed"),
-        }
-        require_cmd(client, "keyboard.press", keys=[mod, "b"])
-        time.sleep(0.4)
+        # Sidebar collapse / expand shortcut (Cmd/Ctrl+B): inspect actual state so
+        # sidebar-collapsed always captures the collapsed icon rail (even on <=1120px screens).
+        snap_before = call_cmd(client, "tree.snapshot", format="compact", limit=150)
+        tree_text = str(((snap_before.get("result") or {}).get("text") or "")) if snap_before.get("ok") else ""
+        started_collapsed = "Expand sidebar" in tree_text and "Collapse sidebar" not in tree_text
+        if started_collapsed:
+            report["screens"]["sidebar-collapsed"] = {
+                "screenshot": capture_screen(client, evidence, f"{target}-sidebar-collapsed"),
+            }
+            require_cmd(client, "keyboard.press", keys=[mod, "b"])
+            time.sleep(0.45)
+            report["screens"]["sidebar-expanded"] = {
+                "screenshot": capture_screen(client, evidence, f"{target}-sidebar-expanded"),
+            }
+            require_cmd(client, "keyboard.press", keys=[mod, "b"])
+            time.sleep(0.4)
+        else:
+            require_cmd(client, "keyboard.press", keys=[mod, "b"])
+            time.sleep(0.45)
+            report["screens"]["sidebar-collapsed"] = {
+                "screenshot": capture_screen(client, evidence, f"{target}-sidebar-collapsed"),
+            }
+            require_cmd(client, "keyboard.press", keys=[mod, "b"])
+            time.sleep(0.4)
 
         # Dark theme via Quick Jump -> "Dark theme", then inspect 3 distinct dark screens
         navigate_quick_jump(client, mod, "Dark theme")
@@ -330,11 +360,20 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
         # Window resizing across compact (920x640), default (1280x840), and wide (1440x900)
         if app_win.get("id"):
             wid = str(app_win["id"])
+            screen_info = capabilities.get("screen") or {}
+            screen_w = int(screen_info.get("width") or 1440)
+            screen_h = int(screen_info.get("height") or 900)
             for label, w, h in (("compact-920x640", 920, 640), ("default-1280x840", 1280, 840), ("wide-1440x900", 1440, 900)):
-                res = call_cmd(client, "windows.move_resize", id=wid, x=20, y=40, width=w, height=h)
+                pos_x = 0 if w >= screen_w - 40 else 20
+                pos_y = 0 if h >= screen_h - 60 else 40
+                res = call_cmd(client, "windows.move_resize", id=wid, x=pos_x, y=pos_y, width=w, height=h)
                 time.sleep(0.5)
+                actual_win = find_app_window(client)
                 report["resizes"][label] = {
                     "resizeOk": bool(res.get("ok")),
+                    "requested": {"x": pos_x, "y": pos_y, "width": w, "height": h},
+                    "actualBounds": actual_win.get("bounds") if isinstance(actual_win, dict) else None,
+                    "clampedByDisplay": w > screen_w or h > screen_h,
                     "screenshot": capture_screen(client, evidence, f"{target}-size-{label}"),
                 }
 

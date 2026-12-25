@@ -1696,8 +1696,8 @@ export function App() {
     metadataImagesState.selectionStatus?.capability.available === true && metadataImagesState.editStatus?.capability.available === true &&
     !metadataImagesState.reading && !metadataImagesState.integrityFailed && !metadataImagesState.generationLost && !metadataImagesState.nativeBlocked &&
     !metadataImagesState.selectionIssue && !metadataImagesState.editIssue;
-  const localEditingLabel = nativeWorkflowAvailable || nativeMetadataAvailable || nativeVersionAvailable || nativeImagesAvailable ? 'Local file editing' : nativeSaveAvailable ? 'Configuration-only editing' : loading ? 'Checking local editing availability' :
-    preview ? 'Browser preview · local files disconnected' : info?.runtime.state !== 'available' ? 'Connect the desktop runtime to edit local files' : 'Local editing is unavailable in the current session';
+  const localEditingLabel = nativeWorkflowAvailable || nativeMetadataAvailable || nativeVersionAvailable || nativeImagesAvailable ? 'Local editing' : nativeSaveAvailable ? 'Config editing' : loading ? 'Checking runtime' :
+    preview ? 'Browser preview' : info?.runtime.state !== 'available' ? 'Runtime unavailable' : 'Read-only session';
 
   const bootstrap = useCallback(async () => {
     const preparationError = installationPreparation.reconnectionError();
@@ -2437,7 +2437,7 @@ export function App() {
   const configuredAndroidId = textValue(getValue(savedConfigData, 'android.applicationId'), '');
   const configuredIosId = textValue(getValue(savedConfigData, 'ios.bundleId'), '');
   const configuredIosAppStoreAppId = textValue(getValue(savedConfigData, 'ios.appStoreAppId'), '');
-  const configurationSave = <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings' || page === 'metadata'} onReviewVersion={showVersionProject}
+  const configurationSave = <ConfigSave state={saveState} projects={workspace.projects} catalog={catalog} selectedId={workspace.selectedId} detailed={page === 'settings'} onReviewVersion={showVersionProject}
     onInspectRecovery={(projectId) => configEdit.inspectRecovery(projectId)} onRecoveryApply={(binding) => configEdit.applyRecovery(binding)}
     recoveryReason={workspace.selectedId ? configEdit.inspectRecoveryReason(workspace.selectedId) : 'Select an original registered project first.'}
     recoveryApplyBinding={configEdit.currentRecoveryApplyBinding()} onRecoveryClose={() => configEdit.requestRecoveryClose()}
@@ -2477,7 +2477,7 @@ export function App() {
           <span className="shell-switcher-icon"><Icon name="folder" size={16} /></span>
           <label className="sr-only" htmlFor="project-switch">Current project</label>
           <div className="shell-switcher-select-wrap">
-            <select id="project-switch" aria-label="Switch project; unsaved configuration, text and version drafts are retained" value={workspace.selectedId ?? ''} onChange={(event) => dispatch({ type: 'switch', projectId: event.target.value })}><option value="" disabled>{choosing ? 'Opening project…' : 'Choose a project'}</option>{Object.values(workspace.projects).map((entry) => <option key={entry.project.id} value={entry.project.id}>{entry.project.name}{isDirty(entry) ? ' • unsaved config' : ''}{metadataProjectDirty(metadataState.entries, entry.project.id) ? ' • unsaved text' : ''}{versionProjectDirty(versionEditState, entry.project.id) ? ' • unsaved version' : ''}</option>)}</select>
+            <select id="project-switch" aria-label="Switch project; unsaved configuration, text and version drafts are retained" value={workspace.selectedId ?? ''} onChange={(event) => dispatch({ type: 'switch', projectId: event.target.value })}><option value="" disabled>{choosing ? 'Opening project…' : 'Choose project'}</option>{Object.values(workspace.projects).map((entry) => <option key={entry.project.id} value={entry.project.id}>{entry.project.name}{isDirty(entry) ? ' • unsaved config' : ''}{metadataProjectDirty(metadataState.entries, entry.project.id) ? ' • unsaved text' : ''}{versionProjectDirty(versionEditState, entry.project.id) ? ' • unsaved version' : ''}</option>)}</select>
             <span className="shell-switcher-chevron" aria-hidden="true"><Icon name="chevronsUpDown" size={13} /></span>
           </div>
           <button type="button" className="shell-switcher-add" disabled={chooseDisabled} aria-label={preview ? 'Load example project' : 'Open another project folder'} title={preview ? 'Load example project' : 'Open another project folder'} onClick={() => void chooseProject()}><Icon name="folderPlus" size={15} /></button>
@@ -2520,7 +2520,7 @@ export function App() {
             <Icon name="refresh" size={15} className={session?.snapshotRequest ? 'spin' : ''} /><span>Refresh</span>
           </button>
           <TechnicalDetailsToggle />
-          {!preview && <span className="shell-activity-status" title={sessionBadgeLabel}><Badge tone={sessionBadgeTone} dot>{sessionBadgeLabel}</Badge></span>}
+          {!preview && info?.runtime.state === 'available' && <span className="shell-activity-status" title={sessionBadgeLabel}><Badge tone={sessionBadgeTone} dot>{sessionBadgeLabel}</Badge></span>}
         </div>
       </header>
       <main id="main-content" tabIndex={-1} ref={main} className="shell-main">

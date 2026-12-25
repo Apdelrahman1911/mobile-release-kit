@@ -683,7 +683,8 @@ function parseProducts(value: unknown): PlayProduct[] {
     const productId = firstString(item, ['productId', 'sku', 'id']) ?? (/^[A-Za-z0-9_.-]+$/.test(key) ? key : '');
     if (productId === '') return [];
     const priceRecord = record(own(item, 'defaultPrice')) ?? record(own(item, 'price'));
-    const priceText = typeof own(item, 'price') === 'string' ? nonEmpty(own(item, 'price')) : null;
+    const priceText = (typeof own(item, 'defaultPrice') === 'string' ? nonEmpty(own(item, 'defaultPrice')) : null)
+      ?? (typeof own(item, 'price') === 'string' ? nonEmpty(own(item, 'price')) : null);
     const micros = firstString(priceRecord, ['priceMicros']) ?? null;
     const microsNumber = micros !== null && /^[0-9]+$/.test(micros) ? Number(micros) : null;
     const amount = microsNumber !== null && Number.isFinite(microsNumber)

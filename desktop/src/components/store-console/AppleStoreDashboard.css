@@ -88,7 +88,7 @@
 
 .asc-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 1.2fr) auto;
+  grid-template-columns: minmax(0, 0.78fr) minmax(410px, 1.55fr) auto;
   gap: 20px;
   align-items: center;
   padding: 24px;
@@ -206,7 +206,7 @@
 .asc-portfolio__select select {
   font-weight: 650;
   font-size: 0.84rem;
-  padding: 8px 8px;
+  padding: 8px 28px 8px 10px;
 }
 
 .asc-portfolio__meta {
@@ -656,7 +656,7 @@
 .asc-localization-grid,
 .asc-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 10px;
 }
 

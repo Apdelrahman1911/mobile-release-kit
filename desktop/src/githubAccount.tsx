@@ -91,7 +91,10 @@ export function GitHubAccount({ projectId, repository, canConnect, refresh }: Pr
       setCopyStatus('unavailable');
     }
   }
-  return <fieldset className="card native-panel" disabled={busy}><legend>GitHub account</legend>
+  return <section className="card native-panel" aria-label="GitHub account">
+    <h2 className="native-panel-title">GitHub account</h2>
+    <fieldset className="native-panel-fieldset" disabled={busy}>
+      <legend className="sr-only">GitHub account</legend>
     {view?.state === 'signedIn' ? <>
       <p className="native-panel-copy">Signed in as <strong>{view.login}</strong>.</p>
       <p className="native-panel-copy">{view.scopes === null ? 'GitHub did not report OAuth scopes. Repository actions check access separately.'
@@ -105,7 +108,7 @@ export function GitHubAccount({ projectId, repository, canConnect, refresh }: Pr
       <div className="button-row">
         <button type="button" className="button primary small" onClick={() => void act('begin')}>Sign in with GitHub</button>
         <button type="button" className="button secondary small" onClick={() => void act('status')}>Check saved account</button>
-        {view?.state !== 'signedOut' && <button type="button" className="button danger small" onClick={() => void act('signOut')}>Sign out and remove saved credential</button>}
+        {view !== null && view.state !== 'signedOut' && <button type="button" className="button danger small" onClick={() => void act('signOut')}>Sign out and remove saved credential</button>}
       </div>
       {view?.state === 'pending' && <div role="status" className="native-panel-status">
         <p className="native-panel-copy">Visit <code>https://github.com/login/device</code> and enter <strong>{view.code}</strong>
@@ -133,5 +136,5 @@ export function GitHubAccount({ projectId, repository, canConnect, refresh }: Pr
     </>}
     {view?.state === 'signedOut' && <p role="status" className="save-note">Signed out.</p>}
     {error && <p role="alert" className="review-caution">{error}</p>}
-  </fieldset>;
+  </fieldset></section>;
 }

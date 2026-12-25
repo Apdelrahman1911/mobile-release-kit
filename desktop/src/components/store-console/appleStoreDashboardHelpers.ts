@@ -503,6 +503,15 @@ export function metricRows(item: AscItem | null | undefined): readonly AscMetric
   return Object.freeze(output);
 }
 
+export function formatPlatform(value: string): string {
+  const normalized = value.trim().toUpperCase();
+  if (normalized === 'IOS') return 'iOS';
+  if (normalized === 'MAC_OS' || normalized === 'MACOS') return 'macOS';
+  if (normalized === 'TV_OS' || normalized === 'TVOS') return 'tvOS';
+  if (normalized === 'VISION_OS' || normalized === 'VISIONOS') return 'visionOS';
+  return value;
+}
+
 export interface AscReviewTerritoryCount {
   readonly territory: string;
   readonly count: number;

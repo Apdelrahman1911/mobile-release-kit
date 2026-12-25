@@ -4,7 +4,7 @@
 .guided-config-intro { margin: 24px 0 16px; }
 .guided-config-intro h2 { font-size: 21px; margin-bottom: 7px; }
 .guided-config-intro p, .guided-config-review p { font-size: 14.5px; line-height: 1.65; }
-.guided-config-review { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 9px; background: var(--subtle); }
+.guided-config-review { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; margin-bottom: 10px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 9px; background: var(--subtle); }
 .guided-config-review strong { font-size: 15.5px; }
 .guided-config-review p { margin-top: 7px; }
 .guided-config-review .button { flex-shrink: 0; }

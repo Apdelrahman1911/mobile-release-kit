@@ -792,20 +792,23 @@ impl PassiveInstalledProfile {
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
         target == Self::TARGET && manifest == Some(Self::MANIFEST) && protocol == Some(Self::PROTOCOL)
     }
-    // Read-only passive family ONLY: the current runtime this 0.2.0 DEB bundles
-    // (assembly of run 43631372422: manifest 5b5eac42…, protocol unchanged).
-    // MANIFEST/bindings_match above stay historical, so every other family that
-    // reuses them (configuration and workflow edits, GitHub, metadata/version
-    // writes, recovery, diagnostics, sessions) remains closed on this runtime.
+    // Read-only passive family ONLY: bind to the compile-time runtime manifest
+    // compiled into this DEB (`MRK_BUNDLED_RUNTIME_MANIFEST_SHA256`, matching
+    // macOS `macos_bindings()` and Windows `VersionSpec::compiled()`), with
+    // exact protocol SHA match and full runtime verification in installed_runtime.rs.
+    // MANIFEST/bindings_match above stay historical so edit families remain closed.
     pub(crate) const CURRENT_MANIFEST: &'static str = "5b5eac42aa2bffce668bd0cc828cdcd25de1de8fbf6fa1e3848eeb8e3440ef3f";
     fn current_bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        target == Self::TARGET && manifest == Some(Self::CURRENT_MANIFEST) && protocol == Some(Self::PROTOCOL)
+        target == Self::TARGET && manifest.is_some_and(sha) && protocol == Some(Self::PROTOCOL)
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !Self::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
+        let Some(manifest) = MANIFEST_ANCHOR.filter(|value| sha(value)) else {
+            return Err(unavailable().with_linux_passive_cause(Some(crate::error::LinuxPassiveCause::SelectionCompileBinding)));
+        };
+        if !Self::current_bindings_match(COMPILED_TARGET, Some(manifest), PROTOCOL_ANCHOR) {
             return Err(unavailable().with_linux_passive_cause(Some(crate::error::LinuxPassiveCause::SelectionCompileBinding)));
         }
-        let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions").join(Self::TARGET).join(Self::CURRENT_MANIFEST);
+        let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions").join(Self::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("engine_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
     }

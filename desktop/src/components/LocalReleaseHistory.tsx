@@ -48,10 +48,10 @@ export function LocalReleaseHistory({ state, controller, compact = false, onShow
         <p>Enroll once to create this project's local history and a private key in your Mac Keychain. The application generates and manages the key; you do not need to enter a credential or copy a file. macOS may ask for Keychain access.</p>
         <p>Verify reads existing history without creating enrollment. Keep the project and its Keychain items together: copied, replaced or missing history may not verify. Verification can detect history rollback only while the matching Keychain state remains intact. Never delete these items to clear a failure.</p>
       </details>
-      <label>History action <select value={action} disabled={!!retained} onChange={event => controller.setAction(event.target.value === 'enroll' ? 'enroll' : 'verify')}>
+      <div className="form-field"><label htmlFor="local-release-history-action">History action</label><select id="local-release-history-action" value={action} disabled={!!retained} onChange={event => controller.setAction(event.target.value === 'enroll' ? 'enroll' : 'verify')}>
         <option value="verify">Verify existing history</option><option value="enroll">Enroll this project for the first time</option>
         {(action === 'review-inputs' || action === 'abandon-inputs' || action === 'review-prepared' || action === 'review-execution' || action === 'review-reconcile' || action === 'review-recovery' || action === 'review-stage-prepared' || action === 'review-stage-execution') && <option value={action}>{labels[action]}</option>}
-      </select></label>
+      </select></div>
       <p>No Store credentials, network access, build tools or release version are required.</p><p>For an original upload choose candidate review. For External testing or Production choose stage review. A wrong choice refuses without changing files. After reviewing the latest successful receipt, select the next stage in Signing &amp; accounts and use Prepare Store release; every Store change needs its own confirmation.</p>
       {selectedId && <p>Selected operation: <code>{selectedId}</code>. {labels[action]}.</p>}
       <button disabled={!!reason || state.pending} onClick={() => void controller.prepare()}>{action === 'enroll' ? 'Review enrollment' : action === 'verify' ? 'Review history verification' : labels[action]}</button>

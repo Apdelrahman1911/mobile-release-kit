@@ -36,7 +36,19 @@ export interface DirectDeliveryPanelProps {
   onOpenAccounts: () => void;
 }
 
-export function sanitizeDirectDeliveryError(err: unknown): string {
+export const BLOCKER_LABELS: Record<string, string> = {
+  'asc-numeric-app-id-required': 'Enter a numeric App Store Connect App ID (e.g. 1234567890).',
+  'production-requires-draft-only': 'Production releases must use draft status.',
+  'unverified-build-uploads-api-opt-in-required': 'Acknowledge the unverified API 4.1 notice before uploading an IPA.',
+  'ipa-build-upload-not-implemented': 'IPA build upload requires live Build Uploads API 4.1 verification (#64).',
+  'production-track-draft-only:requires-separate-production-confirmation': 'Production track uploads stay in draft and require separate production confirmation.',
+};
+
+function humanizeDeliveryCode(code: string): string {
+  return BLOCKER_LABELS[code] ?? code.replace(/[:_-]+/g, ' ');
+}
+
+function sanitizeDirectDeliveryError(err: unknown): string {
   const fallback = 'Direct Store delivery request did not complete.';
   let raw = '';
   if (typeof err === 'string') {
@@ -201,7 +213,11 @@ export function DirectDeliveryPanel({
               : 'cross-platform-rest-ready-awaiting-live-64',
             platformOs: 'preview',
           });
-          setStatusMessage('Preview preflight completed. No live Store request was sent.');
+          setStatusMessage(
+            blockers.length > 0
+              ? 'Preview preflight found blockers to resolve before preparing. No live Store request was sent.'
+              : 'Preview preflight completed. No live Store request was sent.',
+          );
         } else if (phase === 'prepare') {
           setPrepared({
             provider,
@@ -330,12 +346,12 @@ export function DirectDeliveryPanel({
               onChange={(e) => { setAppId(e.target.value); resetReview(); }} />
           </label>
           <label className="direct-delivery-field">
-            <span>Operation (MANUAL release type only)</span>
+            <span>Operation (manual release only)</span>
             <select value={ascOperation} onChange={(e) => { setAscOperation(e.target.value as AscOperation); resetReview(); }}>
               <option value="testflight-beta-notes">TestFlight beta notes</option>
               <option value="testflight-group-assign">TestFlight beta group assignment</option>
               <option value="app-store-version-manual-draft">App Store manual draft version</option>
-              <option value="ipa-build-upload">IPA build upload (API 4.1 · unverified_until_live_64)</option>
+              <option value="ipa-build-upload">IPA build upload (API 4.1 · unverified)</option>
             </select>
           </label>
           {ascOperation === 'app-store-version-manual-draft' && (
@@ -388,15 +404,21 @@ export function DirectDeliveryPanel({
       {preflight && (
         <div className="session-progress direct-delivery-status" role="status">
           <div className="button-row">
-            <Badge tone={preflight.ready ? 'neutral' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
-            <Badge>{verificationBadgeLabel(preflight.verificationStatus)}</Badge>
+            <Badge tone={preflight.ready ? 'success' : 'warning'}>{preflight.ready ? 'Preflight ready' : 'Preflight blocked'}</Badge>
+            <Badge tone="info">{verificationBadgeLabel(preflight.verificationStatus)}</Badge>
             <code className="technical-only">{preflight.verificationStatus}</code>
           </div>
           {preflight.blockers.length > 0 && (
-            <p className="review-caution">Blockers: {preflight.blockers.join(', ')}</p>
+            <p className="review-caution">
+              Blockers: {preflight.blockers.map(humanizeDeliveryCode).join(' ')}
+              <code className="technical-only"> ({preflight.blockers.join(', ')})</code>
+            </p>
           )}
           {preflight.warnings.length > 0 && (
-            <p className="save-note">Warnings: {preflight.warnings.join(', ')}</p>
+            <p className="save-note">
+              Warnings: {preflight.warnings.map(humanizeDeliveryCode).join(' ')}
+              <code className="technical-only"> ({preflight.warnings.join(', ')})</code>
+            </p>
           )}
         </div>
       )}
@@ -404,8 +426,8 @@ export function DirectDeliveryPanel({
       {prepared && (
         <div className="session-progress direct-delivery-status">
           <div className="button-row">
-            <Badge>Prepared · single-use digest</Badge>
-            <Badge>{prepared.releaseMode}</Badge>
+            <Badge tone="info">Prepared · single-use digest</Badge>
+            <Badge tone="neutral">{prepared.releaseMode}</Badge>
             <code className="technical-only">{prepared.verificationStatus}</code>
           </div>
           <p className="save-note">

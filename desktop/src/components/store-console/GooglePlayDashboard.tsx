@@ -274,6 +274,21 @@ function ReleaseRow({ release, packageName, onNavigate }: { release: PlayRelease
   </li>;
 }
 
+function formatVitalValue(metric: { readonly key: string; readonly value: number | null; readonly unit: string | null }): string {
+  if (metric.value === null) return 'Not reported';
+  if (!metric.unit && /rate$/i.test(metric.key) && metric.value >= 0 && metric.value <= 1) {
+    return `${(metric.value * 100).toFixed(2)}%`;
+  }
+  return `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`;
+}
+
+function formatPurchaseType(value: string | null): string {
+  if (!value) return 'Not reported';
+  if (value === 'managedUser') return 'Managed product';
+  if (value === 'subscription') return 'Subscription';
+  return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+}
+
 function VitalsSection({ view }: { view: PlayPackageView }) {
   const snapshot = view.snapshot;
   if (!snapshot) return null;
@@ -286,10 +301,10 @@ function VitalsSection({ view }: { view: PlayPackageView }) {
       snapshot.vitals.metrics.length === 0
         ? <EmptyState compact icon="info" title="No vital metrics were returned" description="Check Android vitals in Play Console for crash and performance data." />
         : <div className="play-vitals">
-            <p className="play-section-note">Period: {snapshot.vitals.period ?? 'not reported'}</p>
+            {snapshot.vitals.period && <p className="play-section-note">Period: {snapshot.vitals.period}</p>}
             <div className="play-vital-grid">{snapshot.vitals.metrics.map((metric) => <div className="play-vital" key={metric.key}>
               <span className="play-vital-label">{metric.label}</span>
-              <strong>{metric.value === null ? 'Not reported' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong>
+              <strong>{formatVitalValue(metric)}</strong>
               <Badge tone={metric.state === 'critical' ? 'danger' : metric.state === 'warning' ? 'warning' : metric.state === 'ok' ? 'info' : 'neutral'}>{metric.state}</Badge>
             </div>)}</div>
           </div>)}
@@ -322,9 +337,10 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
           : <div className="store-console-table-wrap"><table className="store-console-table">
               <thead><tr><th>Product</th><th>Status</th><th>Price</th><th>Type</th></tr></thead>
               <tbody>{snapshot.products.map((product) => <tr key={product.productId}>
-                <td><strong>{product.title}</strong><code>{product.productId}</code></td><td>{product.status}</td>
+                <td><strong>{product.title}</strong>{product.title !== product.productId && <code>{product.productId}</code>}</td>
+                <td><Badge tone={product.status.toLowerCase() === 'active' ? 'info' : 'neutral'}>{statusLabel(product.status)}</Badge></td>
                 <td>{product.price === null ? 'Not reported' : `${product.price}${product.currency ? ` ${product.currency}` : ''}`}</td>
-                <td>{product.purchaseType ?? 'Not reported'}</td>
+                <td>{formatPurchaseType(product.purchaseType)}</td>
               </tr>)}</tbody>
             </table></div>}
       </div>
@@ -334,7 +350,8 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
           : <div className="store-console-table-wrap"><table className="store-console-table">
               <thead><tr><th>Subscription</th><th>Status</th><th>Base plans</th></tr></thead>
               <tbody>{snapshot.subscriptions.map((subscription) => <tr key={subscription.productId}>
-                <td><strong>{subscription.title}</strong><code>{subscription.productId}</code></td><td>{subscription.status}</td>
+                <td><strong>{subscription.title}</strong>{subscription.title !== subscription.productId && <code>{subscription.productId}</code>}</td>
+                <td><Badge tone={subscription.status.toLowerCase() === 'active' ? 'info' : 'neutral'}>{statusLabel(subscription.status)}</Badge></td>
                 <td>{subscription.basePlans.length > 0 ? subscription.basePlans.join(', ') : 'Not reported'}</td>
               </tr>)}</tbody>
             </table></div>}
@@ -548,12 +565,12 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
             </TabsContent>
             <TabsContent value="capabilities">
               <section className="store-console-section">
-                <SectionHeading title="Limitations and console links" description="This frontend is not the Play Console and does not add unreported capabilities." />
+                <SectionHeading title="Limitations and console links" description="This dashboard is not the Play Console and does not add unreported capabilities." />
                 <ul className="play-limitations">
                   <li><strong>Snapshot, not live state.</strong> A successful read is bounded in time. Release percentages, reviews and policy issues can change immediately after it returns.</li>
-                  <li><strong>Temporary read edit.</strong> Publisher details, tracks, artifacts, listings, images, countries and testers are read through a temporary Play edit. The native owner never commits it and deletes it in cleanup; a cleanup failure is shown instead of treated as success.</li>
+                  <li><strong>Temporary read edit.</strong> Publisher details, tracks, artifacts, listings, images, countries and testers are read through a temporary Play edit. Mobile Release Kit never commits it and deletes it in cleanup; a cleanup failure is shown instead of treated as success.</li>
                   <li><strong>No automatic write.</strong> A review reply is a separate prepare + exact confirmation step. It publishes Store content but does not commit the read edit. Nothing is submitted until the approval checkbox is checked.</li>
-                  <li><strong>No credential display.</strong> ADC and vault selection are sent to the native owner. Tokens, service-account JSON and vault contents are never rendered here.</li>
+                  <li><strong>No credential display.</strong> ADC and vault selection are handled by the local desktop service. Tokens, service-account JSON and vault contents are never rendered here.</li>
                   <li><strong>Unsupported writes stay in Console.</strong> Uploads, release creation, rollout changes, listing/image edits, pricing, product configuration and review deletion have no controls in this dashboard.</li>
                   <li><strong>Capabilities are reported, not assumed.</strong> If a snapshot does not report reply preparation or submission, the reply control is disabled with an explicit reason.</li>
                   <li><strong>Error and empty states come from actual data.</strong> Missing lists, malformed records and failed refreshes are not filled with examples or treated as passes. A failed review read is unavailable, not zero reviews.</li>

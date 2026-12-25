@@ -48,6 +48,7 @@ import {
   formatDate,
   formatDateTime,
   formatNumber,
+  formatPlatform,
   groupLabel,
   humanizeField,
   humanizeState,
@@ -220,9 +221,9 @@ function FieldValue({ field, value }: { readonly field: string; readonly value: 
   return <span title={value.length > 420 ? value : undefined}>{shown}</span>;
 }
 
-function DetailList({ item, omit }: { readonly item: AscItem; readonly omit?: readonly string[] }): ReactNode {
+function DetailList({ item, omit, hideEmpty = false }: { readonly item: AscItem; readonly omit?: readonly string[]; readonly hideEmpty?: boolean }): ReactNode {
   const rows = detailFields(item, omit);
-  if (rows.length === 0) return <p className="asc-note">No additional fields were returned.</p>;
+  if (rows.length === 0) return hideEmpty ? null : <p className="asc-note">No additional fields were returned.</p>;
   return (
     <dl className="asc-detail-list">
       {rows.map((row) => (
@@ -500,7 +501,7 @@ function VersionList({ items, selectedId, onSelect }: {
             aria-pressed={item.id === selectedId} onClick={() => onSelect(item.id)}>
             <span>
               <strong>{versionLabel(item)}</strong>
-              <small>{itemText(item, 'platform', 'releaseType') || `ID ${item.id}`}</small>
+              <small>{formatPlatform(itemText(item, 'platform')) || itemText(item, 'releaseType') || `ID ${item.id}`}</small>
             </span>
             {versionState(item) && <Badge value={versionState(item)} />}
           </button>
@@ -1029,14 +1030,18 @@ function MonetizationTab({ store, appId }: {
           emptyDetail="Apple returned no purchase rows for this app.">
           {(items) => (
             <div className="asc-card-grid">
-              {items.map((item) => (
-                <article className="asc-mini-card" key={item.id}>
-                  <div><strong>{itemText(item, 'referenceName', 'name', 'productId', 'inAppPurchaseType') || `Purchase ${item.id}`}</strong>
-                    {itemText(item, 'state', 'status', 'inAppPurchaseType') && <Badge value={itemText(item, 'state', 'status', 'inAppPurchaseType')} />}</div>
-                  <code>{itemText(item, 'productId') || item.id}</code>
-                  <DetailList item={item} omit={['id', 'referenceName', 'productId', 'name', 'state', 'status', 'type', 'inAppPurchaseType']} />
-                </article>
-              ))}
+              {items.map((item) => {
+                const purchaseType = itemText(item, 'inAppPurchaseType');
+                return (
+                  <article className="asc-mini-card" key={item.id}>
+                    <div><strong>{itemText(item, 'referenceName', 'name', 'productId', 'inAppPurchaseType') || `Purchase ${item.id}`}</strong>
+                      {itemText(item, 'state', 'status', 'inAppPurchaseType') && <Badge value={itemText(item, 'state', 'status', 'inAppPurchaseType')} />}</div>
+                    <code>{itemText(item, 'productId') || item.id}</code>
+                    {purchaseType && <p className="asc-note">{humanizeState(purchaseType)}</p>}
+                    <DetailList item={item} hideEmpty omit={['id', 'referenceName', 'productId', 'name', 'state', 'status', 'type', 'inAppPurchaseType']} />
+                  </article>
+                );
+              })}
             </div>
           )}
         </ResourceBlock>
@@ -1047,13 +1052,17 @@ function MonetizationTab({ store, appId }: {
           emptyDetail="Apple returned no subscription groups for this app.">
           {(items) => (
             <div className="asc-chip-list">
-              {items.map((item) => (
-                <button type="button" key={item.id} className={`asc-chip${item.id === currentGroupId ? ' is-selected' : ''}`}
-                  aria-pressed={item.id === currentGroupId} onClick={() => setGroupChoice(item.id)}>
-                  <strong>{groupLabel(item)}</strong>
-                  <span>{itemText(item, 'referenceName', 'state') || `ID ${item.id}`}</span>
-                </button>
-              ))}
+              {items.map((item) => {
+                const title = groupLabel(item);
+                const subtitle = itemText(item, 'state', 'referenceName');
+                return (
+                  <button type="button" key={item.id} className={`asc-chip${item.id === currentGroupId ? ' is-selected' : ''}`}
+                    aria-pressed={item.id === currentGroupId} onClick={() => setGroupChoice(item.id)}>
+                    <strong>{title}</strong>
+                    {subtitle && subtitle !== title && <span>{humanizeState(subtitle)}</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
         </ResourceBlock>
@@ -1251,16 +1260,22 @@ function AnalyticsTab({ store, appId }: {
           {(items) => (
             <div className="asc-card-grid">
               {items.map((item) => {
+                const heading = humanizeField(itemText(item, 'name', 'title', 'metric', 'metricCategory') || item.id);
                 const rows = metricRows(item);
                 const first = rows[0];
+                const humanizedFirstLabel = first?.label ? humanizeField(first.label) : '';
+                const firstMeta = first
+                  ? [humanizedFirstLabel && humanizedFirstLabel.toLowerCase() !== heading.toLowerCase() ? humanizedFirstLabel : '', first.unit]
+                      .filter(Boolean).join(' · ')
+                  : '';
                 return (
                   <article className="asc-mini-card asc-metric" key={item.id}>
-                    <span>{humanizeField(itemText(item, 'name', 'title', 'metric', 'metricCategory') || item.id)}</span>
+                    <span>{heading}</span>
                     {first
                       ? (
                         <>
                           <strong>{first.value}</strong>
-                          <small>{[first.label, first.unit].filter(Boolean).join(' · ') || 'No unit returned'}</small>
+                          <small>{firstMeta || 'No unit returned'}{first.label && <code className="technical-only"> · {first.label}</code>}</small>
                           {rows.length > 1 && (
                             <ul className="asc-link-list" aria-label="Additional metric values">
                               {rows.slice(1).map((row, index) => (
@@ -1274,7 +1289,7 @@ function AnalyticsTab({ store, appId }: {
                         </>
                       )
                       : <strong>—</strong>}
-                    <small>{[itemText(item, 'platform'), itemText(item, 'version')]
+                    <small>{[formatPlatform(itemText(item, 'platform')), itemText(item, 'version')]
                       .filter(Boolean).join(' · ') || 'No platform returned'}</small>
                   </article>
                 );
@@ -1363,7 +1378,9 @@ function CapabilitiesTab({ store, appId, app }: {
                   <li key={item.id}>
                     <div>
                       <strong>{label}</strong>
-                      <p>{itemText(item, 'description', 'detail', 'reason') || 'No capability detail returned.'}</p>
+                      {itemText(item, 'summary', 'description', 'detail', 'reason') && (
+                        <p>{itemText(item, 'summary', 'description', 'detail', 'reason')}</p>
+                      )}
                       {(kind || operation || requiresConfirmation) && (
                         <p className="asc-note">
                           {[kind ? `${kind} operation` : '', operation ? `operation ${operation}` : '',

@@ -133,7 +133,7 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
       </button>}
       <HelpButton content={projectHelp} onHelp={onHelp} />
     </PageHeading>
-    {chooseReason && <p id="guided-project-choose-reason" className="toolbar-reason">{chooseReason}</p>}
+    {session && chooseReason && <p id="guided-project-choose-reason" className="toolbar-reason">{chooseReason}</p>}
 
     {session?.snapshotError && <div className="notice notice-danger guided-notice" role="alert"><Icon name="info" />
       <div><strong>Project settings could not be read</strong><p>{session.snapshotError.message}</p><p>Your draft is kept. Check the problem before reading again.</p></div>
@@ -168,7 +168,7 @@ export function Dashboard({ session, preview, chooseDisabled, chooseReason, refr
       </article>
       <article className="rp-kpi">
         <div className="rp-kpi-label"><h2>Current release</h2><Icon name="rocket" size={17} /></div>
-        <strong className="rp-kpi-value">{overview.version?.name ?? (preview ? 'Not read' : overview.versionLabel)}</strong>
+        <strong className="rp-kpi-value">{overview.version?.name ?? (!session ? 'No project' : preview ? 'Not read' : overview.versionLabel)}</strong>
         {overview.version && <small>Build {overview.version.build} · saved in project</small>}
         {!overview.version && <p>Read the saved version before choosing a change.</p>}
         <button type="button" className="text-button" onClick={() => act({ kind: 'open-version' })}>Review version &amp; build number</button>

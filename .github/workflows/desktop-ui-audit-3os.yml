@@ -238,6 +238,7 @@ jobs:
           if [[ ! -f "$MRK_UI_AUDIT_WORK/observer-status" && -f "$MRK_UI_AUDIT_WORK/observer.pid" ]]; then
             kill "$(cat "$MRK_UI_AUDIT_WORK/observer.pid")" 2>/dev/null || true
           fi
+          /usr/bin/log show --last 5m --predicate 'process == "mobile-release-kit-desktop"' --style compact > "$MRK_UI_AUDIT_WORK/evidence/macos-app.log" 2>&1 || true
           cat "$MRK_UI_AUDIT_WORK/evidence/observer.log" || true
           [[ -f "$MRK_UI_AUDIT_WORK/observer-status" ]]
           status="$(tr -d '\r\n' < "$MRK_UI_AUDIT_WORK/observer-status")"
