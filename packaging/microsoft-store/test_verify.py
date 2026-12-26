@@ -40,6 +40,7 @@ class ManifestTests(unittest.TestCase):
                 ('Version="1.0.0.0"', 'Version="1.0.0.1"'),
                 ('Alias="mrk.exe"', 'Alias="powershell.exe"'),
                 ('Alias="MobileReleaseKit.exe"', 'Alias="cmd.exe"'),
+                ('AppListEntry="none"', 'AppListEntry="default"'),
                 ('Category="windows.appExecutionAlias"', 'Category="windows.startupTask"'),
             ]:
                 with self.subTest(after=after):
