@@ -20,6 +20,7 @@ export interface StoreConsoleProps {
   portfolio?: ReactNode;
   appStoreConnect?: ReactNode;
   googlePlay?: ReactNode;
+  projectId?: string | null;
   projectName: string | null;
   androidApplicationId: string;
   iosBundleId: string;
@@ -41,7 +42,7 @@ function mapPlayTarget(target: PlayNavigationTarget): Page {
 }
 
 export function StoreConsole(props: StoreConsoleProps) {
-  const { projectName, androidApplicationId, iosBundleId, iosAppStoreAppId = '', preview, onNavigate } = props;
+  const { projectId = null, projectName, androidApplicationId, iosBundleId, iosAppStoreAppId = '', preview, onNavigate } = props;
   type StoreTab = 'portfolio' | 'app-store' | 'google-play' | 'direct-delivery';
   const [activeTab, setActiveTab] = useState<StoreTab>('portfolio');
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<StoreTab>>(() => new Set<StoreTab>(['portfolio']));
@@ -210,7 +211,13 @@ export function StoreConsole(props: StoreConsoleProps) {
               <GooglePlayDashboard
                 state={playState}
                 actions={playActions}
-                onNavigate={(target) => onNavigate(mapPlayTarget(target))}
+                onNavigate={(target) => {
+                  if (target.page === 'details') {
+                    controllers.play.selectPackage(target.packageName);
+                    return;
+                  }
+                  onNavigate(mapPlayTarget(target));
+                }}
               />
             )
           )}
@@ -219,6 +226,7 @@ export function StoreConsole(props: StoreConsoleProps) {
         <TabsContent value="direct-delivery">
           {(activeTab === 'direct-delivery' || visitedTabs.has('direct-delivery')) && (
             <DirectDeliveryPanel
+              key={projectId ?? (preview ? 'preview' : 'no-project')}
               androidApplicationId={effectiveAndroidId}
               iosBundleId={effectiveIosBundleId}
               iosAppStoreAppId={iosAppStoreAppId}

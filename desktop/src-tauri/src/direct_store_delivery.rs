@@ -20,8 +20,9 @@
 //!   target, and release mode; replay fails closed.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs::OpenOptions;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -31,17 +32,18 @@ use crate::error::BridgeError;
 
 const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_ZIP_CD_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_IPA_INFO_PLIST_BYTES: u64 = 1024 * 1024;
 const MAX_UPLOAD_OPERATIONS: usize = 10_000;
 const MAX_UPLOAD_CHUNK_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_UPLOAD_CHUNK_RETRIES: usize = 2;
+const MAX_RETRY_BACKOFF_SECS: u64 = 60;
+const UPLOAD_CHUNK_TIMEOUT_SECS: u64 = 300;
 #[cfg(feature = "desktop-shell")]
 const DEFAULT_UPLOAD_DEADLINE_SECS: u64 = 3600;
 #[cfg(feature = "desktop-shell")]
 const MAX_HTTP_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(feature = "desktop-shell")]
 const ASC_DEFAULT_TIMEOUT_SECS: u64 = 60;
-#[cfg(feature = "desktop-shell")]
-const UPLOAD_CHUNK_TIMEOUT_SECS: u64 = 300;
 
 const ASC_API_BASE: &str = "https://api.appstoreconnect.apple.com/v1";
 const ASC_HOST: &str = "api.appstoreconnect.apple.com";
@@ -65,6 +67,12 @@ const FORBIDDEN_UPLOAD_HEADERS: &[&str] = &[
     "transfer-encoding",
     "proxy-authorization",
     "cookie",
+    "connection",
+    "upgrade",
+    "te",
+    "trailer",
+    "keep-alive",
+    "proxy-connection",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +80,10 @@ struct ArtifactFileId {
     dev: u64,
     ino: u64,
     size: u64,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +92,7 @@ struct ArtifactInfo {
     md5: String,
     size: u64,
     file_id: ArtifactFileId,
+    cf_bundle_version: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +124,7 @@ pub(crate) struct DirectDeliveryState {
 #[derive(Clone, Debug)]
 pub(crate) struct WireResponse {
     pub(crate) status: u16,
+    pub(crate) retry_after: Option<String>,
     pub(crate) body: Vec<u8>,
 }
 
@@ -120,7 +134,8 @@ pub(crate) trait StoreHttpTransport {
         method: &str,
         url: &str,
         headers: &[(String, String)],
-        body: &[u8],
+        body: Vec<u8>,
+        timeout: Option<Duration>,
     ) -> Result<WireResponse, BridgeError>;
 }
 
@@ -130,6 +145,7 @@ pub(crate) struct AscExecutionContext<'a> {
     pub(crate) asc_jwt: &'a str,
     pub(crate) cancel_check: Option<&'a dyn Fn() -> bool>,
     pub(crate) upload_timeout: Duration,
+    pub(crate) sleeper: Option<&'a dyn Fn(Duration)>,
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -160,7 +176,8 @@ impl StoreHttpTransport for ReqwestStoreTransport {
         method: &str,
         url: &str,
         headers: &[(String, String)],
-        body: &[u8],
+        body: Vec<u8>,
+        timeout: Option<Duration>,
     ) -> Result<WireResponse, BridgeError> {
         if self.presigned_only {
             validate_presigned_upload_url(url)?;
@@ -176,16 +193,24 @@ impl StoreHttpTransport for ReqwestStoreTransport {
         let req_method = reqwest::Method::from_bytes(method.as_bytes())
             .map_err(|_| BridgeError::new("direct_delivery_invalid_method", "Unsupported HTTP method."))?;
         let mut builder = self.client.request(req_method, url);
+        if let Some(req_timeout) = timeout {
+            builder = builder.timeout(req_timeout);
+        }
         for (name, value) in headers {
             builder = builder.header(name.as_str(), value.as_str());
         }
         if !body.is_empty() || matches!(method, "POST" | "PUT" | "PATCH") {
-            builder = builder.body(body.to_vec());
+            builder = builder.body(body);
         }
         let response = builder
             .send()
             .map_err(|_| BridgeError::new("network_error", "HTTPS request to Store origin failed."))?;
         let status = response.status().as_u16();
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         if (300..400).contains(&status) {
             return Err(BridgeError::new(
                 "redirect_refused",
@@ -203,7 +228,7 @@ impl StoreHttpTransport for ReqwestStoreTransport {
                 "Store HTTP response exceeded maximum allowed bound.",
             ));
         }
-        Ok(WireResponse { status, body: raw })
+        Ok(WireResponse { status, retry_after, body: raw })
     }
 }
 
@@ -357,6 +382,22 @@ fn valid_track(value: &str) -> bool {
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+fn is_production_track(value: &str) -> bool {
+    value.eq_ignore_ascii_case("production")
+}
+
+fn normalize_play_track(value: &str) -> String {
+    if value.eq_ignore_ascii_case("internal")
+        || value.eq_ignore_ascii_case("alpha")
+        || value.eq_ignore_ascii_case("beta")
+        || value.eq_ignore_ascii_case("production")
+    {
+        value.to_ascii_lowercase()
+    } else {
+        value.to_owned()
+    }
+}
+
 fn valid_asc_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -378,12 +419,17 @@ fn valid_version_string(value: &str, max_len: usize) -> bool {
 }
 
 fn valid_ipa_filename(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value.ends_with(".ipa")
-        && !value.contains('/')
-        && !value.contains('\\')
-        && !value.contains('\0')
+    let Some(stem) = value.strip_suffix(".ipa") else {
+        return false;
+    };
+    if stem.is_empty() || stem.len() > 124 {
+        return false;
+    }
+    let bytes = stem.as_bytes();
+    bytes[0].is_ascii_alphanumeric()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn valid_header_name(value: &str) -> bool {
@@ -491,12 +537,15 @@ pub(crate) fn validate_presigned_upload_url(url: &str) -> Result<(), BridgeError
     };
     let host_lower = host.to_ascii_lowercase();
     if host_lower.is_empty()
+        || host_lower.len() > 253
         || host_lower.starts_with('.')
         || host_lower.ends_with('.')
         || host_lower.contains("..")
         || host_lower == "localhost"
         || host_lower.ends_with(".local")
+        || host_lower.ends_with(".localhost")
         || host_lower.ends_with(".internal")
+        || host_lower.ends_with(".home.arpa")
         || host_lower == ASC_HOST
         || host_lower == PLAY_HOST
         || host_lower.parse::<IpAddr>().is_ok()
@@ -508,6 +557,7 @@ pub(crate) fn validate_presigned_upload_url(url: &str) -> Result<(), BridgeError
     }
     let valid_labels = host_lower.split('.').all(|label| {
         !label.is_empty()
+            && label.len() <= 63
             && !label.starts_with('-')
             && !label.ends_with('-')
             && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -600,6 +650,7 @@ fn validate_upload_operations(
             ));
         }
         let mut clean_headers = Vec::new();
+        let mut seen_headers: HashSet<String> = HashSet::new();
         if let Some(raw_headers) = obj.get("requestHeaders") {
             if !raw_headers.is_null() {
                 let hdr_arr = raw_headers.as_array().ok_or_else(|| {
@@ -640,6 +691,12 @@ fn validate_upload_operations(
                         ));
                     }
                     let lower = name.to_ascii_lowercase();
+                    if !seen_headers.insert(lower.clone()) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Duplicate upload operation header refused.",
+                        ));
+                    }
                     if FORBIDDEN_UPLOAD_HEADERS.contains(&lower.as_str()) {
                         return Err(BridgeError::new(
                             "direct_delivery_invalid_upload_operation",
@@ -650,6 +707,12 @@ fn validate_upload_operations(
                         return Err(BridgeError::new(
                             "direct_delivery_invalid_upload_operation",
                             "Upload operation header must not embed ASC JWT.",
+                        ));
+                    }
+                    if lower == "content-length" && value != length.to_string().as_str() {
+                        return Err(BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Upload operation Content-Length header disagrees with chunk length.",
                         ));
                     }
                     clean_headers.push((name.to_owned(), value.to_owned()));
@@ -728,11 +791,344 @@ fn is_ipa_info_plist(entry_name: &str) -> bool {
     !app_name.is_empty() && !app_name.contains('/')
 }
 
+struct DeflateBitReader<'a> {
+    data: &'a [u8],
+    byte_pos: usize,
+    bit_buf: u32,
+    bit_count: u8,
+}
+
+impl<'a> DeflateBitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, byte_pos: 0, bit_buf: 0, bit_count: 0 }
+    }
+
+    fn read_bits(&mut self, n: u8) -> Option<u32> {
+        if n > 16 {
+            return None;
+        }
+        while self.bit_count < n {
+            let b = *self.data.get(self.byte_pos)?;
+            self.byte_pos += 1;
+            self.bit_buf |= u32::from(b) << self.bit_count;
+            self.bit_count += 8;
+        }
+        let mask = (1u32 << n) - 1;
+        let val = self.bit_buf & mask;
+        self.bit_buf >>= n;
+        self.bit_count -= n;
+        Some(val)
+    }
+
+    fn align_byte(&mut self) {
+        let discard = self.bit_count % 8;
+        self.bit_buf >>= discard;
+        self.bit_count -= discard;
+    }
+
+    fn read_aligned_bytes(&mut self, n: usize) -> Option<Vec<u8>> {
+        self.align_byte();
+        let mut out = Vec::with_capacity(n);
+        while self.bit_count >= 8 && out.len() < n {
+            out.push((self.bit_buf & 0xFF) as u8);
+            self.bit_buf >>= 8;
+            self.bit_count -= 8;
+        }
+        let rem = n - out.len();
+        if rem > 0 {
+            let end = self.byte_pos.checked_add(rem)?;
+            out.extend_from_slice(self.data.get(self.byte_pos..end)?);
+            self.byte_pos = end;
+        }
+        Some(out)
+    }
+}
+
+struct HuffmanTree {
+    counts: [u16; 16],
+    symbols: Vec<u16>,
+    max_len: usize,
+}
+
+impl HuffmanTree {
+    fn from_lengths(lengths: &[u8]) -> Option<Self> {
+        let mut counts = [0u16; 16];
+        let mut max_len = 0usize;
+        for &len in lengths {
+            let l = usize::from(len);
+            if l > 15 {
+                return None;
+            }
+            if l > 0 {
+                counts[l] = counts[l].checked_add(1)?;
+                if l > max_len {
+                    max_len = l;
+                }
+            }
+        }
+        if max_len == 0 {
+            return Some(Self { counts, symbols: Vec::new(), max_len: 0 });
+        }
+        // Reject oversubscribed Huffman trees.
+        let mut left: i32 = 1;
+        for &c in &counts[1..=max_len] {
+            left = left.checked_mul(2)?.checked_sub(i32::from(c))?;
+            if left < 0 {
+                return None;
+            }
+        }
+        let mut offsets = [0usize; 16];
+        let mut total = 0usize;
+        for len in 1..=max_len {
+            offsets[len] = total;
+            total += usize::from(counts[len]);
+        }
+        let mut symbols = vec![0u16; total];
+        for (sym, &len) in lengths.iter().enumerate() {
+            let l = usize::from(len);
+            if l > 0 {
+                symbols[offsets[l]] = u16::try_from(sym).ok()?;
+                offsets[l] += 1;
+            }
+        }
+        Some(Self { counts, symbols, max_len })
+    }
+
+    fn decode(&self, reader: &mut DeflateBitReader<'_>) -> Option<u16> {
+        if self.max_len == 0 {
+            return None;
+        }
+        let mut code: i32 = 0;
+        let mut first: i32 = 0;
+        let mut index: usize = 0;
+        for len in 1..=self.max_len {
+            code |= i32::try_from(reader.read_bits(1)?).ok()?;
+            let count = i32::from(self.counts[len]);
+            if code - count < first {
+                let sym_idx = index.checked_add(usize::try_from(code - first).ok()?)?;
+                return self.symbols.get(sym_idx).copied();
+            }
+            index += usize::from(self.counts[len]);
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        None
+    }
+}
+
+fn inflate_raw_deflate_bounded(compressed: &[u8], max_out: usize) -> Option<Vec<u8>> {
+    const CL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    const LEN_BASE: [usize; 29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+    ];
+    const LEN_EXTRA: [u8; 29] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    ];
+    const DIST_BASE: [usize; 30] = [
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    ];
+    const DIST_EXTRA: [u8; 30] = [
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+    ];
+
+    let mut reader = DeflateBitReader::new(compressed);
+    let mut out = Vec::new();
+    loop {
+        let bfinal = reader.read_bits(1)?;
+        let btype = reader.read_bits(2)?;
+        match btype {
+            0 => {
+                let hdr = reader.read_aligned_bytes(4)?;
+                let len = u16::from_le_bytes([hdr[0], hdr[1]]);
+                let nlen = u16::from_le_bytes([hdr[2], hdr[3]]);
+                if len != !nlen {
+                    return None;
+                }
+                let block_len = usize::from(len);
+                if out.len().checked_add(block_len)? > max_out {
+                    return None;
+                }
+                out.extend_from_slice(&reader.read_aligned_bytes(block_len)?);
+            }
+            1 | 2 => {
+                let (lit_tree, dist_tree) = if btype == 1 {
+                    let mut lit_lens = [0u8; 288];
+                    for slot in &mut lit_lens[0..144] { *slot = 8; }
+                    for slot in &mut lit_lens[144..256] { *slot = 9; }
+                    for slot in &mut lit_lens[256..280] { *slot = 7; }
+                    for slot in &mut lit_lens[280..288] { *slot = 8; }
+                    let dist_lens = [5u8; 32];
+                    (HuffmanTree::from_lengths(&lit_lens)?, HuffmanTree::from_lengths(&dist_lens)?)
+                } else {
+                    let hlit = usize::try_from(reader.read_bits(5)?).ok()? + 257;
+                    let hdist = usize::try_from(reader.read_bits(5)?).ok()? + 1;
+                    let hclen = usize::try_from(reader.read_bits(4)?).ok()? + 4;
+                    if hlit > 286 || hdist > 32 {
+                        return None;
+                    }
+                    let mut cl_lens = [0u8; 19];
+                    for &idx in &CL_ORDER[..hclen] {
+                        cl_lens[idx] = u8::try_from(reader.read_bits(3)?).ok()?;
+                    }
+                    let cl_tree = HuffmanTree::from_lengths(&cl_lens)?;
+                    let total = hlit + hdist;
+                    let mut lengths = Vec::with_capacity(total);
+                    while lengths.len() < total {
+                        let sym = cl_tree.decode(&mut reader)?;
+                        match sym {
+                            0..=15 => lengths.push(sym as u8),
+                            16 => {
+                                let prev = *lengths.last()?;
+                                let repeat = usize::try_from(reader.read_bits(2)?).ok()? + 3;
+                                if lengths.len() + repeat > total {
+                                    return None;
+                                }
+                                lengths.resize(lengths.len() + repeat, prev);
+                            }
+                            17 => {
+                                let repeat = usize::try_from(reader.read_bits(3)?).ok()? + 3;
+                                if lengths.len() + repeat > total {
+                                    return None;
+                                }
+                                lengths.resize(lengths.len() + repeat, 0);
+                            }
+                            18 => {
+                                let repeat = usize::try_from(reader.read_bits(7)?).ok()? + 11;
+                                if lengths.len() + repeat > total {
+                                    return None;
+                                }
+                                lengths.resize(lengths.len() + repeat, 0);
+                            }
+                            _ => return None,
+                        }
+                    }
+                    (
+                        HuffmanTree::from_lengths(&lengths[..hlit])?,
+                        HuffmanTree::from_lengths(&lengths[hlit..total])?,
+                    )
+                };
+                loop {
+                    let sym = lit_tree.decode(&mut reader)?;
+                    match sym {
+                        0..=255 => {
+                            if out.len() >= max_out {
+                                return None;
+                            }
+                            out.push(sym as u8);
+                        }
+                        256 => break,
+                        257..=285 => {
+                            let len_idx = usize::from(sym - 257);
+                            let extra_bits = LEN_EXTRA[len_idx];
+                            let extra = if extra_bits > 0 {
+                                usize::try_from(reader.read_bits(extra_bits)?).ok()?
+                            } else {
+                                0
+                            };
+                            let copy_len = LEN_BASE[len_idx].checked_add(extra)?;
+                            let dist_sym = usize::from(dist_tree.decode(&mut reader)?);
+                            if dist_sym >= DIST_BASE.len() {
+                                return None;
+                            }
+                            let dist_extra_bits = DIST_EXTRA[dist_sym];
+                            let dist_extra = if dist_extra_bits > 0 {
+                                usize::try_from(reader.read_bits(dist_extra_bits)?).ok()?
+                            } else {
+                                0
+                            };
+                            let dist = DIST_BASE[dist_sym].checked_add(dist_extra)?;
+                            if dist == 0 || dist > out.len() || out.len().checked_add(copy_len)? > max_out {
+                                return None;
+                            }
+                            for _ in 0..copy_len {
+                                let b = out[out.len() - dist];
+                                out.push(b);
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
+        if bfinal != 0 {
+            break;
+        }
+    }
+    Some(out)
+}
+
+fn extract_ipa_cf_bundle_version(
+    file: &mut std::fs::File,
+    size: u64,
+    method: u16,
+    comp_size: u32,
+    uncomp_size: u32,
+    local_offset: u32,
+) -> Option<String> {
+    if !matches!(method, 0 | 8)
+        || uncomp_size == 0
+        || u64::from(uncomp_size) > MAX_IPA_INFO_PLIST_BYTES
+        || comp_size == 0
+        || u64::from(comp_size) > MAX_IPA_INFO_PLIST_BYTES.saturating_mul(2)
+        || (method == 0 && comp_size != uncomp_size)
+        || local_offset == 0xFFFF_FFFF
+    {
+        return None;
+    }
+    let offset_u64 = u64::from(local_offset);
+    if offset_u64.checked_add(30).is_none_or(|end| end > size) {
+        return None;
+    }
+    file.seek(SeekFrom::Start(offset_u64)).ok()?;
+    let mut lh = [0u8; 30];
+    file.read_exact(&mut lh).ok()?;
+    if &lh[..4] != b"PK\x03\x04" {
+        return None;
+    }
+    let l_name_len = u64::from(u16::from_le_bytes([lh[26], lh[27]]));
+    let l_extra_len = u64::from(u16::from_le_bytes([lh[28], lh[29]]));
+    let data_start = offset_u64
+        .checked_add(30)?
+        .checked_add(l_name_len)?
+        .checked_add(l_extra_len)?;
+    let read_len = usize::try_from(comp_size).ok()?;
+    if data_start
+        .checked_add(u64::from(comp_size))
+        .is_none_or(|end| end > size)
+    {
+        return None;
+    }
+    file.seek(SeekFrom::Start(data_start)).ok()?;
+    let mut payload = vec![0u8; read_len];
+    file.read_exact(&mut payload).ok()?;
+    let raw = if method == 0 {
+        payload
+    } else {
+        let inflated = inflate_raw_deflate_bounded(&payload, usize::try_from(uncomp_size).ok()?)?;
+        if inflated.len() != usize::try_from(uncomp_size).ok()? {
+            return None;
+        }
+        inflated
+    };
+    let dict = plist::Value::from_reader(Cursor::new(raw))
+        .ok()?
+        .into_dictionary()?;
+    dict.get("CFBundleVersion")
+        .and_then(plist::Value::as_string)
+        .filter(|v| valid_version_string(v, 18))
+        .map(str::to_owned)
+}
+
 fn validate_zip_artifact_entries(
     file: &mut std::fs::File,
     size: u64,
     expected_ext: &str,
-) -> Result<(), BridgeError> {
+) -> Result<Option<String>, BridgeError> {
     if size < 22 {
         return Err(BridgeError::new(
             "direct_delivery_invalid_artifact",
@@ -820,6 +1216,7 @@ fn validate_zip_artifact_entries(
     let mut pos = 0usize;
     let mut seen_entries = 0u64;
     let mut structure_ok = false;
+    let mut info_plist_entry: Option<(u16, u32, u32, u32)> = None;
     while pos < cd.len() {
         if cd.get(pos..pos + 4) != Some(b"PK\x01\x02") {
             return Err(BridgeError::new(
@@ -827,9 +1224,13 @@ fn validate_zip_artifact_entries(
                 "Artifact ZIP central directory contains a corrupt entry.",
             ));
         }
+        let method = read_u16_le(&cd, pos + 10)?;
+        let comp_size = read_u32_le(&cd, pos + 20)?;
+        let uncomp_size = read_u32_le(&cd, pos + 24)?;
         let name_len = usize::from(read_u16_le(&cd, pos + 28)?);
         let extra_len = usize::from(read_u16_le(&cd, pos + 30)?);
         let comment_len = usize::from(read_u16_le(&cd, pos + 32)?);
+        let local_offset = read_u32_le(&cd, pos + 42)?;
         let name_start = pos + 46;
         let name_end = name_start.checked_add(name_len).ok_or_else(|| {
             BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP entry length overflow.")
@@ -845,7 +1246,12 @@ fn validate_zip_artifact_entries(
         })?;
         if let Ok(name) = std::str::from_utf8(name_bytes) {
             match expected_ext {
-                "ipa" if is_ipa_info_plist(name) => structure_ok = true,
+                "ipa" if is_ipa_info_plist(name) => {
+                    structure_ok = true;
+                    if info_plist_entry.is_none() {
+                        info_plist_entry = Some((method, comp_size, uncomp_size, local_offset));
+                    }
+                }
                 "aab" if name == "BundleConfig.pb" || name == "base/manifest/AndroidManifest.xml" => {
                     structure_ok = true;
                 }
@@ -872,7 +1278,10 @@ fn validate_zip_artifact_entries(
         };
         return Err(BridgeError::new("direct_delivery_invalid_artifact", msg));
     }
-    Ok(())
+    let cf_bundle_version = info_plist_entry.and_then(|(method, comp_size, uncomp_size, local_offset)| {
+        extract_ipa_cf_bundle_version(file, size, method, comp_size, uncomp_size, local_offset)
+    });
+    Ok(cf_bundle_version)
 }
 
 fn file_identity(meta: &std::fs::Metadata) -> ArtifactFileId {
@@ -883,6 +1292,10 @@ fn file_identity(meta: &std::fs::Metadata) -> ArtifactFileId {
             dev: meta.dev(),
             ino: meta.ino(),
             size: meta.len(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_sec: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
         }
     }
     #[cfg(windows)]
@@ -892,6 +1305,10 @@ fn file_identity(meta: &std::fs::Metadata) -> ArtifactFileId {
             dev: meta.creation_time(),
             ino: meta.last_write_time(),
             size: meta.file_size(),
+            mtime_sec: 0,
+            mtime_nsec: 0,
+            ctime_sec: 0,
+            ctime_nsec: 0,
         }
     }
     #[cfg(not(any(unix, windows)))]
@@ -900,13 +1317,66 @@ fn file_identity(meta: &std::fs::Metadata) -> ArtifactFileId {
             dev: 0,
             ino: 0,
             size: meta.len(),
+            mtime_sec: 0,
+            mtime_nsec: 0,
+            ctime_sec: 0,
+            ctime_nsec: 0,
         }
     }
 }
 
-fn reject_ancestor_symlinks(path: &Path) -> Result<(), BridgeError> {
+#[cfg(target_os = "macos")]
+fn checked_darwin_root_alias(current: &Path, meta: &std::fs::Metadata) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let name = if current == Path::new("/tmp") {
+        "tmp"
+    } else if current == Path::new("/var") {
+        "var"
+    } else {
+        return None;
+    };
+    if !meta.file_type().is_symlink() || meta.uid() != 0 {
+        return None;
+    }
+    let target = std::fs::read_link(current).ok()?;
+    let rel_expected = format!("private/{name}");
+    let abs_expected = format!("/private/{name}");
+    if target.as_path() != Path::new(&rel_expected) && target.as_path() != Path::new(&abs_expected) {
+        return None;
+    }
+    let root_meta = std::fs::symlink_metadata("/").ok()?;
+    let priv_meta = std::fs::symlink_metadata("/private").ok()?;
+    let phys = PathBuf::from(format!("/private/{name}"));
+    let phys_meta = std::fs::symlink_metadata(&phys).ok()?;
+    if !root_meta.is_dir() || root_meta.uid() != 0 || (root_meta.mode() & 0o022) != 0 {
+        return None;
+    }
+    if !priv_meta.is_dir() || priv_meta.uid() != 0 || (priv_meta.mode() & 0o022) != 0 {
+        return None;
+    }
+    if !phys_meta.is_dir() || phys_meta.uid() != 0 {
+        return None;
+    }
+    if name == "var" && (phys_meta.mode() & 0o022) != 0 {
+        return None;
+    }
+    if name == "tmp" && (phys_meta.mode() & 0o022) != 0 && (phys_meta.mode() & 0o1000) == 0 {
+        return None;
+    }
+    Some(phys)
+}
+
+fn reject_ancestor_symlinks(path: &Path) -> Result<PathBuf, BridgeError> {
+    let components: Vec<std::path::Component<'_>> = path.components().collect();
+    let last_idx = components.len().saturating_sub(1);
     let mut current = PathBuf::new();
-    for component in path.components() {
+    for (idx, component) in components.iter().enumerate() {
+        if matches!(component, std::path::Component::ParentDir) {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_artifact",
+                "Artifact path must not contain parent directory traversal.",
+            ));
+        }
         current.push(component);
         if matches!(component, std::path::Component::Prefix(_) | std::path::Component::RootDir) {
             continue;
@@ -914,6 +1384,16 @@ fn reject_ancestor_symlinks(path: &Path) -> Result<(), BridgeError> {
         let meta = std::fs::symlink_metadata(&current)
             .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Selected artifact path could not be inspected."))?;
         if meta.file_type().is_symlink() {
+            let is_ancestor = idx < last_idx;
+            #[cfg(target_os = "macos")]
+            if is_ancestor {
+                if let Some(alias_dest) = checked_darwin_root_alias(&current, &meta) {
+                    current = alias_dest;
+                    continue;
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = is_ancestor;
             return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact path must not traverse symbolic links."));
         }
         #[cfg(windows)]
@@ -924,7 +1404,7 @@ fn reject_ancestor_symlinks(path: &Path) -> Result<(), BridgeError> {
             }
         }
     }
-    Ok(())
+    Ok(current)
 }
 
 fn open_regular_no_follow(path: &Path) -> Result<std::fs::File, BridgeError> {
@@ -971,8 +1451,8 @@ fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<ArtifactInfo
     if !ext_ok {
         return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact file extension does not match the selected target."));
     }
-    reject_ancestor_symlinks(path)?;
-    let mut file = open_regular_no_follow(path)?;
+    let safe_path = reject_ancestor_symlinks(path)?;
+    let mut file = open_regular_no_follow(&safe_path)?;
     let meta_before = file.metadata()
         .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact metadata could not be read."))?;
     let file_id = file_identity(&meta_before);
@@ -1005,7 +1485,7 @@ fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<ArtifactInfo
             return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact grew past maximum allowed size."));
         }
     }
-    validate_zip_artifact_entries(&mut file, total, expected_ext)?;
+    let cf_bundle_version = validate_zip_artifact_entries(&mut file, total, expected_ext)?;
     let meta_after = file.metadata()
         .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact metadata could not be re-verified."))?;
     if file_identity(&meta_after) != file_id || total != file_id.size {
@@ -1019,6 +1499,7 @@ fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<ArtifactInfo
         md5: hex_lower(&md5_hasher.finalize()),
         size: total,
         file_id,
+        cf_bundle_version,
     })
 }
 
@@ -1032,6 +1513,13 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
+fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hex_lower(&hasher.finalize())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compute_confirmation_digest(
     provider: &str,
     operation: &str,
@@ -1039,18 +1527,40 @@ fn compute_confirmation_digest(
     target: &str,
     release_mode: &str,
     artifact_sha256: Option<&str>,
+    build_version: Option<&str>,
+    ipa_filename: Option<&str>,
+    user_fraction: Option<f64>,
 ) -> String {
-    let canonical = json!({
-        "provider": provider,
-        "operation": operation,
-        "appIdentifier": app_id,
-        "target": target,
-        "releaseMode": release_mode,
-        "artifactSha256": artifact_sha256,
-    });
-    let mut hasher = Sha256::new();
-    hasher.update(canonical.to_string().as_bytes());
-    hex_lower(&hasher.finalize())
+    let mut map = serde_json::Map::new();
+    map.insert("appIdentifier".into(), json!(app_id));
+    map.insert("artifactSha256".into(), json!(artifact_sha256));
+    if let Some(bv) = build_version {
+        map.insert("buildVersion".into(), json!(bv));
+    }
+    if let Some(fname) = ipa_filename {
+        map.insert("ipaFilename".into(), json!(fname));
+    }
+    map.insert("operation".into(), json!(operation));
+    map.insert("provider".into(), json!(provider));
+    map.insert("releaseMode".into(), json!(release_mode));
+    map.insert("target".into(), json!(target));
+    if let Some(frac) = user_fraction {
+        map.insert("userFraction".into(), json!(frac));
+    }
+    let canonical = Value::Object(map);
+    sha256_hex(canonical.to_string().as_bytes())
+}
+
+fn retry_backoff_duration(attempt: usize, retry_after: Option<&str>, remaining: Duration) -> Duration {
+    let parsed_ra = retry_after
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(|secs| Duration::from_secs(secs.min(MAX_RETRY_BACKOFF_SECS)));
+    let shift = u32::try_from(attempt).unwrap_or(6).min(6);
+    let exp_secs = (1u64 << shift).min(MAX_RETRY_BACKOFF_SECS);
+    let desired = parsed_ra.unwrap_or_else(|| Duration::from_secs(exp_secs));
+    desired.min(remaining)
 }
 
 fn check_upload_limits(
@@ -1077,7 +1587,7 @@ fn asc_json_request(
     asc_jwt: &str,
     method: &str,
     url: &str,
-    body: &[u8],
+    body: Vec<u8>,
 ) -> Result<Value, BridgeError> {
     validate_asc_control_url(url)?;
     if !valid_jwt(asc_jwt) {
@@ -1088,7 +1598,7 @@ fn asc_json_request(
         ("Content-Type".to_owned(), "application/json".to_owned()),
         ("Accept".to_owned(), "application/json".to_owned()),
     ];
-    let resp = transport.send(method, url, &headers, body)?;
+    let resp = transport.send(method, url, &headers, body, None)?;
     if (300..400).contains(&resp.status) {
         return Err(BridgeError::new("redirect_refused", "ASC HTTP redirect refused."));
     }
@@ -1159,7 +1669,7 @@ fn execute_asc_ipa_build_upload(
         ctx.asc_jwt,
         "POST",
         &format!("{ASC_API_BASE}/buildUploads"),
-        &upload_body,
+        upload_body,
     )?;
     let upload_data = upload_resp.get("data").and_then(Value::as_object).ok_or_else(|| {
         BridgeError::new("invalid_build_upload_response", "ASC buildUploads missing data object.")
@@ -1196,7 +1706,7 @@ fn execute_asc_ipa_build_upload(
         ctx.asc_jwt,
         "POST",
         &format!("{ASC_API_BASE}/buildUploadFiles"),
-        &file_body,
+        file_body,
     )?;
     let file_data = file_resp.get("data").and_then(Value::as_object).ok_or_else(|| {
         BridgeError::new("invalid_build_upload_file_response", "ASC buildUploadFiles missing data object.")
@@ -1205,10 +1715,12 @@ fn execute_asc_ipa_build_upload(
     let file_attrs = file_data.get("attributes").and_then(Value::as_object).ok_or_else(|| {
         BridgeError::new("invalid_build_upload_file_response", "ASC buildUploadFiles missing attributes.")
     })?;
-    if !valid_asc_id(file_id) {
+    if file_data.get("type").and_then(Value::as_str) != Some("buildUploadFiles")
+        || !valid_asc_id(file_id)
+    {
         return Err(BridgeError::new(
             "invalid_build_upload_file_response",
-            "ASC buildUploadFiles did not return a valid file id.",
+            "ASC buildUploadFiles did not return a valid file resource.",
         ));
     }
     let operations = validate_upload_operations(
@@ -1218,8 +1730,8 @@ fn execute_asc_ipa_build_upload(
     )?;
 
     // Step 3: Stream exact byte slices to presigned URLs (ZERO ASC Bearer JWT)
-    reject_ancestor_symlinks(artifact_path)?;
-    let mut file = open_regular_no_follow(artifact_path)?;
+    let safe_path = reject_ancestor_symlinks(artifact_path)?;
+    let mut file = open_regular_no_follow(&safe_path)?;
     let opened_meta = file.metadata().map_err(|_| {
         BridgeError::new("direct_delivery_missing_artifact", "Could not inspect IPA during execute.")
     })?;
@@ -1237,25 +1749,6 @@ fn execute_asc_ipa_build_upload(
         let chunk_len = usize::try_from(op.length).map_err(|_| {
             BridgeError::new("direct_delivery_invalid_upload_operation", "Chunk length exceeds platform usize.")
         })?;
-        file.seek(SeekFrom::Start(op.offset)).map_err(|_| {
-            BridgeError::new("direct_delivery_artifact_modified", "Failed seeking IPA chunk offset.")
-        })?;
-        let mut chunk = vec![0u8; chunk_len];
-        file.read_exact(&mut chunk).map_err(|_| {
-            BridgeError::new("direct_delivery_artifact_modified", "IPA file truncated while streaming chunks.")
-        })?;
-        let meta_now = file.metadata().map_err(|_| {
-            BridgeError::new("direct_delivery_missing_artifact", "Failed re-verifying IPA metadata.")
-        })?;
-        if file_identity(&meta_now) != expected_file_id {
-            return Err(BridgeError::new(
-                "direct_delivery_artifact_modified",
-                "IPA file changed while streaming upload chunks.",
-            ));
-        }
-
-        stream_sha.update(&chunk);
-        stream_md5.update(&chunk);
 
         let mut put_headers = op.headers.clone();
         if !put_headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
@@ -1272,9 +1765,49 @@ fn execute_asc_ipa_build_upload(
         }
 
         let mut chunk_ok = false;
+        let mut first_chunk_sha: Option<String> = None;
         for attempt in 0..=MAX_UPLOAD_CHUNK_RETRIES {
             check_upload_limits(ctx.cancel_check, deadline)?;
-            match ctx.upload_transport.send("PUT", &op.url, &put_headers, &chunk) {
+            file.seek(SeekFrom::Start(op.offset)).map_err(|_| {
+                BridgeError::new("direct_delivery_artifact_modified", "Failed seeking IPA chunk offset.")
+            })?;
+            let mut chunk = vec![0u8; chunk_len];
+            file.read_exact(&mut chunk).map_err(|_| {
+                BridgeError::new("direct_delivery_artifact_modified", "IPA file truncated while streaming chunks.")
+            })?;
+            let meta_now = file.metadata().map_err(|_| {
+                BridgeError::new("direct_delivery_missing_artifact", "Failed re-verifying IPA metadata.")
+            })?;
+            if file_identity(&meta_now) != expected_file_id {
+                return Err(BridgeError::new(
+                    "direct_delivery_artifact_modified",
+                    "IPA file changed while streaming upload chunks.",
+                ));
+            }
+            let this_chunk_sha = sha256_hex(&chunk);
+            if let Some(expected_chunk_sha) = &first_chunk_sha {
+                if expected_chunk_sha != &this_chunk_sha {
+                    return Err(BridgeError::new(
+                        "direct_delivery_artifact_modified",
+                        "IPA chunk contents changed while retrying upload.",
+                    ));
+                }
+            } else {
+                stream_sha.update(&chunk);
+                stream_md5.update(&chunk);
+                first_chunk_sha = Some(this_chunk_sha);
+            }
+
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(BridgeError::new(
+                    "direct_delivery_upload_timeout",
+                    "ASC IPA upload exceeded overall deadline.",
+                ));
+            }
+            let chunk_timeout = Duration::from_secs(remaining.as_secs().min(UPLOAD_CHUNK_TIMEOUT_SECS).max(1));
+
+            match ctx.upload_transport.send("PUT", &op.url, &put_headers, chunk, Some(chunk_timeout)) {
                 Ok(resp) => {
                     if (300..400).contains(&resp.status) {
                         return Err(BridgeError::new(
@@ -1287,6 +1820,21 @@ fn execute_asc_ipa_build_upload(
                         break;
                     }
                     if (resp.status == 429 || resp.status >= 500) && attempt < MAX_UPLOAD_CHUNK_RETRIES {
+                        let rem_after = deadline.saturating_duration_since(Instant::now());
+                        if rem_after.is_zero() {
+                            return Err(BridgeError::new(
+                                "direct_delivery_upload_timeout",
+                                "ASC IPA upload exceeded overall deadline.",
+                            ));
+                        }
+                        let backoff = retry_backoff_duration(attempt, resp.retry_after.as_deref(), rem_after);
+                        if !backoff.is_zero() {
+                            if let Some(sleep_fn) = ctx.sleeper {
+                                sleep_fn(backoff);
+                            } else {
+                                std::thread::sleep(backoff);
+                            }
+                        }
                         continue;
                     }
                     return Err(BridgeError::new(
@@ -1299,6 +1847,21 @@ fn execute_asc_ipa_build_upload(
                         return Err(err);
                     }
                     if err.code == "network_error" && attempt < MAX_UPLOAD_CHUNK_RETRIES {
+                        let rem_after = deadline.saturating_duration_since(Instant::now());
+                        if rem_after.is_zero() {
+                            return Err(BridgeError::new(
+                                "direct_delivery_upload_timeout",
+                                "ASC IPA upload exceeded overall deadline.",
+                            ));
+                        }
+                        let backoff = retry_backoff_duration(attempt, None, rem_after);
+                        if !backoff.is_zero() {
+                            if let Some(sleep_fn) = ctx.sleeper {
+                                sleep_fn(backoff);
+                            } else {
+                                std::thread::sleep(backoff);
+                            }
+                        }
                         continue;
                     }
                     return Err(BridgeError::new(
@@ -1341,7 +1904,7 @@ fn execute_asc_ipa_build_upload(
     }))
     .map_err(|_| BridgeError::protocol())?;
     let file_url = format!("{ASC_API_BASE}/buildUploadFiles/{file_id}");
-    if let Err(err) = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "PATCH", &file_url, &commit_body) {
+    if let Err(err) = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "PATCH", &file_url, commit_body) {
         if err.code == "network_error" || err.code == "server_error" {
             return Err(BridgeError::new(
                 "commit_outcome_ambiguous",
@@ -1353,17 +1916,19 @@ fn execute_asc_ipa_build_upload(
 
     // Step 5: Readback verification of buildUploadFile and buildUpload
     check_upload_limits(ctx.cancel_check, deadline)?;
-    let file_rb = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &file_url, b"")?;
+    let file_rb = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &file_url, Vec::new())?;
     let rb_data = file_rb.get("data").and_then(Value::as_object).ok_or_else(|| {
         BridgeError::new("invalid_build_upload_file_response", "ASC file readback missing data.")
     })?;
     let rb_attrs = rb_data.get("attributes").and_then(Value::as_object).ok_or_else(|| {
         BridgeError::new("invalid_build_upload_file_response", "ASC file readback missing attributes.")
     })?;
-    if rb_data.get("id").and_then(Value::as_str) != Some(file_id) {
+    if rb_data.get("type").and_then(Value::as_str) != Some("buildUploadFiles")
+        || rb_data.get("id").and_then(Value::as_str) != Some(file_id)
+    {
         return Err(BridgeError::new(
             "invalid_build_upload_file_response",
-            "ASC file readback id did not match committed file id.",
+            "ASC file readback type or id did not match committed file resource.",
         ));
     }
     if rb_attrs.get("uploaded").and_then(Value::as_bool) == Some(false) {
@@ -1415,17 +1980,19 @@ fn execute_asc_ipa_build_upload(
 
     check_upload_limits(ctx.cancel_check, deadline)?;
     let upload_url = format!("{ASC_API_BASE}/buildUploads/{build_upload_id}");
-    let upload_rb = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &upload_url, b"")?;
+    let upload_rb = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &upload_url, Vec::new())?;
     let up_data = upload_rb.get("data").and_then(Value::as_object).ok_or_else(|| {
         BridgeError::new("invalid_build_upload_response", "ASC buildUpload readback missing data.")
     })?;
     let up_attrs = up_data.get("attributes").and_then(Value::as_object).ok_or_else(|| {
         BridgeError::new("invalid_build_upload_response", "ASC buildUpload readback missing attributes.")
     })?;
-    if up_data.get("id").and_then(Value::as_str) != Some(build_upload_id) {
+    if up_data.get("type").and_then(Value::as_str) != Some("buildUploads")
+        || up_data.get("id").and_then(Value::as_str) != Some(build_upload_id)
+    {
         return Err(BridgeError::new(
             "invalid_build_upload_response",
-            "ASC buildUpload readback id did not match created buildUpload id.",
+            "ASC buildUpload readback type or id did not match created buildUpload resource.",
         ));
     }
     let (up_state, has_up_errors) = match up_attrs.get("state") {
@@ -1487,7 +2054,7 @@ fn reconcile_asc_build_upload(
         return Err(BridgeError::new("direct_delivery_invalid_id", "Invalid buildUpload id."));
     }
     let url = format!("{ASC_API_BASE}/buildUploads/{build_upload_id}");
-    let resp = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &url, b"")?;
+    let resp = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &url, Vec::new())?;
     let attrs = resp
         .get("data")
         .and_then(|d| d.get("attributes"))
@@ -1554,13 +2121,42 @@ pub(crate) fn handle_request_with_asc_context(
         let review_behavior = obj.get("changesInReviewBehavior").and_then(Value::as_str).unwrap_or("ERROR_IF_IN_REVIEW");
         let artifact_kind = obj.get("artifactKind").and_then(Value::as_str).unwrap_or("aab");
 
+        if phase == "reconcile" {
+            let mut rec_blockers: Vec<&'static str> = Vec::new();
+            if !valid_package(package_name) { rec_blockers.push("invalid-package-name"); }
+            if !valid_track(track) { rec_blockers.push("invalid-track"); }
+            if let Some(code_val) = obj.get("expectedVersionCode").filter(|v| !v.is_null()) {
+                if !code_val.as_u64().is_some_and(|v| v > 0) {
+                    rec_blockers.push("invalid-version-code");
+                }
+            }
+            if !rec_blockers.is_empty() {
+                return Err(BridgeError::new("direct_delivery_blocked", &rec_blockers.join(", ")));
+            }
+            return Err(BridgeError::new(
+                "direct_delivery_credentials_required",
+                "Live Store reconciliation requires assigned Store credentials from Signing & accounts.",
+            ));
+        }
+
         if !valid_package(package_name) { blockers.push("invalid-package-name"); }
         if !valid_track(track) { blockers.push("invalid-track"); }
         if !matches!(release_status, "draft" | "completed" | "inProgress" | "halted") {
             blockers.push("invalid-release-status");
         }
-        if track == "production" && release_status != "draft" {
+        if is_production_track(track) && release_status != "draft" {
             blockers.push("production-requires-draft-only");
+        }
+        let mut parsed_user_fraction: Option<f64> = None;
+        if release_status == "inProgress" {
+            match obj.get("userFraction").and_then(Value::as_f64) {
+                Some(frac) if frac.is_finite() && frac > 0.0 && frac < 1.0 => {
+                    parsed_user_fraction = Some(frac);
+                }
+                _ => blockers.push("invalid-user-fraction"),
+            }
+        } else if obj.get("userFraction").is_some_and(|v| !v.is_null()) {
+            blockers.push("invalid-user-fraction");
         }
         if review_behavior != "ERROR_IF_IN_REVIEW" {
             blockers.push("forbidden-changes-in-review-behavior");
@@ -1568,7 +2164,7 @@ pub(crate) fn handle_request_with_asc_context(
         if !matches!(artifact_kind, "aab" | "apk") {
             blockers.push("invalid-artifact-kind");
         }
-        if track == "production" {
+        if is_production_track(track) {
             warnings.push("production-track-draft-only:requires-separate-production-confirmation");
         }
 
@@ -1595,8 +2191,19 @@ pub(crate) fn handle_request_with_asc_context(
                 Some(path) => hash_artifact_file(path, artifact_kind)?,
                 None => return Err(BridgeError::new("direct_delivery_missing_artifact", "Select a local .aab or .apk file before preparing.")),
             };
-            let target = format!("track:{track}");
-            let digest = compute_confirmation_digest(provider, "play-bundle-upload", package_name, &target, release_status, Some(&info.sha256));
+            let canonical_track = normalize_play_track(track);
+            let target = format!("track:{canonical_track}");
+            let digest = compute_confirmation_digest(
+                provider,
+                "play-bundle-upload",
+                package_name,
+                &target,
+                release_status,
+                Some(&info.sha256),
+                None,
+                None,
+                parsed_user_fraction,
+            );
             let plan = PreparedPlan {
                 provider: provider.into(),
                 operation: "play-bundle-upload".into(),
@@ -1613,7 +2220,7 @@ pub(crate) fn handle_request_with_asc_context(
                 platform_name: None,
                 ipa_filename: None,
                 confirmation_digest: digest.clone(),
-                requires_production_confirm: track == "production",
+                requires_production_confirm: is_production_track(&canonical_track),
                 verification_status: PLAY_VERIFICATION_STATUS.into(),
             };
             *state.pending.lock().map_err(|_| BridgeError::protocol())? = Some(plan.clone());
@@ -1641,7 +2248,11 @@ pub(crate) fn handle_request_with_asc_context(
         let allow_unverified = obj.get("allowUnverifiedBuildUploadsApi").and_then(Value::as_bool).unwrap_or(false);
 
         if phase == "reconcile" {
-            if let Some(build_upload_id) = obj.get("buildUploadId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Some(build_upload_val) = obj.get("buildUploadId").filter(|v| !v.is_null()) {
+                let build_upload_id = build_upload_val
+                    .as_str()
+                    .filter(|s| valid_asc_id(s))
+                    .ok_or_else(|| BridgeError::new("direct_delivery_invalid_id", "Invalid buildUpload id."))?;
                 if let Some(ctx) = asc_ctx {
                     return reconcile_asc_build_upload(build_upload_id, ctx);
                 }
@@ -1655,8 +2266,20 @@ pub(crate) fn handle_request_with_asc_context(
                         asc_jwt: jwt.as_str(),
                         cancel_check: None,
                         upload_timeout: Duration::from_secs(DEFAULT_UPLOAD_DEADLINE_SECS),
+                        sleeper: None,
                     };
                     return reconcile_asc_build_upload(build_upload_id, &live_ctx);
+                }
+                return Err(BridgeError::new(
+                    "direct_delivery_credentials_required",
+                    "Live Store reconciliation requires assigned Store credentials from Signing & accounts.",
+                ));
+            }
+            for key in ["appStoreVersionId", "buildId"] {
+                if let Some(val) = obj.get(key).filter(|v| !v.is_null()) {
+                    if !val.as_str().is_some_and(valid_asc_id) {
+                        return Err(BridgeError::new("direct_delivery_invalid_id", "Invalid App Store Connect resource id."));
+                    }
                 }
             }
             return Err(BridgeError::new(
@@ -1698,36 +2321,69 @@ pub(crate) fn handle_request_with_asc_context(
         }
 
         if phase == "prepare" {
-            let version_string = obj.get("versionString").and_then(Value::as_str).unwrap_or("1.0.0");
-            let platform_name = obj.get("platformName").and_then(Value::as_str).unwrap_or("IOS");
+            let platform_name = match obj.get("platformName") {
+                None | Some(Value::Null) => "IOS",
+                Some(v) => v.as_str().ok_or_else(|| {
+                    BridgeError::new("direct_delivery_blocked", "invalid-platform")
+                })?,
+            };
+            let version_string_opt = match obj.get("versionString") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_str().ok_or_else(|| {
+                    BridgeError::new("direct_delivery_blocked", "invalid-version-string")
+                })?),
+            };
+            let version_string = version_string_opt.unwrap_or("1.0.0");
             let mut artifact_info: Option<ArtifactInfo> = None;
             let mut artifact_path: Option<PathBuf> = None;
             let mut ipa_filename: Option<String> = None;
             let mut build_version: Option<String> = None;
 
-            if operation == "ipa-build-upload" {
+            if matches!(operation, "app-store-version-manual-draft" | "ipa-build-upload") {
                 if !matches!(platform_name, "IOS" | "MAC_OS" | "TV_OS" | "VISION_OS") {
                     return Err(BridgeError::new("direct_delivery_blocked", "invalid-platform"));
                 }
-                if !valid_version_string(version_string, 64) {
+                let req_ver = version_string_opt.ok_or_else(|| {
+                    BridgeError::new("direct_delivery_blocked", "invalid-version-string")
+                })?;
+                if !valid_version_string(req_ver, 64) {
                     return Err(BridgeError::new("direct_delivery_blocked", "invalid-version-string"));
                 }
-                let bv = obj.get("buildVersion").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(version_string);
-                if !valid_version_string(bv, 18) {
-                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-build-version"));
-                }
-                build_version = Some(bv.to_owned());
+            }
+
+            if operation == "ipa-build-upload" {
                 let path_str = obj.get("artifactPath").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| {
                     BridgeError::new("direct_delivery_missing_artifact", "Select a local .ipa file before preparing.")
                 })?;
                 let info = hash_artifact_file(path_str, "ipa")?;
-                let fname = obj
-                    .get("ipaFilename")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .or_else(|| Path::new(path_str).file_name().and_then(|n| n.to_str()).map(str::to_owned))
-                    .unwrap_or_default();
+                let explicit_bv = match obj.get("buildVersion") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => {
+                        let s = v.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                            BridgeError::new("direct_delivery_blocked", "invalid-build-version")
+                        })?;
+                        Some(s)
+                    }
+                };
+                let bv_owned = match explicit_bv {
+                    Some(s) => s.to_owned(),
+                    None => info
+                        .cf_bundle_version
+                        .clone()
+                        .unwrap_or_else(|| version_string.to_owned()),
+                };
+                if !valid_version_string(&bv_owned, 18) {
+                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-build-version"));
+                }
+                build_version = Some(bv_owned);
+                let fname = match obj.get("ipaFilename") {
+                    None | Some(Value::Null) => Path::new(path_str)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(str::to_owned)
+                        .unwrap_or_default(),
+                    Some(v) => v.as_str().map(str::to_owned).unwrap_or_default(),
+                };
                 if !valid_ipa_filename(&fname) {
                     return Err(BridgeError::new("direct_delivery_invalid_artifact", "Invalid .ipa filename."));
                 }
@@ -1738,13 +2394,39 @@ pub(crate) fn handle_request_with_asc_context(
 
             let target = match operation {
                 "app-store-version-manual-draft" => format!("app-store-version:{platform_name}:{version_string}"),
-                "testflight-beta-notes" => format!("testflight-localization:{}", obj.get("betaLocalizationId").and_then(Value::as_str).unwrap_or("pending")),
-                "testflight-group-assign" => format!("testflight-group:{}", obj.get("betaGroupId").and_then(Value::as_str).unwrap_or("pending")),
+                "testflight-beta-notes" => {
+                    let loc_id = match obj.get("betaLocalizationId") {
+                        None | Some(Value::Null) => "pending",
+                        Some(v) => v.as_str().filter(|s| valid_asc_id(s)).ok_or_else(|| {
+                            BridgeError::new("direct_delivery_blocked", "invalid-beta-localization-id")
+                        })?,
+                    };
+                    format!("testflight-localization:{loc_id}")
+                }
+                "testflight-group-assign" => {
+                    let grp_id = match obj.get("betaGroupId") {
+                        None | Some(Value::Null) => "pending",
+                        Some(v) => v.as_str().filter(|s| valid_asc_id(s)).ok_or_else(|| {
+                            BridgeError::new("direct_delivery_blocked", "invalid-beta-group-id")
+                        })?,
+                    };
+                    format!("testflight-group:{grp_id}")
+                }
                 _ => format!("build-upload:{platform_name}:{version_string}"),
             };
             let requires_prod = operation == "app-store-version-manual-draft";
             let sha_ref = artifact_info.as_ref().map(|i| i.sha256.as_str());
-            let digest = compute_confirmation_digest(provider, operation, app_id, &target, "MANUAL", sha_ref);
+            let digest = compute_confirmation_digest(
+                provider,
+                operation,
+                app_id,
+                &target,
+                "MANUAL",
+                sha_ref,
+                build_version.as_deref(),
+                ipa_filename.as_deref(),
+                None,
+            );
             let plan = PreparedPlan {
                 provider: provider.into(),
                 operation: operation.into(),
@@ -1828,6 +2510,7 @@ pub(crate) fn handle_request_with_asc_context(
                     asc_jwt: jwt.as_str(),
                     cancel_check: None,
                     upload_timeout: Duration::from_secs(DEFAULT_UPLOAD_DEADLINE_SECS),
+                    sleeper: None,
                 };
                 return execute_asc_ipa_build_upload(&plan, &live_ctx);
             }
@@ -1839,11 +2522,7 @@ pub(crate) fn handle_request_with_asc_context(
         ));
     }
 
-    // phase == "reconcile" (google-play)
-    Err(BridgeError::new(
-        "direct_delivery_credentials_required",
-        "Live Store reconciliation requires assigned Store credentials from Signing & accounts.",
-    ))
+    Err(BridgeError::invalid())
 }
 
 #[cfg(test)]
@@ -1914,13 +2593,17 @@ mod tests {
 
     impl TempIpa {
         fn create(label: &str) -> Self {
+            Self::create_with_plist(label, b"bplist00-demo-payload-1234567890")
+        }
+
+        fn create_with_plist(label: &str, plist_bytes: &[u8]) -> Self {
             static COUNTER: AtomicUsize = AtomicUsize::new(1);
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!("mrk-dd-{label}-{}-{n}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("Demo.ipa");
             let bytes = make_stored_zip(&[
-                ("Payload/Demo.app/Info.plist", b"bplist00-demo-payload-1234567890"),
+                ("Payload/Demo.app/Info.plist", plist_bytes),
                 ("Payload/Demo.app/Demo", b"binary-slice-data-abcdefghijklmnopqrstuvwxyz"),
             ]);
             std::fs::write(&path, &bytes).unwrap();
@@ -1929,6 +2612,33 @@ mod tests {
     }
 
     impl Drop for TempIpa {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    struct TempAab {
+        dir: PathBuf,
+        path: PathBuf,
+    }
+
+    impl TempAab {
+        fn create(label: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(1);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("mrk-dd-aab-{label}-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("app-release.aab");
+            let bytes = make_stored_zip(&[
+                ("BundleConfig.pb", b"\x08\x01"),
+                ("base/manifest/AndroidManifest.xml", b"\x00"),
+            ]);
+            std::fs::write(&path, &bytes).unwrap();
+            Self { dir, path }
+        }
+    }
+
+    impl Drop for TempAab {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -1947,9 +2657,30 @@ mod tests {
             method: &str,
             url: &str,
             headers: &[(String, String)],
-            body: &[u8],
+            body: Vec<u8>,
+            _timeout: Option<Duration>,
         ) -> Result<WireResponse, BridgeError> {
-            (self.handler)(method, url, headers, body)
+            (self.handler)(method, url, headers, &body)
+        }
+    }
+
+    struct FakeTimedTransport<F> {
+        handler: F,
+    }
+
+    impl<F> StoreHttpTransport for FakeTimedTransport<F>
+    where
+        F: Fn(&str, &str, &[(String, String)], &[u8], Option<Duration>) -> Result<WireResponse, BridgeError>,
+    {
+        fn send(
+            &self,
+            method: &str,
+            url: &str,
+            headers: &[(String, String)],
+            body: Vec<u8>,
+            timeout: Option<Duration>,
+        ) -> Result<WireResponse, BridgeError> {
+            (self.handler)(method, url, headers, &body, timeout)
         }
     }
 
@@ -2074,6 +2805,77 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err_jwt.code, "direct_delivery_invalid_upload_operation");
+
+        // Duplicate headers (case-insensitive) rejected
+        let err_dup = validate_upload_operations(
+            Some(&json!([
+                {
+                    "method": "PUT",
+                    "url": "https://store-01.blobstore.apple.com/a",
+                    "offset": 0,
+                    "length": 15,
+                    "requestHeaders": [
+                        {"name": "Content-Type", "value": "application/octet-stream"},
+                        {"name": "content-type", "value": "application/octet-stream"}
+                    ]
+                }
+            ])),
+            15,
+            jwt,
+        )
+        .unwrap_err();
+        assert_eq!(err_dup.code, "direct_delivery_invalid_upload_operation");
+
+        // Hop-by-hop headers rejected
+        for hop in ["Connection", "Upgrade", "TE", "Trailer", "Keep-Alive", "Proxy-Connection"] {
+            let err_hop = validate_upload_operations(
+                Some(&json!([
+                    {
+                        "method": "PUT",
+                        "url": "https://store-01.blobstore.apple.com/a",
+                        "offset": 0,
+                        "length": 15,
+                        "requestHeaders": [{"name": hop, "value": "x"}]
+                    }
+                ])),
+                15,
+                jwt,
+            )
+            .unwrap_err();
+            assert_eq!(err_hop.code, "direct_delivery_invalid_upload_operation", "should reject {hop}");
+        }
+
+        // Mismatched Content-Length rejected, exact matching Content-Length accepted
+        let err_cl = validate_upload_operations(
+            Some(&json!([
+                {
+                    "method": "PUT",
+                    "url": "https://store-01.blobstore.apple.com/a",
+                    "offset": 0,
+                    "length": 15,
+                    "requestHeaders": [{"name": "Content-Length", "value": "16"}]
+                }
+            ])),
+            15,
+            jwt,
+        )
+        .unwrap_err();
+        assert_eq!(err_cl.code, "direct_delivery_invalid_upload_operation");
+
+        let ok_cl = validate_upload_operations(
+            Some(&json!([
+                {
+                    "method": "PUT",
+                    "url": "https://store-01.blobstore.apple.com/a",
+                    "offset": 0,
+                    "length": 15,
+                    "requestHeaders": [{"name": "Content-Length", "value": "15"}]
+                }
+            ])),
+            15,
+            jwt,
+        );
+        assert!(ok_cl.is_ok());
     }
 
     #[test]
@@ -2190,6 +2992,7 @@ mod tests {
                     assert_eq!(req["data"]["attributes"]["cfBundleVersion"], "108");
                     return Ok(WireResponse {
                         status: 201,
+                        retry_after: None,
                         body: serde_json::to_vec(&json!({
                             "data": {"type": "buildUploads", "id": "bu-101"}
                         })).unwrap(),
@@ -2201,6 +3004,7 @@ mod tests {
                     assert_eq!(req["data"]["attributes"]["uti"], "com.apple.ipa");
                     return Ok(WireResponse {
                         status: 201,
+                        retry_after: None,
                         body: serde_json::to_vec(&json!({
                             "data": {
                                 "type": "buildUploadFiles",
@@ -2234,14 +3038,17 @@ mod tests {
                     assert_eq!(req["data"]["attributes"]["sourceFileChecksums"]["file"]["algorithm"], "SHA_256");
                     return Ok(WireResponse {
                         status: 200,
-                        body: serde_json::to_vec(&json!({"data": {"id": "buf-202"}})).unwrap(),
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({"data": {"type": "buildUploadFiles", "id": "buf-202"}})).unwrap(),
                     });
                 }
                 if method == "GET" && url.ends_with("/v1/buildUploadFiles/buf-202") {
                     return Ok(WireResponse {
                         status: 200,
+                        retry_after: None,
                         body: serde_json::to_vec(&json!({
                             "data": {
+                                "type": "buildUploadFiles",
                                 "id": "buf-202",
                                 "attributes": {
                                     "uploaded": true,
@@ -2257,8 +3064,10 @@ mod tests {
                 if method == "GET" && url.ends_with("/v1/buildUploads/bu-101") {
                     return Ok(WireResponse {
                         status: 200,
+                        retry_after: None,
                         body: serde_json::to_vec(&json!({
                             "data": {
+                                "type": "buildUploads",
                                 "id": "bu-101",
                                 "attributes": {
                                     "cfBundleShortVersionString": "1.2.4",
@@ -2274,17 +3083,23 @@ mod tests {
             },
         };
 
-        let upload_transport = FakeTransport {
-            handler: |method: &str, url: &str, headers: &[(String, String)], body: &[u8]| {
+        let sleeps: Mutex<Vec<Duration>> = Mutex::new(Vec::new());
+        let recorded_timeouts: Mutex<Vec<Option<Duration>>> = Mutex::new(Vec::new());
+        let sleep_fn = |d: Duration| sleeps.lock().unwrap().push(d);
+        let sleep_ref: &dyn Fn(Duration) = &sleep_fn;
+
+        let upload_transport = FakeTimedTransport {
+            handler: |method: &str, url: &str, headers: &[(String, String)], body: &[u8], timeout: Option<Duration>| {
                 assert_eq!(method, "PUT");
+                recorded_timeouts.lock().unwrap().push(timeout);
                 // ZERO ASC Bearer JWT on presigned storage upload
                 assert!(!headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
                 assert!(!headers.iter().any(|(_, v)| v.contains(jwt)));
                 if url.contains("part1") && part1_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
-                    return Ok(WireResponse { status: 503, body: b"retry".to_vec() });
+                    return Ok(WireResponse { status: 503, retry_after: Some("3".to_owned()), body: b"retry".to_vec() });
                 }
                 uploaded_chunks.lock().unwrap().extend_from_slice(body);
-                Ok(WireResponse { status: 200, body: Vec::new() })
+                Ok(WireResponse { status: 200, retry_after: None, body: Vec::new() })
             },
         };
 
@@ -2294,6 +3109,7 @@ mod tests {
             asc_jwt: jwt,
             cancel_check: None,
             upload_timeout: Duration::from_secs(60),
+            sleeper: Some(sleep_ref),
         };
 
         let receipt = handle_request_with_asc_context(&state, &json!({
@@ -2315,6 +3131,8 @@ mod tests {
         assert_eq!(receipt["data"]["outcome"]["buildUploadState"], "COMPLETE");
         assert_eq!(*uploaded_chunks.lock().unwrap(), ipa.bytes);
         assert_eq!(part1_attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(*sleeps.lock().unwrap(), vec![Duration::from_secs(3)]);
+        assert!(recorded_timeouts.lock().unwrap().iter().all(|t| t.is_some_and(|d| d >= Duration::from_secs(1) && d <= Duration::from_secs(60))));
         assert!(!receipt.to_string().contains(jwt));
 
         // Replay must fail closed
@@ -2369,6 +3187,7 @@ mod tests {
             asc_jwt: jwt,
             cancel_check: Some(cancel_ref),
             upload_timeout: Duration::from_secs(60),
+            sleeper: None,
         };
         let err = handle_request_with_asc_context(&state, &json!({
             "provider": "app-store-connect",
@@ -2397,12 +3216,14 @@ mod tests {
                 if method == "POST" && url.ends_with("/v1/buildUploads") {
                     return Ok(WireResponse {
                         status: 201,
+                        retry_after: None,
                         body: serde_json::to_vec(&json!({"data": {"type": "buildUploads", "id": "bu-9"}})).unwrap(),
                     });
                 }
                 if method == "POST" && url.ends_with("/v1/buildUploadFiles") {
                     return Ok(WireResponse {
                         status: 201,
+                        retry_after: None,
                         body: serde_json::to_vec(&json!({
                             "data": {
                                 "type": "buildUploadFiles",
@@ -2421,14 +3242,14 @@ mod tests {
                     });
                 }
                 if method == "PATCH" {
-                    return Ok(WireResponse { status: 502, body: Vec::new() });
+                    return Ok(WireResponse { status: 502, retry_after: None, body: Vec::new() });
                 }
                 panic!("unexpected: {method} {url}");
             },
         };
         let ok_put = FakeTransport {
             handler: |_: &str, _: &str, _: &[(String, String)], _: &[u8]| {
-                Ok(WireResponse { status: 200, body: Vec::new() })
+                Ok(WireResponse { status: 200, retry_after: None, body: Vec::new() })
             },
         };
         let ctx_ambig = AscExecutionContext {
@@ -2437,6 +3258,7 @@ mod tests {
             asc_jwt: jwt,
             cancel_check: None,
             upload_timeout: Duration::from_secs(60),
+            sleeper: None,
         };
         let err_ambig = handle_request_with_asc_context(&state, &json!({
             "provider": "app-store-connect",
@@ -2473,5 +3295,424 @@ mod tests {
             "allowUnverifiedBuildUploadsApi": true
         }), true, Some(&ctx_ambig)).unwrap_err();
         assert_eq!(err_toctou.code, "direct_delivery_artifact_modified");
+    }
+
+    #[test]
+    fn play_uppercase_production_and_user_fraction_guardrails_enforced() {
+        let state = DirectDeliveryState::default();
+        let pf = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "preflight",
+            "packageName": "com.example.app",
+            "track": "PRODUCTION",
+            "releaseStatus": "completed"
+        }), true).unwrap();
+        assert_eq!(pf["data"]["ready"], false);
+        let blockers = pf["data"]["blockers"].as_array().unwrap();
+        assert!(blockers.iter().any(|b| b == "production-requires-draft-only"));
+        let warnings = pf["data"]["warnings"].as_array().unwrap();
+        assert!(warnings.iter().any(|w| w == "production-track-draft-only:requires-separate-production-confirmation"));
+
+        let aab = TempAab::create("prod");
+        let prep = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "prepare",
+            "packageName": "com.example.app",
+            "track": "PRODUCTION",
+            "releaseStatus": "draft",
+            "artifactPath": aab.path.to_str().unwrap()
+        }), true).unwrap();
+        assert_eq!(prep["data"]["target"], "track:production");
+        assert_eq!(prep["data"]["requiresProductionConfirm"], true);
+
+        // inProgress without valid userFraction blocked
+        let pf_inprog = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "preflight",
+            "packageName": "com.example.app",
+            "track": "beta",
+            "releaseStatus": "inProgress"
+        }), true).unwrap();
+        assert_eq!(pf_inprog["data"]["ready"], false);
+        assert!(pf_inprog["data"]["blockers"].as_array().unwrap().iter().any(|b| b == "invalid-user-fraction"));
+
+        let pf_inprog_ok = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "preflight",
+            "packageName": "com.example.app",
+            "track": "beta",
+            "releaseStatus": "inProgress",
+            "userFraction": 0.25
+        }), true).unwrap();
+        assert_eq!(pf_inprog_ok["data"]["ready"], true);
+    }
+
+    #[test]
+    fn asc_prepare_validation_plist_cf_bundle_version_digest_binding_and_reconcile_parity() {
+        let state = DirectDeliveryState::default();
+
+        // Strict ipaFilename validation
+        assert!(valid_ipa_filename("App_1.0-rc1.ipa"));
+        for bad_name in [".ipa", "..ipa", "-app.ipa", "app name.ipa", "dir/App.ipa", "App\n.ipa", "App.IPA"] {
+            assert!(!valid_ipa_filename(bad_name), "should reject {bad_name}");
+        }
+
+        // app-store-version-manual-draft validates platformName & versionString
+        let err_plat = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "app-store-version-manual-draft",
+            "appId": "123456789",
+            "platformName": "ANDROID",
+            "versionString": "1.0.0"
+        }), true).unwrap_err();
+        assert_eq!(err_plat.code, "direct_delivery_blocked");
+        assert!(err_plat.message.contains("invalid-platform"));
+
+        let err_ver = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "app-store-version-manual-draft",
+            "appId": "123456789",
+            "platformName": "IOS",
+            "versionString": "not-a-version"
+        }), true).unwrap_err();
+        assert_eq!(err_ver.code, "direct_delivery_blocked");
+        assert!(err_ver.message.contains("invalid-version-string"));
+
+        // betaLocalizationId & betaGroupId validated with valid_asc_id
+        let err_loc = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-beta-notes",
+            "appId": "123456789",
+            "betaLocalizationId": "../bad"
+        }), true).unwrap_err();
+        assert_eq!(err_loc.code, "direct_delivery_blocked");
+        assert!(err_loc.message.contains("invalid-beta-localization-id"));
+
+        let err_grp = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-group-assign",
+            "appId": "123456789",
+            "betaGroupId": "bad group"
+        }), true).unwrap_err();
+        assert_eq!(err_grp.code, "direct_delivery_blocked");
+        assert!(err_grp.message.contains("invalid-beta-group-id"));
+
+        // Extract CFBundleVersion from XML Info.plist & bind buildVersion + ipaFilename in digest
+        let plist_xml = br#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleVersion</key><string>420</string></dict></plist>"#;
+        let ipa = TempIpa::create_with_plist("plistver", plist_xml);
+        let prep_a = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.2.4",
+            "platformName": "IOS",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest_a = prep_a["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        {
+            let guard = state.pending.lock().unwrap();
+            assert_eq!(guard.as_ref().unwrap().build_version.as_deref(), Some("420"));
+        }
+
+        let prep_b = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.2.4",
+            "buildVersion": "421",
+            "platformName": "IOS",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest_b = prep_b["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        assert_ne!(digest_a, digest_b);
+
+        let prep_c = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.2.4",
+            "buildVersion": "421",
+            "ipaFilename": "Renamed.ipa",
+            "platformName": "IOS",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest_c = prep_c["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        assert_ne!(digest_b, digest_c);
+
+        // Reconcile gating parity: neither Play nor ASC reconcile is blocked by store_uploads_enabled=false
+        let play_rec = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "reconcile",
+            "packageName": "com.example.app",
+            "track": "production"
+        }), false).unwrap_err();
+        assert_eq!(play_rec.code, "direct_delivery_credentials_required");
+
+        let asc_rec = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "reconcile",
+            "buildUploadId": "bu-101"
+        }), false).unwrap_err();
+        assert_eq!(asc_rec.code, "direct_delivery_credentials_required");
+
+        let asc_bad_rec = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "reconcile",
+            "buildUploadId": "../bad"
+        }), false).unwrap_err();
+        assert_eq!(asc_bad_rec.code, "direct_delivery_invalid_id");
+    }
+
+    #[test]
+    fn asc_ipa_build_upload_rejects_wrong_jsonapi_data_type_in_step2_and_step5() {
+        let ipa = TempIpa::create("datatype");
+        let total_len = ipa.bytes.len() as u64;
+        let jwt = "eyJ.TEST-JWT.sig";
+        let state = DirectDeliveryState::default();
+
+        let prep = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.0.0",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest = prep["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+
+        let bad_step2 = FakeTransport {
+            handler: |method: &str, url: &str, _: &[(String, String)], _: &[u8]| {
+                if method == "POST" && url.ends_with("/v1/buildUploads") {
+                    return Ok(WireResponse {
+                        status: 201,
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({"data": {"type": "buildUploads", "id": "bu-1"}})).unwrap(),
+                    });
+                }
+                if method == "POST" && url.ends_with("/v1/buildUploadFiles") {
+                    return Ok(WireResponse {
+                        status: 201,
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "type": "wrongType",
+                                "id": "buf-1",
+                                "attributes": {"uploadOperations": []}
+                            }
+                        })).unwrap(),
+                    });
+                }
+                panic!("unexpected: {method} {url}");
+            },
+        };
+        let ok_put = FakeTransport {
+            handler: |_: &str, _: &str, _: &[(String, String)], _: &[u8]| {
+                Ok(WireResponse { status: 200, retry_after: None, body: Vec::new() })
+            },
+        };
+        let ctx_s2 = AscExecutionContext {
+            asc_transport: &bad_step2,
+            upload_transport: &ok_put,
+            asc_jwt: jwt,
+            cancel_check: None,
+            upload_timeout: Duration::from_secs(60),
+            sleeper: None,
+        };
+        let err_s2 = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "execute",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "confirmationDigest": digest,
+            "explicitConfirm": true,
+            "allowUnverifiedBuildUploadsApi": true
+        }), true, Some(&ctx_s2)).unwrap_err();
+        assert_eq!(err_s2.code, "invalid_build_upload_file_response");
+
+        // Wrong data.type in Step 5 buildUploads readback
+        let prep2 = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.0.0",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest2 = prep2["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        let bad_step5 = FakeTransport {
+            handler: |method: &str, url: &str, _: &[(String, String)], _: &[u8]| {
+                if method == "POST" && url.ends_with("/v1/buildUploads") {
+                    return Ok(WireResponse {
+                        status: 201,
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({"data": {"type": "buildUploads", "id": "bu-1"}})).unwrap(),
+                    });
+                }
+                if method == "POST" && url.ends_with("/v1/buildUploadFiles") {
+                    return Ok(WireResponse {
+                        status: 201,
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "type": "buildUploadFiles",
+                                "id": "buf-1",
+                                "attributes": {
+                                    "uploadOperations": [{
+                                        "method": "PUT",
+                                        "url": "https://store-01.blobstore.apple.com/upload/only",
+                                        "offset": 0,
+                                        "length": total_len,
+                                        "requestHeaders": []
+                                    }]
+                                }
+                            }
+                        })).unwrap(),
+                    });
+                }
+                if method == "PATCH" {
+                    return Ok(WireResponse {
+                        status: 200,
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({"data": {"type": "buildUploadFiles", "id": "buf-1"}})).unwrap(),
+                    });
+                }
+                if method == "GET" && url.ends_with("/v1/buildUploadFiles/buf-1") {
+                    return Ok(WireResponse {
+                        status: 200,
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "type": "buildUploadFiles",
+                                "id": "buf-1",
+                                "attributes": {
+                                    "uploaded": true,
+                                    "assetDeliveryState": {"state": "UPLOAD_COMPLETE", "errors": []}
+                                }
+                            }
+                        })).unwrap(),
+                    });
+                }
+                if method == "GET" && url.ends_with("/v1/buildUploads/bu-1") {
+                    return Ok(WireResponse {
+                        status: 200,
+                        retry_after: None,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "type": "notBuildUploads",
+                                "id": "bu-1",
+                                "attributes": {"state": {"state": "COMPLETE"}}
+                            }
+                        })).unwrap(),
+                    });
+                }
+                panic!("unexpected: {method} {url}");
+            },
+        };
+        let ctx_s5 = AscExecutionContext {
+            asc_transport: &bad_step5,
+            upload_transport: &ok_put,
+            asc_jwt: jwt,
+            cancel_check: None,
+            upload_timeout: Duration::from_secs(60),
+            sleeper: None,
+        };
+        let err_s5 = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "execute",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "confirmationDigest": digest2,
+            "explicitConfirm": true,
+            "allowUnverifiedBuildUploadsApi": true
+        }), true, Some(&ctx_s5)).unwrap_err();
+        assert_eq!(err_s5.code, "invalid_build_upload_response");
+    }
+
+    #[test]
+    fn deflated_ipa_info_plist_extracts_cf_bundle_version() {
+        // Real RFC 1951 dynamic-Huffman (btype=2) deflated XML Info.plist with CFBundleVersion=4209.
+        let deflated: &[u8] = &[
+            237, 146, 81, 79, 131, 48, 20, 133, 223, 253, 21, 181, 239, 244, 206, 101, 15, 106,
+            58, 22, 7, 44, 33, 162, 146, 193, 76, 124, 68, 122, 231, 26, 11, 37, 165, 10, 251,
+            247, 150, 177, 196, 16, 253, 5, 198, 215, 158, 115, 190, 115, 211, 28, 190, 234, 43,
+            69, 62, 209, 180, 82, 215, 75, 122, 197, 102, 148, 96, 93, 106, 33, 235, 183, 37, 221,
+            229, 27, 239, 154, 174, 252, 11, 126, 25, 62, 5, 249, 75, 26, 145, 70, 201, 214, 146,
+            116, 183, 78, 226, 128, 80, 15, 224, 174, 105, 20, 2, 132, 121, 72, 210, 36, 206, 114,
+            226, 24, 0, 209, 35, 37, 244, 96, 109, 115, 11, 208, 117, 29, 43, 6, 23, 43, 117, 53,
+            24, 91, 72, 141, 110, 208, 216, 99, 226, 96, 158, 11, 48, 97, 5, 117, 53, 35, 125,
+            114, 142, 207, 133, 44, 173, 207, 223, 241, 232, 7, 155, 245, 71, 45, 20, 198, 2, 107,
+            43, 247, 18, 13, 135, 225, 157, 183, 214, 184, 131, 125, 199, 103, 216, 23, 213, 208,
+            37, 176, 210, 28, 206, 194, 36, 157, 29, 180, 177, 207, 99, 71, 118, 210, 167, 148,
+            57, 91, 176, 217, 239, 209, 115, 106, 234, 95, 204, 103, 55, 83, 123, 212, 91, 83,
+            164, 133, 16, 63, 216, 15, 250, 85, 42, 220, 162, 194, 162, 197, 123, 105, 67, 220,
+            171, 194, 98, 142, 238, 31, 254, 181, 191, 171, 125, 239, 3, 198, 57, 195, 105, 234,
+            254, 23,
+        ];
+        let inflated = inflate_raw_deflate_bounded(deflated, 896).expect("deflate decode");
+        assert_eq!(inflated.len(), 896);
+        assert!(inflate_raw_deflate_bounded(deflated, 100).is_none());
+
+        // Build a minimal valid ZIP containing the deflated Payload/Demo.app/Info.plist.
+        let name = b"Payload/Demo.app/Info.plist";
+        let mut zip = Vec::new();
+        zip.extend_from_slice(b"PK\x03\x04");
+        zip.extend_from_slice(&20u16.to_le_bytes()); // version
+        zip.extend_from_slice(&0u16.to_le_bytes()); // flags
+        zip.extend_from_slice(&8u16.to_le_bytes()); // DEFLATE
+        zip.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
+        zip.extend_from_slice(&0u32.to_le_bytes()); // crc
+        zip.extend_from_slice(&(deflated.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&896u32.to_le_bytes());
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(deflated);
+        let cd_offset = zip.len() as u32;
+        zip.extend_from_slice(b"PK\x01\x02");
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&8u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&(deflated.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&896u32.to_le_bytes());
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(name);
+        let cd_size = (zip.len() as u32) - cd_offset;
+        zip.extend_from_slice(b"PK\x05\x06");
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&cd_size.to_le_bytes());
+        zip.extend_from_slice(&cd_offset.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+
+        let tmp = std::env::temp_dir().join(format!("mrk-deflated-ipa-{}.ipa", std::process::id()));
+        std::fs::write(&tmp, &zip).unwrap();
+        let mut f = std::fs::File::open(&tmp).unwrap();
+        let extracted = validate_zip_artifact_entries(&mut f, zip.len() as u64, "ipa").unwrap();
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(extracted.as_deref(), Some("4209"));
     }
 }

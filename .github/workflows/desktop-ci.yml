@@ -257,14 +257,14 @@ jobs:
           path: desktop/dist
           merge-multiple: true
       - name: Set up darwinkit cross-compilation toolchain
-        uses: ios-linux/darwinkit/actions/setup-toolchain@7b48994b85c49e68575f9309c232e8ae1ef37455 # v1.2.4
+        uses: ios-linux/darwinkit/actions/setup-toolchain@d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
           install_rcodesign: ${{ matrix.mode == 'libtest' && github.event_name == 'workflow_dispatch' && (inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel' || inputs.platform == 'all-with-macos') }}
           install_packaging_tools: 'false'
       - name: Set up Apple MacOSX SDK (apple-clt)
-        uses: ios-linux/darwinkit/actions/setup-apple-sdk@7b48994b85c49e68575f9309c232e8ae1ef37455 # v1.2.4
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
         with:
           platform: macos
           sdk_mode: apple-clt

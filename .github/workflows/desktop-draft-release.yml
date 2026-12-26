@@ -87,7 +87,7 @@ jobs:
           if [[ -n "$RELEASE_GPG_KEY" ]]; then
             export GNUPGHOME
             GNUPGHOME=$(mktemp -d)
-            trap 'gpgconf --kill gpg-agent; rm -rf -- "$GNUPGHOME"' EXIT
+            trap 'gpgconf --kill gpg-agent || true; rm -rf -- "$GNUPGHOME"' EXIT
             printf '%s' "$RELEASE_GPG_KEY" | gpg --batch --import
             cd "$WORK/assets"
             gpg --batch --armor --detach-sign SHA256SUMS

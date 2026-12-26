@@ -29,7 +29,17 @@ if ([string]::IsNullOrWhiteSpace($pfxBase64) -or [string]::IsNullOrWhiteSpace($p
 }
 
 $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
-  Sort-Object FullName -Descending | Select-Object -First 1
+  Sort-Object -Descending -Property @(
+    @{ Expression = {
+        $parsedVersion = $null
+        if ([version]::TryParse($_.Directory.Parent.Name, [ref]$parsedVersion)) {
+          $parsedVersion
+        } else {
+          [version]'0.0.0.0'
+        }
+      } },
+    'FullName'
+  ) | Select-Object -First 1
 if (!$signtool) { throw 'signtool.exe not found in Windows SDK' }
 
 $tempRoot = if ($env:RUNNER_TEMP -and (Test-Path -LiteralPath $env:RUNNER_TEMP -PathType Container)) {

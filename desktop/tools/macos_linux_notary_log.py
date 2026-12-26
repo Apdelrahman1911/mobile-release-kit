@@ -12,14 +12,68 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 API = "https://appstoreconnect.apple.com/notary/v2/submissions"
 ARCHIVE = "MobileReleaseKit-notary-payload.zip"
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+APPROVED_HOST_SUFFIXES = (".apple.com", ".amazonaws.com")
+_RFC1035_HOSTNAME_RE = re.compile(
+    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
+)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise SystemExit(f"MRK_NOTARY_LOG_REFUSED=redirect-{code}")
+
+
+def _build_https_opener() -> urllib.request.OpenerDirector:
+    opener = urllib.request.OpenerDirector()
+    opener.add_handler(urllib.request.ProxyHandler({}))
+    opener.add_handler(urllib.request.HTTPSHandler())
+    opener.add_handler(_NoRedirectHandler())
+    opener.add_handler(urllib.request.HTTPErrorProcessor())
+    opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
+    return opener
+
+
+_OPENER = _build_https_opener()
+
+
+def validate_notary_url(url: str) -> str:
+    if not isinstance(url, str) or not url:
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=untrusted-url")
+    if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in url):
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=untrusted-url")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https":
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=untrusted-url")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=untrusted-url")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=untrusted-url") from None
+    if port not in (None, 443):
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=untrusted-url")
+    raw_host = parsed.netloc.split(":", 1)[0]
+    host = parsed.hostname
+    if (
+        not host
+        or raw_host.lower() != host
+        or len(host) > 253
+        or not _RFC1035_HOSTNAME_RE.fullmatch(host)
+        or not any(host.endswith(suffix) for suffix in APPROVED_HOST_SUFFIXES)
+    ):
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=untrusted-url")
+    return url
 
 
 def b64url(data: bytes) -> str:
@@ -41,38 +95,66 @@ def der_to_raw(der: bytes) -> bytes:
     return b"".join(parts)
 
 
+def _scrub_file(path: str) -> None:
+    if not os.path.exists(path):
+        return
+    try:
+        size = os.path.getsize(path)
+        if size > 0:
+            with open(path, "r+b") as handle:
+                handle.write(b"\0" * size)
+                handle.flush()
+                os.fsync(handle.fileno())
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+
+
 def token(key_file: str) -> str:
-    key = json.load(open(key_file))
+    with open(key_file, encoding="utf-8") as key_handle:
+        key = json.load(key_handle)
     issuer, key_id, pem = key["issuer_id"], key["key_id"], key["private_key"]
     now = int(time.time())
     header = b64url(json.dumps({"alg": "ES256", "kid": key_id, "typ": "JWT"}).encode())
     claims = b64url(json.dumps({"iss": issuer, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"}).encode())
     signing_input = (header + "." + claims).encode()
-    with tempfile.TemporaryDirectory(dir=os.path.dirname(key_file)) as scratch:
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(key_file))) as scratch:
         path = os.path.join(scratch, "k.pem")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            if "-----BEGIN" not in pem:  # rcodesign stores the PKCS#8 key as bare base64 DER
-                body = "".join(pem.split())
-                pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(body[i:i + 64] for i in range(0, len(body), 64)) + "\n-----END PRIVATE KEY-----"
-            handle.write(pem if pem.endswith("\n") else pem + "\n")
         try:
-            der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", path], input=signing_input,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                if "-----BEGIN" not in pem:  # rcodesign stores the PKCS#8 key as bare base64 DER
+                    body = "".join(pem.split())
+                    pem = (
+                        "-----BEGIN PRIVATE KEY-----\n"
+                        + "\n".join(body[i:i + 64] for i in range(0, len(body), 64))
+                        + "\n-----END PRIVATE KEY-----"
+                    )
+                handle.write(pem if pem.endswith("\n") else pem + "\n")
+            der = subprocess.run(
+                ["openssl", "dgst", "-sha256", "-sign", path],
+                input=signing_input,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=30,
+            )
             if der.returncode != 0:
                 raise SystemExit("MRK_NOTARY_LOG_REFUSED=token-signing " + der.stderr.decode("utf-8", "replace")[:300])
             der = der.stdout
         finally:
-            with open(path, "r+b") as handle:
-                handle.write(b"\0" * os.path.getsize(path))
-            os.unlink(path)
+            _scrub_file(path)
     return signing_input.decode() + "." + b64url(der_to_raw(der))
 
 
-def get(url: str, bearer: str = None):
+def get(url: str, bearer: str | None = None):
+    validate_notary_url(url)
     request = urllib.request.Request(url, headers={"Authorization": "Bearer " + bearer} if bearer else {})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read())
+    with _OPENER.open(request, timeout=60) as response:
+        body = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise SystemExit("MRK_NOTARY_LOG_REFUSED=response-too-large")
+    return json.loads(body)
 
 
 def main(argv=None) -> int:

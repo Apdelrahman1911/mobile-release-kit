@@ -131,6 +131,7 @@ export function AppShellChrome({
                 tabIndex={checked ? 0 : -1}
                 onClick={() => onThemeChange(option.value)}
                 onKeyDown={(event) => {
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                   const next = nextThemeForKey(option.value, event.key);
                   if (!next) return;
                   event.preventDefault();
@@ -152,7 +153,7 @@ export function AppShellChrome({
     <div className="app-workspace">
       <header className="app-topbar">
         <div className="shell-topbar-leading">
-          <button type="button" className="shell-icon-button shell-collapse-button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-keyshortcuts="Meta+B Control+B" title={`${sidebarCollapsed ? 'Expand' : 'Collapse'} sidebar (⌘B / Ctrl+B)`} onClick={onToggleSidebar}>
+          <button type="button" className="shell-icon-button shell-collapse-button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} aria-keyshortcuts="Meta+B Control+B" title={`${sidebarCollapsed ? 'Expand' : 'Collapse'} sidebar (⌘B / Ctrl+B)`} onClick={onToggleSidebar}>
             <Icon name={sidebarCollapsed ? 'panelLeftOpen' : 'panelLeftClose'} size={18} />
           </button>
           <nav className="shell-breadcrumbs" aria-label="Breadcrumb">

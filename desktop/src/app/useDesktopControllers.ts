@@ -128,6 +128,7 @@ export interface DesktopControllersOptions {
   setHelp: Dispatch<SetStateAction<HelpContent | null>>;
   setCliAccessReveal: Dispatch<SetStateAction<number>>;
   setIdentityReveal: Dispatch<SetStateAction<number>>;
+  setToolSetupReveal?: Dispatch<SetStateAction<number>>;
   setReleaseCheckFocus: Dispatch<SetStateAction<'offline' | 'android-signing' | 'store-access' | null>>;
   mainRef: RefObject<HTMLElement | null>;
 }
@@ -138,6 +139,7 @@ export function useDesktopControllers({
   setHelp,
   setCliAccessReveal,
   setIdentityReveal,
+  setToolSetupReveal,
   setReleaseCheckFocus,
   mainRef,
 }: DesktopControllersOptions) {
@@ -1907,7 +1909,46 @@ export function useDesktopControllers({
     return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
-  const navigate = (next: Page) => { if (next !== page) gitLocal.beforeContextIntent(); externalObserver.beforeWorkspaceAction(); initialization.setVisible(next==='dashboard'); workflowEdit.setVisible(next==='github'); configEdit.setRecoveryVisible(next === 'settings' || next === 'metadata'); metadataText.setVisible(next === 'metadata'); metadataImages.setVisible(next === 'metadata'); versionEdit.setVisible(next === 'dashboard'); retirePathPicker(); artifactInspection.setVisible(next === 'artifacts'); offlinePreflight.setVisible(next === 'releases'); localStore.setVisible(next === 'releases'); localStorePrepare.setVisible(next === 'releases'); localStoreExecute.setVisible(next === 'releases'); localStoreReconcile.setVisible(next === 'releases'); localHistory.setVisible(next === 'releases'); appleProvisioning.setVisible(next === 'dashboard'); androidBuild.setVisible(next === 'releases'); androidBuild.setToolSetupVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); projectRecovery.setVisible(next === 'recovery'); iosArchive.setVisible(next === 'releases'); iosArchive.setRecoveryVisible(next === 'recovery'); diagnostics.setVisible(next === 'environment'); toolAcquisition.setVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build'); if (next !== 'settings') { setCliAccessReveal(0); setIdentityReveal(0); } setReleaseCheckFocus(null); setPage(next); globalThis.scrollTo?.(0, 0); main.current?.scrollTo?.(0, 0); main.current?.focus({ preventScroll: true }); };
+  const navigate = (next: Page) => {
+    if (next !== page) gitLocal.beforeContextIntent();
+    externalObserver.beforeWorkspaceAction();
+    initialization.setVisible(next==='dashboard');
+    workflowEdit.setVisible(next==='github');
+    configEdit.setRecoveryVisible(next === 'settings' || next === 'metadata');
+    metadataText.setVisible(next === 'metadata');
+    metadataImages.setVisible(next === 'metadata');
+    versionEdit.setVisible(next === 'dashboard');
+    retirePathPicker();
+    artifactInspection.setVisible(next === 'artifacts');
+    offlinePreflight.setVisible(next === 'releases');
+    localStore.setVisible(next === 'releases');
+    localStorePrepare.setVisible(next === 'releases');
+    localStoreExecute.setVisible(next === 'releases');
+    localStoreReconcile.setVisible(next === 'releases');
+    localHistory.setVisible(next === 'releases');
+    appleProvisioning.setVisible(next === 'dashboard');
+    androidBuild.setVisible(next === 'releases');
+    androidBuild.setToolSetupVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build');
+    projectRecovery.setVisible(next === 'recovery');
+    iosArchive.setVisible(next === 'releases');
+    iosArchive.setRecoveryVisible(next === 'recovery');
+    diagnostics.setVisible(next === 'environment');
+    toolAcquisition.setVisible(next === 'environment' && environment.getSnapshot().platform === 'android' && environment.getSnapshot().operation === 'build');
+    if (next !== 'settings') { setCliAccessReveal(0); setIdentityReveal(0); }
+    if (next !== 'environment') setToolSetupReveal?.(0);
+    setReleaseCheckFocus(null);
+    setPage(next);
+    globalThis.scrollTo?.(0, 0);
+    main.current?.scrollTo?.(0, 0);
+    main.current?.focus({ preventScroll: true });
+    if (typeof document !== 'undefined' && main.current && document.activeElement !== main.current) {
+      queueMicrotask(() => {
+        if (main.current && (document.activeElement === null || document.activeElement === document.body)) {
+          main.current.focus({ preventScroll: true });
+        }
+      });
+    }
+  };
   const reviewCredentialChecks = (kind: 'offline' | 'android-signing' | 'store-access') => {
     if (savedCommandBusy() || diagnosticsOwnerReason(diagnostics.getSnapshot())) return;
     // Navigation selects a review only. The existing controller still owns

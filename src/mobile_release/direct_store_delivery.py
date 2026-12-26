@@ -31,22 +31,37 @@ Design & security invariants (OD-02e, OD-22, #79, #82):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import errno
 import hashlib
 import http.client
 import io
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
 import re
 import ssl
 import stat
+import sys
 import tempfile
 import time
 from typing import Any, Callable, Mapping, Protocol
 from urllib.parse import quote, urlencode, urlsplit
 import zipfile
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
 
 from ._desktop_github_engine import _decode_json, _JsonError
 
@@ -60,6 +75,7 @@ ASC_HOST = "api.appstoreconnect.apple.com"
 ASC_API_BASE = ASC_ORIGIN + "/v1"
 
 DEFAULT_PLAY_TRACK = "internal"
+PLAY_BUILTIN_TRACKS = frozenset({"internal", "alpha", "beta", "production"})
 PLAY_ALLOWED_STATUSES = frozenset({"draft", "completed", "inProgress", "halted"})
 PLAY_PRODUCTION_ALLOWED_STATUSES = frozenset({"draft"})
 PLAY_FORBIDDEN_REVIEW_BEHAVIORS = frozenset({"CANCEL_IN_REVIEW_AND_SUBMIT"})
@@ -85,6 +101,7 @@ ASC_ALLOWED_UPLOAD_HOST_SUFFIXES = (
 MAX_UPLOAD_OPERATIONS = 10_000
 MAX_UPLOAD_CHUNK_BYTES = 256 * 1024 * 1024
 MAX_UPLOAD_CHUNK_RETRIES = 2
+MAX_RETRY_BACKOFF_SECONDS = 60.0
 DEFAULT_UPLOAD_DEADLINE_SECONDS = 3600
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -99,11 +116,63 @@ _LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$", re.ASCII)
 _ASC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$", re.ASCII)
 _VERSION_STRING_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,3}$", re.ASCII)
 _BUILD_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,3}$", re.ASCII)
+_IPA_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.ipa$", re.ASCII)
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.ASCII)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
 _SAFE_REASON_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$", re.ASCII)
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$", re.ASCII)
-_FORBIDDEN_UPLOAD_HEADERS = frozenset({"host", "transfer-encoding", "proxy-authorization", "cookie"})
+_FORBIDDEN_UPLOAD_HEADERS = frozenset({
+    "authorization",
+    "host",
+    "transfer-encoding",
+    "proxy-authorization",
+    "cookie",
+    "connection",
+    "upgrade",
+    "te",
+    "trailer",
+    "keep-alive",
+    "proxy-connection",
+})
 _IPA_INFO_PLIST_RE = re.compile(r"^Payload/[^/]+\.app/Info\.plist$")
+
+
+def _normalize_play_track(track: str) -> str:
+    lower = track.lower()
+    return lower if lower in PLAY_BUILTIN_TRACKS else track
+
+
+def _is_production_track(track: Any) -> bool:
+    return isinstance(track, str) and track.lower() == "production"
+
+
+def _parse_retry_after_seconds(value: str | None) -> float | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > 128:
+        return None
+    if text.isdigit():
+        return min(MAX_RETRY_BACKOFF_SECONDS, float(int(text)))
+    try:
+        dt = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    delta = (dt - datetime.now(timezone.utc)).total_seconds()
+    if not math.isfinite(delta):
+        return None
+    return min(MAX_RETRY_BACKOFF_SECONDS, max(0.0, delta))
+
+
+def _retry_delay_seconds(attempt: int, retry_after_header: str | None, remaining_seconds: float) -> float:
+    parsed_ra = _parse_retry_after_seconds(retry_after_header)
+    base = min(MAX_RETRY_BACKOFF_SECONDS, float(1 << min(attempt, 6)))
+    desired = parsed_ra if parsed_ra is not None else base
+    return min(desired, max(0.0, remaining_seconds))
 
 
 class DirectDeliveryError(ValueError):
@@ -274,11 +343,17 @@ def validate_presigned_upload_url(url: str, *, provider: str = "app-store-connec
         raise DirectDeliveryError("invalid-upload-url", "Presigned upload URL must not target an IP literal", provider=provider)
     _need(
         "." in host
+        and len(host) <= 253
+        and not host.startswith(".")
+        and not host.endswith(".")
+        and ".." not in host
+        and all(_DNS_LABEL_RE.fullmatch(label) is not None for label in host.split("."))
         and host != ASC_HOST
+        and host != PLAY_HOST
         and host != "localhost"
         and not host.endswith((".local", ".localhost", ".internal", ".home.arpa")),
         "invalid-upload-url",
-        "Presigned upload URL targets a forbidden or local host",
+        "Presigned upload URL targets a forbidden, malformed, or local host",
         provider=provider,
     )
     _need(
@@ -529,47 +604,157 @@ class ReplayFence:
         self._path = path
 
     def claim(self, digest: str, *, provider: str) -> None:
-        _need(type(digest) is str and len(digest) == 64, "invalid-digest", "Invalid confirmation digest", provider=provider)
+        _need(
+            type(digest) is str and _SHA256_RE.fullmatch(digest) is not None,
+            "invalid-digest",
+            "Invalid confirmation digest",
+            provider=provider,
+        )
         parent = self._path.parent
         parent.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(parent, 0o700)
         except OSError:
             pass
-        if self._path.is_symlink():
-            raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must not be a symlink", provider=provider)
-        digests: list[str] = []
-        if self._path.exists():
-            try:
-                raw = self._path.read_bytes()
-                parsed = _safe_json_loads(raw, provider=provider)
-                if isinstance(parsed, dict) and isinstance(parsed.get("consumed"), list):
-                    digests = [d for d in parsed["consumed"] if isinstance(d, str) and len(d) == 64]
-            except (OSError, DirectDeliveryError):
-                raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
-        if digest in digests:
-            raise DirectDeliveryError("plan-consumed", "Prepared delivery confirmation digest was already executed", provider=provider)
-        digests.append(digest)
-        if len(digests) > self.MAX_DIGESTS:
-            digests = digests[-self.MAX_DIGESTS:]
-        payload = _canonical_json({"schemaVersion": 1, "consumed": digests})
-        fd, tmp_name = tempfile.mkstemp(prefix=".mrk-replay-", dir=str(parent))
+
+        lock_path = parent / f"{self._path.name}.lock"
+        lock_lstat = _lstat_not_symlink_or_reparse(lock_path, provider=provider, code="unsafe-replay-store")
+        lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         try:
-            try:
-                os.chmod(tmp_name, 0o600)
-            except OSError:
-                pass
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_name, self._path)
+            lock_fd = os.open(str(lock_path), lock_flags, 0o600)
         except OSError:
+            raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path could not be opened safely", provider=provider) from None
+        locked = False
+        try:
+            lock_st = os.fstat(lock_fd)
+            if not stat.S_ISREG(lock_st.st_mode):
+                raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path must be a regular file", provider=provider)
+            if lock_lstat is not None and not os.path.samestat(lock_lstat, lock_st):
+                raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path changed while opening", provider=provider)
+            post_lock_lstat = _lstat_not_symlink_or_reparse(lock_path, provider=provider, code="unsafe-replay-store")
+            if post_lock_lstat is None or not os.path.samestat(post_lock_lstat, lock_st):
+                raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path changed while opening", provider=provider)
+            if hasattr(os, "fchmod"):
+                try:
+                    os.fchmod(lock_fd, 0o600)
+                except OSError:
+                    pass
+            if fcntl is not None:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                locked = True
+            elif msvcrt is not None:  # pragma: no cover - Windows
+                os.lseek(lock_fd, 0, os.SEEK_SET)
+                msvcrt.locking(lock_fd, msvcrt.LK_LOCK, 1)
+                locked = True
+
+            digests: list[str] = []
+            path_lstat = _lstat_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
+            read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            read_fd: int | None = None
             try:
-                os.unlink(tmp_name)
+                read_fd = os.open(str(self._path), read_flags)
+            except FileNotFoundError:
+                read_fd = None
+            except OSError as exc:
+                if self._path.is_symlink() or exc.errno == errno.ELOOP:
+                    raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must not be a symlink", provider=provider) from None
+                raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
+
+            if read_fd is not None:
+                try:
+                    st = os.fstat(read_fd)
+                    if not stat.S_ISREG(st.st_mode):
+                        os.close(read_fd)
+                        read_fd = None
+                        raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must be a regular file", provider=provider)
+                    if path_lstat is not None and not os.path.samestat(path_lstat, st):
+                        os.close(read_fd)
+                        read_fd = None
+                        raise DirectDeliveryError("unsafe-replay-store", "Replay fence path changed while opening", provider=provider)
+                    post_lstat = _lstat_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
+                    if post_lstat is None or not os.path.samestat(post_lstat, st):
+                        os.close(read_fd)
+                        read_fd = None
+                        raise DirectDeliveryError("unsafe-replay-store", "Replay fence path changed while opening", provider=provider)
+                    if st.st_size > MAX_RESPONSE_BYTES:
+                        os.close(read_fd)
+                        read_fd = None
+                        raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence exceeds size bound", provider=provider)
+                    with os.fdopen(read_fd, "rb") as handle:
+                        read_fd = None
+                        raw = handle.read(MAX_RESPONSE_BYTES + 1)
+                    if len(raw) > MAX_RESPONSE_BYTES:
+                        raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence exceeds size bound", provider=provider)
+                    parsed = _safe_json_loads(raw, provider=provider)
+                except DirectDeliveryError:
+                    raise
+                except OSError:
+                    raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
+                finally:
+                    if read_fd is not None:
+                        os.close(read_fd)
+                if (
+                    not isinstance(parsed, dict)
+                    or parsed.get("schemaVersion") != 1
+                    or not isinstance(parsed.get("consumed"), list)
+                ):
+                    raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence schema is invalid", provider=provider)
+                for entry in parsed["consumed"]:
+                    if type(entry) is not str or _SHA256_RE.fullmatch(entry) is None:
+                        raise DirectDeliveryError(
+                            "corrupt-replay-store",
+                            "Direct delivery replay fence contains malformed digest entry",
+                            provider=provider,
+                        )
+                digests = list(parsed["consumed"])
+
+            if digest in digests:
+                raise DirectDeliveryError("plan-consumed", "Prepared delivery confirmation digest was already executed", provider=provider)
+            digests.append(digest)
+            if len(digests) > self.MAX_DIGESTS:
+                digests = digests[-self.MAX_DIGESTS:]
+            payload = _canonical_json({"schemaVersion": 1, "consumed": digests})
+            fd, tmp_name = tempfile.mkstemp(prefix=".mrk-replay-", dir=str(parent))
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    if hasattr(os, "fchmod"):
+                        try:
+                            os.fchmod(handle.fileno(), 0o600)
+                        except OSError:
+                            pass
+                    else:
+                        try:
+                            os.chmod(tmp_name, 0o600)
+                        except OSError:
+                            pass
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp_name, self._path)
+            except OSError:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise DirectDeliveryError("replay-store-error", "Failed to persist direct delivery replay fence", provider=provider) from None
+        except DirectDeliveryError:
+            raise
+        except OSError:
+            raise DirectDeliveryError("replay-store-error", "Failed to lock direct delivery replay fence", provider=provider) from None
+        finally:
+            if locked:
+                try:
+                    if fcntl is not None:
+                        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    elif msvcrt is not None:  # pragma: no cover - Windows
+                        os.lseek(lock_fd, 0, os.SEEK_SET)
+                        msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            try:
+                os.close(lock_fd)
             except OSError:
                 pass
-            raise DirectDeliveryError("replay-store-error", "Failed to persist direct delivery replay fence", provider=provider) from None
 
 
 def _extract_ipa_cf_bundle_version(zf: zipfile.ZipFile) -> str | None:
@@ -595,24 +780,102 @@ def _extract_ipa_cf_bundle_version(zf: zipfile.ZipFile) -> str | None:
     return None
 
 
-def _reject_ancestor_symlinks_path(path: Path, *, provider: str) -> None:
+def _is_checked_darwin_root_alias(cur: Path, st: os.stat_result) -> Path | None:
+    """Admit only macOS's root-owned /tmp -> private/tmp and /var -> private/var aliases."""
+    if sys.platform != "darwin":
+        return None
+    if cur not in (Path("/tmp"), Path("/var")):
+        return None
+    name = cur.name
+    if not stat.S_ISLNK(st.st_mode) or getattr(st, "st_uid", -1) != 0:
+        return None
+    try:
+        target = os.readlink(cur)
+    except OSError:
+        return None
+    if target not in (f"private/{name}", f"/private/{name}"):
+        return None
+    try:
+        root_st = os.lstat("/")
+        priv_st = os.lstat("/private")
+        phys_st = os.lstat(f"/private/{name}")
+    except OSError:
+        return None
+    if (
+        not stat.S_ISDIR(root_st.st_mode) or root_st.st_uid != 0 or bool(root_st.st_mode & 0o022)
+        or not stat.S_ISDIR(priv_st.st_mode) or priv_st.st_uid != 0 or bool(priv_st.st_mode & 0o022)
+        or not stat.S_ISDIR(phys_st.st_mode) or phys_st.st_uid != 0
+    ):
+        return None
+    if name == "var" and bool(phys_st.st_mode & 0o022):
+        return None
+    if name == "tmp" and bool(phys_st.st_mode & 0o022) and not bool(phys_st.st_mode & stat.S_ISVTX):
+        return None
+    return Path("/private") / name
+
+
+def _is_symlink_or_reparse(st: os.stat_result) -> bool:
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def _lstat_not_symlink_or_reparse(path: Path, *, provider: str, code: str) -> os.stat_result | None:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise DirectDeliveryError(code, "Path could not be inspected safely", provider=provider) from None
+    if _is_symlink_or_reparse(st):
+        raise DirectDeliveryError(code, "Path must not be a symbolic link or reparse point", provider=provider)
+    return st
+
+
+def _reject_ancestor_symlinks_path(
+    path: Path,
+    *,
+    provider: str,
+    symlink_code: str = "unsafe-artifact-path",
+    missing_code: str = "missing-artifact",
+) -> Path:
+    parts = path.parts
+    if not parts:
+        raise DirectDeliveryError(missing_code, "Artifact file path could not be inspected", provider=provider)
     cur = Path(path.anchor) if path.anchor else Path(".")
-    for part in path.parts[1:] if path.anchor else path.parts:
+    rel_parts = parts[1:] if path.anchor else parts
+    for idx, part in enumerate(rel_parts):
+        if part == "..":
+            raise DirectDeliveryError(symlink_code, "Artifact file path must not contain parent traversal", provider=provider)
         cur = cur / part
         try:
             st = os.lstat(cur)
         except OSError:
-            raise DirectDeliveryError("missing-artifact", "IPA file path could not be inspected", provider=provider) from None
-        if stat.S_ISLNK(st.st_mode):
-            raise DirectDeliveryError("unsafe-artifact-path", "IPA file path must not traverse symbolic links", provider=provider)
+            raise DirectDeliveryError(missing_code, "Artifact file path could not be inspected", provider=provider) from None
+        if _is_symlink_or_reparse(st):
+            is_ancestor = idx < len(rel_parts) - 1
+            alias_dest = _is_checked_darwin_root_alias(cur, st) if (is_ancestor and stat.S_ISLNK(st.st_mode)) else None
+            if alias_dest is not None:
+                cur = alias_dest
+                continue
+            raise DirectDeliveryError(symlink_code, "Artifact file path must not traverse symbolic links", provider=provider)
+    return cur
 
 
-def _open_regular_file_nofollow(path: Path, *, provider: str) -> tuple[int, tuple[int, int, int]]:
+def _file_identity(st: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (
+        int(st.st_dev),
+        int(st.st_ino),
+        int(st.st_size),
+        int(getattr(st, "st_mtime_ns", 0)),
+        int(getattr(st, "st_ctime_ns", 0)),
+    )
+
+
+def _open_regular_file_nofollow(path: Path, *, provider: str) -> tuple[int, tuple[int, int, int, int, int]]:
     _need(path.is_absolute(), "invalid-artifact-path", "IPA file path must be absolute", provider=provider)
-    _reject_ancestor_symlinks_path(path, provider=provider)
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    safe_path = _reject_ancestor_symlinks_path(path, provider=provider)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(str(path), flags)
+        fd = os.open(str(safe_path), flags)
     except OSError:
         raise DirectDeliveryError("missing-artifact", "IPA file could not be opened safely", provider=provider) from None
     try:
@@ -621,13 +884,13 @@ def _open_regular_file_nofollow(path: Path, *, provider: str) -> tuple[int, tupl
             raise DirectDeliveryError("unsafe-artifact-path", "IPA file must be a regular file", provider=provider)
         if st.st_size < 4 or st.st_size > MAX_ARTIFACT_BYTES:
             raise DirectDeliveryError("invalid-artifact-bounds", "ipa artifact bytes out of bounds", provider=provider)
-        return fd, (int(st.st_dev), int(st.st_ino), int(st.st_size))
+        return fd, _file_identity(st)
     except Exception:
         os.close(fd)
         raise
 
 
-def _validate_ipa_file_streaming(path: Path, *, provider: str) -> tuple[str, str, int, tuple[int, int, int], str | None]:
+def _validate_ipa_file_streaming(path: Path, *, provider: str) -> tuple[str, str, int, tuple[int, int, int, int, int], str | None]:
     """Stream-validate an on-disk IPA without loading large files into RAM."""
     fd, file_id = _open_regular_file_nofollow(path, provider=provider)
     sha = hashlib.sha256()
@@ -665,7 +928,7 @@ def _validate_ipa_file_streaming(path: Path, *, provider: str) -> tuple[str, str
                 raise DirectDeliveryError("invalid-artifact-archive", "ipa artifact is not a valid ZIP archive", provider=provider) from None
             st_after = os.fstat(handle.fileno())
             _need(
-                (int(st_after.st_dev), int(st_after.st_ino), int(st_after.st_size)) == file_id and total == file_id[2],
+                _file_identity(st_after) == file_id and total == file_id[2],
                 "artifact-modified-during-prepare",
                 "IPA file changed while preparing",
                 provider=provider,
@@ -699,6 +962,7 @@ def _parse_and_validate_upload_operations(
     *,
     file_size: int,
     asc_jwt: str,
+    forbidden_tokens: tuple[str, ...] = (),
     provider: str,
 ) -> list[_AscUploadOp]:
     _need(
@@ -707,6 +971,7 @@ def _parse_and_validate_upload_operations(
         "ASC buildUploadFiles did not return a valid uploadOperations list",
         provider=provider,
     )
+    tokens_to_block = tuple(t for t in (asc_jwt, *forbidden_tokens) if t)
     parsed: list[_AscUploadOp] = []
     for entry in raw_ops:
         _need(isinstance(entry, dict), "invalid-upload-operation", "Upload operation entry must be an object", provider=provider)
@@ -729,6 +994,7 @@ def _parse_and_validate_upload_operations(
             raw_headers = []
         _need(isinstance(raw_headers, list) and len(raw_headers) <= 64, "invalid-upload-operation", "Upload operation requestHeaders bound exceeded", provider=provider)
         clean_headers: list[tuple[str, str]] = []
+        seen_headers: set[str] = set()
         for hdr in raw_headers:
             _need(isinstance(hdr, dict), "invalid-upload-operation", "Upload header must be an object", provider=provider)
             h_name = hdr.get("name")
@@ -742,10 +1008,22 @@ def _parse_and_validate_upload_operations(
                 provider=provider,
             )
             lower = h_name.lower()
+            _need(lower not in seen_headers, "invalid-upload-operation", "Duplicate upload operation header", provider=provider)
+            seen_headers.add(lower)
             _need(lower not in _FORBIDDEN_UPLOAD_HEADERS, "invalid-upload-operation", "Forbidden upload operation header", provider=provider)
-            _need(asc_jwt not in h_val, "invalid-upload-operation", "Upload operation header must not embed ASC JWT", provider=provider)
-            if lower == "authorization":
-                raise DirectDeliveryError("invalid-upload-operation", "Presigned upload operation must not set Authorization header", provider=provider)
+            _need(
+                all(tok not in h_val for tok in tokens_to_block),
+                "invalid-upload-operation",
+                "Upload operation header must not embed ASC JWT",
+                provider=provider,
+            )
+            if lower == "content-length":
+                _need(
+                    h_val == str(length),
+                    "invalid-upload-operation",
+                    "Upload operation Content-Length header disagrees with chunk length",
+                    provider=provider,
+                )
             clean_headers.append((h_name, h_val))
         parsed.append(_AscUploadOp(url=url, offset=offset, length=length, headers=tuple(clean_headers)))
 
@@ -851,6 +1129,7 @@ class PlayDirectDelivery:
         package_name: str,
         track: str = DEFAULT_PLAY_TRACK,
         release_status: str = "draft",
+        user_fraction: float | None = None,
         changes_in_review_behavior: str = PLAY_REQUIRED_REVIEW_BEHAVIOR,
     ) -> PreflightReport:
         blockers: list[str] = []
@@ -863,11 +1142,20 @@ class PlayDirectDelivery:
             blockers.append("invalid-track")
         if release_status not in PLAY_ALLOWED_STATUSES:
             blockers.append("invalid-release-status")
-        if track == "production" and release_status not in PLAY_PRODUCTION_ALLOWED_STATUSES:
+        if _is_production_track(track) and release_status not in PLAY_PRODUCTION_ALLOWED_STATUSES:
             blockers.append("production-requires-draft-only")
+        if release_status == "inProgress":
+            if (
+                type(user_fraction) not in (int, float)
+                or not math.isfinite(user_fraction)
+                or not (0.0 < float(user_fraction) < 1.0)
+            ):
+                blockers.append("invalid-user-fraction")
+        elif user_fraction is not None:
+            blockers.append("invalid-user-fraction")
         if changes_in_review_behavior != PLAY_REQUIRED_REVIEW_BEHAVIOR:
             blockers.append("forbidden-changes-in-review-behavior")
-        if track == "production":
+        if _is_production_track(track):
             warnings.append("production-track-draft-only:requires-separate-production-confirmation")
         return PreflightReport(
             provider=self.PROVIDER,
@@ -886,6 +1174,8 @@ class PlayDirectDelivery:
         artifact_kind: str = "aab",
         track: str = DEFAULT_PLAY_TRACK,
         release_status: str = "draft",
+        user_fraction: float | None = None,
+        allow_replace_production_draft: bool = False,
         release_name: str | None = None,
         release_notes: Mapping[str, str] | None = None,
         mapping_bytes: bytes | None = None,
@@ -899,14 +1189,39 @@ class PlayDirectDelivery:
               "invalid-package-name", "Invalid Android package name", provider=self.PROVIDER)
         _need(artifact_kind in ("aab", "apk"), "invalid-artifact-kind", "Artifact kind must be 'aab' or 'apk'", provider=self.PROVIDER)
         _need(type(track) is str and _TRACK_RE.fullmatch(track) is not None, "invalid-track", "Invalid Google Play track", provider=self.PROVIDER)
+        canonical_track = _normalize_play_track(track)
         _need(release_status in PLAY_ALLOWED_STATUSES, "invalid-release-status", "Invalid Google Play release status", provider=self.PROVIDER)
-        if track == "production":
+        if _is_production_track(canonical_track):
             _need(
                 release_status in PLAY_PRODUCTION_ALLOWED_STATUSES,
                 "production-requires-draft-only",
                 "Production track uploads are restricted to status='draft' only; live rollout is refused",
                 provider=self.PROVIDER,
             )
+        normalized_fraction: float | None = None
+        if release_status == "inProgress":
+            _need(
+                type(user_fraction) in (int, float)
+                and math.isfinite(user_fraction)
+                and 0.0 < float(user_fraction) < 1.0,
+                "invalid-user-fraction",
+                "inProgress releases require a finite userFraction strictly between 0 and 1",
+                provider=self.PROVIDER,
+            )
+            normalized_fraction = float(user_fraction)
+        else:
+            _need(
+                user_fraction is None,
+                "invalid-user-fraction",
+                "userFraction is only permitted when release_status='inProgress'",
+                provider=self.PROVIDER,
+            )
+        _need(
+            type(allow_replace_production_draft) is bool,
+            "invalid-flag",
+            "allow_replace_production_draft must be bool",
+            provider=self.PROVIDER,
+        )
         _need(
             changes_in_review_behavior == PLAY_REQUIRED_REVIEW_BEHAVIOR
             and changes_in_review_behavior not in PLAY_FORBIDDEN_REVIEW_BEHAVIORS,
@@ -928,11 +1243,13 @@ class PlayDirectDelivery:
             _need(type(release_name) is str and 1 <= len(release_name) <= 100,
                   "invalid-release-name", "Release name must be 1..100 chars", provider=self.PROVIDER)
 
-        digest_input = {
+        target = f"track:{canonical_track}"
+        digest_input: dict[str, Any] = {
             "provider": self.PROVIDER,
             "operation": f"play-{artifact_kind}-upload",
             "packageName": package_name,
-            "track": track,
+            "track": canonical_track,
+            "target": target,
             "releaseStatus": release_status,
             "releaseName": release_name,
             "releaseNotes": notes_rows,
@@ -943,17 +1260,21 @@ class PlayDirectDelivery:
             "changesInReviewBehavior": changes_in_review_behavior,
             "changesNotSentForReview": changes_not_sent_for_review,
         }
+        if normalized_fraction is not None:
+            digest_input["userFraction"] = normalized_fraction
+        if allow_replace_production_draft:
+            digest_input["allowReplaceProductionDraft"] = True
         conf_digest = _sha256(b"mrk-direct-store-delivery/v1\0" + _canonical_json(digest_input))
         return PreparedDelivery(
             provider=self.PROVIDER,
             operation=f"play-{artifact_kind}-upload",
             app_identifier=package_name,
-            target=track,
+            target=target,
             release_mode=release_status,
             artifact_sha256=artifact_sha,
             artifact_bytes=artifact_len,
             confirmation_digest=conf_digest,
-            requires_production_confirm=(track == "production"),
+            requires_production_confirm=_is_production_track(canonical_track),
             verification_status="cross-platform-rest-ready-awaiting-live-64",
             payload={
                 "packageName": package_name,
@@ -961,8 +1282,10 @@ class PlayDirectDelivery:
                 "artifactBytes": artifact_bytes,
                 "mappingBytes": mapping_bytes,
                 "deobfuscationType": deobfuscation_type,
-                "track": track,
+                "track": canonical_track,
                 "releaseStatus": release_status,
+                "userFraction": normalized_fraction,
+                "allowReplaceProductionDraft": allow_replace_production_draft,
                 "releaseName": release_name,
                 "releaseNotes": notes_rows,
                 "changesInReviewBehavior": changes_in_review_behavior,
@@ -975,13 +1298,29 @@ class PlayDirectDelivery:
               "invalid-plan", "Expected a Google Play PreparedDelivery", provider=self.PROVIDER)
         _need(plan._confirmed, "confirmation-required", "Prepared delivery must be confirmed before execute", provider=self.PROVIDER)
         _need(not plan._consumed, "plan-consumed", "Prepared delivery plan was already executed", provider=self.PROVIDER)
+        p = plan.payload
+        track_name = _normalize_play_track(str(p.get("track") or ""))
+        if _is_production_track(track_name):
+            _need(
+                p.get("releaseStatus") in PLAY_PRODUCTION_ALLOWED_STATUSES,
+                "production-requires-draft-only",
+                "Production track uploads are restricted to status='draft' only; live rollout is refused",
+                provider=self.PROVIDER,
+            )
+        if p.get("releaseStatus") == "inProgress":
+            frac = p.get("userFraction")
+            _need(
+                type(frac) in (int, float) and math.isfinite(frac) and 0.0 < float(frac) < 1.0,
+                "invalid-user-fraction",
+                "inProgress releases require a finite userFraction strictly between 0 and 1",
+                provider=self.PROVIDER,
+            )
         if self._replay_fence is not None:
             self._replay_fence.claim(plan.confirmation_digest, provider=self.PROVIDER)
         plan._consumed = True
 
-        p = plan.payload
         pkg = quote(p["packageName"], safe="")
-        track_quoted = quote(p["track"], safe="")
+        track_quoted = quote(track_name, safe="")
         edit_id: str | None = None
         commit_dispatched = False
         try:
@@ -1004,14 +1343,25 @@ class PlayDirectDelivery:
                 "Google Play artifact upload did not return a valid versionCode",
                 provider=self.PROVIDER,
             )
-            uploaded_sha = uploaded.get("sha256")
-            if isinstance(uploaded_sha, str) and uploaded_sha.strip():
-                _need(
-                    uploaded_sha.strip().lower() == str(plan.artifact_sha256 or "").lower(),
-                    "artifact-digest-mismatch",
-                    "Google Play uploaded artifact SHA-256 did not match local artifact",
-                    provider=self.PROVIDER,
-                )
+            if p["artifactKind"] == "apk":
+                binary_obj = uploaded.get("binary")
+                uploaded_sha = (binary_obj.get("sha256") if isinstance(binary_obj, dict) else None) or uploaded.get("sha256")
+            else:
+                uploaded_sha = uploaded.get("sha256")
+            _need(
+                isinstance(uploaded_sha, str) and bool(uploaded_sha.strip()),
+                "missing-upload-digest",
+                "Google Play artifact upload response did not include a SHA-256 digest",
+                provider=self.PROVIDER,
+            )
+            normalized_sha = uploaded_sha.strip().lower()
+            _need(
+                _SHA256_RE.fullmatch(normalized_sha) is not None
+                and normalized_sha == str(plan.artifact_sha256 or "").lower(),
+                "artifact-digest-mismatch",
+                "Google Play uploaded artifact SHA-256 did not match local artifact",
+                provider=self.PROVIDER,
+            )
             version_code = uploaded["versionCode"]
 
             mapping_uploaded = False
@@ -1037,9 +1387,9 @@ class PlayDirectDelivery:
                 existing_track = {}
             raw_existing = existing_track.get("releases", []) if isinstance(existing_track, dict) else []
             _need(isinstance(raw_existing, list), "invalid-track-response", "Google Play track response releases must be a list", provider=self.PROVIDER)
+            incoming_status = p["releaseStatus"]
             for rel in raw_existing:
-                if not isinstance(rel, dict):
-                    continue
+                _need(isinstance(rel, dict), "invalid-track-response", "Google Play track release entry must be an object", provider=self.PROVIDER)
                 codes = [str(c) for c in rel.get("versionCodes", [])]
                 _need(
                     str(version_code) not in codes,
@@ -1047,20 +1397,37 @@ class PlayDirectDelivery:
                     "Target Google Play track already contains this versionCode",
                     provider=self.PROVIDER,
                 )
-                # Keep active/unrelated releases (e.g. live completed or inProgress rollouts).
-                if rel.get("status") != p["releaseStatus"]:
+                existing_status = rel.get("status")
+                if existing_status == "inProgress" and incoming_status in ("inProgress", "completed"):
+                    raise DirectDeliveryError(
+                        "track-conflict:existing-in-progress-rollout",
+                        "Target Google Play track already has an active inProgress rollout; update or halt it explicitly before replacing",
+                        provider=self.PROVIDER,
+                    )
+                if _is_production_track(track_name) and incoming_status == "draft" and existing_status == "draft":
+                    if not p.get("allowReplaceProductionDraft", False):
+                        raise DirectDeliveryError(
+                            "track-conflict:existing-production-draft",
+                            "Production track already has a draft release; opt in with allow_replace_production_draft=True to replace it",
+                            provider=self.PROVIDER,
+                        )
+                    continue
+                # Preserve all unrelated releases intact (e.g. live completed or inProgress rollouts with userFraction).
+                if existing_status != incoming_status:
                     existing_releases.append(rel)
 
             release_entry: dict[str, Any] = {
-                "status": p["releaseStatus"],
+                "status": incoming_status,
                 "versionCodes": [str(version_code)],
             }
+            if incoming_status == "inProgress":
+                release_entry["userFraction"] = float(p["userFraction"])
             if p["releaseName"] is not None:
                 release_entry["name"] = p["releaseName"]
             if p["releaseNotes"]:
                 release_entry["releaseNotes"] = p["releaseNotes"]
             merged_releases = existing_releases + [release_entry]
-            track_body = _canonical_json({"track": p["track"], "releases": merged_releases})
+            track_body = _canonical_json({"track": track_name, "releases": merged_releases})
             self._request("PUT", f"{PLAY_API_BASE}/applications/{pkg}/edits/{edit_q}/tracks/{track_quoted}", body=track_body)
 
             self._request("POST", f"{PLAY_API_BASE}/applications/{pkg}/edits/{edit_q}:validate", body=b"")
@@ -1119,8 +1486,10 @@ class PlayDirectDelivery:
         _need(type(package_name) is str and _PACKAGE_RE.fullmatch(package_name) is not None,
               "invalid-package-name", "Invalid Android package name", provider=self.PROVIDER)
         _need(type(track) is str and _TRACK_RE.fullmatch(track) is not None, "invalid-track", "Invalid Google Play track", provider=self.PROVIDER)
+        canonical_track = _normalize_play_track(track)
         _need(type(expected_version_code) is int and expected_version_code > 0,
               "invalid-version-code", "Expected positive integer versionCode", provider=self.PROVIDER)
+        _need(expected_status in PLAY_ALLOWED_STATUSES, "invalid-release-status", "Invalid expected Google Play release status", provider=self.PROVIDER)
 
         pkg = quote(package_name, safe="")
         edit_obj = self._request("POST", f"{PLAY_API_BASE}/applications/{pkg}/edits", body=b"{}")
@@ -1135,7 +1504,7 @@ class PlayDirectDelivery:
         try:
             track_obj = self._request(
                 "GET",
-                f"{PLAY_API_BASE}/applications/{pkg}/edits/{quote(edit_id, safe='')}/tracks/{quote(track, safe='')}",
+                f"{PLAY_API_BASE}/applications/{pkg}/edits/{quote(edit_id, safe='')}/tracks/{quote(canonical_track, safe='')}",
             )
         finally:
             try:
@@ -1157,13 +1526,13 @@ class PlayDirectDelivery:
             observed_releases.append({"status": status, "versionCodes": codes})
             if str(expected_version_code) in codes and status == expected_status:
                 matched = True
-        observed_payload: dict[str, Any] = {"track": track, "releases": observed_releases}
+        observed_payload: dict[str, Any] = {"track": canonical_track, "releases": observed_releases}
         if cleanup_failed:
             observed_payload["cleanupFailed"] = True
         return ReconcileReport(
             provider=self.PROVIDER,
             app_identifier=package_name,
-            target=track,
+            target=f"track:{canonical_track}",
             matched=matched,
             observed=observed_payload,
         )
@@ -1184,9 +1553,11 @@ class AscDirectDelivery:
         cancel_check: Callable[[], bool] | None = None,
         upload_timeout: int = DEFAULT_UPLOAD_DEADLINE_SECONDS,
         clock: Callable[[], float] | None = None,
+        sleeper: Callable[[float], None] | None = None,
     ) -> None:
         _need(callable(token_provider), "invalid-token-provider", "ASC JWT provider must be callable", provider=self.PROVIDER)
         _need(type(upload_timeout) is int and 1 <= upload_timeout <= 86_400, "invalid-timeout", "Upload timeout out of bounds", provider=self.PROVIDER)
+        _need(sleeper is None or callable(sleeper), "invalid-sleeper", "Sleeper must be callable", provider=self.PROVIDER)
         self._token_provider = token_provider
         self._transport: WireTransport = transport if transport is not None else HardenedStoreHttpTransport(frozenset({ASC_HOST}))
         if upload_transport is not None:
@@ -1200,6 +1571,7 @@ class AscDirectDelivery:
         self._cancel_check = cancel_check
         self._upload_timeout = upload_timeout
         self._clock = clock if clock is not None else time.monotonic
+        self._sleep = sleeper if sleeper is not None else time.sleep
 
     def _auth_headers(self) -> dict[str, str]:
         jwt_token = self._token_provider()
@@ -1215,10 +1587,16 @@ class AscDirectDelivery:
             "Accept": "application/json",
         }
 
-    def _request(self, method: str, url: str, *, body: bytes = b"") -> Any:
+    def _request_with_jwt(self, method: str, url: str, *, body: bytes = b"") -> tuple[Any, str]:
         self._url_validator.validate_url(url)
-        resp = self._transport.send(method, url, self._auth_headers(), body)
-        return _decode_store_response(resp, provider=self.PROVIDER)
+        headers = self._auth_headers()
+        jwt_token = headers["Authorization"].removeprefix("Bearer ")
+        resp = self._transport.send(method, url, headers, body)
+        return _decode_store_response(resp, provider=self.PROVIDER), jwt_token
+
+    def _request(self, method: str, url: str, *, body: bytes = b"") -> Any:
+        data, _ = self._request_with_jwt(method, url, body=body)
+        return data
 
     def preflight(
         self,
@@ -1245,7 +1623,7 @@ class AscDirectDelivery:
             warnings.append(
                 "asc-build-uploads-api-4.1-unverified-until-live-64:use-macos-transporter-or-github-workflow-for-production"
             )
-            if not allow_unverified_build_uploads_api:
+            if allow_unverified_build_uploads_api is not True:
                 blockers.append("unverified-build-uploads-api-opt-in-required")
         return PreflightReport(
             provider=self.PROVIDER,
@@ -1329,6 +1707,12 @@ class AscDirectDelivery:
             _need(not (ipa_bytes is not None and ipa_path is not None), "ambiguous-ipa-source", "Provide either ipa_bytes or ipa_path, not both", provider=self.PROVIDER)
             if ipa_path is not None:
                 path_obj = Path(ipa_path)
+                _need(
+                    path_obj.suffix.lower() == ".ipa",
+                    "invalid-artifact-extension",
+                    "IPA artifact path must have a .ipa extension",
+                    provider=self.PROVIDER,
+                )
                 if ipa_filename is None:
                     ipa_filename = path_obj.name
                 artifact_sha, artifact_md5, artifact_len, file_id, plist_build_ver = _validate_ipa_file_streaming(path_obj, provider=self.PROVIDER)
@@ -1337,8 +1721,12 @@ class AscDirectDelivery:
                 assert ipa_bytes is not None
                 artifact_sha, artifact_md5, artifact_len, plist_build_ver = _validate_ipa_bytes(ipa_bytes, provider=self.PROVIDER)
                 ipa_source = {"kind": "bytes", "bytes": ipa_bytes}
-            _need(type(ipa_filename) is str and ipa_filename.endswith(".ipa") and "/" not in ipa_filename and "\\" not in ipa_filename and len(ipa_filename) <= 128,
-                  "invalid-ipa-filename", "Invalid .ipa filename", provider=self.PROVIDER)
+            _need(
+                type(ipa_filename) is str and _IPA_FILENAME_RE.fullmatch(ipa_filename) is not None,
+                "invalid-ipa-filename",
+                "Invalid .ipa filename",
+                provider=self.PROVIDER,
+            )
             effective_build_version = build_version if build_version is not None else (plist_build_ver or version_string)
             _need(
                 type(effective_build_version) is str and 1 <= len(effective_build_version) <= 18
@@ -1487,10 +1875,6 @@ class AscDirectDelivery:
         source = p.get("_ipaSource")
         _need(isinstance(source, dict) and source.get("kind") in ("bytes", "path"), "missing-ipa-bytes", "Prepared IPA source unavailable", provider=self.PROVIDER)
 
-        # Capture current ASC JWT once for header-leak assertion during presigned PUT validation.
-        auth_headers = self._auth_headers()
-        asc_jwt = auth_headers["Authorization"].removeprefix("Bearer ")
-
         # Step 1: POST /v1/buildUploads
         upload_body = _canonical_json({
             "data": {
@@ -1505,7 +1889,7 @@ class AscDirectDelivery:
                 },
             }
         })
-        upload_resp = self._request("POST", f"{ASC_API_BASE}/buildUploads", body=upload_body)
+        upload_resp, step1_jwt = self._request_with_jwt("POST", f"{ASC_API_BASE}/buildUploads", body=upload_body)
         upload_data = upload_resp.get("data") if isinstance(upload_resp, dict) else None
         build_upload_id = upload_data.get("id") if isinstance(upload_data, dict) else None
         _need(
@@ -1534,12 +1918,13 @@ class AscDirectDelivery:
                 },
             }
         })
-        file_resp = self._request("POST", f"{ASC_API_BASE}/buildUploadFiles", body=file_body)
+        file_resp, step2_jwt = self._request_with_jwt("POST", f"{ASC_API_BASE}/buildUploadFiles", body=file_body)
         file_data = file_resp.get("data") if isinstance(file_resp, dict) else None
         file_id = file_data.get("id") if isinstance(file_data, dict) else None
         file_attrs = file_data.get("attributes") if isinstance(file_data, dict) else None
         _need(
             isinstance(file_data, dict)
+            and file_data.get("type") == "buildUploadFiles"
             and type(file_id) is str
             and _ASC_ID_RE.fullmatch(file_id) is not None
             and isinstance(file_attrs, dict),
@@ -1547,10 +1932,12 @@ class AscDirectDelivery:
             "ASC buildUploadFiles did not return a valid buildUploadFile resource",
             provider=self.PROVIDER,
         )
+        forbidden_tokens = tuple(dict.fromkeys(t for t in (step2_jwt, step1_jwt) if t))
         operations = _parse_and_validate_upload_operations(
             file_attrs.get("uploadOperations"),
             file_size=file_size,
-            asc_jwt=asc_jwt,
+            asc_jwt=step2_jwt,
+            forbidden_tokens=forbidden_tokens,
             provider=self.PROVIDER,
         )
 
@@ -1558,6 +1945,9 @@ class AscDirectDelivery:
         stream_sha = hashlib.sha256()
         stream_md5 = hashlib.md5(usedforsecurity=False)
         file_handle = None
+        default_chunk_timeout = getattr(self._upload_transport, "_timeout", DEFAULT_TIMEOUT)
+        if type(default_chunk_timeout) is not int or not (1 <= default_chunk_timeout <= 300):
+            default_chunk_timeout = DEFAULT_TIMEOUT
         try:
             if source["kind"] == "path":
                 fd, opened_id = _open_regular_file_nofollow(Path(source["path"]), provider=self.PROVIDER)
@@ -1582,7 +1972,7 @@ class AscDirectDelivery:
                     chunk = file_handle.read(op.length)
                     st_now = os.fstat(file_handle.fileno())
                     _need(
-                        len(chunk) == op.length and (int(st_now.st_dev), int(st_now.st_ino), int(st_now.st_size)) == source["stat"],
+                        len(chunk) == op.length and _file_identity(st_now) == source["stat"],
                         "artifact-modified-during-upload",
                         "IPA file changed while streaming upload chunks",
                         provider=self.PROVIDER,
@@ -1600,7 +1990,10 @@ class AscDirectDelivery:
                     put_headers["Content-Length"] = str(op.length)
                 # Defense in depth: ensure no Authorization header or ASC JWT ever leaves on a chunk PUT.
                 _need(
-                    all(k.lower() != "authorization" and asc_jwt not in v for k, v in put_headers.items()),
+                    all(
+                        k.lower() != "authorization" and all(tok not in v for tok in forbidden_tokens)
+                        for k, v in put_headers.items()
+                    ),
                     "invalid-upload-operation",
                     "Refused to send credentials on presigned chunk upload",
                     provider=self.PROVIDER,
@@ -1609,12 +2002,22 @@ class AscDirectDelivery:
                 last_status: int | None = None
                 for attempt in range(MAX_UPLOAD_CHUNK_RETRIES + 1):
                     self._check_upload_limits(deadline)
+                    remaining = deadline - self._clock()
+                    if remaining <= 0:
+                        raise DirectDeliveryError("upload-timeout", "ASC IPA upload exceeded overall deadline", provider=self.PROVIDER)
+                    chunk_timeout = max(1, min(default_chunk_timeout, int(remaining)))
                     try:
-                        resp = self._upload_transport.send("PUT", op.url, put_headers, chunk)
+                        resp = self._upload_transport.send("PUT", op.url, put_headers, chunk, timeout=chunk_timeout)
                     except DirectDeliveryError as exc:
                         if exc.code == "redirect-refused":
                             raise
                         if exc.code == "network-error" and attempt < MAX_UPLOAD_CHUNK_RETRIES:
+                            rem_after = deadline - self._clock()
+                            if rem_after <= 0:
+                                raise DirectDeliveryError("upload-timeout", "ASC IPA upload exceeded overall deadline", provider=self.PROVIDER) from None
+                            delay = _retry_delay_seconds(attempt, None, rem_after)
+                            if delay > 0:
+                                self._sleep(delay)
                             continue
                         raise DirectDeliveryError(
                             "chunk-upload-failed",
@@ -1631,6 +2034,17 @@ class AscDirectDelivery:
                         break
                     last_status = resp.status
                     if (resp.status == 429 or resp.status >= 500) and attempt < MAX_UPLOAD_CHUNK_RETRIES:
+                        rem_after = deadline - self._clock()
+                        if rem_after <= 0:
+                            raise DirectDeliveryError("upload-timeout", "ASC IPA upload exceeded overall deadline", provider=self.PROVIDER)
+                        retry_after_hdr = None
+                        for hk, hv in resp.headers.items():
+                            if hk.lower() == "retry-after":
+                                retry_after_hdr = hv
+                                break
+                        delay = _retry_delay_seconds(attempt, retry_after_hdr, rem_after)
+                        if delay > 0:
+                            self._sleep(delay)
                         continue
                     raise DirectDeliveryError(
                         "chunk-upload-failed",
@@ -1691,7 +2105,10 @@ class AscDirectDelivery:
         rb_data = file_rb.get("data") if isinstance(file_rb, dict) else None
         rb_attrs = rb_data.get("attributes") if isinstance(rb_data, dict) else None
         _need(
-            isinstance(rb_data, dict) and rb_data.get("id") == file_id and isinstance(rb_attrs, dict),
+            isinstance(rb_data, dict)
+            and rb_data.get("type") == "buildUploadFiles"
+            and rb_data.get("id") == file_id
+            and isinstance(rb_attrs, dict),
             "invalid-build-upload-file-response",
             "ASC buildUploadFile readback did not match committed file id",
             provider=self.PROVIDER,
@@ -1734,7 +2151,10 @@ class AscDirectDelivery:
         up_data = upload_rb.get("data") if isinstance(upload_rb, dict) else None
         up_attrs = up_data.get("attributes") if isinstance(up_data, dict) else None
         _need(
-            isinstance(up_data, dict) and up_data.get("id") == build_upload_id and isinstance(up_attrs, dict),
+            isinstance(up_data, dict)
+            and up_data.get("type") == "buildUploads"
+            and up_data.get("id") == build_upload_id
+            and isinstance(up_attrs, dict),
             "invalid-build-upload-response",
             "ASC buildUpload readback did not match created buildUpload id",
             provider=self.PROVIDER,

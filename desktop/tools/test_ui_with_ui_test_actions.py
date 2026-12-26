@@ -193,6 +193,7 @@ def palette_alias(ui, query, page):
     ui.element(CURRENT_WORKSPACE_PAGE, page)
     ui.element('h1', PAGE_HEADINGS[page])
     ui.element('.command-trigger[aria-expanded=false]')
+    ui.element('#main-content:focus')
 
 
 def palette_expand_sidebar(ui):
@@ -274,18 +275,41 @@ def palette_arrows(ui):
 
 
 def theme(ui):
-    ui.element('[role="radiogroup"][aria-label="Appearance"]')
-    for value, label in (("light", "Use light appearance"), ("dark", "Use dark appearance"),
-                         ("system", "Follow system appearance")):
-        ui.click('button[role="radio"]', label)
-        ui.element('button[role="radio"][aria-checked="true"]', label)
+    group = '[role="radiogroup"][aria-label="Appearance"]'
+    ui.element(group)
+
+    def verify_theme(value, label, *, require_focus=False):
+        ui.element(group + ' button[role="radio"][aria-checked="true"]', label)
         actual = ui.read("""
+            const radios = [...document.querySelectorAll(arguments[0] + ' button[role="radio"]')];
+            const checked = radios.filter(r => r.getAttribute('aria-checked') === 'true');
+            const rovingOk = radios.length === 3 && checked.length === 1 && checked[0].tabIndex === 0
+                && radios.filter(r => r !== checked[0]).every(r => r.tabIndex === -1);
             return [document.documentElement.dataset.theme ?? 'system',
                 getComputedStyle(document.documentElement).colorScheme,
-                matchMedia('(prefers-color-scheme: dark)').matches];
-        """)
+                matchMedia('(prefers-color-scheme: dark)').matches,
+                rovingOk,
+                document.activeElement === checked[0]];
+        """, group)
         expected = ("dark" if actual[2] else "light") if value == "system" else value
         require(actual[:2] == [value, expected], f"{label}: observed {actual}")
+        require(actual[3], f"{label}: invalid roving tabindex state {actual}")
+        if require_focus:
+            require(actual[4], f"{label}: keyboard navigation did not focus the checked radio")
+
+    for value, label in (("light", "Use light appearance"), ("dark", "Use dark appearance"),
+                         ("system", "Follow system appearance")):
+        ui.click(group + ' button[role="radio"]', label)
+        verify_theme(value, label)
+
+    ui.read("arguments[0].focus()",
+            ui.element(group + ' button[role="radio"][aria-checked="true"]', "Follow system appearance"))
+    for key, value, label in (("ArrowRight", "light", "Use light appearance"),
+                              ("ArrowRight", "dark", "Use dark appearance"),
+                              ("Home", "light", "Use light appearance"),
+                              ("End", "system", "Follow system appearance")):
+        ui.key(key)
+        verify_theme(value, label, require_focus=True)
 
 
 def settings(ui):

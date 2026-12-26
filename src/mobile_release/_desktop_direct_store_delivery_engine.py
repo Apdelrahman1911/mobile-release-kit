@@ -20,6 +20,7 @@ from .direct_store_delivery import (
     DirectDeliveryError,
     PlayDirectDelivery,
     WireTransport,
+    _reject_ancestor_symlinks_path,
     _safe_json_loads,
     confirm_delivery,
 )
@@ -36,21 +37,23 @@ def _default_replay_store() -> Path:
     return base / "mobile-release-kit" / "direct-delivery-replay.json"
 
 
-def _reject_ancestor_symlinks(path: Path, *, field: str, provider: str) -> None:
-    parts = path.parts
-    if not parts:
-        raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider)
-    current = Path(parts[0])
-    for part in parts[1:]:
-        current = current / part
-        try:
-            if current.is_symlink():
-                raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider)
-        except OSError:
-            raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider) from None
+def _reject_ancestor_symlinks(path: Path, *, field: str, provider: str) -> Path:
+    return _reject_ancestor_symlinks_path(
+        path,
+        provider=provider,
+        symlink_code=f"missing-{field}",
+        missing_code=f"missing-{field}",
+    )
 
 
-def _read_optional_file(path_value: Any, *, field: str, provider: str, max_bytes: int) -> bytes | None:
+def _read_optional_file(
+    path_value: Any,
+    *,
+    field: str,
+    provider: str,
+    max_bytes: int,
+    expected_suffix: str | None = None,
+) -> bytes | None:
     if path_value is None:
         return None
     if not isinstance(path_value, str) or not path_value.strip() or "\x00" in path_value:
@@ -58,10 +61,16 @@ def _read_optional_file(path_value: Any, *, field: str, provider: str, max_bytes
     path = Path(path_value)
     if not path.is_absolute():
         raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider)
-    _reject_ancestor_symlinks(path, field=field, provider=provider)
+    if expected_suffix is not None and path.suffix.lower() != expected_suffix:
+        raise DirectDeliveryError(
+            "invalid-artifact-extension",
+            f"{field} must have a {expected_suffix} extension",
+            provider=provider,
+        )
+    safe_path = _reject_ancestor_symlinks(path, field=field, provider=provider)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(str(path), flags)
+        fd = os.open(str(safe_path), flags)
     except OSError:
         raise DirectDeliveryError(f"missing-{field}", f"Absolute non-symlink {field} file required", provider=provider) from None
     try:
@@ -109,7 +118,7 @@ def dispatch(
     else:
         host_allowed = os.environ.get("MRK_ALLOW_STORE_UPLOADS") == "1"
         capability = CapabilityContext(
-            store_uploads_enabled=host_allowed and bool(envelope.get("storeUploadsEnabled", False)),
+            store_uploads_enabled=host_allowed and (envelope.get("storeUploadsEnabled") is True),
             platform_os=sys.platform,
         )
     effective_replay_store = replay_store if replay_store is not None else (_default_replay_store() if phase == "execute" else None)
@@ -143,6 +152,7 @@ def dispatch(
                     package_name=package_name,
                     track=track,
                     release_status=release_status,
+                    user_fraction=envelope.get("userFraction"),
                     changes_in_review_behavior=review_behavior,
                 )
                 return {"ok": True, "phase": "preflight", "data": report.as_dict()}
@@ -159,11 +169,15 @@ def dispatch(
                 )
                 return {"ok": True, "phase": "reconcile", "data": rec.as_dict()}
 
+            artifact_kind = str(envelope.get("artifactKind") or "aab")
+            if artifact_kind not in ("aab", "apk"):
+                raise DirectDeliveryError("invalid-artifact-kind", "Artifact kind must be 'aab' or 'apk'", provider=provider)
             artifact = _read_optional_file(
                 envelope.get("artifactPath"),
                 field="artifactPath",
                 provider=provider,
                 max_bytes=2 * 1024 * 1024 * 1024,
+                expected_suffix=f".{artifact_kind}",
             )
             if artifact is None:
                 raise DirectDeliveryError("missing-artifact", "artifactPath is required", provider=provider)
@@ -177,15 +191,25 @@ def dispatch(
                 capability=capability,
                 package_name=package_name,
                 artifact_bytes=artifact,
-                artifact_kind=str(envelope.get("artifactKind") or "aab"),
+                artifact_kind=artifact_kind,
                 track=track,
                 release_status=release_status,
+                user_fraction=envelope.get("userFraction"),
+                allow_replace_production_draft=(
+                    False
+                    if envelope.get("allowReplaceProductionDraft") is None
+                    else envelope.get("allowReplaceProductionDraft")
+                ),
                 release_name=envelope.get("releaseName"),
                 release_notes=envelope.get("releaseNotes"),
                 mapping_bytes=mapping,
                 deobfuscation_type=str(envelope.get("deobfuscationType") or "proguard"),
                 changes_in_review_behavior=review_behavior,
-                changes_not_sent_for_review=bool(envelope.get("changesNotSentForReview", False)),
+                changes_not_sent_for_review=(
+                    False
+                    if envelope.get("changesNotSentForReview") is None
+                    else envelope.get("changesNotSentForReview")
+                ),
             )
             if phase == "prepare":
                 return {"ok": True, "phase": "prepare", "data": plan.summary()}
@@ -193,8 +217,12 @@ def dispatch(
             confirm_delivery(
                 plan,
                 expected_digest=str(envelope.get("confirmationDigest") or ""),
-                explicit_confirm=bool(envelope.get("explicitConfirm", False)),
-                production_confirm=bool(envelope.get("productionConfirm", False)),
+                explicit_confirm=(
+                    False if envelope.get("explicitConfirm") is None else envelope.get("explicitConfirm")
+                ),
+                production_confirm=(
+                    False if envelope.get("productionConfirm") is None else envelope.get("productionConfirm")
+                ),
                 production_target_echo=envelope.get("productionTargetEcho"),
             )
             receipt = client.execute(plan)
@@ -209,7 +237,11 @@ def dispatch(
         operation = str(envelope.get("operation") or "")
         app_id = envelope.get("appId", "")
         release_type = str(envelope.get("releaseType") or "MANUAL")
-        allow_unverified = bool(envelope.get("allowUnverifiedBuildUploadsApi", False))
+        allow_unverified = (
+            False
+            if envelope.get("allowUnverifiedBuildUploadsApi") is None
+            else envelope.get("allowUnverifiedBuildUploadsApi")
+        )
 
         if phase == "preflight":
             report = client.preflight(
@@ -267,8 +299,12 @@ def dispatch(
         confirm_delivery(
             plan,
             expected_digest=str(envelope.get("confirmationDigest") or ""),
-            explicit_confirm=bool(envelope.get("explicitConfirm", False)),
-            production_confirm=bool(envelope.get("productionConfirm", False)),
+            explicit_confirm=(
+                False if envelope.get("explicitConfirm") is None else envelope.get("explicitConfirm")
+            ),
+            production_confirm=(
+                False if envelope.get("productionConfirm") is None else envelope.get("productionConfirm")
+            ),
             production_target_echo=envelope.get("productionTargetEcho"),
         )
         receipt = client.execute(plan)

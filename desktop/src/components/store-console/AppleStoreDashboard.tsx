@@ -1612,6 +1612,7 @@ export function AppleStoreDashboard({
   }, [store, state.apps.status, state.apps.items, state.apps.hasMore, state.selectedAppId]);
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const isRtl = typeof getComputedStyle === 'function' && getComputedStyle(event.currentTarget).direction === 'rtl';
     const forwardKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
     const backwardKey = isRtl ? 'ArrowRight' : 'ArrowLeft';

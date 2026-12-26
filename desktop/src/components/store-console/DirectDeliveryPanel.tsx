@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Badge, SectionHeading } from '../Common.tsx';
 import { Icon } from '../Icon.tsx';
 
-type Provider = 'google-play' | 'app-store-connect';
-type AscOperation = 'testflight-beta-notes' | 'testflight-group-assign' | 'app-store-version-manual-draft' | 'ipa-build-upload';
+export type Provider = 'google-play' | 'app-store-connect';
+export type AscOperation = 'testflight-beta-notes' | 'testflight-group-assign' | 'app-store-version-manual-draft' | 'ipa-build-upload';
 
-interface PreflightData {
+export interface PreflightData {
   provider: string;
   ready: boolean;
   blockers: string[];
@@ -15,7 +15,7 @@ interface PreflightData {
   platformOs?: string;
 }
 
-interface PreparedData {
+export interface PreparedData {
   provider: string;
   operation: string;
   appIdentifier: string;
@@ -36,14 +36,34 @@ export interface DirectDeliveryPanelProps {
   onOpenAccounts: () => void;
 }
 
-const BLOCKER_LABELS: Record<string, string> = {
-  'asc-numeric-app-id-required': 'Enter a numeric App Store Connect App ID (e.g. 1234567890).',
+const ANDROID_PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const ASC_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const VERSION_STRING_RE = /^[0-9]+(?:\.[0-9]+){0,3}$/;
+
+export const BLOCKER_LABELS: Record<string, string> = {
+  'capability-disabled:storeUploads': 'Store uploads are disabled in Settings. Enable Store uploads under Project Settings → Allowed capabilities.',
+  'invalid-package-name': 'Enter a valid Android package name (e.g. com.example.app).',
+  'invalid-track': 'Select or enter a valid Google Play track name.',
+  'invalid-release-status': 'Select a supported Google Play release status.',
+  'invalid-user-fraction': 'In-progress rollouts require a user fraction strictly between 0 and 1.',
   'production-requires-draft-only': 'Production releases must use draft status.',
-  'unverified-build-uploads-api-opt-in-required': 'Acknowledge the unverified API 4.1 notice before uploading an IPA.',
+  'forbidden-changes-in-review-behavior': 'Google Play edits must keep ERROR_IF_IN_REVIEW to avoid cancelling an active review.',
+  'invalid-artifact-kind': 'Select either an Android App Bundle (.aab) or APK (.apk) artifact.',
   'production-track-draft-only:requires-separate-production-confirmation': 'Production track uploads stay in draft and require separate production confirmation.',
+  'invalid-operation': 'Select a supported App Store Connect operation.',
+  'invalid-app-id': 'Enter a valid App Store Connect App ID (e.g. 1234567890).',
+  'asc-numeric-app-id-required': 'Enter a numeric App Store Connect App ID (e.g. 1234567890).',
+  'automatic-release-refused:manual-only': 'Automatic App Store release is disabled; only manual release is permitted.',
+  'unverified-build-uploads-api-opt-in-required': 'Acknowledge the unverified API 4.1 notice before uploading an IPA.',
+  'asc-build-uploads-api-4.1-unverified-until-live-64:use-macos-transporter-or-github-workflow-for-production': 'App Store Connect Build Uploads API 4.1 is not yet live-verified; use macOS Transporter or a GitHub workflow for production uploads.',
+  'invalid-platform': 'Select a supported App Store platform.',
+  'invalid-version-string': 'Enter a valid version string (e.g. 1.0.0).',
+  'invalid-build-version': 'Enter a valid numeric build version (e.g. 108).',
+  'invalid-beta-localization-id': 'Enter a valid TestFlight beta localization ID.',
+  'invalid-beta-group-id': 'Enter a valid TestFlight beta group ID.',
 };
 
-function humanizeDeliveryCode(code: string): string {
+export function humanizeDeliveryCode(code: string): string {
   return BLOCKER_LABELS[code] ?? code.replace(/[:_-]+/g, ' ');
 }
 
@@ -59,8 +79,10 @@ export function sanitizeDirectDeliveryError(err: unknown): string {
     if (typeof candidate === 'string') raw = candidate;
   }
   const normalized = raw
+    .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g, '[REDACTED]')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-    .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '[REDACTED]')
+    .replace(/\bBasic\s+[A-Za-z0-9+/=]+/gi, 'Basic [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
     .replace(/[\r\n\t]+/g, ' ')
     .trim();
   if (!normalized || normalized === '[object Object]') return fallback;
@@ -70,6 +92,136 @@ export function sanitizeDirectDeliveryError(err: unknown): string {
 function cleanConfigId(value: string): string {
   const trimmed = value.trim();
   return !trimmed || trimmed.toLowerCase() === 'not configured' ? '' : trimmed;
+}
+
+export function isValidAndroidPackageName(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length <= 200 && ANDROID_PACKAGE_RE.test(trimmed);
+}
+
+export function parseRolloutFraction(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) && num > 0 && num < 1 ? num : null;
+}
+
+export interface PreviewValidationInput {
+  provider: Provider;
+  packageName: string;
+  track: string;
+  releaseStatus: string;
+  userFraction: string;
+  appId: string;
+  ascOperation: AscOperation;
+  versionString: string;
+  betaLocalizationId: string;
+  betaGroupId: string;
+  allowUnverifiedIpa: boolean;
+}
+
+export function evaluatePreviewDelivery(
+  input: PreviewValidationInput,
+  phase: 'preflight' | 'prepare',
+): { preflight: PreflightData; prepared: PreparedData | null } {
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  const trimmedTrack = input.track.trim() || 'internal';
+  const isProductionTrack = trimmedTrack.toLowerCase() === 'production';
+  const canonicalTrack = isProductionTrack ? 'production' : trimmedTrack;
+  const trimmedPkg = input.packageName.trim();
+  const trimmedAppId = input.appId.trim();
+  const versionString = input.versionString.trim();
+  const trimmedLocId = input.betaLocalizationId.trim();
+  const trimmedGrpId = input.betaGroupId.trim();
+  const isAscIpa = input.provider === 'app-store-connect' && input.ascOperation === 'ipa-build-upload';
+
+  if (input.provider === 'google-play') {
+    if (!isValidAndroidPackageName(trimmedPkg)) {
+      blockers.push('invalid-package-name');
+    }
+    if (isProductionTrack && input.releaseStatus !== 'draft') {
+      blockers.push('production-requires-draft-only');
+    }
+    if (input.releaseStatus === 'inProgress' && parseRolloutFraction(input.userFraction) === null) {
+      blockers.push('invalid-user-fraction');
+    }
+    if (isProductionTrack) {
+      warnings.push('production-track-draft-only:requires-separate-production-confirmation');
+    }
+  } else {
+    if (!/^[0-9]{1,20}$/.test(trimmedAppId)) {
+      blockers.push('asc-numeric-app-id-required');
+    }
+    if (isAscIpa) {
+      warnings.push('asc-build-uploads-api-4.1-unverified-until-live-64:use-macos-transporter-or-github-workflow-for-production');
+      if (!input.allowUnverifiedIpa) {
+        blockers.push('unverified-build-uploads-api-opt-in-required');
+      }
+    }
+    if (phase === 'prepare') {
+      if (
+        (input.ascOperation === 'app-store-version-manual-draft' || isAscIpa)
+        && !VERSION_STRING_RE.test(versionString)
+      ) {
+        blockers.push('invalid-version-string');
+      }
+      if (input.ascOperation === 'testflight-beta-notes' && trimmedLocId && !ASC_ID_RE.test(trimmedLocId)) {
+        blockers.push('invalid-beta-localization-id');
+      }
+      if (input.ascOperation === 'testflight-group-assign' && trimmedGrpId && !ASC_ID_RE.test(trimmedGrpId)) {
+        blockers.push('invalid-beta-group-id');
+      }
+    }
+  }
+
+  const verificationStatus = isAscIpa
+    ? 'unverified_until_live_64'
+    : 'cross-platform-rest-ready-awaiting-live-64';
+  const preflight: PreflightData = {
+    provider: input.provider,
+    ready: blockers.length === 0,
+    blockers,
+    warnings,
+    verificationStatus,
+    platformOs: 'preview',
+  };
+
+  if (phase === 'preflight' || blockers.length > 0) {
+    return { preflight, prepared: null };
+  }
+
+  let target: string;
+  if (input.provider === 'google-play') {
+    target = `track:${canonicalTrack}`;
+  } else if (isAscIpa) {
+    target = `build-upload:IOS:${versionString}`;
+  } else if (input.ascOperation === 'app-store-version-manual-draft') {
+    target = `app-store-version:IOS:${versionString}`;
+  } else if (input.ascOperation === 'testflight-beta-notes') {
+    target = `testflight-localization:${trimmedLocId || 'pending'}`;
+  } else {
+    target = `testflight-group:${trimmedGrpId || 'pending'}`;
+  }
+
+  return {
+    preflight,
+    prepared: {
+      provider: input.provider,
+      operation: input.provider === 'google-play' ? 'play-bundle-upload' : input.ascOperation,
+      appIdentifier: input.provider === 'google-play' ? trimmedPkg : trimmedAppId,
+      target,
+      releaseMode: input.provider === 'google-play' ? input.releaseStatus : 'MANUAL',
+      artifactSha256: input.provider === 'google-play' || isAscIpa
+        ? 'preview-digest-00000000000000000000000000000000000000000000000000'
+        : null,
+      artifactBytes: 0,
+      confirmationDigest: 'preview-confirmation-digest-000000000000000000000000000000000000',
+      requiresProductionConfirm: (input.provider === 'google-play' && isProductionTrack)
+        || (input.provider === 'app-store-connect' && input.ascOperation === 'app-store-version-manual-draft'),
+      verificationStatus,
+    },
+  };
 }
 
 export function exampleArtifactPath(filename: string, platformHint?: string): string {
@@ -97,8 +249,10 @@ export function DirectDeliveryPanel({
   const [packageName, setPackageName] = useState(initialAndroidId);
   const [track, setTrack] = useState('internal');
   const [releaseStatus, setReleaseStatus] = useState('draft');
+  const [userFraction, setUserFraction] = useState('0.1');
   const [artifactKind, setArtifactKind] = useState<'aab' | 'apk'>('aab');
-  const [artifactPath, setArtifactPath] = useState('');
+  const [playArtifactPath, setPlayArtifactPath] = useState('');
+  const [ascArtifactPath, setAscArtifactPath] = useState('');
 
   const [appId, setAppId] = useState(initialIosAppId);
   const [ascOperation, setAscOperation] = useState<AscOperation>('testflight-beta-notes');
@@ -117,15 +271,38 @@ export function DirectDeliveryPanel({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    const clean = cleanConfigId(androidApplicationId);
-    if (clean && !packageName) setPackageName(clean);
-  }, [androidApplicationId, packageName]);
+  const prevAndroidIdRef = useRef(initialAndroidId);
+  const prevIosAppIdRef = useRef(initialIosAppId);
 
   useEffect(() => {
-    const clean = cleanConfigId(iosAppStoreAppId);
-    if (clean && !appId) setAppId(clean);
-  }, [iosAppStoreAppId, appId]);
+    const next = cleanConfigId(androidApplicationId);
+    if (next !== prevAndroidIdRef.current) {
+      prevAndroidIdRef.current = next;
+      setPackageName(next);
+      setPreflight(null);
+      setPrepared(null);
+      setExplicitConfirm(false);
+      setProductionConfirm(false);
+      setProductionEcho('');
+      setStatusMessage(null);
+      setErrorMessage(null);
+    }
+  }, [androidApplicationId]);
+
+  useEffect(() => {
+    const next = cleanConfigId(iosAppStoreAppId);
+    if (next !== prevIosAppIdRef.current) {
+      prevIosAppIdRef.current = next;
+      setAppId(next);
+      setPreflight(null);
+      setPrepared(null);
+      setExplicitConfirm(false);
+      setProductionConfirm(false);
+      setProductionEcho('');
+      setStatusMessage(null);
+      setErrorMessage(null);
+    }
+  }, [iosAppStoreAppId]);
 
   useEffect(() => {
     if (!isTauri() || preview) {
@@ -140,6 +317,7 @@ export function DirectDeliveryPanel({
   }, [preview]);
 
   function resetReview() {
+    setPreflight(null);
     setPrepared(null);
     setExplicitConfirm(false);
     setProductionConfirm(false);
@@ -150,14 +328,16 @@ export function DirectDeliveryPanel({
 
   function buildPayload(phase: 'preflight' | 'prepare' | 'execute' | 'reconcile') {
     if (provider === 'google-play') {
+      const parsedFraction = releaseStatus === 'inProgress' ? parseRolloutFraction(userFraction) : null;
       return {
         provider,
         phase,
         packageName: packageName.trim(),
         track: track.trim() || 'internal',
         releaseStatus,
+        ...(releaseStatus === 'inProgress' ? { userFraction: parsedFraction } : {}),
         artifactKind,
-        artifactPath: artifactPath.trim() || null,
+        artifactPath: playArtifactPath.trim() || null,
         changesInReviewBehavior: 'ERROR_IF_IN_REVIEW',
         confirmationDigest: prepared?.confirmationDigest ?? '',
         explicitConfirm,
@@ -171,11 +351,11 @@ export function DirectDeliveryPanel({
       operation: ascOperation,
       appId: appId.trim(),
       releaseType: 'MANUAL',
-      versionString: versionString.trim() || '1.0.0',
+      versionString: versionString.trim(),
       platformName: 'IOS',
       betaLocalizationId: betaLocalizationId.trim() || null,
       betaGroupId: betaGroupId.trim() || null,
-      artifactPath: artifactPath.trim() || null,
+      artifactPath: ascArtifactPath.trim() || null,
       allowUnverifiedBuildUploadsApi: allowUnverifiedIpa,
       confirmationDigest: prepared?.confirmationDigest ?? '',
       explicitConfirm,
@@ -190,58 +370,38 @@ export function DirectDeliveryPanel({
     setStatusMessage(null);
     try {
       if (preview || !isTauri()) {
-        if (phase === 'preflight') {
-          const blockers: string[] = [];
-          const warnings: string[] = [];
-          if (provider === 'google-play' && track === 'production' && releaseStatus !== 'draft') {
-            blockers.push('production-requires-draft-only');
-          }
-          if (provider === 'app-store-connect' && !/^[0-9]{1,20}$/.test(appId.trim())) {
-            blockers.push('asc-numeric-app-id-required');
-          }
-          if (provider === 'app-store-connect' && ascOperation === 'ipa-build-upload') {
-            if (!allowUnverifiedIpa) {
-              blockers.push('unverified-build-uploads-api-opt-in-required');
-            }
-          }
-          if (provider === 'google-play' && track === 'production') {
-            warnings.push('production-track-draft-only:requires-separate-production-confirmation');
-          }
-          setPreflight({
+        if (phase === 'preflight' || phase === 'prepare') {
+          const result = evaluatePreviewDelivery({
             provider,
-            ready: blockers.length === 0,
-            blockers,
-            warnings,
-            verificationStatus: provider === 'app-store-connect' && ascOperation === 'ipa-build-upload'
-              ? 'unverified_until_live_64'
-              : 'cross-platform-rest-ready-awaiting-live-64',
-            platformOs: 'preview',
-          });
-          setStatusMessage(
-            blockers.length > 0
-              ? 'Preview preflight found blockers to resolve before preparing. No live Store request was sent.'
-              : 'Preview preflight completed. No live Store request was sent.',
-          );
-        } else if (phase === 'prepare') {
-          const isAscIpa = provider === 'app-store-connect' && ascOperation === 'ipa-build-upload';
-          setPrepared({
-            provider,
-            operation: provider === 'google-play' ? 'play-bundle-upload' : ascOperation,
-            appIdentifier: provider === 'google-play' ? (packageName || 'com.example.app') : (appId.trim() || 'Not configured'),
-            target: provider === 'google-play'
-              ? `track:${track}`
-              : isAscIpa
-                ? `build-upload:IOS:${versionString}`
-                : `app-store-version:IOS:${versionString}`,
-            releaseMode: provider === 'google-play' ? releaseStatus : 'MANUAL',
-            artifactSha256: 'preview-digest-00000000000000000000000000000000000000000000000000',
-            artifactBytes: 0,
-            confirmationDigest: 'preview-confirmation-digest-000000000000000000000000000000000000',
-            requiresProductionConfirm: (provider === 'google-play' && track === 'production')
-              || (provider === 'app-store-connect' && ascOperation === 'app-store-version-manual-draft'),
-            verificationStatus: isAscIpa ? 'unverified_until_live_64' : 'cross-platform-rest-ready-awaiting-live-64',
-          });
-          setStatusMessage('Preview delivery plan prepared. Live execution requires the installed desktop app.');
+            packageName,
+            track,
+            releaseStatus,
+            userFraction,
+            appId,
+            ascOperation,
+            versionString,
+            betaLocalizationId,
+            betaGroupId,
+            allowUnverifiedIpa,
+          }, phase);
+          setPreflight(result.preflight);
+          if (phase === 'preflight') {
+            setPrepared(null);
+            setStatusMessage(
+              result.preflight.blockers.length > 0
+                ? 'Preview preflight found blockers to resolve before preparing. No live Store request was sent.'
+                : 'Preview preflight completed. No live Store request was sent.',
+            );
+          } else if (result.prepared) {
+            setPrepared(result.prepared);
+            setExplicitConfirm(false);
+            setProductionConfirm(false);
+            setProductionEcho('');
+            setStatusMessage('Preview delivery plan prepared. Live execution requires the installed desktop app.');
+          } else {
+            setPrepared(null);
+            setErrorMessage(result.preflight.blockers.map(humanizeDeliveryCode).join(' '));
+          }
         } else {
           setErrorMessage('Browser preview cannot execute live Store uploads. Use the installed desktop app.');
         }
@@ -272,6 +432,8 @@ export function DirectDeliveryPanel({
     }
   }
 
+  const isProductionTrack = track.trim().toLowerCase() === 'production';
+
   return (
     <section className="card" aria-label="Cross-platform direct Store delivery">
       <SectionHeading
@@ -292,15 +454,17 @@ export function DirectDeliveryPanel({
       <div className="button-row direct-delivery-provider-row">
         <button
           type="button"
+          aria-pressed={provider === 'google-play'}
           className={`button small ${provider === 'google-play' ? 'primary' : 'secondary'}`}
-          onClick={() => { setProvider('google-play'); setPreflight(null); resetReview(); }}
+          onClick={() => { setProvider('google-play'); resetReview(); }}
         >
           <Icon name="play" size={14} />Google Play
         </button>
         <button
           type="button"
+          aria-pressed={provider === 'app-store-connect'}
           className={`button small ${provider === 'app-store-connect' ? 'primary' : 'secondary'}`}
-          onClick={() => { setProvider('app-store-connect'); setPreflight(null); resetReview(); }}
+          onClick={() => { setProvider('app-store-connect'); resetReview(); }}
         >
           <Icon name="apple" size={14} />App Store Connect
         </button>
@@ -319,7 +483,7 @@ export function DirectDeliveryPanel({
             </label>
             <label className="direct-delivery-field">
               <span>Track (defaults to internal)</span>
-              <select value={track} onChange={(e) => { setTrack(e.target.value); if (e.target.value === 'production') setReleaseStatus('draft'); resetReview(); }}>
+              <select value={track} onChange={(e) => { setTrack(e.target.value); if (e.target.value.toLowerCase() === 'production') setReleaseStatus('draft'); resetReview(); }}>
                 <option value="internal">internal (recommended)</option>
                 <option value="alpha">alpha (closed testing)</option>
                 <option value="beta">beta (open testing)</option>
@@ -330,11 +494,18 @@ export function DirectDeliveryPanel({
               <span>Release status</span>
               <select value={releaseStatus} onChange={(e) => { setReleaseStatus(e.target.value); resetReview(); }}>
                 <option value="draft">draft (safe default)</option>
-                {track !== 'production' && <option value="completed">completed (testing track only)</option>}
-                {track !== 'production' && <option value="inProgress">inProgress</option>}
-                <option value="halted">halted</option>
+                {!isProductionTrack && <option value="completed">completed (testing track only)</option>}
+                {!isProductionTrack && <option value="inProgress">inProgress</option>}
+                {!isProductionTrack && <option value="halted">halted</option>}
               </select>
             </label>
+            {!isProductionTrack && releaseStatus === 'inProgress' && (
+              <label className="direct-delivery-field">
+                <span>Rollout fraction (0 &lt; x &lt; 1)</span>
+                <input type="text" value={userFraction} placeholder="0.1"
+                  onChange={(e) => { setUserFraction(e.target.value); resetReview(); }} />
+              </label>
+            )}
             <label className="direct-delivery-field">
               <span>Artifact kind</span>
               <select value={artifactKind} onChange={(e) => { setArtifactKind(e.target.value as 'aab' | 'apk'); resetReview(); }}>
@@ -345,8 +516,8 @@ export function DirectDeliveryPanel({
           </div>
           <label className="direct-delivery-field">
             <span>Local artifact path (.{artifactKind})</span>
-            <input type="text" value={artifactPath} placeholder={exampleArtifactPath(`app-release.${artifactKind}`)}
-              onChange={(e) => { setArtifactPath(e.target.value); resetReview(); }} />
+            <input type="text" value={playArtifactPath} placeholder={exampleArtifactPath(`app-release.${artifactKind}`)}
+              onChange={(e) => { setPlayArtifactPath(e.target.value); resetReview(); }} />
           </label>
         </div>
       ) : (
@@ -392,8 +563,8 @@ export function DirectDeliveryPanel({
             <>
               <label className="direct-delivery-field">
                 <span>Local IPA path (.ipa)</span>
-                <input type="text" value={artifactPath} placeholder={exampleArtifactPath('App.ipa')}
-                  onChange={(e) => { setArtifactPath(e.target.value); resetReview(); }} />
+                <input type="text" value={ascArtifactPath} placeholder={exampleArtifactPath('App.ipa')}
+                  onChange={(e) => { setAscArtifactPath(e.target.value); resetReview(); }} />
               </label>
               <label className="direct-delivery-check">
                 <input type="checkbox" checked={allowUnverifiedIpa}

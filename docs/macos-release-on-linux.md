@@ -4,7 +4,7 @@ Since Desktop 0.2.14, every macOS release artifact is built, signed, notarized a
 
 ## Toolchain
 
-- [`ios-linux/darwinkit`](https://github.com/ios-linux/darwinkit) (`v1.2.4`), pinned by commit (`IOL_SHA`):
+- [`ios-linux/darwinkit`](https://github.com/ios-linux/darwinkit) (`v1.2.5`), pinned by commit (`IOL_SHA`):
   - `setup-toolchain` (cargo-zigbuild, rcodesign, packaging tools);
   - `setup-apple-sdk` with `sdk_mode: apple-clt` (Apple CLT `MacOSX.sdk`; the license is accepted in the workflow).
 - `rcodesign` handles Developer ID code signing (hardened runtime), Installer signing of flat packages, signing of UDIF images, notary submission and stapling.
@@ -18,6 +18,8 @@ Each job runs only when its tag is in the head commit message (never put a tag i
 
 | Tag | Job | Runner |
 |---|---|---|
+| `[compile]` | cross-compile every shipping native component (`aarch64-apple-darwin`) plus universal Swift uninstaller, unsigned, and validate every Mach-O with `macos_linux_release.py probe --require-uninstaller` | ubuntu |
+| `[compile-x86_64]` | cross-compile every shipping native component (`x86_64-apple-darwin` Intel) plus universal Swift uninstaller, unsigned (`macos_min` `26.0` or `15.0`), and validate every Mach-O with `macos_linux_release.py probe --require-uninstaller` | ubuntu |
 | `[prepare]` | runtime/Store selection, signed Python projection, Store restore, runtime composition, packaging selection, Android support | ubuntu |
 | `[tools]` | cross-build `mrk-github-seal` + extract immutable `desktop-v0.2.14` `gh`, Developer ID sign both (`rcodesign`), strict `codesign` & probes on `macos-26`, emit Linux-signed GitHub tools capsule | ubuntu (+ macos-26 verify) |
 | `[store]` | cross-build Ruby 3.3.14 + OpenSSL 3.5.9 + libyaml 0.2.5 + Bundler 4.0.16 + Fastlane 2.235.0, Developer ID sign every Mach-O (`rcodesign`), strict `codesign` & `verify_macos_store_runtime.rb` probes on `macos-26`, emit Linux-signed Store capsule | ubuntu (+ macos-26 verify) |

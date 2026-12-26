@@ -12,7 +12,7 @@ Difficulty labels `difficulty:1`–`difficulty:5`, and exactly one primary `cate
 
 ## Difficulty scale
 
-1 Trivial · 2 Easy · 3 Moderate · 4 Hard · 5 Expert/Critical. Based on implementation complexity measured in the code, not priority. Code facts used: Rust under `desktop/src-tauri/src` is 987 files. Files named for macOS hold ~130k lines, against ~5k for Windows (mostly closed stubs) and ~4.6k for Linux. Android ~63k lines, Store ~28k, GitHub ~50k, vault ~13k; `App.tsx` 2,739 lines; `runtime.rs` 3,721 lines; Windows native crate ~24.8k lines.
+1 Trivial · 2 Easy · 3 Moderate · 4 Hard · 5 Expert/Critical. Based on implementation complexity measured in the code, not priority. Code facts used: Rust under `desktop/src-tauri/src` is 987 files. Files named for macOS hold ~130k lines, against ~5k for Windows (mostly closed stubs) and ~4.6k for Linux. Android ~63k lines, Store ~28k, GitHub ~50k, vault ~13k; `App.tsx` was decomposed from 2,739 lines into 409 lines plus 8 modules under `desktop/src/app/` (`ActivityBannerRegion.tsx`, `AppShellChrome.tsx`, `GitHubPageView.tsx`, `ReleasesPageView.tsx`, `SettingsPageView.tsx`, `preferences.ts`, `savedIdentityInput.ts`, `useDesktopControllers.ts`); `runtime.rs` 3,721 lines; Windows native crate ~24.8k lines.
 
 ### Status summary
 
@@ -315,7 +315,7 @@ _Effort = implementation agent-days only. CI time, external waiting (certificate
 - Agent: **UI/UX Agent** · Effort: 3 agent-days (medium confidence) · Waiting: —
 - Skills: React/TypeScript, UX writing
 - Risks: Must land last; wording must match real installed capability
-- Files/modules: `desktop/src/App.tsx` (2,739 lines), footer/status components, tests
+- Files/modules: `desktop/src/App.tsx` (409 lines) and the 8 `desktop/src/app/*` modules, footer/status components, tests
 - Blockers (all): #19, #27, #36, #37, #38, #39, #42, #43, #45, #90; open: #27, #36, #37, #38, #39, #42, #43, #45, #90 · Parallel: No — critical path, sequential
 - Validation: No pre-release/read-only wording on installed builds; snapshot tests
 - Independent review mandatory: no · Owner involvement: no

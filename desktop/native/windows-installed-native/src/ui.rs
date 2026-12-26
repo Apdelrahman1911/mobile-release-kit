@@ -1290,6 +1290,19 @@ fn overrides_absent(audit: &mut RegistryAudit) -> UiResult<()> {
     Ok(())
 }
 
+fn normalize_msix_local_state_base<'a>(local_app_data: &'a str, family: &str) -> &'a str {
+    let redirect_suffix = format!("\\Packages\\{family}\\LocalCache\\Local");
+    if local_app_data.len() > redirect_suffix.len() {
+        let start = local_app_data.len() - redirect_suffix.len();
+        if local_app_data.as_bytes()[start..].eq_ignore_ascii_case(redirect_suffix.as_bytes()) {
+            // `redirect_suffix` starts with ASCII '\\' (0x5c < 0x80), so a matching
+            // byte suffix guarantees `start` is a UTF-8 char boundary.
+            return &local_app_data[..start];
+        }
+    }
+    local_app_data
+}
+
 // Inside MSIX, writes under %LOCALAPPDATA% are redirected by bindflt.sys, which
 // breaks canonical final-path verification. Use the un-redirected package
 // LocalState directory and derive our exact package AppContainer SID via CNG
@@ -1315,13 +1328,7 @@ fn msix_local_state_dir(local_app_data: &str) -> UiResult<Option<(String, Sid)>>
     let package_sid = mapped(security::sid_at(&sid_bytes, 0, sid_bytes.len()), UiError::UserDataParent)?;
     // Normalize if SHGetFolderPathW returned the MSIX LocalCache\Local redirect
     // rather than the host AppData\Local root.
-    let redirect_suffix = format!("\\Packages\\{family}\\LocalCache\\Local");
-    let base = if local_app_data.len() > redirect_suffix.len()
-        && local_app_data[local_app_data.len() - redirect_suffix.len()..].eq_ignore_ascii_case(&redirect_suffix) {
-        &local_app_data[..local_app_data.len() - redirect_suffix.len()]
-    } else {
-        local_app_data
-    };
+    let base = normalize_msix_local_state_base(local_app_data, &family);
     let local_state = format!("{base}\\Packages\\{family}\\LocalState");
     mapped(decode::dos_location(&local_state), UiError::UserDataParent)?;
     Ok(Some((local_state, package_sid)))
@@ -2235,6 +2242,169 @@ mod tests {
         assert_eq!(expired.begin_close(std::time::Instant::now()), Err(UiError::CleanupUnknown));
         assert_eq!(expired.begin_close(first), Err(UiError::CleanupUnknown));
         assert!(!expired.finality); assert!(!original.finality);
+        Ok(())
+    }
+    #[test]
+    fn msix_local_state_base_handles_non_ascii_and_redirected_paths() {
+        let family = MSIX_PACKAGE_FAMILY_NAME;
+        let suffix_len = format!("\\Packages\\{family}\\LocalCache\\Local").len();
+        assert_eq!(suffix_len, 78);
+
+        // Non-redirected short ASCII path remains unchanged.
+        let short = r"C:\Users\alice\AppData\Local";
+        assert_eq!(normalize_msix_local_state_base(short, family), short);
+
+        // Exact-suffix-length string must not strip to an empty base.
+        let only_suffix = format!("\\Packages\\{family}\\LocalCache\\Local");
+        assert_eq!(normalize_msix_local_state_base(&only_suffix, family), only_suffix);
+
+        // Non-ASCII multi-byte UTF-8 paths > 78 bytes whose `len - suffix_len`
+        // lands inside a multi-byte UTF-8 scalar must never panic.
+        for non_ascii in [
+            "C:\\Users\\عبدالرحمن-فهمي-أحمد-محمد-خالد-يوسف-إبراهيمx\\AppData\\Local",
+            "C:\\Users\\日本語の長いユーザー名テスト環境アプリケーション設定フォルダ\\AppData\\Local",
+            "C:\\Users\\user-🚀🎉🔥✨🌟💡🎯🚀🎉🔥✨🌟💡🎯🚀🎉🔥✨🌟💡\\AppData\\Local",
+        ] {
+            assert!(non_ascii.len() > suffix_len);
+            assert!(!non_ascii.is_char_boundary(non_ascii.len() - suffix_len));
+            assert_eq!(normalize_msix_local_state_base(non_ascii, family), non_ascii);
+        }
+
+        // Redirected LocalCache\Local paths strip cleanly across ASCII,
+        // non-ASCII, and case-insensitive spellings.
+        let host = r"C:\Users\alice\AppData\Local";
+        let redirected = format!("{host}\\Packages\\{family}\\LocalCache\\Local");
+        let redirected_lower = format!("{host}\\packages\\{}\\localcache\\local", family.to_ascii_lowercase());
+        assert_eq!(normalize_msix_local_state_base(&redirected, family), host);
+        assert_eq!(normalize_msix_local_state_base(&redirected_lower, family), host);
+
+        let unicode_host = "C:\\Users\\日本語ユーザー\\AppData\\Local";
+        let unicode_redirected = format!("{unicode_host}\\PACKAGES\\{}\\LOCALCACHE\\LOCAL", family.to_ascii_uppercase());
+        assert_eq!(normalize_msix_local_state_base(&unicode_redirected, family), unicode_host);
+    }
+    #[test]
+    fn package_or_capability_sid_matches_only_exact_package_and_capability_rids() -> Result<()> {
+        let mut pkg_bytes = [0u8; 40];
+        pkg_bytes[..12].copy_from_slice(&[1, 8, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0]);
+        for (i, byte) in pkg_bytes[12..40].iter_mut().enumerate() { *byte = (i as u8).wrapping_add(1); }
+        let package_sid = security::sid_at(&pkg_bytes, 0, pkg_bytes.len())?;
+
+        let mut cap_bytes = pkg_bytes;
+        cap_bytes[8] = 3; // S-1-15-3-<same 7 RIDs>
+        let capability_sid = security::sid_at(&cap_bytes, 0, cap_bytes.len())?;
+
+        let mut wrong_rid_bytes = cap_bytes;
+        wrong_rid_bytes[39] ^= 0xff;
+        let wrong_rid_sid = security::sid_at(&wrong_rid_bytes, 0, wrong_rid_bytes.len())?;
+
+        let mut wrong_sub_bytes = pkg_bytes;
+        wrong_sub_bytes[8] = 4;
+        let wrong_sub_sid = security::sid_at(&wrong_sub_bytes, 0, wrong_sub_bytes.len())?;
+
+        let mut wrong_auth_bytes = cap_bytes;
+        wrong_auth_bytes[7] = 5;
+        let wrong_auth_sid = security::sid_at(&wrong_auth_bytes, 0, wrong_auth_bytes.len())?;
+
+        let system_sid = security::sid_at(&[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0], 0, 12)?;
+
+        assert!(is_package_or_capability_sid(&package_sid, &package_sid));
+        assert!(is_package_or_capability_sid(&capability_sid, &package_sid));
+        assert!(!is_package_or_capability_sid(&wrong_rid_sid, &package_sid));
+        assert!(!is_package_or_capability_sid(&wrong_sub_sid, &package_sid));
+        assert!(!is_package_or_capability_sid(&wrong_auth_sid, &package_sid));
+        assert!(!is_package_or_capability_sid(&system_sid, &package_sid));
+        assert!(!is_package_or_capability_sid(&package_sid, &capability_sid));
+        Ok(())
+    }
+    #[test]
+    fn private_parent_descriptor_admits_callback_aces_only_for_msix_package() -> Result<()> {
+        fn build_sd(owner: &Sid, aces: &[(u8, u8, u32, &Sid, &[u8])]) -> Vec<u8> {
+            let mut acl_body = Vec::new();
+            for &(ace_type, flags, mask, sid, trailing) in aces {
+                let extent = 8 + sid.bytes().len() + trailing.len();
+                acl_body.push(ace_type);
+                acl_body.push(flags);
+                acl_body.extend_from_slice(&(extent as u16).to_le_bytes());
+                acl_body.extend_from_slice(&mask.to_le_bytes());
+                acl_body.extend_from_slice(sid.bytes());
+                acl_body.extend_from_slice(trailing);
+            }
+            let acl_size = 8 + acl_body.len();
+            let header = size_of::<S::SECURITY_DESCRIPTOR_RELATIVE>();
+            let owner_offset = header as u32;
+            let acl_offset = (header + owner.bytes().len()) as u32;
+            let control = S::SE_SELF_RELATIVE | S::SE_DACL_PRESENT;
+            let mut raw = Vec::with_capacity(acl_offset as usize + acl_size);
+            raw.push(1); // Revision
+            raw.push(0); // Sbz1
+            raw.extend_from_slice(&control.to_le_bytes());
+            raw.extend_from_slice(&owner_offset.to_le_bytes());
+            raw.extend_from_slice(&0u32.to_le_bytes()); // Group
+            raw.extend_from_slice(&0u32.to_le_bytes()); // Sacl
+            raw.extend_from_slice(&acl_offset.to_le_bytes());
+            raw.extend_from_slice(owner.bytes());
+            raw.push(4); // ACL_REVISION_DS
+            raw.push(0);
+            raw.extend_from_slice(&(acl_size as u16).to_le_bytes());
+            raw.extend_from_slice(&(aces.len() as u16).to_le_bytes());
+            raw.extend_from_slice(&0u16.to_le_bytes());
+            raw.extend_from_slice(&acl_body);
+            raw
+        }
+
+        let user = security::sid_at(
+            &[1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 233, 3, 0, 0],
+            0, 28,
+        )?;
+        let everyone = security::sid_at(&[1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], 0, 12)?;
+        let mut pkg_bytes = [0u8; 40];
+        pkg_bytes[..12].copy_from_slice(&[1, 8, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0]);
+        for (i, byte) in pkg_bytes[12..40].iter_mut().enumerate() { *byte = (i as u8).wrapping_add(7); }
+        let package_sid = security::sid_at(&pkg_bytes, 0, pkg_bytes.len())?;
+        let mut cap_bytes = pkg_bytes;
+        cap_bytes[8] = 3;
+        let capability_sid = security::sid_at(&cap_bytes, 0, cap_bytes.len())?;
+
+        // Callback allow (9) and deny (10) ACEs with conditional payload are
+        // admitted on MSIX LocalState ancestry and refused without package_sid.
+        let callback_allow = build_sd(&user, &[(9, 0, FS::FILE_ALL_ACCESS, &capability_sid, b"artx")]);
+        assert!(private_parent_descriptor(&callback_allow, &user, Some(&package_sid)).is_ok());
+        let mut reason = None;
+        assert_eq!(private_parent_descriptor_traced(&callback_allow, &user, None, Some(&mut reason)), Err(UiError::UserDataParent));
+        assert_eq!(reason, Some("dacl-ace-type"));
+
+        let callback_deny = build_sd(&user, &[(10, 0, FS::FILE_ALL_ACCESS, &everyone, b"artx")]);
+        let Ok(facts) = private_parent_descriptor(&callback_deny, &user, Some(&package_sid)) else {
+            panic!("callback deny ACE should be admitted for MSIX package");
+        };
+        assert_eq!(facts.aces.len(), 1);
+        assert!(!facts.aces[0].allow);
+        let mut reason = None;
+        assert_eq!(private_parent_descriptor_traced(&callback_deny, &user, None, Some(&mut reason)), Err(UiError::UserDataParent));
+        assert_eq!(reason, Some("dacl-ace-type"));
+
+        // Callback allow ACE granting mutation rights to untrusted Everyone is refused.
+        let untrusted_mutate = build_sd(&user, &[(9, 0, FS::FILE_ALL_ACCESS, &everyone, b"artx")]);
+        let mut reason = None;
+        assert_eq!(private_parent_descriptor_traced(&untrusted_mutate, &user, Some(&package_sid), Some(&mut reason)), Err(UiError::UserDataParent));
+        assert_eq!(reason, Some("dacl-ace-rights"));
+
+        // Callback allow ACE granting read-only rights to Everyone is admitted for MSIX.
+        let untrusted_read = build_sd(&user, &[(9, 0, FS::FILE_GENERIC_READ, &everyone, b"artx")]);
+        assert!(private_parent_descriptor(&untrusted_read, &user, Some(&package_sid)).is_ok());
+
+        // Non-callback ACE (0) with unexpected trailing bytes is still refused.
+        let padded_ordinary = build_sd(&user, &[(0, 0, FS::FILE_ALL_ACCESS, &user, b"artx")]);
+        let mut reason = None;
+        assert_eq!(private_parent_descriptor_traced(&padded_ordinary, &user, Some(&package_sid), Some(&mut reason)), Err(UiError::UserDataParent));
+        assert_eq!(reason, Some("dacl-ace-extent"));
+
+        // Package capability SID is accepted as owner only when package_sid matches.
+        let cap_owner = build_sd(&capability_sid, &[(0, 0, FS::FILE_ALL_ACCESS, &user, b"")]);
+        assert!(private_parent_descriptor(&cap_owner, &user, Some(&package_sid)).is_ok());
+        let mut reason = None;
+        assert_eq!(private_parent_descriptor_traced(&cap_owner, &user, None, Some(&mut reason)), Err(UiError::UserDataParent));
+        assert_eq!(reason, Some("dacl-owner"));
         Ok(())
     }
 }

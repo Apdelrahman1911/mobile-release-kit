@@ -21,11 +21,12 @@ runs:
         [ "$bad" -eq 0 ] || { echo "::error::$bad key-like file(s) or symlink(s) in the artifact"; exit 1; }
         # Real key material, not the bare header literal the app's own key validator compiles in:
         # a complete PEM private-key block (header, base64 body lines, END line) or a JSON
-        # "private_key" field holding a PEM value (service-account form), in any file or archive member.
+        # "private_key" field holding either a PEM value (service-account form) or bare-base64
+        # PKCS#8 DER (rcodesign notary.json form), in any file or archive member.
         python3 -I -S - "$GUARD_PATH" <<'PY'
         import fnmatch, os, re, sys, tarfile, zipfile
         pem = re.compile(rb"-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----\r?\n(?:[A-Za-z0-9+/=]{1,80}\r?\n){2,}-----END ([A-Z0-9 ]+ )?PRIVATE KEY-----")
-        field = re.compile(rb'"private_key"\s*:\s*"-----BEGIN')
+        field = re.compile(rb'"private_key"\s*:\s*"(?:-----BEGIN|(?:[A-Za-z0-9+/=]|\\[rn]|[ \t\r\n]){64,}")')
         bad_member_globs = ("*.p12", "*.pfx", "*.p8", "*.pw", "*.key", "notary.json", "AuthKey_*")
         MAX_ARCHIVE_MEMBER_BYTES = 128 * 1024 * 1024
 
@@ -73,7 +74,7 @@ runs:
                                     if extracted is not None and has_key_material(extracted.read()):
                                         hits.append(f"{rel}!{member.name}")
                     except tarfile.TarError:
-                        pass
+                        hits.append(f"{rel} (unreadable-tar)")
         if hits:
             print("::error::private-key material found in the artifact: " + ", ".join(hits))
             raise SystemExit(1)

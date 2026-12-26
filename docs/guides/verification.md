@@ -3,8 +3,8 @@
 Download the installer and **SHA256SUMS** from the same desktop release on the project's GitHub Releases page. Copy the full source commit from the release notes. Verify the checksum file itself first. Substitute the commit for SOURCE_SHA and the actual download filename for FILE.
 
 ```text
-gh attestation verify SHA256SUMS -R Apdelrahman1911/mobile-release-kit --source-ref refs/heads/main --source-digest SOURCE_SHA --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-draft-release.yml
-gh attestation verify FILE -R Apdelrahman1911/mobile-release-kit --source-ref refs/heads/main --source-digest SOURCE_SHA --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/WORKFLOW
+gh attestation verify SHA256SUMS -R Apdelrahman1911/mobile-release-kit --source-ref refs/heads/main --source-digest SOURCE_SHA --deny-self-hosted-runners --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-draft-release.yml
+gh attestation verify FILE -R Apdelrahman1911/mobile-release-kit --source-ref refs/heads/main --source-digest SOURCE_SHA --deny-self-hosted-runners --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/WORKFLOW
 ```
 
 Replace WORKFLOW with:

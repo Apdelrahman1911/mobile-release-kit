@@ -157,7 +157,7 @@ def main() -> int:
     payload, nfiles, kbytes = cpio_gz(a.root)
     with tempfile.TemporaryDirectory() as t:
         bom = Path(t) / "Bom"
-        subprocess.run([a.mkbom, "-u", "0", "-g", "0", str(a.root), str(bom)], check=True)
+        subprocess.run([a.mkbom, "-u", "0", "-g", "0", str(a.root), str(bom)], check=True, timeout=120)
         bom_bytes = bom.read_bytes()
 
     bundles = "".join(

@@ -253,12 +253,12 @@ fn parse_window_theme(theme: &str) -> Result<Option<tauri::Theme>, BridgeError> 
 }
 
 #[cfg(target_os = "linux")]
-fn apply_linux_window_theme(window: &tauri::Window, prefer_dark: bool) {
+fn apply_linux_window_theme(window: &tauri::Window, next: Option<tauri::Theme>) {
     use std::cell::RefCell;
     use gtk::prelude::*;
 
     thread_local! {
-        static DARK_MENU_CSS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+        static DARK_MENU_CSS: RefCell<Option<(gtk::gdk::Screen, gtk::CssProvider)>> = const { RefCell::new(None) };
     }
     const DARK_MENU_STYLESHEET: &[u8] = b"\
 menubar, menu { background-color: #141414; background-image: none; color: #fafafa; }\
@@ -271,28 +271,70 @@ menubar > menuitem:hover > label, menubar > menuitem:selected > label, menu > me
     if !gtk::is_initialized_main_thread() {
         return;
     }
-    if let Some(settings) = gtk::Settings::default() {
-        settings.set_gtk_application_prefer_dark_theme(prefer_dark);
-    }
-    let Some(screen) = window.gtk_window().ok().and_then(|w| gtk::prelude::GtkWindowExt::screen(&w)) else {
-        return;
+    let settings = gtk::Settings::default();
+    let use_dark_menu = match next {
+        Some(tauri::Theme::Dark) => {
+            if let Some(settings) = &settings {
+                settings.set_gtk_application_prefer_dark_theme(true);
+            }
+            true
+        }
+        Some(tauri::Theme::Light) => {
+            if let Some(settings) = &settings {
+                settings.set_gtk_application_prefer_dark_theme(false);
+            }
+            false
+        }
+        None => {
+            let system_dark = match window.theme() {
+                Ok(tauri::Theme::Dark) => true,
+                Ok(_) => false,
+                Err(_) => settings
+                    .as_ref()
+                    .is_some_and(|settings| settings.is_gtk_application_prefer_dark_theme()),
+            };
+            if let Some(settings) = &settings {
+                settings.set_gtk_application_prefer_dark_theme(system_dark);
+            }
+            system_dark
+        }
+        Some(_) => false,
     };
     DARK_MENU_CSS.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if prefer_dark {
-            if slot.is_none() {
-                let provider = gtk::CssProvider::new();
-                if provider.load_from_data(DARK_MENU_STYLESHEET).is_ok() {
-                    gtk::StyleContext::add_provider_for_screen(
-                        &screen,
-                        &provider,
-                        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-                    );
-                    *slot = Some(provider);
+        if use_dark_menu {
+            let Some(screen) = window
+                .gtk_window()
+                .ok()
+                .and_then(|w| gtk::prelude::GtkWindowExt::screen(&w))
+            else {
+                return;
+            };
+            if let Some((prev_screen, provider)) = slot.take() {
+                if prev_screen == screen {
+                    *slot = Some((prev_screen, provider));
+                    return;
                 }
+                gtk::StyleContext::remove_provider_for_screen(&prev_screen, &provider);
+                gtk::StyleContext::add_provider_for_screen(
+                    &screen,
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+                *slot = Some((screen, provider));
+                return;
             }
-        } else if let Some(provider) = slot.take() {
-            gtk::StyleContext::remove_provider_for_screen(&screen, &provider);
+            let provider = gtk::CssProvider::new();
+            if provider.load_from_data(DARK_MENU_STYLESHEET).is_ok() {
+                gtk::StyleContext::add_provider_for_screen(
+                    &screen,
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+                *slot = Some((screen, provider));
+            }
+        } else if let Some((prev_screen, provider)) = slot.take() {
+            gtk::StyleContext::remove_provider_for_screen(&prev_screen, &provider);
         }
     });
 }
@@ -305,25 +347,28 @@ fn set_window_theme(webview: Webview, theme: String) -> Result<(), BridgeError> 
     let _ = window.set_theme(next);
     #[cfg(target_os = "linux")]
     {
-        let prefer_dark = matches!(next, Some(tauri::Theme::Dark));
         let window_for_main = window.clone();
         let _ = window.run_on_main_thread(move || {
-            apply_linux_window_theme(&window_for_main, prefer_dark);
+            apply_linux_window_theme(&window_for_main, next);
         });
     }
     Ok(())
 }
 
 #[tauri::command]
-fn retained_data_preview(webview: Webview) -> Result<crate::retained_data::RetainedDataReport, BridgeError> {
+async fn retained_data_preview(webview: Webview) -> Result<crate::retained_data::RetainedDataReport, BridgeError> {
     edit_window(&webview)?;
-    Ok(crate::retained_data::preview())
+    tauri::async_runtime::spawn_blocking(crate::retained_data::preview)
+        .await
+        .map_err(|_| BridgeError::protocol())
 }
 
 #[tauri::command]
-fn retained_data_remove(webview: Webview, confirm_token: String) -> Result<crate::retained_data::RetainedDataReport, BridgeError> {
+async fn retained_data_remove(webview: Webview, confirm_token: String) -> Result<crate::retained_data::RetainedDataReport, BridgeError> {
     edit_window(&webview)?;
-    Ok(crate::retained_data::remove(&confirm_token))
+    tauri::async_runtime::spawn_blocking(move || crate::retained_data::remove(&confirm_token))
+        .await
+        .map_err(|_| BridgeError::protocol())
 }
 
 #[tauri::command]
@@ -4997,7 +5042,7 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
                     reserve.close(&document); reserve.join_finished(&document).await; reserve_guard.closed=true;
                     upload_key.close(&document); upload_key.join_finished(&document).await; upload_key_guard.closed=upload_key.returned().await;
                 }
-                #[cfg(any(target_os = "linux", target_os = "macos"))] { identity_actions_guard.closed = true; git_index_guard.closed = true; } preflight_guard.closed = true; apple_provisioning_guard.closed = true; local_store_guard.closed = true; local_store_prepare_guard.closed = true; local_store_execute_guard.closed = true; local_store_reconcile_guard.closed = true; local_history_guard.closed = true; android_build_guard.closed = true; project_recovery_guard.closed = true; ios_archive_guard.closed = true; artifact_inspection_guard.closed = true; tool_acquisition_guard.closed = true; return; } },
+                #[cfg(any(target_os = "linux", target_os = "macos"))] { identity_actions_guard.closed = true; git_index_guard.closed = true; repository_summary_guard.closed = true; } preflight_guard.closed = true; apple_provisioning_guard.closed = true; local_store_guard.closed = true; local_store_prepare_guard.closed = true; local_store_execute_guard.closed = true; local_store_reconcile_guard.closed = true; local_history_guard.closed = true; android_build_guard.closed = true; project_recovery_guard.closed = true; ios_archive_guard.closed = true; artifact_inspection_guard.closed = true; tool_acquisition_guard.closed = true; return; } },
                 result = revisions.changed() => { if result.is_err() { return; } },
                 result = assets.changed() => { if result.is_err() { return; } },
                 result = diagnostics.changed() => { if result.is_err() { return; } },

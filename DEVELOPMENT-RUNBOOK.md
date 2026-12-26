@@ -4,22 +4,16 @@
 
 ## Recover the starting checkout
 
-The supplied physical checkout is `~/Projects/mobile-release-kit-fresh-0213`. Its pre-handoff baseline was verified clean and exact at `90283bc6abef94571024e733f9b77a703541bbcb`. The new handover commit descends from it and only changes Markdown. Use the final published documentation HEAD from the handoff, on `qualification/0213-release-gates`. Product source baseline is still `3af23f78747b631a9e1fa0ad4fb846d4d0de7f15`, signed baseline `61f6a0ce34ac3ed496f9c14026574a9e4c5ee783`.
+Start from protected `main` (for historical `0.2.13` handover provenance, see [docs/archive/0.2.13/HANDOVER.md](docs/archive/0.2.13/HANDOVER.md)).
 
 ```sh
-git clone --single-branch --branch qualification/0213-release-gates \
-  https://github.com/Apdelrahman1911/mobile-release-kit.git mobile-release-kit-resume
-cd mobile-release-kit-resume
+git clone --single-branch --branch main \
+  https://github.com/Apdelrahman1911/mobile-release-kit.git mobile-release-kit
+cd mobile-release-kit
 git status --short --branch
 git log -6 --oneline
 git rev-parse HEAD 'HEAD^{tree}'
-git merge-base --is-ancestor 90283bc6abef94571024e733f9b77a703541bbcb HEAD
-git merge-base --is-ancestor f2aef6e216eb77c194a018416ca5193032ab7f12 HEAD
-git merge-base --is-ancestor 3af23f78747b631a9e1fa0ad4fb846d4d0de7f15 HEAD
-git diff --exit-code 3af23f78747b631a9e1fa0ad4fb846d4d0de7f15 HEAD -- desktop src tests .github
 git fsck --connectivity-only --no-dangling
-git ls-remote origin refs/heads/main refs/heads/qualification/0213-release-gates \
-  refs/tags/desktop-v0.2.13 refs/tags/v0.2.13
 ```
 
 Before any unrelated local tool setup, read [verification owner and process rules](docs/verification.md), [repository README](README.md#development) and [Desktop resource rules](docs/desktop.md#verification-and-resource-rules). Keep the current primary physical app and its state outside test operations. A failing native/privileged check is not authority to change OS policy. Use explicitly disposable hosted jobs for broad native, process, Store-lane or Installer tests.
@@ -63,14 +57,14 @@ The Vite command builds the frontend only. Review the bundled tool build policy 
 | --- | --- | --- |
 | [`ci.yml`](.github/workflows/ci.yml) | Release Kit source + installed wheel, Linux `ubuntu-24.04`, macOS native profiles and 48 local-signing shards per supported test OS with guarded aggregate `test` | `verification_target=full` for protected gate; targeted `linux`, `macos`, `play-lanes`, `store-lane-macos`, `signing-adapter[-linux/-macos]`, `signing-matrix-canary` for early feedback. |
 | [`desktop-ci.yml`](.github/workflows/desktop-ci.yml) | Linux frontend; native Linux, macOS arm64 + Intel (cross-built on Linux) and Windows 2025 builds/verification. Automatic triggers use source path filters. | `platform=macos-arm`, `macos-intel`, `macos`, `linux`, `windows`, `all`. |
-| [`macos-release-linux.yml`](.github/workflows/macos-release-linux.yml) | Full macOS build, signing, notarization, stapling, Install/Remove packaging on `ubuntu-24.04` + `darwinkit`, with consolidated `media-verify` and `live-install` on `macos-26`. | `stages` (`[prepare]`, `[build]`, `[notarize]`, `[package]`, `[image]`, `[remove]`, `[live]`, `[release]`), `skip_draft`. |
+| [`macos-release-linux.yml`](.github/workflows/macos-release-linux.yml) | Full macOS build, signing, notarization, stapling, Install/Remove packaging on `ubuntu-24.04` + `darwinkit`, with consolidated `media-verify` and `live-install` on `macos-26`. | `stages` (`[compile]`, `[compile-x86_64]`, `[prepare]`, `[build]`, `[notarize]`, `[package]`, `[image]`, `[remove]`, `[live]`, `[release]`), `target`, `macos_min`, `skip_draft`. |
 | [Reusable preflight and candidate](.github/workflows/reusable-candidate.yml), [testing](.github/workflows/reusable-external-testing.yml), [production-submit](.github/workflows/reusable-production-submit.yml) | Project callers enforce protected version/project/source and exact committed build. Separate signing/build from Store/OIDC and publishing. | Current task allows only protected sandbox reads/fixture validation. These workflows have authority-sensitive inputs beyond Desktop publication. |
 | Sandbox [hosted runs](https://github.com/Apdelrahman1911/mobile-release-kit-sandbox-0213/actions) and [legacy replay](https://github.com/Apdelrahman1911/mobile-release-kit-legacy-acceptance-0213/actions) | Independently verified carrier/installed orchestration, original app and synthetic states, protected provider reads. Legacy pinned .014 fixture. | Each workflow has its own immutable URI, run, attempt and input schemas. Use the retained run's action metadata without inventing an invocation. |
 
 Exact current release history is tracked in [CHANGELOG.md](CHANGELOG.md) (and historical `0.2.13` evidence is archived under [docs/archive/0.2.13/](docs/archive/0.2.13/RELEASE-0213-STATUS.md)). Prefer `gh run view RUN_ID --json status,conclusion,headSha,url`, exact artifact, then original job. Green branch CI is not an installed case. A source or docs branch push is not protected release authority.
 
 - Batch by compatible user state and setup. One exact signed installation for workspace, metadata, CLI or Vault lanes. Independent Git, provider read, tool and host lanes can progress at once. Sequence fixture-dependent mutation, avoid shared state, retain smallest evidence. Use current exact package and scoped test harness to iterate. Trigger full protected/signing jobs once at a qualified coherent change. Source+installed-wheel control gates do not require any signing secret.
-- Build, sign, notarize, staple, and package every macOS artifact on `ubuntu-24.04` using `.github/workflows/macos-release-linux.yml` with `ios-linux/darwinkit@v1.2.4` (`7b48994b85c49e68575f9309c232e8ae1ef37455`), reusing pinned supplier runs (`MRK_LINUX_*_RUN`) for unchanged stages.
+- Build, sign, notarize, staple, and package every macOS artifact on `ubuntu-24.04` using `.github/workflows/macos-release-linux.yml` with `ios-linux/darwinkit@v1.2.5` (`d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79`), reusing pinned supplier runs (`MRK_LINUX_*_RUN`) for unchanged stages.
 - UI audit workflows and Python harnesses pin `ui-test-actions/ui-test-actions@v5.9.0` (`08b217d7d09cf1504d99a7dc920212b2a0a669c5`). Evaluate compatibility and pass real replay before changing pinned tools.
 
 ## Protected release operations
@@ -107,6 +101,7 @@ Names below come from the checked source. Treat each file as the owner of its tr
 | [ci.yml](.github/workflows/ci.yml) | Release kit CI |
 | [desktop-ci.yml](.github/workflows/desktop-ci.yml) | Desktop CI |
 | [desktop-cpython-source-build.yml](.github/workflows/desktop-cpython-source-build.yml) | Conventional CPython source build |
+| [desktop-draft-release.yml](.github/workflows/desktop-draft-release.yml) | Assemble desktop draft release |
 | [desktop-environment-diagnostics-native.yml](.github/workflows/desktop-environment-diagnostics-native.yml) | Desktop environment diagnostics native verification |
 | [desktop-foundation.yml](.github/workflows/desktop-foundation.yml) | Desktop foundation verification |
 | [desktop-github-connection-native.yml](.github/workflows/desktop-github-connection-native.yml) | Desktop GitHub connection native verification |
@@ -123,13 +118,16 @@ Names below come from the checked source. Treat each file as the owner of its tr
 | [macos-compat-15-intel.yml](.github/workflows/macos-compat-15-intel.yml) | macOS 15 & Intel x86_64 Compatibility |
 | [macos-installed-acceptance.yml](.github/workflows/macos-installed-acceptance.yml) | macOS Installed Acceptance |
 | [macos-linux-signing-lab.yml](.github/workflows/macos-linux-signing-lab.yml) | macOS signing lab on Linux |
-| [macos-release-linux.yml](.github/workflows/macos-release-linux.yml) | macOS release on Linux (`darwinkit v1.2.4`) |
+| [macos-release-linux.yml](.github/workflows/macos-release-linux.yml) | macOS release on Linux (`darwinkit v1.2.5`) |
+| [microsoft-store-access.yml](.github/workflows/microsoft-store-access.yml) | Microsoft Store read-only access |
+| [microsoft-store-msix-check.yml](.github/workflows/microsoft-store-msix-check.yml) | Microsoft Store MSIX packaging check |
+| [perf-benchmark.yml](.github/workflows/perf-benchmark.yml) | Performance Benchmark Suite (Phase 3) |
 | [release-attestation-verify.yml](.github/workflows/release-attestation-verify.yml) | Verify published Desktop release attestations |
 | [reusable-candidate.yml](.github/workflows/reusable-candidate.yml) | Reusable internal mobile candidate |
 | [reusable-external-testing.yml](.github/workflows/reusable-external-testing.yml) | Reusable external mobile testing promotion |
 | [reusable-preflight.yml](.github/workflows/reusable-preflight.yml) | Reusable mobile release preflight |
 | [reusable-production-submit.yml](.github/workflows/reusable-production-submit.yml) | Reusable mobile production preparation |
-| [rust-security-audit.yml](.github/workflows/rust-security-audit.yml) | Rust dependency security audit |
+| [rust-security-audit.yml](.github/workflows/rust-security-audit.yml) | Security and dependency audit |
 | [windows-installer-native-transaction.yml](.github/workflows/windows-installer-native-transaction.yml) | Windows installer native transaction validation |
 | [windows-production-qualification.yml](.github/workflows/windows-production-qualification.yml) | Windows production MSI, MSIX, and UI qualification |
 | [windows-security-and-ui-checks.yml](.github/workflows/windows-security-and-ui-checks.yml) | Windows security boundaries and UI automation checks |

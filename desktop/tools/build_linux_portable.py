@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -18,7 +19,7 @@ import linux_package_metadata as metadata
 
 ROOT = Path(__file__).resolve().parents[2]
 
-INSTALL_SH = """#!/usr/bin/env bash
+INSTALL_SH = r"""#!/usr/bin/env bash
 set -euo pipefail
 PREFIX="${1:-${HOME}/.local}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,11 +34,23 @@ if [[ -f "$HERE/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
   install -m 0644 "$HERE/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg" \
     "$PREFIX/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
 fi
+EXEC_BIN="$PREFIX/bin/mobile-release-kit-desktop"
+DESKTOP_TRY_EXEC="${EXEC_BIN//\\/\\\\}"
+case "$PREFIX" in
+  *[[:space:]]*)
+    ESCAPED_BIN="${EXEC_BIN//\\/\\\\}"
+    ESCAPED_BIN="${ESCAPED_BIN//\"/\\\"}"
+    DESKTOP_EXEC="\"$ESCAPED_BIN\""
+    ;;
+  *)
+    DESKTOP_EXEC="$EXEC_BIN"
+    ;;
+esac
 {
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
-      Exec=*) printf 'Exec=%s\n' "$PREFIX/bin/mobile-release-kit-desktop" ;;
-      TryExec=*) printf 'TryExec=%s\n' "$PREFIX/bin/mobile-release-kit-desktop" ;;
+      Exec=*) printf 'Exec=%s\n' "$DESKTOP_EXEC" ;;
+      TryExec=*) printf 'TryExec=%s\n' "$DESKTOP_TRY_EXEC" ;;
       *) printf '%s\n' "$line" ;;
     esac
   done
@@ -68,6 +81,16 @@ rm -rf "$PREFIX/lib/mobile-release-kit" "$PREFIX/share/doc/mobile-release-kit"
 
 echo "Removed Mobile Release Kit binaries and runtime from $PREFIX."
 """
+
+
+def _normalize_tarinfo(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo:
+    tarinfo.uid = 0
+    tarinfo.gid = 0
+    tarinfo.uname = "root"
+    tarinfo.gname = "root"
+    tarinfo.mtime = 0
+    tarinfo.pax_headers = {}
+    return tarinfo
 
 
 def sha256_file(path: Path) -> str:
@@ -127,10 +150,11 @@ def build_portable_from_dir(
             script.write_text(body, encoding="utf-8")
             script.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
 
-        with tarfile.open(dest, "w:gz", format=tarfile.PAX_FORMAT) as tf:
-            for item in sorted(bundle_root.rglob("*")):
-                arcname = f"{bundle_name}/{item.relative_to(bundle_root).as_posix()}"
-                tf.add(item, arcname=arcname, recursive=False)
+        with dest.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+            with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tf:
+                for item in sorted(bundle_root.rglob("*")):
+                    arcname = f"{bundle_name}/{item.relative_to(bundle_root).as_posix()}"
+                    tf.add(item, arcname=arcname, recursive=False, filter=_normalize_tarinfo)
 
     receipt = {
         "schema": 1,
@@ -150,7 +174,7 @@ def build_portable_from_dir(
 def build_portable(deb_path: Path, output_dir: Path, *, source_commit: str = "", source_tree: str = "") -> dict:
     with tempfile.TemporaryDirectory(prefix="mrk-deb-extract-") as tmp_str:
         tmp = Path(tmp_str)
-        subprocess.run(["dpkg-deb", "-x", str(deb_path), str(tmp)], check=True)
+        subprocess.run(["dpkg-deb", "-x", str(deb_path), str(tmp)], check=True, timeout=120)
         return build_portable_from_dir(tmp / "usr", output_dir, source_commit=source_commit, source_tree=source_tree)
 
 

@@ -41,11 +41,11 @@ const initialHelp: Record<'platform' | 'operation', HelpContent> = {
 };
 const activity = (operation: EnvironmentOperation) => operation === 'build' ? 'Build / archive prerequisites' : 'Artifact-validation prerequisites';
 
-export function Environment({ info, api, preparationController, preview, session, state, controller, diagnosticsState, diagnosticsController, toolPreparation, toolSetup, toolDelegation, onRetry, onSettings, onHelp, loading }: {
+export function Environment({ info, api, preparationController, preview, session, state, controller, diagnosticsState, diagnosticsController, toolPreparation, toolSetup, toolSetupReveal = 0, toolDelegation, onRetry, onSettings, onHelp, loading }: {
   preparationController: InstallationPreparationController | null;
   info: AppInfo | null; api: DesktopApi | null; preview: boolean; session: ProjectSession | null; state: EnvironmentState; controller: EnvironmentController;
   diagnosticsState: EnvironmentDiagnosticsState; diagnosticsController: EnvironmentDiagnosticsController;
-  toolPreparation: PrepareBuildEnvironmentProps; toolSetup: AndroidToolSetupProps; toolDelegation?: ReactNode;
+  toolPreparation: PrepareBuildEnvironmentProps; toolSetup: AndroidToolSetupProps; toolSetupReveal?: number; toolDelegation?: ReactNode;
   onRetry: () => void; onSettings: () => void; onHelp: (help: HelpContent) => void; loading: boolean;
 }) {
   const runtime = info?.runtime;
@@ -88,6 +88,7 @@ export function Environment({ info, api, preparationController, preview, session
       </p>}
       <PrepareBuildEnvironment {...toolPreparation} />
       <ProgressiveDisclosure title="Choose or register Android tools"
+        reveal={toolSetupReveal}
         needsAttention={Boolean(androidBuildOwnerReason(toolSetup.state) || toolSetup.state.catalogError ||
           toolSetup.state.sourcesError || toolSetup.state.serviceError || toolSetup.state.registrationError)}>
         <AndroidToolSetup {...toolSetup} />

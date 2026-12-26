@@ -7,8 +7,11 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
+import threading
 import unittest
+from unittest import mock
 import zipfile
 
 from mobile_release.direct_store_delivery import (
@@ -20,6 +23,7 @@ from mobile_release.direct_store_delivery import (
     DirectDeliveryError,
     HardenedStoreHttpTransport,
     PlayDirectDelivery,
+    ReplayFence,
     WireResponse,
     confirm_delivery,
 )
@@ -34,9 +38,11 @@ def _make_zip(entries: dict[str, bytes]) -> bytes:
 
 
 VALID_AAB = _make_zip({"BundleConfig.pb": b"\x08\x01", "base/manifest/AndroidManifest.xml": b"\x00"})
+VALID_APK = _make_zip({"AndroidManifest.xml": b"\x03\x00\x08\x00", "classes.dex": b"dex\n035\x00"})
 VALID_IPA = _make_zip({"Payload/Demo.app/Info.plist": b"bplist00"})
 VALID_ZIP = VALID_AAB
 VALID_AAB_SHA256 = hashlib.sha256(VALID_AAB).hexdigest()
+VALID_APK_SHA256 = hashlib.sha256(VALID_APK).hexdigest()
 SECRET_PLAY_TOKEN = "ya29.TEST-SECRET-PLAY-BEARER-DO-NOT-LEAK-987654"
 SECRET_ASC_JWT = "eyJhbGciOiJFUzI1NiJ9.TEST-SECRET-ASC-JWT-DO-NOT-LEAK.sig"
 
@@ -45,9 +51,11 @@ class _FakeTransport:
     def __init__(self, handler):
         self.handler = handler
         self.calls: list[tuple[str, str, dict[str, str], bytes]] = []
+        self.timeouts: list[int | None] = []
 
     def send(self, method, url, headers, body, *, timeout=None):
         self.calls.append((method, url, dict(headers), body))
+        self.timeouts.append(timeout)
         return self.handler(method, url, headers, body)
 
 
@@ -108,7 +116,7 @@ class PlayDirectDeliveryTests(unittest.TestCase):
             release_name="1.2.4 (108)",
             release_notes={"en-US": "Bug fixes and stability improvements."},
         )
-        self.assertEqual(plan.target, "internal")
+        self.assertEqual(plan.target, "track:internal")
         self.assertFalse(plan.requires_production_confirm)
         self.assertNotIn(SECRET_PLAY_TOKEN, json.dumps(plan.summary()))
 
@@ -138,6 +146,7 @@ class PlayDirectDeliveryTests(unittest.TestCase):
             expected_status="draft",
         )
         self.assertTrue(rec.matched)
+        self.assertEqual(rec.target, "track:internal")
         self.assertNotIn(SECRET_PLAY_TOKEN, json.dumps(rec.as_dict()))
 
     def test_production_safety_guardrails_and_review_behavior(self):
@@ -197,9 +206,247 @@ class PlayDirectDeliveryTests(unittest.TestCase):
             expected_digest=prod_plan.confirmation_digest,
             explicit_confirm=True,
             production_confirm=True,
-            production_target_echo="production",
+            production_target_echo="track:production",
         )
         self.assertTrue(prod_plan.summary()["confirmed"])
+
+    def test_uppercase_production_track_cannot_bypass_guardrails(self):
+        client = PlayDirectDelivery(token_provider=lambda: SECRET_PLAY_TOKEN)
+        for prod_variant in ("PRODUCTION", "Production", "pRoDuCtIoN"):
+            for bad_status in ("completed", "inProgress", "halted"):
+                pf = client.preflight(
+                    capability=self._cap(),
+                    package_name="com.example.app",
+                    track=prod_variant,
+                    release_status=bad_status,
+                )
+                self.assertFalse(pf.ready)
+                self.assertIn("production-requires-draft-only", pf.blockers)
+                self.assertIn("production-track-draft-only:requires-separate-production-confirmation", pf.warnings)
+                with self.assertRaises(DirectDeliveryError) as ctx:
+                    client.prepare(
+                        capability=self._cap(),
+                        package_name="com.example.app",
+                        artifact_bytes=VALID_ZIP,
+                        track=prod_variant,
+                        release_status=bad_status,
+                    )
+                self.assertEqual(ctx.exception.code, "production-requires-draft-only")
+
+            plan = client.prepare(
+                capability=self._cap(),
+                package_name="com.example.app",
+                artifact_bytes=VALID_ZIP,
+                track=prod_variant,
+                release_status="draft",
+            )
+            self.assertEqual(plan.target, "track:production")
+            self.assertEqual(plan.payload["track"], "production")
+            self.assertTrue(plan.requires_production_confirm)
+
+    def test_play_in_progress_user_fraction_and_rollout_draft_conflicts(self):
+        # 1. inProgress requires validated 0 < userFraction < 1
+        client_no_net = PlayDirectDelivery(token_provider=lambda: SECRET_PLAY_TOKEN)
+        for bad_frac in (None, 0, 0.0, 1, 1.0, -0.2, 1.5, True, False, "0.5", float("nan"), float("inf")):
+            pf = client_no_net.preflight(
+                capability=self._cap(),
+                package_name="com.example.app",
+                track="beta",
+                release_status="inProgress",
+                user_fraction=bad_frac,  # type: ignore[arg-type]
+            )
+            self.assertFalse(pf.ready)
+            self.assertIn("invalid-user-fraction", pf.blockers)
+            with self.assertRaises(DirectDeliveryError) as ctx:
+                client_no_net.prepare(
+                    capability=self._cap(),
+                    package_name="com.example.app",
+                    artifact_bytes=VALID_ZIP,
+                    track="beta",
+                    release_status="inProgress",
+                    user_fraction=bad_frac,  # type: ignore[arg-type]
+                )
+            self.assertEqual(ctx.exception.code, "invalid-user-fraction")
+
+        # userFraction disallowed on non-inProgress statuses
+        with self.assertRaises(DirectDeliveryError) as ctx_non_inprog:
+            client_no_net.prepare(
+                capability=self._cap(),
+                package_name="com.example.app",
+                artifact_bytes=VALID_ZIP,
+                track="beta",
+                release_status="draft",
+                user_fraction=0.5,
+            )
+        self.assertEqual(ctx_non_inprog.exception.code, "invalid-user-fraction")
+
+        # 2. Active inProgress rollout conflict fails closed (inProgress and completed) and cleans up edit
+        def make_track_client(existing_releases: list[dict], *, put_capture: list[dict] | None = None, deleted: list[str] | None = None):
+            def handler(method, url, headers, body):
+                if method == "POST" and url.endswith("/edits"):
+                    return WireResponse(200, {}, json.dumps({"id": "edit-10"}).encode())
+                if method == "POST" and "/bundles?" in url:
+                    return WireResponse(200, {}, json.dumps({"versionCode": 200, "sha256": VALID_AAB_SHA256}).encode())
+                if method == "GET" and "/tracks/" in url:
+                    return WireResponse(200, {}, json.dumps({"track": "beta", "releases": existing_releases}).encode())
+                if method == "PUT" and "/tracks/" in url:
+                    if put_capture is not None:
+                        put_capture.append(json.loads(body.decode()))
+                    return WireResponse(200, {}, body)
+                if method == "POST" and ":validate" in url:
+                    return WireResponse(200, {}, json.dumps({"id": "edit-10"}).encode())
+                if method == "POST" and ":commit" in url:
+                    return WireResponse(200, {}, json.dumps({"id": "edit-10"}).encode())
+                if method == "DELETE" and url.endswith("/edits/edit-10"):
+                    if deleted is not None:
+                        deleted.append(url)
+                    return WireResponse(204, {}, b"")
+                raise AssertionError(f"Unexpected call: {method} {url}")
+            return PlayDirectDelivery(token_provider=lambda: SECRET_PLAY_TOKEN, transport=_FakeTransport(handler))
+
+        active_rollout = [{"status": "inProgress", "versionCodes": ["199"], "userFraction": 0.2}]
+        deleted_1: list[str] = []
+        c1 = make_track_client(active_rollout, deleted=deleted_1)
+        p_inprog = c1.prepare(
+            capability=self._cap(),
+            package_name="com.example.app",
+            artifact_bytes=VALID_ZIP,
+            track="beta",
+            release_status="inProgress",
+            user_fraction=0.5,
+        )
+        confirm_delivery(p_inprog, expected_digest=p_inprog.confirmation_digest, explicit_confirm=True)
+        with self.assertRaises(DirectDeliveryError) as ctx_conflict:
+            c1.execute(p_inprog)
+        self.assertEqual(ctx_conflict.exception.code, "track-conflict:existing-in-progress-rollout")
+        self.assertEqual(len(deleted_1), 1)
+
+        # Valid inProgress on clean track submits userFraction
+        puts_ok: list[dict] = []
+        c_ok = make_track_client([{"status": "completed", "versionCodes": ["198"]}], put_capture=puts_ok)
+        p_ok = c_ok.prepare(
+            capability=self._cap(),
+            package_name="com.example.app",
+            artifact_bytes=VALID_ZIP,
+            track="beta",
+            release_status="inProgress",
+            user_fraction=0.25,
+        )
+        confirm_delivery(p_ok, expected_digest=p_ok.confirmation_digest, explicit_confirm=True)
+        c_ok.execute(p_ok)
+        self.assertEqual(puts_ok[0]["releases"][0], {"status": "completed", "versionCodes": ["198"]})
+        self.assertEqual(puts_ok[0]["releases"][1]["status"], "inProgress")
+        self.assertEqual(puts_ok[0]["releases"][1]["userFraction"], 0.25)
+
+        # 3. Existing production draft fails closed unless allow_replace_production_draft=True; preserves inProgress rollout
+        prod_existing = [
+            {"status": "inProgress", "versionCodes": ["199"], "userFraction": 0.1},
+            {"status": "draft", "versionCodes": ["198"], "name": "Curated Draft"},
+        ]
+        deleted_prod: list[str] = []
+        c_prod_refuse = make_track_client(prod_existing, deleted=deleted_prod)
+        p_prod = c_prod_refuse.prepare(
+            capability=self._cap(),
+            package_name="com.example.app",
+            artifact_bytes=VALID_ZIP,
+            track="production",
+            release_status="draft",
+        )
+        confirm_delivery(
+            p_prod,
+            expected_digest=p_prod.confirmation_digest,
+            explicit_confirm=True,
+            production_confirm=True,
+            production_target_echo="track:production",
+        )
+        with self.assertRaises(DirectDeliveryError) as ctx_draft:
+            c_prod_refuse.execute(p_prod)
+        self.assertEqual(ctx_draft.exception.code, "track-conflict:existing-production-draft")
+        self.assertEqual(len(deleted_prod), 1)
+
+        # Explicit allow_replace_production_draft=True replaces draft while preserving inProgress rollout with userFraction
+        puts_prod: list[dict] = []
+        c_prod_allow = make_track_client(prod_existing, put_capture=puts_prod)
+        p_prod_allow = c_prod_allow.prepare(
+            capability=self._cap(),
+            package_name="com.example.app",
+            artifact_bytes=VALID_ZIP,
+            track="production",
+            release_status="draft",
+            allow_replace_production_draft=True,
+        )
+        confirm_delivery(
+            p_prod_allow,
+            expected_digest=p_prod_allow.confirmation_digest,
+            explicit_confirm=True,
+            production_confirm=True,
+            production_target_echo="track:production",
+        )
+        c_prod_allow.execute(p_prod_allow)
+        self.assertEqual(puts_prod[0]["releases"][0], {"status": "inProgress", "versionCodes": ["199"], "userFraction": 0.1})
+        self.assertEqual(puts_prod[0]["releases"][1]["status"], "draft")
+        self.assertEqual(puts_prod[0]["releases"][1]["versionCodes"], ["200"])
+
+    def test_play_apk_and_aab_sha256_readback_fail_closed(self):
+        def run_upload(artifact_kind: str, artifact_bytes: bytes, upload_response: dict):
+            deleted: list[str] = []
+
+            def handler(method, url, headers, body):
+                if method == "POST" and url.endswith("/edits"):
+                    return WireResponse(200, {}, json.dumps({"id": "edit-sha"}).encode())
+                if method == "POST" and ("/bundles?" in url or "/apks?" in url):
+                    return WireResponse(200, {}, json.dumps(upload_response).encode())
+                if method == "GET" and "/tracks/" in url:
+                    return WireResponse(200, {}, json.dumps({"track": "internal", "releases": []}).encode())
+                if method == "PUT" and "/tracks/" in url:
+                    return WireResponse(200, {}, body)
+                if method == "POST" and ":validate" in url:
+                    return WireResponse(200, {}, json.dumps({"id": "edit-sha"}).encode())
+                if method == "POST" and ":commit" in url:
+                    return WireResponse(200, {}, json.dumps({"id": "edit-sha"}).encode())
+                if method == "DELETE" and url.endswith("/edits/edit-sha"):
+                    deleted.append(url)
+                    return WireResponse(204, {}, b"")
+                raise AssertionError(f"Unexpected call: {method} {url}")
+
+            client = PlayDirectDelivery(token_provider=lambda: SECRET_PLAY_TOKEN, transport=_FakeTransport(handler))
+            plan = client.prepare(
+                capability=self._cap(),
+                package_name="com.example.app",
+                artifact_bytes=artifact_bytes,
+                artifact_kind=artifact_kind,
+            )
+            confirm_delivery(plan, expected_digest=plan.confirmation_digest, explicit_confirm=True)
+            return client.execute(plan), deleted
+
+        # APK with binary.sha256 succeeds
+        receipt, _ = run_upload("apk", VALID_APK, {"versionCode": 55, "binary": {"sha256": VALID_APK_SHA256}})
+        self.assertTrue(receipt.outcome["committed"])
+        self.assertEqual(receipt.outcome["versionCode"], 55)
+
+        # Missing / empty / non-string digests fail closed with missing-upload-digest
+        for kind, data, resp in (
+            ("aab", VALID_AAB, {"versionCode": 55}),
+            ("aab", VALID_AAB, {"versionCode": 55, "sha256": ""}),
+            ("aab", VALID_AAB, {"versionCode": 55, "sha256": 12345}),
+            ("apk", VALID_APK, {"versionCode": 55}),
+            ("apk", VALID_APK, {"versionCode": 55, "binary": {}}),
+            ("apk", VALID_APK, {"versionCode": 55, "binary": {"sha256": "   "}}),
+            ("apk", VALID_APK, {"versionCode": 55, "binary": {"sha256": None}}),
+        ):
+            with self.assertRaises(DirectDeliveryError) as ctx:
+                run_upload(kind, data, resp)
+            self.assertEqual(ctx.exception.code, "missing-upload-digest", f"kind={kind} resp={resp}")
+
+        # Mismatched digests fail closed with artifact-digest-mismatch
+        for kind, data, resp in (
+            ("aab", VALID_AAB, {"versionCode": 55, "sha256": "0" * 64}),
+            ("apk", VALID_APK, {"versionCode": 55, "binary": {"sha256": "0" * 64}}),
+            ("apk", VALID_APK, {"versionCode": 55, "sha256": "0" * 64}),
+        ):
+            with self.assertRaises(DirectDeliveryError) as ctx:
+                run_upload(kind, data, resp)
+            self.assertEqual(ctx.exception.code, "artifact-digest-mismatch", f"kind={kind} resp={resp}")
 
     def test_midflight_error_deletes_edit_and_redacts_token(self):
         deleted: list[str] = []
@@ -430,6 +677,7 @@ class AscDirectDeliveryTests(unittest.TestCase):
             if method == "GET" and url.endswith("/v1/buildUploadFiles/buf-1"):
                 return WireResponse(200, {}, json.dumps({
                     "data": {
+                        "type": "buildUploadFiles",
                         "id": "buf-1",
                         "attributes": {
                             "uploaded": True,
@@ -441,6 +689,7 @@ class AscDirectDeliveryTests(unittest.TestCase):
             if method == "GET" and url.endswith("/v1/buildUploads/bu-1"):
                 return WireResponse(200, {}, json.dumps({
                     "data": {
+                        "type": "buildUploads",
                         "id": "bu-1",
                         "attributes": {
                             "cfBundleShortVersionString": "1.2.4",
@@ -452,6 +701,8 @@ class AscDirectDeliveryTests(unittest.TestCase):
                 }).encode())
             raise AssertionError(f"Unexpected ASC call: {method} {url}")
 
+        sleeps: list[float] = []
+
         def upload_handler(method, url, headers, body):
             nonlocal part1_attempts
             self.assertEqual(method, "PUT")
@@ -460,14 +711,16 @@ class AscDirectDeliveryTests(unittest.TestCase):
             if "part1" in url:
                 part1_attempts += 1
                 if part1_attempts == 1:
-                    return WireResponse(503, {}, b"transient error")
+                    return WireResponse(503, {"retry-after": "3"}, b"transient error")
             received_chunks.append(body)
             return WireResponse(200, {}, b"")
 
+        upload_transport = _FakeTransport(upload_handler)
         client = AscDirectDelivery(
             token_provider=lambda: SECRET_ASC_JWT,
             transport=_FakeTransport(asc_handler),
-            upload_transport=_FakeTransport(upload_handler),
+            upload_transport=upload_transport,
+            sleeper=sleeps.append,
         )
         plan = client.prepare(
             capability=self._cap(),
@@ -492,6 +745,8 @@ class AscDirectDeliveryTests(unittest.TestCase):
         self.assertTrue(receipt.outcome["committed"])
         self.assertEqual(b"".join(received_chunks), ipa_bytes)
         self.assertEqual(part1_attempts, 2)
+        self.assertEqual(sleeps, [3.0])
+        self.assertTrue(all(isinstance(t, int) and 1 <= t <= 60 for t in upload_transport.timeouts))
         self.assertNotIn(SECRET_ASC_JWT, json.dumps(receipt.as_dict()))
 
         # Replay fails closed
@@ -533,11 +788,11 @@ class AscDirectDeliveryTests(unittest.TestCase):
                     return WireResponse(200, {}, json.dumps({"data": {"id": "buf-stream"}}).encode())
                 if method == "GET" and "/buildUploadFiles/" in url:
                     return WireResponse(200, {}, json.dumps({
-                        "data": {"id": "buf-stream", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "COMPLETE"}}}
+                        "data": {"type": "buildUploadFiles", "id": "buf-stream", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "COMPLETE"}}}
                     }).encode())
                 if method == "GET" and "/buildUploads/" in url:
                     return WireResponse(200, {}, json.dumps({
-                        "data": {"id": "bu-stream", "attributes": {"state": "PROCESSING"}}
+                        "data": {"type": "buildUploads", "id": "bu-stream", "attributes": {"state": "PROCESSING"}}
                     }).encode())
                 raise AssertionError(f"Unexpected: {method} {url}")
 
@@ -580,22 +835,29 @@ class AscDirectDeliveryTests(unittest.TestCase):
     def test_asc_ipa_build_upload_fail_closed_security_and_error_cases(self):
         from mobile_release.direct_store_delivery import validate_presigned_upload_url
 
-        # URL allowlist checks
+        # URL allowlist & RFC 1035 DNS label checks
         for bad_url in (
             "http://store-01.blobstore.apple.com/upload",
             "https://store-01.blobstore.apple.com:8443/upload",
             "https://127.0.0.1/upload",
             "https://localhost/upload",
             "https://api.appstoreconnect.apple.com/v1/buildUploads",
+            "https://androidpublisher.googleapis.com/upload",
             "https://evil.example.com/upload",
+            "https://evil..apple.com/upload",
+            "https://a..b.blobstore.apple.com/upload",
+            "https://-bad.blobstore.apple.com/upload",
+            "https://bad-.blobstore.apple.com/upload",
+            "https://bad_label.blobstore.apple.com/upload",
+            f"https://{'a' * 64}.blobstore.apple.com/upload",
             "https://user:pass@store-01.blobstore.apple.com/upload",
             "https://store-01.blobstore.apple.com/upload#frag",
         ):
             with self.assertRaises(DirectDeliveryError) as uctx:
                 validate_presigned_upload_url(bad_url)
-            self.assertEqual(uctx.exception.code, "invalid-upload-url")
+            self.assertEqual(uctx.exception.code, "invalid-upload-url", f"url={bad_url}")
 
-        def make_client_with_ops(ops, *, upload_fn=None, commit_resp=None, file_rb=None, upload_rb=None, cancel=None, clock=None):
+        def make_client_with_ops(ops, *, upload_fn=None, commit_resp=None, file_rb=None, upload_rb=None, cancel=None, clock=None, sleeper=None):
             def asc_handler(method, url, headers, body):
                 if method == "POST" and url.endswith("/v1/buildUploads"):
                     return WireResponse(201, {}, json.dumps({"data": {"type": "buildUploads", "id": "bu-x"}}).encode())
@@ -606,14 +868,14 @@ class AscDirectDeliveryTests(unittest.TestCase):
                 if method == "PATCH":
                     if callable(commit_resp):
                         return commit_resp()
-                    return commit_resp or WireResponse(200, {}, json.dumps({"data": {"id": "buf-x"}}).encode())
+                    return commit_resp or WireResponse(200, {}, json.dumps({"data": {"type": "buildUploadFiles", "id": "buf-x"}}).encode())
                 if method == "GET" and "/buildUploadFiles/" in url:
                     return file_rb or WireResponse(200, {}, json.dumps({
-                        "data": {"id": "buf-x", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "UPLOAD_COMPLETE"}}}
+                        "data": {"type": "buildUploadFiles", "id": "buf-x", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "UPLOAD_COMPLETE"}}}
                     }).encode())
                 if method == "GET" and "/buildUploads/" in url:
                     return upload_rb or WireResponse(200, {}, json.dumps({
-                        "data": {"id": "bu-x", "attributes": {"state": {"state": "COMPLETE"}}}
+                        "data": {"type": "buildUploads", "id": "bu-x", "attributes": {"state": {"state": "COMPLETE"}}}
                     }).encode())
                 raise AssertionError(f"Unexpected: {method} {url}")
 
@@ -623,6 +885,7 @@ class AscDirectDeliveryTests(unittest.TestCase):
                 upload_transport=_FakeTransport(upload_fn or (lambda m, u, h, b: WireResponse(200, {}, b""))),
                 cancel_check=cancel,
                 clock=clock,
+                sleeper=sleeper if sleeper is not None else (lambda _: None),
                 upload_timeout=10,
             )
 
@@ -651,6 +914,14 @@ class AscDirectDeliveryTests(unittest.TestCase):
             ([{**good_op, "requestHeaders": [{"name": "Authorization", "value": "Bearer x"}]}], "invalid-upload-operation"),
             ([{**good_op, "requestHeaders": [{"name": "X-Foo", "value": SECRET_ASC_JWT}]}], "invalid-upload-operation"),
             ([{**good_op, "requestHeaders": [{"name": "Host", "value": "evil.com"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Connection", "value": "keep-alive"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Upgrade", "value": "h2c"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "TE", "value": "trailers"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Trailer", "value": "X-Foo"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Keep-Alive", "value": "timeout=5"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Proxy-Connection", "value": "keep-alive"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Content-Type", "value": "a"}, {"name": "content-type", "value": "b"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Content-Length", "value": str(n + 1)}]}], "invalid-upload-operation"),
             ([{**good_op, "requestHeaders": [{"name": "X-Bad", "value": "a\r\nb"}]}], "invalid-upload-operation"),
             ([
                 {**good_op, "offset": 0, "length": 10},
@@ -686,7 +957,7 @@ class AscDirectDeliveryTests(unittest.TestCase):
             run_exec(make_client_with_ops(
                 [good_op],
                 file_rb=WireResponse(200, {}, json.dumps({
-                    "data": {"id": "buf-x", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "FAILED", "errors": [{"code": "CHECKSUM_MISMATCH"}]}}}
+                    "data": {"type": "buildUploadFiles", "id": "buf-x", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "FAILED", "errors": [{"code": "CHECKSUM_MISMATCH"}]}}}
                 }).encode()),
             ))
         self.assertEqual(ctx_file_fail.exception.code, "build-upload-file-failed")
@@ -697,6 +968,7 @@ class AscDirectDeliveryTests(unittest.TestCase):
                 [good_op],
                 file_rb=WireResponse(200, {}, json.dumps({
                     "data": {
+                        "type": "buildUploadFiles",
                         "id": "buf-x",
                         "attributes": {
                             "uploaded": True,
@@ -713,10 +985,64 @@ class AscDirectDeliveryTests(unittest.TestCase):
             run_exec(make_client_with_ops(
                 [good_op],
                 upload_rb=WireResponse(200, {}, json.dumps({
-                    "data": {"id": "bu-x", "attributes": {"state": {"state": "FAILED", "errors": [{"code": "INVALID_BINARY"}]}}}
+                    "data": {"type": "buildUploads", "id": "bu-x", "attributes": {"state": {"state": "FAILED", "errors": [{"code": "INVALID_BINARY"}]}}}
                 }).encode()),
             ))
         self.assertEqual(ctx_up_fail.exception.code, "build-upload-failed")
+
+        # Step 5 wrong JSON:API data.type rejected
+        with self.assertRaises(DirectDeliveryError) as ctx_bad_rb_file_type:
+            run_exec(make_client_with_ops(
+                [good_op],
+                file_rb=WireResponse(200, {}, json.dumps({
+                    "data": {"type": "wrongType", "id": "buf-x", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "UPLOAD_COMPLETE"}}}
+                }).encode()),
+            ))
+        self.assertEqual(ctx_bad_rb_file_type.exception.code, "invalid-build-upload-file-response")
+
+        with self.assertRaises(DirectDeliveryError) as ctx_bad_rb_up_type:
+            run_exec(make_client_with_ops(
+                [good_op],
+                upload_rb=WireResponse(200, {}, json.dumps({
+                    "data": {"type": "wrongType", "id": "bu-x", "attributes": {"state": {"state": "COMPLETE"}}}
+                }).encode()),
+            ))
+        self.assertEqual(ctx_bad_rb_up_type.exception.code, "invalid-build-upload-response")
+
+        # Exact matching Content-Length header succeeds
+        rec_cl = run_exec(make_client_with_ops([
+            {**good_op, "requestHeaders": [{"name": "Content-Length", "value": str(n)}]}
+        ]))
+        self.assertTrue(rec_cl.outcome["committed"])
+
+        # Backoff: exponential [1.0, 2.0] when Retry-After absent, and Retry-After capped by remaining deadline
+        exp_sleeps: list[float] = []
+        exp_attempts = 0
+
+        def flaky_exp(*args):
+            nonlocal exp_attempts
+            exp_attempts += 1
+            if exp_attempts <= 2:
+                return WireResponse(503, {}, b"busy")
+            return WireResponse(200, {}, b"")
+
+        run_exec(make_client_with_ops([good_op], upload_fn=flaky_exp, clock=lambda: 100.0, sleeper=exp_sleeps.append))
+        self.assertEqual(exp_sleeps, [1.0, 2.0])
+
+        capped_sleeps: list[float] = []
+        cap_attempts = 0
+
+        def flaky_retry_after(*args):
+            nonlocal cap_attempts
+            cap_attempts += 1
+            if cap_attempts == 1:
+                return WireResponse(429, {"Retry-After": "120"}, b"slow down")
+            return WireResponse(200, {}, b"")
+
+        # upload_timeout=10, start=100.0 -> deadline=110.0, clock returns 105.0 on retry -> remaining=5.0 -> capped to 5.0
+        cap_ticks = iter([100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 105.0])
+        run_exec(make_client_with_ops([good_op], upload_fn=flaky_retry_after, clock=lambda: next(cap_ticks, 105.0), sleeper=capped_sleeps.append))
+        self.assertEqual(capped_sleeps, [5.0])
 
         # Cancellation fails closed
         with self.assertRaises(DirectDeliveryError) as ctx_cancel:
@@ -728,6 +1054,219 @@ class AscDirectDeliveryTests(unittest.TestCase):
         with self.assertRaises(DirectDeliveryError) as ctx_timeout:
             run_exec(make_client_with_ops([good_op], clock=lambda: next(ticks, 200.0)))
         self.assertEqual(ctx_timeout.exception.code, "upload-timeout")
+
+    def test_asc_step2_jwt_leak_no_eager_auth_and_data_type_check(self):
+        # Rotating JWT provider must be called 0 times if cancelled, 5 times on full run (no eager pre-Step-1 call),
+        # and Step-2's exact JWT must be rejected if echoed in uploadOperations headers.
+        token_calls: list[str] = []
+
+        def rotating_token() -> str:
+            tok = f"eyJhbGciOiJFUzI1NiJ9.ROTATING-JWT-{len(token_calls) + 1}.sig"
+            token_calls.append(tok)
+            return tok
+
+        # 0 calls when cancelled immediately
+        cancelled_client = AscDirectDelivery(
+            token_provider=rotating_token,
+            transport=_FakeTransport(lambda *a: (_ for _ in ()).throw(AssertionError("no HTTP"))),
+            cancel_check=lambda: True,
+        )
+        p_cancel = cancelled_client.prepare(
+            capability=self._cap(),
+            operation="ipa-build-upload",
+            app_id="app123",
+            version_string="1.0.0",
+            ipa_filename="App.ipa",
+            ipa_bytes=VALID_IPA,
+            allow_unverified_build_uploads_api=True,
+        )
+        confirm_delivery(p_cancel, expected_digest=p_cancel.confirmation_digest, explicit_confirm=True)
+        with self.assertRaises(DirectDeliveryError) as ctx_c:
+            cancelled_client.execute(p_cancel)
+        self.assertEqual(ctx_c.exception.code, "upload-cancelled")
+        self.assertEqual(token_calls, [])
+
+        # Step-2 exact JWT leaked in uploadOperations is rejected
+        def leak_step2_handler(method, url, headers, body):
+            if method == "POST" and url.endswith("/v1/buildUploads"):
+                return WireResponse(201, {}, json.dumps({"data": {"type": "buildUploads", "id": "bu-rot"}}).encode())
+            if method == "POST" and url.endswith("/v1/buildUploadFiles"):
+                step2_jwt = headers["Authorization"].removeprefix("Bearer ")
+                return WireResponse(201, {}, json.dumps({
+                    "data": {
+                        "type": "buildUploadFiles",
+                        "id": "buf-rot",
+                        "attributes": {
+                            "uploadOperations": [{
+                                "method": "PUT",
+                                "url": "https://store-01.blobstore.apple.com/p1",
+                                "offset": 0,
+                                "length": len(VALID_IPA),
+                                "requestHeaders": [{"name": "X-Leaked", "value": step2_jwt}],
+                            }]
+                        },
+                    }
+                }).encode())
+            raise AssertionError(f"Unexpected: {method} {url}")
+
+        leak_client = AscDirectDelivery(token_provider=rotating_token, transport=_FakeTransport(leak_step2_handler))
+        p_leak = leak_client.prepare(
+            capability=self._cap(),
+            operation="ipa-build-upload",
+            app_id="app123",
+            version_string="1.0.0",
+            ipa_filename="App.ipa",
+            ipa_bytes=VALID_IPA,
+            allow_unverified_build_uploads_api=True,
+        )
+        confirm_delivery(p_leak, expected_digest=p_leak.confirmation_digest, explicit_confirm=True)
+        with self.assertRaises(DirectDeliveryError) as ctx_l:
+            leak_client.execute(p_leak)
+        self.assertEqual(ctx_l.exception.code, "invalid-upload-operation")
+        self.assertEqual(len(token_calls), 2)  # Exactly Step 1 + Step 2, zero eager call!
+
+        # Step 2 wrong data.type rejected
+        def bad_type_step2(method, url, headers, body):
+            if method == "POST" and url.endswith("/v1/buildUploads"):
+                return WireResponse(201, {}, json.dumps({"data": {"type": "buildUploads", "id": "bu-t"}}).encode())
+            if method == "POST" and url.endswith("/v1/buildUploadFiles"):
+                return WireResponse(201, {}, json.dumps({
+                    "data": {"type": "wrongType", "id": "buf-t", "attributes": {"uploadOperations": []}}
+                }).encode())
+            raise AssertionError(f"Unexpected: {method} {url}")
+
+        bad_type_client = AscDirectDelivery(token_provider=lambda: SECRET_ASC_JWT, transport=_FakeTransport(bad_type_step2))
+        p_bt = bad_type_client.prepare(
+            capability=self._cap(),
+            operation="ipa-build-upload",
+            app_id="app123",
+            version_string="1.0.0",
+            ipa_filename="App.ipa",
+            ipa_bytes=VALID_IPA,
+            allow_unverified_build_uploads_api=True,
+        )
+        confirm_delivery(p_bt, expected_digest=p_bt.confirmation_digest, explicit_confirm=True)
+        with self.assertRaises(DirectDeliveryError) as ctx_bt:
+            bad_type_client.execute(p_bt)
+        self.assertEqual(ctx_bt.exception.code, "invalid-build-upload-file-response")
+
+    def test_ipa_filename_extension_fifo_mtime_toctou_and_darwin_alias(self):
+        from mobile_release.direct_store_delivery import _reject_ancestor_symlinks_path
+
+        client = AscDirectDelivery(token_provider=lambda: SECRET_ASC_JWT)
+
+        # Strict ipaFilename regex
+        for bad_name in (".ipa", "..ipa", "-app.ipa", "App Name.ipa", "App\n.ipa", "App.IPA", "a" * 125 + ".ipa"):
+            with self.assertRaises(DirectDeliveryError) as ctx:
+                client.prepare(
+                    capability=self._cap(),
+                    operation="ipa-build-upload",
+                    app_id="app123",
+                    version_string="1.0.0",
+                    ipa_filename=bad_name,
+                    ipa_bytes=VALID_IPA,
+                    allow_unverified_build_uploads_api=True,
+                )
+            self.assertEqual(ctx.exception.code, "invalid-ipa-filename", f"bad_name={bad_name!r}")
+
+        # ipa_path suffix enforced even when ipa_filename is explicitly provided
+        with tempfile.TemporaryDirectory() as tmp:
+            wrong_ext = Path(tmp) / "not-an-ipa.zip"
+            wrong_ext.write_bytes(VALID_IPA)
+            with self.assertRaises(DirectDeliveryError) as ctx_ext:
+                client.prepare(
+                    capability=self._cap(),
+                    operation="ipa-build-upload",
+                    app_id="app123",
+                    version_string="1.0.0",
+                    ipa_path=wrong_ext,
+                    ipa_filename="App.ipa",
+                    allow_unverified_build_uploads_api=True,
+                )
+            self.assertEqual(ctx_ext.exception.code, "invalid-artifact-extension")
+
+            # FIFO path does not hang (O_NONBLOCK) and fails closed
+            if hasattr(os, "mkfifo"):
+                fifo_path = Path(tmp) / "trap.ipa"
+                os.mkfifo(fifo_path)
+                with self.assertRaises(DirectDeliveryError) as ctx_fifo:
+                    client.prepare(
+                        capability=self._cap(),
+                        operation="ipa-build-upload",
+                        app_id="app123",
+                        version_string="1.0.0",
+                        ipa_path=fifo_path,
+                        allow_unverified_build_uploads_api=True,
+                    )
+                self.assertIn(ctx_fifo.exception.code, ("unsafe-artifact-path", "missing-artifact"))
+
+            # Same-size in-place mtime mutation caught by (st_mtime_ns, st_ctime_ns) in file_id
+            ipa_path = Path(tmp) / "SameSize.ipa"
+            ipa_path.write_bytes(VALID_IPA)
+
+            def asc_stub(method, url, headers, body):
+                if method == "POST" and url.endswith("/v1/buildUploads"):
+                    return WireResponse(201, {}, json.dumps({"data": {"type": "buildUploads", "id": "bu-m"}}).encode())
+                if method == "POST" and url.endswith("/v1/buildUploadFiles"):
+                    return WireResponse(201, {}, json.dumps({
+                        "data": {
+                            "type": "buildUploadFiles",
+                            "id": "buf-m",
+                            "attributes": {
+                                "uploadOperations": [{
+                                    "method": "PUT",
+                                    "url": "https://store-01.blobstore.apple.com/p1",
+                                    "offset": 0,
+                                    "length": len(VALID_IPA),
+                                    "requestHeaders": [],
+                                }]
+                            },
+                        }
+                    }).encode())
+                raise AssertionError(f"Unexpected: {method} {url}")
+
+            mtime_client = AscDirectDelivery(token_provider=lambda: SECRET_ASC_JWT, transport=_FakeTransport(asc_stub))
+            plan_m = mtime_client.prepare(
+                capability=self._cap(),
+                operation="ipa-build-upload",
+                app_id="app123",
+                version_string="1.0.0",
+                ipa_path=ipa_path,
+                allow_unverified_build_uploads_api=True,
+            )
+            confirm_delivery(plan_m, expected_digest=plan_m.confirmation_digest, explicit_confirm=True)
+            st_before = os.stat(ipa_path)
+            os.utime(ipa_path, ns=(st_before.st_atime_ns, st_before.st_mtime_ns + 1_000_000_000))
+            with self.assertRaises(DirectDeliveryError) as ctx_mtime:
+                mtime_client.execute(plan_m)
+            self.assertEqual(ctx_mtime.exception.code, "artifact-modified-during-upload")
+
+        # Checked root-owned Darwin /tmp -> private/tmp alias admitted, non-root refused
+        def make_stat(mode: int, uid: int = 0):
+            return os.stat_result((mode, 1, 1, 1, uid, 0, 0, 0, 0, 0))
+
+        fake_stats_ok = {
+            Path("/"): make_stat(stat.S_IFDIR | 0o755, 0),
+            Path("/tmp"): make_stat(stat.S_IFLNK | 0o777, 0),
+            Path("/private"): make_stat(stat.S_IFDIR | 0o755, 0),
+            Path("/private/tmp"): make_stat(stat.S_IFDIR | stat.S_ISVTX | 0o777, 0),
+            Path("/private/tmp/work"): make_stat(stat.S_IFDIR | 0o700, 501),
+            Path("/private/tmp/work/App.ipa"): make_stat(stat.S_IFREG | 0o600, 501),
+        }
+        with mock.patch("mobile_release.direct_store_delivery.sys.platform", "darwin"), \
+             mock.patch("mobile_release.direct_store_delivery.os.lstat", side_effect=lambda p: fake_stats_ok[Path(p)]), \
+             mock.patch("mobile_release.direct_store_delivery.os.readlink", return_value="private/tmp"):
+            resolved = _reject_ancestor_symlinks_path(Path("/tmp/work/App.ipa"), provider="app-store-connect")
+            self.assertEqual(resolved, Path("/private/tmp/work/App.ipa"))
+
+        fake_stats_bad_uid = dict(fake_stats_ok)
+        fake_stats_bad_uid[Path("/tmp")] = make_stat(stat.S_IFLNK | 0o777, 501)
+        with mock.patch("mobile_release.direct_store_delivery.sys.platform", "darwin"), \
+             mock.patch("mobile_release.direct_store_delivery.os.lstat", side_effect=lambda p: fake_stats_bad_uid[Path(p)]), \
+             mock.patch("mobile_release.direct_store_delivery.os.readlink", return_value="private/tmp"):
+            with self.assertRaises(DirectDeliveryError) as ctx_bad_uid:
+                _reject_ancestor_symlinks_path(Path("/tmp/work/App.ipa"), provider="app-store-connect")
+            self.assertEqual(ctx_bad_uid.exception.code, "unsafe-artifact-path")
 
     def test_asc_midflight_error_redacts_jwt_and_handles_429_500_malformed(self):
         for status, body, expected_code in (
@@ -958,7 +1497,36 @@ class DirectStoreDeliveryEngineAndCliTests(unittest.TestCase):
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["phase"], "prepare")
             self.assertEqual(len(payload["data"]["confirmationDigest"]), 64)
-            self.assertEqual(payload["data"]["target"], "internal")
+            self.assertEqual(payload["data"]["target"], "track:internal")
+
+            # Engine refuses mismatched artifact suffix (.zip for aab, .aab for apk)
+            bad_ext = Path(tmp) / "wrong.zip"
+            bad_ext.write_bytes(VALID_ZIP)
+            res_bad_ext = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "prepare",
+                    "packageName": "com.example.demo",
+                    "artifactKind": "aab",
+                    "artifactPath": str(bad_ext),
+                },
+                trusted_capability=CapabilityContext(store_uploads_enabled=True, platform_os="linux"),
+            )
+            self.assertFalse(res_bad_ext["ok"])
+            self.assertEqual(res_bad_ext["error"]["code"], "invalid-artifact-extension")
+
+            res_apk_mismatch = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "prepare",
+                    "packageName": "com.example.demo",
+                    "artifactKind": "apk",
+                    "artifactPath": str(aab),
+                },
+                trusted_capability=CapabilityContext(store_uploads_enabled=True, platform_os="linux"),
+            )
+            self.assertFalse(res_apk_mismatch["ok"])
+            self.assertEqual(res_apk_mismatch["error"]["code"], "invalid-artifact-extension")
 
         buf2 = StringIO()
         with redirect_stdout(buf2):
@@ -976,6 +1544,199 @@ class DirectStoreDeliveryEngineAndCliTests(unittest.TestCase):
         self.assertFalse(payload2["data"]["ready"])
         self.assertEqual(payload2["data"]["verificationStatus"], ASC_BUILD_UPLOAD_VERIFICATION_STATUS)
         self.assertIn("unverified-build-uploads-api-opt-in-required", payload2["data"]["blockers"])
+
+    def test_replay_fence_locking_strict_hex_nofollow_and_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fence_path = Path(tmp) / "replay.json"
+            fence = ReplayFence(fence_path)
+            digest_a = "a" * 64
+            digest_b = "b" * 64
+
+            # Invalid non-hex digest refused
+            with self.assertRaises(DirectDeliveryError) as ctx_bad:
+                fence.claim("Z" * 64, provider="google-play")
+            self.assertEqual(ctx_bad.exception.code, "invalid-digest")
+
+            # Concurrent claims of same digest allow strictly one winner
+            results: list[str] = []
+            lock = threading.Lock()
+            barrier = threading.Barrier(6)
+
+            def worker():
+                barrier.wait()
+                try:
+                    fence.claim(digest_a, provider="google-play")
+                    with lock:
+                        results.append("ok")
+                except DirectDeliveryError as exc:
+                    with lock:
+                        results.append(exc.code)
+
+            threads = [threading.Thread(target=worker) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(results.count("ok"), 1)
+            self.assertEqual(results.count("plan-consumed"), 5)
+
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(os.stat(fence_path).st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(os.stat(Path(tmp) / "replay.json.lock").st_mode), 0o600)
+
+            # Corrupt / non-64-hex consumed entries fail closed
+            fence_path.write_text(json.dumps({"schemaVersion": 1, "consumed": ["not-a-sha256"]}), encoding="utf-8")
+            with self.assertRaises(DirectDeliveryError) as ctx_corrupt:
+                fence.claim(digest_b, provider="google-play")
+            self.assertEqual(ctx_corrupt.exception.code, "corrupt-replay-store")
+
+            fence_path.write_text(json.dumps({"schemaVersion": 1, "consumed": ["A" * 64]}), encoding="utf-8")
+            with self.assertRaises(DirectDeliveryError) as ctx_upper:
+                fence.claim(digest_b, provider="google-play")
+            self.assertEqual(ctx_upper.exception.code, "corrupt-replay-store")
+
+            # Corrupt schema fails closed
+            fence_path.write_text(json.dumps({"schemaVersion": 2, "consumed": []}), encoding="utf-8")
+            with self.assertRaises(DirectDeliveryError) as ctx_schema:
+                fence.claim(digest_b, provider="google-play")
+            self.assertEqual(ctx_schema.exception.code, "corrupt-replay-store")
+
+            # Symlink replay fence fails closed
+            target_file = Path(tmp) / "other.json"
+            target_file.write_text(json.dumps({"schemaVersion": 1, "consumed": []}), encoding="utf-8")
+            sym_fence_path = Path(tmp) / "sym-replay.json"
+            sym_fence_path.symlink_to(target_file)
+            with self.assertRaises(DirectDeliveryError) as ctx_sym:
+                ReplayFence(sym_fence_path).claim(digest_b, provider="google-play")
+            self.assertEqual(ctx_sym.exception.code, "unsafe-replay-store")
+
+    def test_engine_dispatch_refuses_truthy_string_boolean_gates(self):
+        from mobile_release._desktop_direct_store_delivery_engine import dispatch
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"MRK_ALLOW_STORE_UPLOADS": "1"}):
+            # Truthy string "false" must NOT enable storeUploadsEnabled
+            out_cap = dispatch({
+                "provider": "google-play",
+                "phase": "preflight",
+                "storeUploadsEnabled": "false",
+                "packageName": "com.example.demo",
+                "track": "internal",
+                "releaseStatus": "draft",
+            })
+            self.assertTrue(out_cap["ok"])
+            self.assertFalse(out_cap["data"]["ready"])
+            self.assertIn("capability-disabled:storeUploads", out_cap["data"]["blockers"])
+
+            # Truthy string "false" must NOT opt into unverified ASC Build Uploads API 4.1
+            out_asc_pre = dispatch({
+                "provider": "app-store-connect",
+                "phase": "preflight",
+                "storeUploadsEnabled": True,
+                "operation": "ipa-build-upload",
+                "appId": "123456789",
+                "allowUnverifiedBuildUploadsApi": "false",
+            })
+            self.assertTrue(out_asc_pre["ok"])
+            self.assertFalse(out_asc_pre["data"]["ready"])
+            self.assertIn("unverified-build-uploads-api-opt-in-required", out_asc_pre["data"]["blockers"])
+
+        cap = CapabilityContext(store_uploads_enabled=True, platform_os="linux")
+        with tempfile.TemporaryDirectory() as tmp:
+            aab = Path(tmp) / "app.aab"
+            aab.write_bytes(VALID_AAB)
+            fence = Path(tmp) / "replay.json"
+            prep_play = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "prepare",
+                    "packageName": "com.example.demo",
+                    "track": "production",
+                    "releaseStatus": "draft",
+                    "artifactKind": "aab",
+                    "artifactPath": str(aab),
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertTrue(prep_play["ok"])
+            digest_play = prep_play["data"]["confirmationDigest"]
+
+            # Truthy string "false" must NOT satisfy explicitConfirm
+            bad_explicit = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "execute",
+                    "packageName": "com.example.demo",
+                    "track": "production",
+                    "releaseStatus": "draft",
+                    "artifactKind": "aab",
+                    "artifactPath": str(aab),
+                    "confirmationDigest": digest_play,
+                    "explicitConfirm": "false",
+                    "productionConfirm": True,
+                    "productionTargetEcho": "track:production",
+                    "accessToken": SECRET_PLAY_TOKEN,
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertFalse(bad_explicit["ok"])
+            self.assertEqual(bad_explicit["error"]["code"], "confirmation-required")
+
+            # Truthy string "false" must NOT satisfy productionConfirm
+            bad_prod = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "execute",
+                    "packageName": "com.example.demo",
+                    "track": "production",
+                    "releaseStatus": "draft",
+                    "artifactKind": "aab",
+                    "artifactPath": str(aab),
+                    "confirmationDigest": digest_play,
+                    "explicitConfirm": True,
+                    "productionConfirm": "false",
+                    "productionTargetEcho": "track:production",
+                    "accessToken": SECRET_PLAY_TOKEN,
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertFalse(bad_prod["ok"])
+            self.assertEqual(bad_prod["error"]["code"], "production-confirmation-required")
+
+            # ASC execute with truthy string explicitConfirm must fail closed
+            prep_asc = dispatch(
+                {
+                    "provider": "app-store-connect",
+                    "phase": "prepare",
+                    "operation": "testflight-beta-notes",
+                    "appId": "app123",
+                    "betaLocalizationId": "loc-1",
+                    "whatsNew": "Notes",
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertTrue(prep_asc["ok"])
+            bad_asc_explicit = dispatch(
+                {
+                    "provider": "app-store-connect",
+                    "phase": "execute",
+                    "operation": "testflight-beta-notes",
+                    "appId": "app123",
+                    "betaLocalizationId": "loc-1",
+                    "whatsNew": "Notes",
+                    "confirmationDigest": prep_asc["data"]["confirmationDigest"],
+                    "explicitConfirm": "0",
+                    "accessToken": SECRET_ASC_JWT,
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertFalse(bad_asc_explicit["ok"])
+            self.assertEqual(bad_asc_explicit["error"]["code"], "confirmation-required")
 
 
 if __name__ == "__main__":

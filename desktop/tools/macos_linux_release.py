@@ -81,7 +81,69 @@ def _macho_min_version_check(stager, body: bytes, *, system_only: bool, target: 
     stager.need(complete and minimum == [(1, major_min << 16)], f"macho-minimum-macos{major_min}")
 
 
-def probe(work: Path, package_version: str, *, target: str = TARGET, macos_min: str = "26.0") -> int:
+def _image_macho_min_version_check(stager, body: bytes, role: str, *, target: str, major_min: int):
+    """Validate an MH_DYLIB shipping image (allowing LC_ID_DYLIB 0xD) at the requested macOS minOS."""
+    expected_cpu, expected_subtype = stager.target_machine(target)
+    stager.need(role in stager.IMAGE_INSTALL_NAMES and type(body) is bytes and len(body) >= 32, "image-role-header")
+    magic, cpu, subtype, kind, count, size, flags, reserved = struct.unpack_from("<8I", body)
+    stager.need(
+        magic == 0xFEEDFACF and cpu == expected_cpu and subtype == expected_subtype and kind == 6 and reserved == 0
+        and 0 < count <= 128 and size <= 65536 and 32 + size <= len(body)
+        and flags & (0x4 | 0x80) == (0x4 | 0x80) and not flags & 0x20000,
+        "image-dylib-target",
+    )
+    allowed = {
+        0x19, 0x2, 0xB, 0xC, 0xD, 0x1B, 0x32, 0x2A,
+        0x26, 0x29, 0x1D, 0x2E, 0x80000022, 0x80000033, 0x80000034,
+    }
+    offset, identifiers, libraries, minimum = 32, [], [], []
+    for _ in range(count):
+        stager.need(offset + 8 <= 32 + size, "image-command")
+        command, length = struct.unpack_from("<II", body, offset)
+        stager.need(command in allowed and length >= 8 and length % 8 == 0 and offset + length <= 32 + size, "image-loader-command")
+        if command in (0xC, 0xD):
+            stager.need(length >= 24, "image-library-command")
+            start = struct.unpack_from("<I", body, offset + 8)[0]
+            stager.need(24 <= start < length, "image-library-offset")
+            raw = body[offset + start:offset + length]
+            stager.need(b"\0" in raw, "image-library-termination")
+            name, padding = raw.split(b"\0", 1)
+            stager.need(not any(padding), "image-library-padding")
+            if command == 0xD:
+                identifiers.append(name)
+            else:
+                stager.need(
+                    name.startswith((b"/System/Library/", b"/usr/lib/"))
+                    and all(32 < byte < 127 for byte in name)
+                    and all(part not in (b"", b".", b"..") for part in name.split(b"/")[1:]),
+                    "image-absolute-apple-system-dependency",
+                )
+                libraries.append(name)
+        elif command == 0x19:
+            stager.need(length >= 72, "image-segment-command")
+            sections = struct.unpack_from("<I", body, offset + 64)[0]
+            stager.need(sections <= 256 and length == 72 + 80 * sections, "image-segment-sections")
+        elif command == 0x32:
+            stager.need(length >= 24, "image-build-version")
+            minimum.append(struct.unpack_from("<II", body, offset + 8))
+        offset += length
+    stager.need(
+        offset == 32 + size and minimum == [(1, major_min << 16)]
+        and identifiers == [stager.IMAGE_INSTALL_NAMES[role].encode("ascii")]
+        and len(libraries) == len(set(libraries))
+        and libraries.count(b"/usr/lib/libSystem.B.dylib") == 1,
+        f"image-fixed-install-name-and-macos{major_min}",
+    )
+
+
+def probe(
+    work: Path,
+    package_version: str,
+    *,
+    target: str = TARGET,
+    macos_min: str = "26.0",
+    require_uninstaller: bool = False,
+) -> int:
     need(target in TARGETS, "probe-target")
     need(macos_min in ("26.0", "15.0"), "probe-macos-min")
     stager = load_stager()
@@ -136,10 +198,10 @@ def probe(work: Path, package_version: str, *, target: str = TARGET, macos_min: 
         check("desktop-facade", out / "mobile-release-kit-desktop", lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
         check("resident-facade", out / "mrk-android-register", lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
         resident = release / "resident" / target / "release/libmrk_resident_image.dylib"
-        check("resident-image", resident, lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(6,), major_min=major_min))
+        check("resident-image", resident, lambda b: _image_macho_min_version_check(stager, b, "resident", target=target, major_min=major_min))
         desktop_dir = release / "desktop-image"
         desktop = desktop_dir / target / "release/libmrk_desktop_image.dylib"
-        check("desktop-image", desktop, lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(6,), major_min=major_min))
+        check("desktop-image", desktop, lambda b: _image_macho_min_version_check(stager, b, "desktop", target=target, major_min=major_min))
         remover = work / "remover-target" / target / "release/mrk-macos-remove"
         check("remover", remover, lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
         cli = work / "installed-cli-target" / target / "release/mrk"
@@ -151,7 +213,7 @@ def probe(work: Path, package_version: str, *, target: str = TARGET, macos_min: 
         check("launcher", out / "MobileReleaseKitLauncher.app/Contents/MacOS/mrk-macos-launcher",
               lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
     uninstaller = out / "mrk-macos-uninstaller"
-    if uninstaller.is_file():
+    if uninstaller.is_file() or require_uninstaller:
         def check_universal(body: bytes):
             slices = parse_fat_slices(body)
             _macho_min_version_check(stager, slices["arm64"], system_only=True, target="aarch64-apple-darwin", allowed_kinds=(2,), major_min=major_min)
@@ -432,6 +494,8 @@ def main(argv=None) -> int:
     p.add_argument("--package-version", required=True)
     p.add_argument("--target", choices=TARGETS, default=TARGET)
     p.add_argument("--macos-min", choices=("26.0", "15.0"), default="26.0")
+    p.add_argument("--require-uninstaller", action="store_true",
+                   help="fail if components/mrk-macos-uninstaller is absent")
     p = sub.add_parser("sign-file")
     p.add_argument("--path", required=True, type=Path)
     p.add_argument("--identifier", required=True)
@@ -463,7 +527,13 @@ def main(argv=None) -> int:
     if args.command == "sign-bundle":
         return sign_bundle(args.path.absolute(), args.role, target=args.target)
     if args.command == "probe":
-        return probe(args.work.absolute(), args.package_version, target=args.target, macos_min=args.macos_min)
+        return probe(
+            args.work.absolute(),
+            args.package_version,
+            target=args.target,
+            macos_min=args.macos_min,
+            require_uninstaller=args.require_uninstaller,
+        )
     return 2
 
 

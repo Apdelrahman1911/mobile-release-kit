@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Dialog } from '../src/ui/dialog.tsx';
-import { CommandPalette, CommandResults, filterCommands, handlePaletteShortcut, moveCommandIndex, paletteCommands, selectPaletteCommand } from '../src/ui/command-palette.tsx';
+import { Dialog, DialogContent, DialogTitle } from '../src/ui/dialog.tsx';
+import { CommandPalette, CommandResults, filterCommands, handlePaletteShortcut, moveCommandIndex, orderGroupedCommands, paletteCommands, selectPaletteCommand } from '../src/ui/command-palette.tsx';
 
 function fixture(collapsed = false, modifier = '⌘') {
   const calls = [];
@@ -251,4 +252,140 @@ test('setWindowTheme invokes native set_window_theme best-effort and stays absen
   });
   await unavailableApi.setWindowTheme?.('dark');
   assert.deepEqual(unavailableCalls, []);
+});
+
+test('ModalContent keeps setOpen stable across inline onOpenChange, refs closeOnEscape and supports restoreFocus (#193)', () => {
+  const html = renderToStaticMarkup(
+    h(Dialog, { open: true, onOpenChange: () => {} },
+      h(DialogContent, { restoreFocus: false, restoreFocusRef: { current: false }, closeOnEscape: false },
+        h(DialogTitle, null, 'Reply approval'))),
+  );
+  assert.match(html, /role="dialog"/);
+  assert.match(html, /Reply approval/);
+
+  const modalSrc = readFileSync(new URL('../src/ui/modal.tsx', import.meta.url), 'utf8');
+  assert.match(modalSrc, /const onOpenChangeRef = useRef\(onOpenChange\);/);
+  assert.match(modalSrc, /onOpenChangeRef\.current\?\.\(next\);[\s\S]*?\},\s*\[controlled\],/);
+  assert.match(modalSrc, /const closeOnEscapeRef = useRef\(closeOnEscape\);/);
+  assert.match(modalSrc, /\}, \[initialFocusRef, open, setOpen\]\);/);
+  assert.match(modalSrc, /restoreFocus\?: boolean;/);
+  assert.match(modalSrc, /restoreFocusRef\?: RefObject<boolean>;/);
+});
+
+test('CommandResults uses orderGroupedCommands and selectPaletteCommand closes the dialog before command.select (#193)', t => {
+  const interleaved = [
+    { id: 'theme-dark', group: 'Appearance & View', label: 'Dark theme', terms: '', icon: 'moon', select: () => {} },
+    { id: 'dashboard', group: 'Pages', label: 'Overview', terms: '', icon: 'dashboard', select: () => {} },
+    { id: 'toggle-sidebar', group: 'Appearance & View', label: 'Collapse sidebar', terms: '', icon: 'panelLeftClose', select: () => {} },
+    { id: 'settings', group: 'Pages', label: 'Project settings', terms: '', icon: 'settings', select: () => {} },
+  ];
+  const html = renderResults(interleaved, 'Ctrl+');
+  const listId = html.match(/aria-controls="([^"]+)"/)?.[1];
+  assert.ok(listId, 'missing aria-controls list id');
+  const renderedIds = Array.from(
+    html.matchAll(/<div\b[^>]*role="option"[^>]*>/g),
+    ([tag]) => {
+      const id = tag.match(/ id="([^"]+)"/)?.[1];
+      assert.ok(id?.startsWith(listId + '-'), `unexpected option id ${id}`);
+      return id.slice(listId.length + 1);
+    },
+  );
+  assert.deepEqual(renderedIds, orderGroupedCommands(interleaved).map(command => command.id));
+  const activeId = html.match(/aria-activedescendant="([^"]+)"/)?.[1];
+  assert.equal(activeId, `${listId}-dashboard`, `expected first Pages command active, got ${activeId}`);
+
+  const paletteSrc = readFileSync(new URL('../src/ui/command-palette.tsx', import.meta.url), 'utf8');
+  assert.match(paletteSrc, /orderGroupedCommands\(filterCommands\(commands, query\)\)/);
+  assert.match(paletteSrc, /restoreFocusRef=\{restoreFocusRef\}/);
+
+  const calls = [];
+  const dialog = {
+    open: true,
+    close() {
+      this.open = false;
+      calls.push('dialog.close');
+    },
+  };
+  replaceGlobal(t, 'document', {
+    querySelector: selector => (selector === 'dialog.command-palette[open]' ? dialog : null),
+  });
+  selectPaletteCommand(
+    {
+      select: () => {
+        assert.equal(dialog.open, false, 'dialog must be closed before command.select() runs');
+        calls.push('select');
+      },
+    },
+    () => calls.push('close'),
+  );
+  assert.deepEqual(calls, ['dialog.close', 'close', 'select']);
+
+  const fallbackCalls = [];
+  const fallbackDialog = {
+    removeAttribute(attr) { fallbackCalls.push(['removeAttribute', attr]); },
+  };
+  replaceGlobal(t, 'document', {
+    querySelector: selector => (selector === 'dialog.command-palette[open]' ? fallbackDialog : null),
+  });
+  selectPaletteCommand({ select: () => fallbackCalls.push('select') }, () => fallbackCalls.push('close'));
+  assert.deepEqual(fallbackCalls, [['removeAttribute', 'open'], 'close', 'select']);
+});
+
+test('keyboard shortcut and roving focus modifier guards plus sidebar aria-expanded (#193)', async t => {
+  replaceGlobal(t, 'document', { querySelector: () => null });
+  const calls = [];
+  const toggle = () => calls.push('toggle');
+  const makeEvent = overrides => ({
+    key: 'k',
+    ctrlKey: true,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    defaultPrevented: false,
+    isComposing: false,
+    repeat: false,
+    preventDefault: () => calls.push('preventDefault'),
+    ...overrides,
+  });
+  for (const ignored of [
+    { defaultPrevented: true },
+    { isComposing: true },
+    { shiftKey: true },
+    { altKey: true },
+  ]) {
+    handlePaletteShortcut(makeEvent(ignored), toggle);
+  }
+  assert.deepEqual(calls, []);
+  handlePaletteShortcut(makeEvent({ repeat: true }), toggle);
+  assert.deepEqual(calls.splice(0), ['preventDefault']);
+
+  replaceGlobal(t, 'innerWidth', 1280);
+  let collapsedValue = '0';
+  replaceGlobal(t, 'localStorage', {
+    getItem: key => (key === 'mrk.sidebar.collapsed' ? collapsedValue : null),
+  });
+  const { App } = await import('../src/App.tsx');
+  for (const [stored, expectedExpanded] of [['0', 'true'], ['1', 'false']]) {
+    collapsedValue = stored;
+    const html = renderToStaticMarkup(h(App));
+    const button = html.match(/<button\b[^>]*shell-collapse-button[^>]*>/)?.[0];
+    assert.ok(button, 'missing shell-collapse-button');
+    assert.match(button, new RegExp(`aria-expanded="${expectedExpanded}"`));
+  }
+
+  const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(appSrc, /if \(event\.defaultPrevented \|\| event\.isComposing \|\| event\.repeat\) return;/);
+
+  for (const rel of [
+    '../src/app/AppShellChrome.tsx',
+    '../src/ui/tabs.tsx',
+    '../src/components/store-console/AppleStoreDashboard.tsx',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.match(
+      src,
+      /if \(event\.altKey \|\| event\.ctrlKey \|\| event\.metaKey \|\| event\.shiftKey\) return;/,
+      `missing modifier guard in ${rel}`,
+    );
+  }
 });
