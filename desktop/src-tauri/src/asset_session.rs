@@ -4413,13 +4413,13 @@ impl DocumentBinding {
         self.inner.bridge.diagnostics.ensure_idle()?;
         self.inner.bridge.register_picked_project(path)
     }
-    #[cfg(all(feature = "desktop-shell", not(any(target_os = "linux", target_os = "windows"))))]
+    #[cfg(all(feature = "desktop-shell", not(any(target_os = "linux", target_os = "macos", target_os = "windows"))))]
     pub(crate) fn compatibility_quit_begin(&self) -> bool {
         let mut state = self.lock();
         if state.compatibility_picker_pending || state.quit_pending { return false; }
         state.quit_pending = true; self.bump(&mut state); true
     }
-    #[cfg(all(feature = "desktop-shell", not(any(target_os = "linux", target_os = "windows"))))]
+    #[cfg(all(feature = "desktop-shell", not(any(target_os = "linux", target_os = "macos", target_os = "windows"))))]
     pub(crate) fn compatibility_quit_result(&self, accepted: bool) {
         let mut publisher = self.inner.android_registration_control.reserve(RegistrationPublisherKind::Quit, true).ok();
         {

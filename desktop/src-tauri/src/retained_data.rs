@@ -6,10 +6,18 @@
 //! confirmation token ``DELETE-MY-MOBILE-RELEASE-KIT-DATA`` for any write.
 use serde::Serialize;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) const APP_ID: &str = "dev.mobile-release-kit.desktop";
 pub(crate) const CONFIRM_TOKEN: &str = "DELETE-MY-MOBILE-RELEASE-KIT-DATA";
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+const REPLAY_DIR: &str = "mobile-release-kit";
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+const REPLAY_FILE: &str = "direct-delivery-replay.json";
+#[cfg(any(test, target_os = "windows"))]
+const MSIX_PACKAGE_FAMILY: &str = "Abdelrahmanfahmyawad.MobileReleaseKit_vgwanhnc69znr";
+#[cfg(any(test, all(target_os = "linux", any(feature = "desktop-shell", feature = "installed-cli"))))]
+const LINUX_VAULT_PURPOSE: &str = "vault-wrapping-key-v1";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,11 +43,131 @@ fn platform_credential_store() -> &'static str {
     { "Unsupported platform" }
 }
 
+fn has_parent_dir_component(path: &Path) -> bool {
+    path.components().any(|component| matches!(component, Component::ParentDir))
+}
+
+fn check_not_symlink_or_reparse(meta: &fs::Metadata, message: &'static str) -> Result<(), String> {
+    if meta.file_type().is_symlink() {
+        return Err(message.into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(message.into());
+        }
+    }
+    Ok(())
+}
+
+fn ensure_no_ancestor_symlinks(home: &Path, target: &Path) -> Result<(), String> {
+    if !home.is_absolute() || has_parent_dir_component(home) {
+        return Err("Profile root path is invalid".into());
+    }
+    if !target.is_absolute() || has_parent_dir_component(target) || !target.starts_with(home) {
+        return Err("Retained data path outside user profile layout".into());
+    }
+    let mut current = home.to_path_buf();
+    match fs::symlink_metadata(&current) {
+        Ok(meta) => {
+            check_not_symlink_or_reparse(&meta, "Refused symbolic link or reparse point in user profile root")?;
+            if !meta.is_dir() {
+                return Err("User profile root is not a directory".into());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("Failed to inspect user profile root".into()),
+    }
+    let rel = target
+        .strip_prefix(home)
+        .map_err(|_| "Retained data path outside user profile layout".to_string())?;
+    let mut components = rel.components().peekable();
+    while let Some(component) = components.next() {
+        current.push(component.as_os_str());
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                check_not_symlink_or_reparse(
+                    &meta,
+                    "Refused symbolic link or reparse point in retained data ancestry",
+                )?;
+                if components.peek().is_some() && !meta.is_dir() {
+                    return Err("Non-directory ancestor in retained data path".into());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => return Err("Failed to inspect retained data ancestry".into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn validate_confined_base(home: &Path, base: &Path, label: &str) -> Result<(), String> {
+    if !home.is_absolute()
+        || has_parent_dir_component(home)
+        || !base.is_absolute()
+        || has_parent_dir_component(base)
+        || !base.starts_with(home)
+        || base == home
+    {
+        return Err(format!("{label} outside user profile layout"));
+    }
+    ensure_no_ancestor_symlinks(home, base)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn resolve_confined_env_base(home: &Path, var: &str, fallback: &str) -> Result<PathBuf, String> {
+    let base = match std::env::var_os(var) {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => home.join(fallback),
+    };
+    validate_confined_base(home, &base, var)?;
+    Ok(base)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn normalize_windows_local_app_data(local: &Path) -> PathBuf {
+    if let Some(raw) = local.to_str() {
+        let redirect_suffix = format!("\\Packages\\{MSIX_PACKAGE_FAMILY}\\LocalCache\\Local");
+        if raw.len() > redirect_suffix.len() {
+            let start = raw.len() - redirect_suffix.len();
+            if raw.as_bytes()[start..].eq_ignore_ascii_case(redirect_suffix.as_bytes()) {
+                return PathBuf::from(&raw[..start]);
+            }
+        }
+    }
+    local.to_path_buf()
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_candidate_paths(home: &Path, local: &Path) -> Result<Vec<PathBuf>, String> {
+    validate_confined_base(home, local, "LOCALAPPDATA")?;
+    let host_local = normalize_windows_local_app_data(local);
+    if host_local != local {
+        validate_confined_base(home, &host_local, "LOCALAPPDATA")?;
+    }
+    let msix_root = host_local.join("Packages").join(MSIX_PACKAGE_FAMILY);
+    Ok(vec![
+        host_local.join(APP_ID),
+        host_local.join(REPLAY_DIR).join(REPLAY_FILE),
+        msix_root.join("LocalState").join(APP_ID),
+        msix_root.join("LocalCache").join("Local").join(APP_ID),
+        msix_root
+            .join("LocalCache")
+            .join("Local")
+            .join(REPLAY_DIR)
+            .join(REPLAY_FILE),
+    ])
+}
+
 fn candidate_locations() -> Result<(PathBuf, Vec<PathBuf>), String> {
     #[cfg(target_os = "macos")]
     {
         let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME directory is unavailable")?);
-        if !home.is_absolute() { return Err("HOME must be an absolute path".into()); }
+        if !home.is_absolute() || has_parent_dir_component(&home) {
+            return Err("HOME must be an absolute path without parent traversal".into());
+        }
         let mut paths = Vec::new();
         for domain in [APP_ID, "dev.mobile-release-kit.desktop.entry", "dev.mobile-release-kit.desktop.launcher"] {
             for dir in ["Application Support", "Caches", "WebKit", "HTTPStorages", "Saved Application State", "Logs", "Preferences"] {
@@ -54,26 +182,23 @@ fn candidate_locations() -> Result<(PathBuf, Vec<PathBuf>), String> {
                 }
             }
         }
+        let state_base = resolve_confined_env_base(&home, "XDG_STATE_HOME", ".local/state")?;
+        paths.push(state_base.join(REPLAY_DIR).join(REPLAY_FILE));
         return Ok((home, paths));
     }
     #[cfg(target_os = "linux")]
     {
         let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME directory is unavailable")?);
-        if !home.is_absolute() { return Err("HOME must be an absolute path".into()); }
-        let resolve = |var: &str, fallback: &str| -> Result<PathBuf, String> {
-            let base = match std::env::var_os(var) {
-                Some(v) if !v.is_empty() => PathBuf::from(v),
-                _ => home.join(fallback),
-            };
-            if !base.is_absolute() || !base.starts_with(&home) {
-                return Err(format!("{var} outside user profile layout"));
-            }
-            Ok(base.join(APP_ID))
-        };
+        if !home.is_absolute() || has_parent_dir_component(&home) {
+            return Err("HOME must be an absolute path without parent traversal".into());
+        }
         let paths = vec![
-            resolve("XDG_DATA_HOME", ".local/share")?,
-            resolve("XDG_CACHE_HOME", ".cache")?,
-            resolve("XDG_CONFIG_HOME", ".config")?,
+            resolve_confined_env_base(&home, "XDG_DATA_HOME", ".local/share")?.join(APP_ID),
+            resolve_confined_env_base(&home, "XDG_CACHE_HOME", ".cache")?.join(APP_ID),
+            resolve_confined_env_base(&home, "XDG_CONFIG_HOME", ".config")?.join(APP_ID),
+            resolve_confined_env_base(&home, "XDG_STATE_HOME", ".local/state")?
+                .join(REPLAY_DIR)
+                .join(REPLAY_FILE),
         ];
         return Ok((home, paths));
     }
@@ -81,51 +206,185 @@ fn candidate_locations() -> Result<(PathBuf, Vec<PathBuf>), String> {
     {
         let home = PathBuf::from(std::env::var_os("USERPROFILE").ok_or("USERPROFILE is unavailable")?);
         let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?);
-        if !home.is_absolute() || !local.is_absolute() || !local.starts_with(&home) {
-            return Err("Windows profile directory outside local profile layout".into());
-        }
-        return Ok((home, vec![local.join(APP_ID)]));
+        let paths = windows_candidate_paths(&home, &local)?;
+        return Ok((home, paths));
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     { Err("Unsupported platform".into()) }
 }
 
-fn ensure_no_symlinks_in_tree(path: &Path) -> Result<(), String> {
+fn inspect_safe_entry(path: &Path) -> Result<fs::Metadata, String> {
     let meta = fs::symlink_metadata(path).map_err(|_| "Failed to inspect retained data entry".to_string())?;
-    if meta.file_type().is_symlink() {
-        return Err("Refused symbolic link inside retained app data".into());
+    check_not_symlink_or_reparse(&meta, "Refused symbolic link or reparse point inside retained app data")?;
+    if !meta.is_dir() && !meta.is_file() {
+        return Err("Refused special filesystem entry inside retained app data".into());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return Err("Refused reparse point inside retained app data".into());
-        }
-    }
+    Ok(meta)
+}
+
+fn ensure_no_symlinks_in_tree(path: &Path) -> Result<(), String> {
+    let meta = inspect_safe_entry(path)?;
     if meta.is_dir() {
         for entry in fs::read_dir(path).map_err(|_| "Failed to list retained data directory".to_string())? {
             let entry = entry.map_err(|_| "Failed to read retained data directory entry".to_string())?;
             ensure_no_symlinks_in_tree(&entry.path())?;
         }
-    } else if !meta.is_file() {
-        return Err("Refused special filesystem entry inside retained app data".into());
     }
     Ok(())
 }
 
-fn remove_safe_tree(path: &Path) -> Result<(), String> {
-    ensure_no_symlinks_in_tree(path)?;
-    let meta = fs::symlink_metadata(path).map_err(|_| "Failed to inspect retained data entry".to_string())?;
+fn remove_safe_tree_inner(path: &Path) -> Result<(), String> {
+    let meta = inspect_safe_entry(path)?;
     if meta.is_dir() {
         for entry in fs::read_dir(path).map_err(|_| "Failed to list retained data directory".to_string())? {
             let entry = entry.map_err(|_| "Failed to read retained data entry".to_string())?;
-            remove_safe_tree(&entry.path())?;
+            remove_safe_tree_inner(&entry.path())?;
         }
         fs::remove_dir(path).map_err(|_| "Failed to remove retained data directory".to_string())?;
     } else {
         fs::remove_file(path).map_err(|_| "Failed to remove retained data file".to_string())?;
     }
     Ok(())
+}
+
+fn remove_safe_tree(path: &Path) -> Result<(), String> {
+    ensure_no_symlinks_in_tree(path)?;
+    remove_safe_tree_inner(path)
+}
+
+#[cfg(any(
+    test,
+    all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu",
+        any(feature = "desktop-shell", feature = "installed-cli")
+    )
+))]
+fn is_valid_linux_vault_key_attrs(attrs: &std::collections::HashMap<String, String>) -> bool {
+    fn valid_hex_id(value: Option<&String>) -> Option<&str> {
+        let s = value.map(String::as_str)?;
+        if s.len() == 32
+            && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && s.bytes().any(|b| b != b'0')
+        {
+            Some(s)
+        } else {
+            None
+        }
+    }
+    if attrs.get("application").map(String::as_str) != Some(APP_ID)
+        || attrs.get("purpose").map(String::as_str) != Some(LINUX_VAULT_PURPOSE)
+    {
+        return false;
+    }
+    match (valid_hex_id(attrs.get("vault-id")), valid_hex_id(attrs.get("generation-id"))) {
+        (Some(vault), Some(generation)) => vault != generation,
+        _ => false,
+    }
+}
+
+#[cfg(all(target_os = "linux", any(feature = "desktop-shell", feature = "installed-cli")))]
+fn run_bounded_async<F>(future: F) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>>,
+{
+    let bounded = async move {
+        tokio::time::timeout(std::time::Duration::from_secs(30), future)
+            .await
+            .map_err(|_| "Linux Secret Service vault key cleanup timed out".to_string())?
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.block_on(bounded)
+    } else {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "Failed to initialize runtime for Linux Secret Service cleanup".to_string())?;
+        runtime.block_on(bounded)
+    }
+}
+
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu",
+    any(feature = "desktop-shell", feature = "installed-cli")
+))]
+fn clear_linux_vault_wrapping_keys() -> Result<(), String> {
+    run_bounded_async(async {
+        let ss = secret_service::SecretService::connect(secret_service::EncryptionType::Plain)
+            .await
+            .map_err(|_| "Linux Secret Service could not be opened for vault key cleanup".to_string())?;
+        let query = std::collections::HashMap::from([
+            ("application", APP_ID),
+            ("purpose", LINUX_VAULT_PURPOSE),
+        ]);
+        let found = ss
+            .search_items(query.clone())
+            .await
+            .map_err(|_| "Linux Secret Service refused vault key search".to_string())?;
+        if !found.locked.is_empty() {
+            return Err(
+                "Linux Secret Service vault wrapping keys are locked; unlock the login keyring and retry"
+                    .into(),
+            );
+        }
+        for item in found.unlocked {
+            let attrs = item
+                .get_attributes()
+                .await
+                .map_err(|_| "Linux Secret Service refused vault key attribute inspection".to_string())?;
+            if !is_valid_linux_vault_key_attrs(&attrs) {
+                return Err("Unrecognized Linux Secret Service vault key item".into());
+            }
+            item.delete()
+                .await
+                .map_err(|_| "Linux Secret Service refused vault key removal".to_string())?;
+        }
+        let remaining = ss
+            .search_items(query)
+            .await
+            .map_err(|_| "Linux Secret Service refused vault key verification".to_string())?;
+        if !remaining.unlocked.is_empty() || !remaining.locked.is_empty() {
+            return Err("Linux Secret Service vault key cleanup incomplete".into());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(all(
+    target_os = "linux",
+    not(all(target_arch = "x86_64", target_env = "gnu")),
+    any(feature = "desktop-shell", feature = "installed-cli")
+))]
+fn clear_linux_vault_wrapping_keys() -> Result<(), String> {
+    run_bounded_async(async {
+        let mut cmd = tokio::process::Command::new("secret-tool");
+        cmd.args([
+            "clear",
+            "application",
+            APP_ID,
+            "purpose",
+            LINUX_VAULT_PURPOSE,
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+        let mut child = cmd
+            .spawn()
+            .map_err(|_| "Linux Secret Service vault key cleanup requires secret-tool".to_string())?;
+        let status = child
+            .wait()
+            .await
+            .map_err(|_| "Failed to execute Linux Secret Service vault key cleanup".to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Linux Secret Service refused vault key removal".into())
+        }
+    })
 }
 
 fn clear_platform_credentials() -> Result<(), String> {
@@ -137,16 +396,23 @@ fn clear_platform_credentials() -> Result<(), String> {
             "dev.mobile-release-kit.desktop/local-release/checkpoint/v1",
             "dev.mobile-release-kit.desktop.github",
         ] {
+            let mut cleared = false;
             for _ in 0..128 {
                 let output = std::process::Command::new("/usr/bin/security")
                     .args(["delete-generic-password", "-s", service])
                     .output()
                     .map_err(|_| "Failed to execute macOS Keychain cleanup".to_string())?;
                 match output.status.code() {
-                    Some(44) => break, // errSecItemNotFound
+                    Some(44) => {
+                        cleared = true;
+                        break;
+                    } // errSecItemNotFound
                     Some(0) => continue,
                     _ => return Err("macOS Keychain refused credential removal".into()),
                 }
+            }
+            if !cleared {
+                return Err("macOS Keychain cleanup exceeded item limit".into());
             }
         }
     }
@@ -161,6 +427,10 @@ fn clear_platform_credentials() -> Result<(), String> {
             Ok(()) | Err(os_keyring::Error::NoEntry) => {}
             Err(_) => return Err("OS credential store refused GitHub credential removal".into()),
         }
+    }
+    #[cfg(all(target_os = "linux", any(feature = "desktop-shell", feature = "installed-cli")))]
+    {
+        clear_linux_vault_wrapping_keys()?;
     }
     #[cfg(not(any(
         target_os = "macos",
@@ -224,8 +494,25 @@ fn run_with_locations(
             }
         },
     };
-    let mut existing = Vec::new();
+    let mut deduped = Vec::with_capacity(candidates.len());
     for path in candidates {
+        if !deduped.contains(&path) {
+            deduped.push(path);
+        }
+    }
+    let mut existing = Vec::new();
+    for path in deduped {
+        if let Err(err) = ensure_no_ancestor_symlinks(&home, &path) {
+            return RetainedDataReport {
+                mode,
+                status: "incomplete",
+                credential_store: platform_credential_store(),
+                present: Vec::new(),
+                removed: Vec::new(),
+                credentials_checked: false,
+                error: Some(err),
+            };
+        }
         if fs::symlink_metadata(&path).is_ok() {
             if let Err(err) = ensure_no_symlinks_in_tree(&path) {
                 return RetainedDataReport {
@@ -261,7 +548,7 @@ fn run_with_locations(
         }
         credentials_checked = true;
         for path in &existing {
-            if let Err(err) = remove_safe_tree(path) {
+            if let Err(err) = ensure_no_ancestor_symlinks(&home, path).and_then(|()| remove_safe_tree(path)) {
                 return RetainedDataReport {
                     mode,
                     status: "incomplete",
@@ -315,31 +602,166 @@ mod tests {
     fn dry_run_and_apply_preserve_project_files() {
         let scratch = Scratch::new();
         let app_dir = scratch.0.join(".local/share").join(APP_ID);
+        let replay_file = scratch.0.join(".local/state").join(REPLAY_DIR).join(REPLAY_FILE);
         let project_dir = scratch.0.join("my-project");
         fs::create_dir_all(app_dir.join("nested")).unwrap();
         fs::write(app_dir.join("nested/state.json"), b"{}").unwrap();
+        if let Some(parent) = replay_file.parent() {
+            assert!(fs::create_dir_all(parent).is_ok());
+        }
+        assert!(fs::write(&replay_file, b"{\"replays\":[]}").is_ok());
         fs::create_dir_all(&project_dir).unwrap();
         fs::write(project_dir.join("keep.txt"), b"safe").unwrap();
 
-        let dry = run_with_locations(false, Some((scratch.0.clone(), vec![app_dir.clone()])), || Ok(()));
+        let targets = vec![app_dir.clone(), replay_file.clone()];
+        let dry = run_with_locations(false, Some((scratch.0.clone(), targets.clone())), || Ok(()));
         assert_eq!(dry.status, "complete");
-        assert_eq!(dry.present.len(), 1);
+        assert_eq!(dry.present.len(), 2);
         assert!(app_dir.exists());
+        assert!(replay_file.exists());
 
         let failed_creds = run_with_locations(
             true,
-            Some((scratch.0.clone(), vec![app_dir.clone()])),
+            Some((scratch.0.clone(), targets.clone())),
             || Err("keyring locked".into()),
         );
         assert_eq!(failed_creds.status, "incomplete");
         assert!(!failed_creds.credentials_checked);
         assert!(app_dir.exists(), "Directories must not be deleted when credential removal fails");
+        assert!(replay_file.exists(), "Replay state must not be deleted when credential removal fails");
 
-        let applied = run_with_locations(true, Some((scratch.0.clone(), vec![app_dir.clone()])), || Ok(()));
+        let applied = run_with_locations(true, Some((scratch.0.clone(), targets)), || Ok(()));
         assert_eq!(applied.status, "complete");
         assert!(applied.credentials_checked);
-        assert_eq!(applied.removed.len(), 1);
+        assert_eq!(applied.removed.len(), 2);
         assert!(!app_dir.exists());
+        assert!(!replay_file.exists());
         assert_eq!(fs::read_to_string(project_dir.join("keep.txt")).unwrap(), "safe");
+    }
+
+    #[test]
+    fn rejects_parent_dir_traversal_and_home_root_escape() {
+        let scratch = Scratch::new();
+        let home = &scratch.0;
+        assert!(validate_confined_base(home, &home.join("x/../../outside"), "XDG_DATA_HOME").is_err());
+        assert!(validate_confined_base(home, &home.join("x/../project"), "LOCALAPPDATA").is_err());
+        assert!(validate_confined_base(home, home, "XDG_DATA_HOME").is_err());
+        assert!(validate_confined_base(home, Path::new("relative/dir"), "XDG_DATA_HOME").is_err());
+        assert!(validate_confined_base(home, &home.join(".local/share"), "XDG_DATA_HOME").is_ok());
+
+        let escaped = run_with_locations(
+            true,
+            Some((home.clone(), vec![home.join("x/../../outside").join(APP_ID)])),
+            || Ok(()),
+        );
+        assert_eq!(escaped.status, "incomplete");
+        assert!(!escaped.credentials_checked);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_ancestor_and_nested_symlinks_without_deleting_targets() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = Scratch::new();
+        let home = &scratch.0;
+        let outside = Scratch::new();
+        let outside_keep = outside.0.join("important.txt");
+        assert!(fs::write(&outside_keep, b"preserve").is_ok());
+
+        // Symlinked ancestor directory under home must be rejected by validate_confined_base
+        // and by run_with_locations before credential cleanup or deletion.
+        let linked_cache = home.join(".cache");
+        assert!(symlink(&outside.0, &linked_cache).is_ok());
+        assert!(validate_confined_base(home, &linked_cache, "XDG_CACHE_HOME").is_err());
+
+        let good_dir = home.join(".local/share").join(APP_ID);
+        assert!(fs::create_dir_all(&good_dir).is_ok());
+        let keep_marker = good_dir.join("marker.txt");
+        assert!(fs::write(&keep_marker, b"stay").is_ok());
+        let report = run_with_locations(
+            true,
+            Some((home.clone(), vec![good_dir.clone(), linked_cache.join(APP_ID)])),
+            || panic!("credentials must not be touched when an ancestor symlink is detected"),
+        );
+        assert_eq!(report.status, "incomplete");
+        assert!(!report.credentials_checked);
+        assert!(keep_marker.exists());
+        assert!(outside_keep.exists());
+
+        // Direct remove_safe_tree on a nested tree containing a symlink must refuse
+        // without deleting sibling files or the symlink target.
+        let nested_sibling = good_dir.join("a/b/c/keep.txt");
+        assert!(fs::create_dir_all(good_dir.join("a/b/c")).is_ok());
+        assert!(fs::write(&nested_sibling, b"still-here").is_ok());
+        let nested_link = good_dir.join("a/b/escape");
+        assert!(symlink(&outside.0, &nested_link).is_ok());
+        assert!(remove_safe_tree(&good_dir).is_err());
+        assert!(nested_sibling.exists());
+        assert!(outside_keep.exists());
+
+        // Removing the symlink allows linear remove_safe_tree to remove the entire tree.
+        assert!(fs::remove_file(&nested_link).is_ok());
+        assert!(remove_safe_tree(&good_dir).is_ok());
+        assert!(!good_dir.exists());
+        assert!(outside_keep.exists());
+    }
+
+    #[test]
+    fn windows_candidate_paths_cover_msix_and_replay_and_normalize_redirect() {
+        let scratch = Scratch::new();
+        let home = &scratch.0;
+        let local = home.join("AppData/Local");
+        let Ok(paths) = windows_candidate_paths(home, &local) else {
+            panic!("confined local path should be accepted");
+        };
+        let msix = local.join("Packages").join(MSIX_PACKAGE_FAMILY);
+        assert_eq!(
+            paths,
+            vec![
+                local.join(APP_ID),
+                local.join(REPLAY_DIR).join(REPLAY_FILE),
+                msix.join("LocalState").join(APP_ID),
+                msix.join("LocalCache").join("Local").join(APP_ID),
+                msix.join("LocalCache").join("Local").join(REPLAY_DIR).join(REPLAY_FILE),
+            ]
+        );
+
+        let redirected = format!(
+            "C:\\Users\\alice\\AppData\\Local\\packages\\{}\\localcache\\local",
+            MSIX_PACKAGE_FAMILY.to_ascii_lowercase()
+        );
+        assert_eq!(
+            normalize_windows_local_app_data(Path::new(&redirected)),
+            PathBuf::from(r"C:\Users\alice\AppData\Local")
+        );
+        // Non-ASCII path longer than 78 bytes must never panic when checking redirect suffix.
+        let unicode_local = Path::new("C:\\Users\\日本語の長いユーザー名テスト環境アプリケーション設定フォルダ\\AppData\\Local");
+        assert_eq!(normalize_windows_local_app_data(unicode_local), unicode_local.to_path_buf());
+    }
+
+    #[test]
+    fn linux_vault_key_attrs_require_valid_distinct_hex_ids() {
+        let valid = std::collections::HashMap::from([
+            ("application".to_string(), APP_ID.to_string()),
+            ("purpose".to_string(), LINUX_VAULT_PURPOSE.to_string()),
+            ("vault-id".to_string(), "a".repeat(32)),
+            ("generation-id".to_string(), "b".repeat(32)),
+        ]);
+        assert!(is_valid_linux_vault_key_attrs(&valid));
+
+        for (key, value) in [
+            ("application", "other.app".to_string()),
+            ("purpose", "other-purpose".to_string()),
+            ("vault-id", "0".repeat(32)),
+            ("generation-id", "0".repeat(32)),
+            ("generation-id", "a".repeat(32)),
+            ("vault-id", "A".repeat(32)),
+            ("vault-id", "short".to_string()),
+        ] {
+            let mut mutated = valid.clone();
+            mutated.insert(key.to_string(), value);
+            assert!(!is_valid_linux_vault_key_attrs(&mutated), "expected refusal for {key}");
+        }
     }
 }

@@ -26,21 +26,26 @@ class CleanupTests(unittest.TestCase):
         (self.project / "key").write_text("keep")
 
     def test_platform_directory_rosters(self):
-        self.assertEqual(clean.locations("win32", self.home, {}, self.local), [self.local / clean.APP])
+        self.assertEqual(
+            clean.locations("win32", self.home, {}, self.local),
+            [self.local / clean.APP, self.local / clean.REPLAY_FILE],
+        )
         paths = clean.locations("darwin", self.home, {})
-        self.assertEqual(len(paths), 24)
+        self.assertEqual(len(paths), 25)
         for domain in (clean.APP, clean.APP+".entry", clean.APP+".launcher"):
             for filename in ("Preferences/"+domain+".plist", "Saved Application State/"+domain+".savedState",
                              "HTTPStorages/"+domain+".binarycookies"):
                 self.assertIn(self.home / "Library" / filename, paths)
+        self.assertIn(self.home / ".local/state" / clean.REPLAY_FILE, paths)
         paths = clean.locations("linux", self.home, {"XDG_DATA_HOME": str(self.home / "storage")})
         self.assertEqual(paths, [self.home/"storage"/clean.APP, self.home/".cache"/clean.APP,
-                                 self.home/".config"/clean.APP])
+                                 self.home/".config"/clean.APP, self.home/".local/state"/clean.REPLAY_FILE])
 
     def test_refuses_relative_external_nested_or_traversal_roots(self):
-        for value in ("relative", "/", str(self.home/"x/../project"), str(self.home/".cache"/clean.APP/"nested")):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                clean.locations("linux", self.home, {"XDG_DATA_HOME": value})
+        for var in ("XDG_DATA_HOME", "XDG_STATE_HOME"):
+            for value in ("relative", "/", str(self.home/"x/../project"), str(self.home/".cache"/clean.APP/"nested")):
+                with self.subTest(var=var, value=value), self.assertRaises(ValueError):
+                    clean.locations("linux", self.home, {var: value})
         with self.assertRaises(ValueError):
             clean.locations("unknown", self.home, {})
 
@@ -161,3 +166,52 @@ class CleanupTests(unittest.TestCase):
         with patch.object(clean.subprocess, "run", side_effect=returns) as run, self.assertRaises(ValueError):
             clean.credentials("darwin")
         self.assertEqual([c.args[0][-1] for c in run.call_args_list], [clean.SERVICES[0], *clean.SERVICES])
+        self.assertTrue(all(c.kwargs.get("timeout") == clean.SUBPROCESS_TIMEOUT_SECONDS for c in run.call_args_list))
+
+    def test_mac_keychain_loop_caps_at_128_iterations_and_fails_closed(self):
+        with patch.object(clean.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run, \
+                self.assertRaisesRegex(ValueError, "maximum deletion limit"):
+            clean.credentials("darwin")
+        self.assertEqual(run.call_count, clean.MAX_KEYCHAIN_DELETIONS)
+        self.assertTrue(all(c.kwargs.get("timeout") == clean.SUBPROCESS_TIMEOUT_SECONDS for c in run.call_args_list))
+
+    def test_replay_file_is_removed_and_directory_type_is_refused(self):
+        for platform, replay in (
+            ("linux", self.home / ".local/state" / clean.REPLAY_FILE),
+            ("darwin", self.home / ".local/state" / clean.REPLAY_FILE),
+            ("win32", self.local / clean.REPLAY_FILE),
+        ):
+            with self.subTest(platform=platform):
+                replay.parent.mkdir(parents=True, exist_ok=True)
+                replay.write_text('{"entries":[]}')
+                rc, report = self.invoke(platform, "--confirm", clean.TOKEN)
+                self.assertEqual(rc, 0, report)
+                self.assertIn(str(replay.relative_to(self.home)), report["removed"])
+                self.assertFalse(replay.exists())
+
+        wrong_type = self.home / ".local/state" / clean.REPLAY_FILE
+        wrong_type.mkdir(parents=True, exist_ok=True)
+        rc, report = self.invoke("linux", "--confirm", clean.TOKEN)
+        self.assertEqual(rc, 1, report)
+        self.assertTrue(wrong_type.is_dir())
+
+    def test_secret_tool_and_mac_gate_use_bounded_timeout(self):
+        with patch.dict(sys.modules, {"secretstorage": None}), \
+                patch.object(clean.shutil, "which", return_value="/usr/bin/secret-tool"), \
+                patch.object(clean.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            clean.credentials("linux")
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(all(c.kwargs.get("timeout") == clean.SUBPROCESS_TIMEOUT_SECONDS for c in run.call_args_list))
+
+        output = StringIO()
+        cleanup = clean.cleanup
+        with patch.object(clean, "user_folders", return_value=(self.home, self.local)), \
+                patch.object(clean, "cleanup", side_effect=lambda a, r: cleanup(a, r, "darwin")), \
+                patch.dict(os.environ, {}, clear=True), \
+                patch.object(clean, "credentials"), \
+                patch.object(clean.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run, \
+                redirect_stdout(output):
+            rc = clean.main(["--confirm", clean.TOKEN, "--json"])
+        self.assertEqual(rc, 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs.get("timeout"), clean.SUBPROCESS_TIMEOUT_SECONDS)

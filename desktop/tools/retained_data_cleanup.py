@@ -13,6 +13,9 @@ import sys
 
 APP = "dev.mobile-release-kit.desktop"
 TOKEN = "DELETE-MY-MOBILE-RELEASE-KIT-DATA"
+REPLAY_FILE = Path("mobile-release-kit") / "direct-delivery-replay.json"
+SUBPROCESS_TIMEOUT_SECONDS = 30
+MAX_KEYCHAIN_DELETIONS = 128
 MAC_GATE = Path(__file__).resolve().parents[1] / "macos-installed-inputs/uninstaller/removal-data-v1.sh"
 SERVICES = (
     APP + "/vault/wrapping-key/v1",
@@ -45,12 +48,14 @@ def locations(platform, home, env, local=None):
                 paths.append(home / "Library" / directory / (domain + suffix))
                 if directory == "HTTPStorages":
                     paths.append(home / "Library" / directory / (domain + ".binarycookies"))
+        paths.append(Path(env.get("XDG_STATE_HOME") or home / ".local/state") / REPLAY_FILE)
     elif platform == "linux":
         paths = [Path(env.get(var) or home / default) / APP for var, default in (
             ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache"),
             ("XDG_CONFIG_HOME", ".config"))]
+        paths.append(Path(env.get("XDG_STATE_HOME") or home / ".local/state") / REPLAY_FILE)
     elif platform == "win32" and local:
-        paths = [local / APP]
+        paths = [local / APP, local / REPLAY_FILE]
     else:
         raise ValueError("Unsupported platform")
     roots = list(dict.fromkeys(paths))
@@ -164,7 +169,7 @@ def windows_entry(path, apply):
 def visit(path, apply, home, expected=None):
     def admit(st):
         check_entry(st)
-        regular = path.suffix in (".plist", ".binarycookies")
+        regular = path.suffix in (".plist", ".binarycookies") or path.name == "direct-delivery-replay.json"
         require(stat.S_ISREG(st.st_mode) if regular else stat.S_ISDIR(st.st_mode), "Unexpected target type")
         require(expected is None or os.path.samestat(st, expected), "Previewed target changed")
         return st
@@ -209,12 +214,17 @@ def visit(path, apply, home, expected=None):
 def credentials(platform):
     if platform == "darwin":
         for service in SERVICES:
-            while True:
-                result = subprocess.run(["/usr/bin/security", "delete-generic-password", "-s", service],
-                                        capture_output=True)
+            for _ in range(MAX_KEYCHAIN_DELETIONS):
+                result = subprocess.run(
+                    ["/usr/bin/security", "delete-generic-password", "-s", service],
+                    capture_output=True,
+                    timeout=SUBPROCESS_TIMEOUT_SECONDS,
+                )
                 if result.returncode == 44:  # errSecItemNotFound
                     break
                 require(result.returncode == 0, "Keychain refused cleanup")
+            else:
+                raise ValueError("Keychain cleanup exceeded maximum deletion limit")
     elif platform == "linux":
         # The app creates wrapping keys in the login collection. Do not fetch
         # secret bytes or enumerate unrelated items in the user's keyring.
@@ -227,7 +237,7 @@ def credentials(platform):
                 argv = [secret_tool, "clear"]
                 for k, v in attrs.items():
                     argv.extend([k, v])
-                res = subprocess.run(argv, capture_output=True)
+                res = subprocess.run(argv, capture_output=True, timeout=SUBPROCESS_TIMEOUT_SECONDS)
                 require(res.returncode == 0, "secret-tool refused keyring cleanup")
             return
         with closing(secretstorage.dbus_init()) as bus:
@@ -323,8 +333,13 @@ def cleanup(apply, report, platform=None):
                                   "win32": "Windows Credential Manager"}[platform]
     if apply:
         if platform == "darwin":
-            subprocess.run(["/bin/sh", str(MAC_GATE), "--check-removal"], check=True,
-                           env={"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}, capture_output=True)
+            subprocess.run(
+                ["/bin/sh", str(MAC_GATE), "--check-removal"],
+                check=True,
+                env={"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+                capture_output=True,
+                timeout=SUBPROCESS_TIMEOUT_SECONDS,
+            )
         credentials(platform)
         report["credentials_checked"] = True
         for path, original in found.items():
