@@ -477,6 +477,15 @@ async fn serve_exchange<'a>(stream: &mut ServerStream, service: &ApplicationServ
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
     {
+        // Drain-check both mio's userspace read-ahead buffer (try_read) and any bytes
+        // still queued in NPFS (PeekNamedPipe) so trailing bytes are always rejected.
+        let mut extra = [0u8; 1];
+        match stream.try_read(&mut extra) {
+            Ok(0) => {}
+            Ok(_) => return Err(Error::InvalidRequest),
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => return Err(Error::Unavailable),
+        }
         if ntfs_private::pipe_has_unread_bytes(stream.as_raw_handle() as isize)
             .map_err(|_| Error::Unavailable)?
         {

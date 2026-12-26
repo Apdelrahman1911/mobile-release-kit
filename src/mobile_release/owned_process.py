@@ -422,6 +422,13 @@ def _run_owned_windows(
                 cancellation.lifetime_ledger._command_contained = False
         raise
     finally:
+        if proc is not None and not threads:
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
         if job is not None:
             job.close()
 

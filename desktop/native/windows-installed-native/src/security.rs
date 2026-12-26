@@ -10,6 +10,8 @@ use windows_sys::Win32::System::SystemServices as SS;
 pub struct Sid { bytes: Vec<u8> }
 impl Sid {
     pub fn bytes(&self) -> &[u8] { &self.bytes }
+    #[cfg(feature = "qualification-result")]
+    pub(crate) fn inert_empty() -> Self { Self { bytes: Vec::new() } }
     fn is(&self, authority: u8, sub: &[u32]) -> bool {
         self.bytes.len() == 8 + sub.len() * 4 && self.bytes[0] == 1 && self.bytes[1] as usize == sub.len()
             && self.bytes[2..8] == [0, 0, 0, 0, 0, authority]

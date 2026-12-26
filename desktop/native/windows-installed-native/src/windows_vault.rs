@@ -325,8 +325,7 @@ impl WindowsDpapiVault {
             return Err(VaultError::Bounds);
         }
         let mut ciphertext = Vec::with_capacity(key.size as usize);
-        let read_res = file
-            .by_ref()
+        let read_res = std::io::Read::by_ref(&mut file)
             .take(MAX_CIPHERTEXT_BYTES as u64 + 1)
             .read_to_end(&mut ciphertext);
         let close_res = ntfs_private::close_file(file);
