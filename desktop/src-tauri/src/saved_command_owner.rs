@@ -34,7 +34,7 @@ use crate::android_upload_key_protocol as upload_wire;
 mod tool_acquisition;
 #[cfg(all(test, debug_assertions, feature="desktop-shell", feature="custom-protocol", feature="macos-installed-observation", not(feature="development-runtime"), not(feature="ubuntu-runtime-publisher"), not(feature="macos-installed-installer"), target_os="macos", target_pointer_width="64", any(target_arch="aarch64", target_arch="x86_64")))]
 pub(crate) use tool_acquisition::observation::Sample as InstalledToolSetupSample;
-pub(crate) use tool_acquisition::{Admitted as ToolAcquisitionAdmitted, Census as ToolAcquisitionCensus, SourceNomination as ToolSourceNomination};
+pub(crate) use tool_acquisition::{Census as ToolAcquisitionCensus, SourceNomination as ToolSourceNomination};
 #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"),not(feature="macos-android-registration-helper")))]
 pub(crate) use tool_acquisition::SourceGate as ToolAcquisitionSourceGate;
 
@@ -89,7 +89,6 @@ pub(crate) use android_catalog::{ArtifactToolLoan,ExecuteToolLoan};
 mod android_sources;
 #[path = "saved_command_artifact_inputs.rs"]
 mod artifact_inputs;
-pub(crate) use artifact_inputs::{ArtifactCensus,Loan as ArtifactSelectionLoan,ArtifactAdmitted};
 #[path = "saved_command_android_registration.rs"]
 mod android_registration;
 pub(crate) type AndroidRegistrationSnapshot = android_registration::Snapshot;

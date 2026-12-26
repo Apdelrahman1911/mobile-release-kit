@@ -1,7 +1,9 @@
 //! Closed one-request/one-response protocol. No generic process or method IPC.
 use std::io;
 use serde::{de::DeserializeSeed, Deserialize, Serialize};
-use serde_json::{Map, Value};
+#[cfg(test)]
+use serde_json::Map;
+use serde_json::Value;
 use crate::error::BridgeError;
 
 include!("protocol_version.rs");
@@ -102,6 +104,7 @@ pub(crate) fn strict_configuration_agent_frame_json(bytes: &[u8]) -> Result<Valu
 
 // Fixed native VersionAllocations state only. No renderer namespace/decoder
 // selection and no widening of the ordinary passive protocol's limits.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn strict_version_allocation_state_json(bytes: &[u8]) -> Result<Value, BridgeError> {
     if bytes.len() > 1024 * 1024 {
         return Err(BridgeError::protocol());
@@ -113,6 +116,7 @@ pub(crate) fn strict_version_allocation_state_json(bytes: &[u8]) -> Result<Value
 // The original full Snapshot is retained by its caller before this parse.
 // A smaller node cap bounds hostile tiny-container expansion before canonical
 // roundtrips; ordinary/recovery decoding above remains 1MiB / 50,000 nodes.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn strict_version_enrollment_state_json(bytes: &[u8]) -> Result<Value, BridgeError> {
     let limit = || BridgeError::new("version_enrollment_state_limit", "The saved counter state exceeds this bounded connection path.");
     if bytes.len() > 256 * 1024 { return Err(limit()); }

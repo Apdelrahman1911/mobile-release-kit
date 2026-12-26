@@ -79,6 +79,7 @@ macro_rules! fixture_result {
         if let Some(observed) = $observed { observed.$method($result); }
     };
 }
+#[cfg(target_os = "linux")]
 macro_rules! gtk_fixture {
     ($call:expr, $kind:ident, $detail:expr) => {
         #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -1668,11 +1669,11 @@ async fn release_version_observe(webview: Webview, request: tauri::ipc::Request<
 #[tauri::command]
 async fn metadata_text_observe(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<metadata_text_wire::Observation, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    let _window=edit_window(&webview)?;
     let body = request_body(&request)?;
     if request_body(&request)?.get("intent").and_then(Value::as_str)==Some("agent-metadata-text"){
         #[cfg(any(target_os="linux",target_os="macos"))]
-        {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_read(window,args.origin).await;}
+        {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_read(_window,args.origin).await;}
         #[cfg(not(any(target_os="linux",target_os="macos")))]
         return Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."));
     }
@@ -1969,7 +1970,7 @@ async fn revoke_agent_upload_key(webview:Webview,request:tauri::ipc::Request<'_>
 #[tauri::command]
 async fn agent_version_edit_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {
         let body=version_edit_agent_request_body(request.body())?;
@@ -1978,7 +1979,7 @@ async fn agent_version_edit_status(webview:Webview,request:tauri::ipc::Request<'
         let args=crate::asset_session::agent_version_edit::status_request(body)?;serde_json::to_value(state.document.agent_version_edit_status(args.as_ref())?).map_err(|_|BridgeError::protocol())
     }
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Version delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Version delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_version_edit_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2007,11 +2008,11 @@ async fn revoke_agent_version_edit(webview:Webview,request:tauri::ipc::Request<'
 #[tauri::command]
 async fn agent_initialization_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Initialization delegation has no fixture admission."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=edit_commands::agent_initialization_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_initialization_status(q.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Initialization delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Initialization delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_initialization(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2035,11 +2036,11 @@ async fn revoke_agent_initialization(webview:Webview,request:tauri::ipc::Request
 #[tauri::command]
 async fn agent_workflow_edit_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("WorkflowEdit delegation has no fixture admission."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=edit_commands::agent_workflow_edit_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_workflow_edit_status(q.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("WorkflowEdit delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("WorkflowEdit delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_workflow_edit(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2063,11 +2064,11 @@ async fn revoke_agent_workflow_edit(webview:Webview,request:tauri::ipc::Request<
 #[tauri::command]
 async fn agent_configuration_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let origin=edit_commands::agent_configuration_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_configuration_status(origin.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_configuration_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2182,11 +2183,11 @@ async fn revoke_agent_metadata_images(webview:Webview,request:tauri::ipc::Reques
 #[tauri::command]
 async fn agent_metadata_text_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let origin=metadata_text_commands::agent_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_metadata_text_status(origin.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_metadata_text_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2227,7 +2228,7 @@ async fn agent_version_reserve_review_status(webview:Webview,request:tauri::ipc:
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=crate::asset_session::decode_agent_version_reserve_review_status(raw)?;serde_json::to_value(state.document.agent_version_reserve_review_status(window,q.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,raw);Err(BridgeError::invalid())}
+    {let _=(window,raw,state);Err(BridgeError::invalid())}
 }
 #[tauri::command]
 async fn cancel_agent_version_reserve_review(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2236,7 +2237,7 @@ async fn cancel_agent_version_reserve_review(webview:Webview,request:tauri::ipc:
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=crate::asset_session::decode_agent_version_reserve_review_status(raw)?.ok_or_else(BridgeError::invalid)?;serde_json::to_value(state.document.cancel_agent_version_reserve_review(window,&q)?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,raw);Err(BridgeError::invalid())}
+    {let _=(window,raw,state);Err(BridgeError::invalid())}
 }
 #[tauri::command]
 async fn allow_agent_version_reserve(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
@@ -2414,6 +2415,7 @@ async fn revoke_agent_git_remote(webview: Webview, request: tauri::ipc::Request<
 }
 // The largest action is the original bounded copied Doctor draft. RAW only;
 // Tauri JSON has already lost duplicate-field evidence and is not accepted.
+#[cfg(any(target_os="linux",target_os="macos"))]
 fn tool_setup_request_bytes<'a>(request:&'a tauri::ipc::Request<'_>)->Result<&'a [u8],BridgeError>{
     match request.body(){tauri::ipc::InvokeBody::Raw(bytes) if bytes.len()<=crate::environment_diagnostics_protocol::REQUEST_LIMIT=>Ok(bytes),_=>Err(BridgeError::invalid())}
 }
@@ -3154,7 +3156,7 @@ async fn version_reserve_status(webview: Webview, request: tauri::ipc::Request<'
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { Ok(state.document.version_reserve_status()) }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { Err(crate::version_reserve_protocol::unavailable()) }
+    { let _ = state; Err(crate::version_reserve_protocol::unavailable()) }
 }
 #[tauri::command]
 async fn version_reserve_review(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
@@ -3168,7 +3170,7 @@ async fn version_reserve_review(webview: Webview, request: tauri::ipc::Request<'
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { state.document.review_version_reservation(input).await }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = input; Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
+    { let _ = (input, state); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
 }
 #[tauri::command]
 async fn version_reserve_start(app: tauri::AppHandle, webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
@@ -3182,7 +3184,7 @@ async fn version_reserve_start(app: tauri::AppHandle, webview: Webview, request:
         state.document.reserve_version(&project_id, &review_id, &location).await
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = (app, project_id, review_id); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
+    { let _ = (app, project_id, review_id, state); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
 }
 #[tauri::command]
 async fn version_reserve_cancel(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
@@ -3192,7 +3194,7 @@ async fn version_reserve_cancel(webview: Webview, request: tauri::ipc::Request<'
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { state.document.cancel_version_reserve(&id) }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = id; Err(crate::version_reserve_protocol::unavailable()) }
+    { let _ = (id, state); Err(crate::version_reserve_protocol::unavailable()) }
 }
 #[tauri::command]
 async fn version_reserve_edit(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<ReleaseVersionEditStatus, BridgeError> {
@@ -3202,7 +3204,7 @@ async fn version_reserve_edit(webview: Webview, request: tauri::ipc::Request<'_>
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { state.document.edit_reserved_version(&project_id, &reservation_id) }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = (project_id, reservation_id); Err(crate::version_reserve_protocol::unavailable()) }
+    { let _ = (project_id, reservation_id, state); Err(crate::version_reserve_protocol::unavailable()) }
 }
 
 fn git_read_command(name: &str, webview: &Webview, request: &tauri::ipc::Request<'_>) -> Result<crate::git_read_protocol::Command, BridgeError> {
@@ -3983,7 +3985,7 @@ async fn upload_key_status(webview: Webview, request: tauri::ipc::Request<'_>, s
         serde_json::to_value(state.document.upload_key_status(args)?).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
-    { let _ = request; Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
 async fn upload_key_prepare(webview: Webview, app: tauri::AppHandle, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, AssetError> {
@@ -3998,7 +4000,7 @@ async fn upload_key_prepare(webview: Webview, app: tauri::AppHandle, request: ta
         serde_json::to_value(result).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
-    { let _ = (app, request); Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (app, request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
 async fn upload_key_create(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, AssetError> {
@@ -4010,7 +4012,7 @@ async fn upload_key_create(webview: Webview, request: tauri::ipc::Request<'_>, s
         serde_json::to_value(state.document.create_upload_key(args)?).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
-    { let _ = request; Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 
 #[tauri::command]
@@ -4023,7 +4025,7 @@ async fn upload_key_recover(webview: Webview, request: tauri::ipc::Request<'_>, 
         serde_json::to_value(state.document.recover_upload_key(args)?).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
-    { let _ = request; Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 
 #[tauri::command]
@@ -4034,7 +4036,7 @@ async fn vault_backup_export(webview: Webview, app: tauri::AppHandle, request: t
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     { state.document.choose_credential_backup_export(app, args.context_revision, args.record) }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-    { let _ = (app, args); Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (app, args, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
 async fn vault_backup_import(webview: Webview, app: tauri::AppHandle, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<AssetStatus, AssetError> {
@@ -4044,7 +4046,7 @@ async fn vault_backup_import(webview: Webview, app: tauri::AppHandle, request: t
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     { state.document.choose_credential_backup_import(app, args.context_revision) }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-    { let _ = (app, args); Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (app, args, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 
 #[tauri::command]

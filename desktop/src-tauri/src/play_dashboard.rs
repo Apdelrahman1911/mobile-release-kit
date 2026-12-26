@@ -17,7 +17,6 @@ use zeroize::Zeroizing;
 use crate::error::BridgeError;
 use crate::runtime::VerifiedRuntime;
 
-pub(crate) const COMMAND: &str = "play_dashboard";
 const REQUEST_LIMIT: usize = 64 * 1024;
 const SERVICE_ACCOUNT_LIMIT: usize = 16 * 1024;
 const ADC_LIMIT: usize = 64 * 1024;

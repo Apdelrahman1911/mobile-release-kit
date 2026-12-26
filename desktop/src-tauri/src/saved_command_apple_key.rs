@@ -6,7 +6,7 @@
 use super::*;
 use crate::{
     apple_provisioning_journal::{
-        CertificateOriginalReservation, KeyDisposition, KeyGeneration, KeyJournalAck,
+        CertificateOriginalReservation, KeyGeneration, KeyJournalAck,
         KeyOriginalReservation, KeyOutputMetadata, NativeSettlement, ProfileSaveState,
     },
     apple_provisioning_protocol as wire,
@@ -632,26 +632,6 @@ impl AppleKeySavePermit {
             .checked_add(self.output.frame_sha256.capacity())?
             .checked_add(self.output.csr_sha256.capacity())?
             .checked_add(self.output.public_key_sha256.capacity())
-    }
-}
-
-/// Local keySaved DATA can be exposed only after full original settlement.
-/// It is deliberately not a fresh key loan or a public CSR/POST capability.
-pub(crate) struct AppleKeySavedAck {
-    parent: Weak<AppleKeySession>,
-    reservation: Arc<KeyOriginalReservation>,
-    output: KeyOutputMetadata,
-}
-impl AppleKeySavedAck {
-    pub(crate) fn matches(&self, reference: &KeyReference) -> bool {
-        self.parent.upgrade().is_some_and(|parent| {
-            parent.all_jobs_joined.load(Ordering::SeqCst)
-                && parent.private_drained.load(Ordering::SeqCst)
-                && parent.clock.completed()
-                && parent.saved_reference.get() == Some(reference)
-                && parent.output.get() == Some(&self.output)
-                && *reference == self.reservation.intent().destination
-        })
     }
 }
 

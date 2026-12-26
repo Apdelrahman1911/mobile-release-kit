@@ -1151,9 +1151,6 @@ impl SourceResources {
     pub(super) fn before_go_pending(&self) -> bool {
         self.posts[0].handle.is_some() && !self.posts[0].failed
     }
-    pub(super) async fn join_before_go(&mut self) -> Result<Result<(), BridgeError>, tokio::task::JoinError> {
-        join_slot(&mut self.posts[0].handle).await
-    }
     pub(super) fn request_before_go(&mut self, reply: oneshot::Sender<Result<(), BridgeError>>, owner: &Arc<Owner>) {
         if self.posts[0].ack.is_some() || self.posts[0].entered {
             let error = BridgeError::cleanup_unknown();

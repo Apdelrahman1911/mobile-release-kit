@@ -12,7 +12,6 @@ pub(crate) const BODY_LIMIT: u64 = 32 * 1024 * 1024;
 pub(crate) const METADATA_LIMIT: u64 = 256 * 1024;
 pub(crate) const COMMAND_LIMIT: u64 = 64 * 1024;
 pub(crate) const COMMIT_LIMIT: usize = 64;
-pub(crate) const STAGING_RESERVE: usize = 80 * 1024 * 1024;
 pub(crate) const ACTION_KEYS: &[&str] = &[
     "kind",
     "expectedRevision",

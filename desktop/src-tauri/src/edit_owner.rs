@@ -210,6 +210,7 @@ impl InstalledEditSlots {
             EditDomain::ReleaseVersion => Some(Self::ReleaseVersion(ReleaseVersionRuntimeSlots::new())),
             #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             EditDomain::MetadataImages => Some(Self::MetadataImages(MetadataImagesRuntimeSlots::new())),
+            #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             _ => None,
         }
     }
@@ -2328,12 +2329,12 @@ impl EditOwner {
             .map_err(|error| image_open_admission_error(recovery, claimed, error))
     }
     fn open_domain_attempt(&self, supplied: Option<&RegistrationPublisher>, window: &str, project_id: String, root: PathBuf, domain: EditDomain,
-        registration: Option<RegisteredEditRoot>, mut ticket: Option<RegisteredOpenTicket>, metadata: Option<metadata_wire::Context>,
+        registration: Option<RegisteredEditRoot>, ticket: Option<RegisteredOpenTicket>, metadata: Option<metadata_wire::Context>,
         images: Option<ImageOpen>, claimed: &mut bool) -> Result<DomainStatus, BridgeError> {
         self.open_domain_attempt_agent(supplied,window,project_id,root,domain,registration,ticket,metadata,images,claimed,None)
     }
     fn open_domain_attempt_agent(&self, supplied: Option<&RegistrationPublisher>, window: &str, project_id: String, root: PathBuf, domain: EditDomain,
-        registration: Option<RegisteredEditRoot>, mut ticket: Option<RegisteredOpenTicket>, metadata: Option<metadata_wire::Context>,
+        registration: Option<RegisteredEditRoot>, ticket: Option<RegisteredOpenTicket>, metadata: Option<metadata_wire::Context>,
         images: Option<ImageOpen>, claimed: &mut bool, agent_configuration: Option<Arc<ConfigurationAgentLink>>) -> Result<DomainStatus, BridgeError> {
         if agent_configuration.is_some() && (domain!=EditDomain::Configuration||ticket.is_some()||registration.is_some()){return Err(invalid_owner());}
         let mut publication = self.inner.publication(supplied, false)?;
@@ -2361,6 +2362,8 @@ impl EditOwner {
         if ticket.as_ref().is_some_and(|ticket| ticket.saved_text_recovery || ticket.configuration_recovery) { return Err(invalid_owner()); }
         if project_id.is_empty() || project_id.len() > 128 { return Err(BridgeError::invalid()); }
         let root = root.to_str().filter(|s| s.len() <= 4096).ok_or_else(BridgeError::invalid)?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let mut ticket = ticket;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let agent_identity = {
             if ticket.as_ref().is_some_and(|ticket| ticket.agent_identity.is_some() && domain != EditDomain::ProjectIdentity) { return Err(invalid_owner()); }
@@ -3843,16 +3846,22 @@ fn accept_frame(inner: &Inner, owner: &Session, frame: ChildFrame) {
 fn reserved_review_end(owner:&Session,end:Instant)->Instant {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(h)=&owner.reserved_version{return end.min(h.work_end());}
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let _ = owner;
     end
 }
 fn reserved_cleanup_end(owner:&Session,end:Instant)->Instant {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(h)=&owner.reserved_version{return h.cleanup_end(end);}
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let _ = owner;
     end
 }
 fn reserved_poll_end(owner:&Session,end:Instant)->Instant {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if owner.reserved_version.is_some()||owner.agent_configuration.is_some()||owner.agent_version_edit.get().is_some()||owner.agent_metadata_images.get().is_some()||owner.agent_metadata_images_prepare.get().is_some()||owner.agent_metadata_text.is_some()||owner.agent_version_prepare.is_some()||owner.agent_initialization.is_some()||owner.agent_workflow_edit.is_some(){return end.min(Instant::now()+Duration::from_millis(100));}
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let _ = owner;
     end
 }
 fn clock_endpoint(inner: &Inner, owner: &Session) -> Option<Instant> {
@@ -4205,7 +4214,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
             }
         } else { runtime.resolve_edit(endpoint) };
         #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
-        let result = { let _ = stop; runtime.resolve_edit(endpoint) };
+        let result = { let _ = (stop, domain, &inspection_owner); runtime.resolve_edit(endpoint) };
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         let result=result.and_then(|runtime|version_reserve::inspect(&inspection_owner).map(|()|runtime));
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]

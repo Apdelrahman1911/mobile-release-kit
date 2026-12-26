@@ -140,20 +140,6 @@ pub enum Action { LocalHistoryEnroll, LocalHistoryReview,
     GitCommit, GitFetch, GitPush, GitPushNewBranch, GitInitialize, GitBranchCreate, GitBranchSwitch, GitBranchRename, GitFastForward, GitSetUpstream, AssignCredential, GenerateCredential, PrepareTools, Build, Release, LocalProjectChecks,
 }
 
-/// Future operation-specific adapters may compare this DATA with a genuine
-/// service-owned permit. Receiving this object alone never creates a permit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OperationContext {
-    pub project_id: Id,
-    pub client_id: Id,
-    pub session_id: Id,
-    pub action: Action,
-    pub expected_observation_revision: u64,
-    pub operation_id: Id,
-    pub authorization_id: Id,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OperationState {

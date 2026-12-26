@@ -170,8 +170,15 @@ fn clear_platform_credentials() -> Result<(), String> {
         )
     )))]
     {
-        return Err("OS credential store cleanup is unavailable in this build configuration".into());
+        Err("OS credential store cleanup is unavailable in this build configuration".into())
     }
+    #[cfg(any(
+        target_os = "macos",
+        all(
+            any(feature = "desktop-shell", feature = "installed-cli"),
+            any(target_os = "linux", target_os = "windows")
+        )
+    ))]
     Ok(())
 }
 
