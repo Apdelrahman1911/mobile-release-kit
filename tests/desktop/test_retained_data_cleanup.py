@@ -64,7 +64,7 @@ class CleanupTests(unittest.TestCase):
             child.write_text("fixture")
             credentials = Mock()
             result, report = self.invoke(platform, credentials=credentials)
-            self.assertEqual((result, report["mode"]), (0, "dry-run"))
+            self.assertEqual((result, report["mode"]), (0, "dry-run"), report)
             self.assertTrue(child.exists())
             credentials.assert_not_called()
             result, report = self.invoke(platform, "--confirm", clean.TOKEN, credentials=credentials)
@@ -114,6 +114,7 @@ class CleanupTests(unittest.TestCase):
         try:
             result, report = self.invoke("win32", "--confirm", clean.TOKEN)
             self.assertEqual(result, 1, report)
+            self.assertIn("reparse point", report.get("error", ""), report)
             self.assertTrue((self.project / "key").exists())
         finally:
             link.rmdir()

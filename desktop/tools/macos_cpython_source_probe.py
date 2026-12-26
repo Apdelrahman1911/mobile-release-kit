@@ -133,7 +133,10 @@ def macho(body, target=ARM_TARGET):
     architecture, expected_cpu, expected_subtype = target_description(target)
     need(type(body) is bytes and 32 <= len(body) <= 128 * 1024 * 1024, "macho-bound")
     magic, cpu, subtype, kind, count, extent, flags, reserved = struct.unpack_from("<IiiIIIII", body)
-    need((magic, cpu, subtype, kind, reserved) == (0xFEEDFACF, expected_cpu, expected_subtype, 2, 0)
+    subtype_u32 = subtype & 0xFFFFFFFF
+    allowed_subtypes = (expected_subtype, 0x80000003) if target == INTEL_TARGET else (expected_subtype,)
+    need((magic, cpu, kind, reserved) == (0xFEEDFACF, expected_cpu, 2, 0)
+         and subtype_u32 in allowed_subtypes
          and 1 <= count <= 128 and 0 < extent <= 32768 and 32 + extent <= len(body),
          "macho-native-thin-executable")
     allowed = {0x19, 0x2, 0xB, 0xE, 0x1B, 0x24, 0x26, 0x29, 0x2A, 0x1D,

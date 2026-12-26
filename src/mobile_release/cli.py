@@ -269,11 +269,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="App Store Connect delivery operation.",
     )
     deliver_parser.add_argument("--version-string", help="App Store version string (e.g., 1.2.3).")
+    deliver_parser.add_argument("--build-version", help="App Store CFBundleVersion string (defaults to Info.plist or --version-string).")
     deliver_parser.add_argument("--platform-name", default="IOS", help="App Store platform (IOS, MAC_OS, TV_OS, VISION_OS).")
     deliver_parser.add_argument("--beta-localization-id", help="TestFlight betaBuildLocalization ID.")
     deliver_parser.add_argument("--whats-new", help="TestFlight beta testing notes.")
     deliver_parser.add_argument("--beta-group-id", help="TestFlight betaGroup ID.")
     deliver_parser.add_argument("--build-id", help="App Store Connect build ID.")
+    deliver_parser.add_argument("--build-upload-id", help="App Store Connect buildUpload ID (for reconcile).")
     deliver_parser.add_argument("--app-store-version-id", help="App Store Connect version ID (for reconcile).")
     deliver_parser.add_argument("--expected-version-code", type=int, help="Expected Google Play versionCode (for reconcile).")
     deliver_parser.add_argument("--allow-store-uploads", action="store_true", help="Explicit #82 storeUploads capability opt-in.")
@@ -1467,11 +1469,13 @@ def _deliver(args: argparse.Namespace) -> int:
         "appId": args.app_id or "",
         "operation": args.operation or "",
         "versionString": args.version_string,
+        "buildVersion": args.build_version,
         "platformName": args.platform_name,
         "betaLocalizationId": args.beta_localization_id,
         "whatsNew": args.whats_new,
         "betaGroupId": args.beta_group_id,
         "buildId": args.build_id,
+        "buildUploadId": args.build_upload_id,
         "appStoreVersionId": args.app_store_version_id,
         "expectedVersionString": args.version_string,
         "expectedVersionCode": args.expected_version_code,

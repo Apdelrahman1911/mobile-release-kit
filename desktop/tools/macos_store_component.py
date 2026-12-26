@@ -289,8 +289,12 @@ def _signed_producer(run_id, source, arch, attempt):
     jobs = api(f'actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
     if type(jobs.get('total_count')) is not int or not 0 < jobs['total_count'] <= 100:
         raise ValueError('Signed Store job roster differs')
-    expected_job = 'Store signing receipt (ubuntu-24.04)' if is_linux else f'Store signing ({arch})'
-    selected = [row for row in jobs['jobs'] if row.get('name') == expected_job]
+    target = 'aarch64-apple-darwin' if arch == 'arm64' else 'x86_64-apple-darwin'
+    expected_jobs = (
+        ('Store signing receipt (ubuntu-24.04)', f'Store signing receipt (ubuntu-24.04, {target})')
+        if is_linux else (f'Store signing ({arch})',)
+    )
+    selected = [row for row in jobs['jobs'] if row.get('name') in expected_jobs]
     if (len(selected) != 1 or selected[0].get('run_id') != run_id or selected[0].get('run_attempt') != attempt
             or selected[0].get('head_sha') != source or selected[0].get('status') != 'completed'
             or selected[0].get('conclusion') != 'success'):

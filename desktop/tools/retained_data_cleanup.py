@@ -112,16 +112,19 @@ def unix_entry(parent, name, apply):
 
 
 @contextmanager
-def windows_directory(path):
+def windows_directory(path, *, allow_concurrent_writers=False):
     from ctypes import wintypes
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create = kernel.CreateFileW
     create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
                        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     create.restype = wintypes.HANDLE
-    # Open the reparse point itself. Deny writes, rename and deletion while
-    # resolving children relative to this directory's pinned path.
-    handle = create(str(path), 0x80, 1, None, 3, 0x02200000, None)
+    # Open the reparse point itself. Shared OS/profile ancestors (C:\, Users,
+    # AppData\Local, Temp) already have concurrent writer/deleter handles open
+    # from the OS and shell, so ancestor traversal shares read/write/delete
+    # while private target directories still deny concurrent writes/renames.
+    share_mode = 7 if allow_concurrent_writers else 1
+    handle = create(str(path), 0x80, share_mode, None, 3, 0x02200000, None)
     if handle == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -133,13 +136,24 @@ def windows_directory(path):
         kernel.CloseHandle(wintypes.HANDLE(handle))
 
 
+_WINDOWS_RESERVED_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE)
+
+
+def _is_windows_reserved(child: Path) -> bool:
+    isreserved = getattr(os.path, "isreserved", None)
+    if callable(isreserved):
+        return bool(isreserved(child.name))
+    name = child.name.rstrip(" .")
+    return not name or bool(_WINDOWS_RESERVED_RE.match(name)) or child.is_reserved()
+
+
 def windows_entry(path, apply):
     st = path.lstat()
     check_entry(st)
     if stat.S_ISDIR(st.st_mode):
         with windows_directory(path):
             for child in path.iterdir():
-                require(not os.path.isreserved(child.name), "Reserved Windows name")
+                require(not _is_windows_reserved(child), "Reserved Windows name")
                 windows_entry(child, apply)
         if apply:
             path.rmdir()
@@ -159,7 +173,7 @@ def visit(path, apply, home, expected=None):
         if os.name == "nt":
             for parent in reversed(path.parents):
                 try:
-                    stack.enter_context(windows_directory(parent))
+                    stack.enter_context(windows_directory(parent, allow_concurrent_writers=True))
                 except FileNotFoundError:
                     return None
             try:

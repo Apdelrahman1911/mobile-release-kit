@@ -24,6 +24,7 @@ use std::sync::Arc;
 use windows_sys::Wdk::{Foundation::OBJECT_ATTRIBUTES, Storage::FileSystem as N};
 use windows_sys::Wdk::System::SystemServices as NS;
 use windows_sys::Win32::{Foundation as F, Security as S, Storage::FileSystem as FS};
+use windows_sys::Win32::Storage::Packaging::Appx;
 use windows_sys::Win32::System::{IO, SystemInformation as SI, Threading as T, WindowsProgramming as WP};
 use windows_sys::Win32::UI::Shell as SH;
 
@@ -274,14 +275,20 @@ impl FileReadPurpose {
 // Metadata policy only, never an admission capability or SystemImage tag.
 // Ordinary payloads retain their existing single-link observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum MetadataObservationProfile { Ordinary, ManagedWebViewImage }
+enum MetadataObservationProfile { Ordinary, ManagedWebViewImage, MsixPackageFile }
 const MANAGED_WEBVIEW_IMAGE: &str = "msedgewebview2.exe";
+pub const MSIX_PACKAGE_FAMILY_NAME: &str = "Abdelrahmanfahmyawad.MobileReleaseKit_vgwanhnc69znr";
+const MSIX_PACKAGE_NAME_PREFIX: &str = "Abdelrahmanfahmyawad.MobileReleaseKit_";
+const MSIX_PUBLISHER_SUFFIX: &str = "_vgwanhnc69znr";
+const MSIX_CANONICAL_MARKER: &str = "\\WindowsApps\\Abdelrahmanfahmyawad.MobileReleaseKit_";
 impl MetadataObservationProfile {
-    fn admits(self, kind: Kind, name: &[u16], system_image: bool) -> bool {
+    fn admits(self, kind: Kind, name: &[u16], canonical: &str, system_image: bool) -> bool {
         match self {
             Self::Ordinary => true,
             Self::ManagedWebViewImage => kind == Kind::File && !system_image
                 && name == wide(MANAGED_WEBVIEW_IMAGE).as_slice(),
+            Self::MsixPackageFile => kind == Kind::File && !system_image
+                && canonical.contains(MSIX_CANONICAL_MARKER),
         }
     }
 }
@@ -1027,8 +1034,40 @@ unsafe fn invoke(a: &Arena) -> Returned {
     }
 }
 
+pub(crate) fn current_msix_package_family() -> Result<Option<String>> {
+    let mut len: u32 = 0;
+    // SAFETY: Query required UTF-16 length with null output buffer.
+    let status = unsafe { Appx::GetCurrentPackageFamilyName(&mut len, null_mut()) };
+    if status == F::APPMODEL_ERROR_NO_PACKAGE { return Ok(None); }
+    if status != F::ERROR_INSUFFICIENT_BUFFER || len < 2 || len as usize > 256 { return Err(Error::Unsafe); }
+    let mut buf = vec![0u16; len as usize];
+    // SAFETY: Buffer has `len` u16 elements, matching the length just requested.
+    let status2 = unsafe { Appx::GetCurrentPackageFamilyName(&mut len, buf.as_mut_ptr()) };
+    if status2 != F::ERROR_SUCCESS || len < 2 || len as usize > buf.len() || buf[len as usize - 1] != 0 {
+        return Err(Error::Unsafe);
+    }
+    let family = String::from_utf16(&buf[..len as usize - 1]).map_err(|_| Error::Unsafe)?;
+    if family != MSIX_PACKAGE_FAMILY_NAME { return Err(Error::Unsafe); }
+    Ok(Some(family))
+}
+fn current_msix_package_path() -> Result<Option<String>> {
+    if current_msix_package_family()?.is_none() { return Ok(None); }
+    let mut len: u32 = 0;
+    // SAFETY: Query required UTF-16 length with null output buffer.
+    let status = unsafe { Appx::GetCurrentPackagePath(&mut len, null_mut()) };
+    if status == F::APPMODEL_ERROR_NO_PACKAGE { return Ok(None); }
+    if status != F::ERROR_INSUFFICIENT_BUFFER || len < 4 || len as usize > NAME_UNITS { return Err(Error::Unsafe); }
+    let mut buf = vec![0u16; len as usize];
+    // SAFETY: Buffer has `len` u16 elements, matching the length just requested.
+    let status2 = unsafe { Appx::GetCurrentPackagePath(&mut len, buf.as_mut_ptr()) };
+    if status2 != F::ERROR_SUCCESS || len < 4 || len as usize > buf.len() || buf[len as usize - 1] != 0 {
+        return Err(Error::Unsafe);
+    }
+    String::from_utf16(&buf[..len as usize - 1]).map(Some).map_err(|_| Error::Unsafe)
+}
+
 #[derive(Clone, Copy)]
-enum LocationKind { ProgramFiles, Windows, System }
+enum LocationKind { ProgramFiles, Windows, System, MsixPackage }
 pub struct KnownLocation { book: Arc<()>, kind: LocationKind, path: String, drive: String, device: String, components: Vec<String> }
 impl KnownLocation {
     pub fn path(&self) -> &str { &self.path }
@@ -1042,12 +1081,17 @@ impl KnownLocation {
 pub struct KnownLocations { pub program_files: KnownLocation, pub windows: KnownLocation, pub system: KnownLocation }
 impl NativeBook {
     fn location(&mut self, kind: LocationKind) -> Result<KnownLocation> {
-        let (call, capacity, counted) = match kind {
-            LocationKind::ProgramFiles => (Call::Folder, F::MAX_PATH as usize, false),
-            LocationKind::Windows => (Call::WindowsDirectory, NAME_UNITS, true),
-            LocationKind::System => (Call::SystemDirectory, NAME_UNITS, true),
-        };
-        let (path, trace) = {
+        let (path, trace) = if matches!(kind, LocationKind::MsixPackage) {
+            let trace = self.admission.at(AdmissionOp::Location);
+            let path = current_msix_package_path()?.ok_or(Error::Unavailable)?;
+            (path, trace)
+        } else {
+            let (call, capacity, counted) = match kind {
+                LocationKind::ProgramFiles => (Call::Folder, F::MAX_PATH as usize, false),
+                LocationKind::Windows => (Call::WindowsDirectory, NAME_UNITS, true),
+                LocationKind::System => (Call::SystemDirectory, NAME_UNITS, true),
+                LocationKind::MsixPackage => return Err(Error::State),
+            };
             let complete = self.call(call, null_mut(), Vec::new())?;
             let trace = self.admission.at(AdmissionOp::Location);
             (complete.text_in(capacity, counted, trace)?, trace)
@@ -1072,6 +1116,70 @@ impl NativeBook {
         self.roots_started = true;
         Ok(KnownLocations { program_files: self.location(LocationKind::ProgramFiles)?,
             windows: self.location(LocationKind::Windows)?, system: self.location(LocationKind::System)? })
+    }
+    /// Returns the OS-verified MSIX package root when running with our exact
+    /// Store PackageFamilyName, or `Ok(None)` when running unpackaged (MSI).
+    pub fn msix_package_location(&mut self) -> Result<Option<KnownLocation>> {
+        self.clear()?;
+        if self.user.is_none() { return Err(Error::State); }
+        if current_msix_package_family()?.is_none() { return Ok(None); }
+        Ok(Some(self.location(LocationKind::MsixPackage)?))
+    }
+    /// Traverses `WindowsApps\<PackageFullName>` directly from the verified
+    /// `Program Files` handle via `OBJ_DONT_REPARSE`. `BUILTIN\Users` holds
+    /// only inherit-only rights on `WindowsApps` itself, whereas the package
+    /// root inherits read/execute + `READ_CONTROL` + `FILE_LIST_DIRECTORY`.
+    /// Callers must still verify `local_ntfs`, `metadata` (exact final path),
+    /// `security(ImmutableVersion)`, `no_alternate_streams`, and `..` file ID.
+    pub fn open_msix_package_root(&mut self, program_files: &Original, msix_location: &KnownLocation,
+        windows_apps_name: &str, package_full_name: &str) -> Result<Original> {
+        self.clear()?;
+        if !Arc::ptr_eq(&self.identity, &msix_location.book) || !matches!(msix_location.kind, LocationKind::MsixPackage) {
+            return Err(Error::State);
+        }
+        let pf_index = self.index(program_files)?;
+        let pf_slot = self.slot(pf_index)?;
+        if pf_slot.kind != Kind::Directory { return Err(self.admission.at(AdmissionOp::Directory).unsafe_at(C::ChildParent)); }
+        if !decode::component(windows_apps_name) || !windows_apps_name.eq_ignore_ascii_case("WindowsApps")
+            || !decode::component(package_full_name)
+            || !package_full_name.starts_with(MSIX_PACKAGE_NAME_PREFIX)
+            || !package_full_name.ends_with(MSIX_PUBLISHER_SUFFIX) {
+            return Err(self.admission.at(AdmissionOp::Directory).unsafe_at(C::ChildName));
+        }
+        let comps = msix_location.components();
+        if comps.len() < 2
+            || !comps[comps.len() - 2].eq_ignore_ascii_case("WindowsApps")
+            || comps[comps.len() - 1] != package_full_name {
+            return Err(self.admission.at(AdmissionOp::Directory).unsafe_at(C::ChildName));
+        }
+        let rel_name = format!("{windows_apps_name}\\{package_full_name}");
+        let canonical = format!("{}{}{}", pf_slot.canonical, if pf_slot.canonical.ends_with('\\') { "" } else { "\\" }, rel_name);
+        if canonical.encode_utf16().count() >= NAME_UNITS { return Err(Error::Bounds); }
+        let original = self.reserve(Kind::Directory, Some(pf_index), &rel_name, canonical)?;
+        self.call(Call::Open(original.index), null_mut(), Vec::new())?;
+        self.noninherited(original.index)?; Ok(original)
+    }
+    /// Traverses `Local\Packages` directly from the verified `AppData` handle
+    /// via `OBJ_DONT_REPARSE` inside MSIX. Windows's `bindflt.sys` virtualizes
+    /// standalone opens of `AppData\Local` to `LocalCache\Local` for packaged
+    /// processes, whereas `AppData\Local\Packages` is excluded from container
+    /// virtualization and resolves to its real canonical NTFS path.
+    pub(crate) fn open_msix_local_packages(&mut self, app_data: &Original, local_name: &str, packages_name: &str) -> Result<Original> {
+        self.clear()?;
+        if current_msix_package_family()?.is_none() { return Err(Error::State); }
+        let parent_index = self.index(app_data)?;
+        let parent_slot = self.slot(parent_index)?;
+        if parent_slot.kind != Kind::Directory { return Err(self.admission.at(AdmissionOp::Directory).unsafe_at(C::ChildParent)); }
+        if !decode::component(local_name) || !local_name.eq_ignore_ascii_case("Local")
+            || !decode::component(packages_name) || !packages_name.eq_ignore_ascii_case("Packages") {
+            return Err(self.admission.at(AdmissionOp::Directory).unsafe_at(C::ChildName));
+        }
+        let rel_name = format!("{local_name}\\{packages_name}");
+        let canonical = format!("{}{}{}", parent_slot.canonical, if parent_slot.canonical.ends_with('\\') { "" } else { "\\" }, rel_name);
+        if canonical.encode_utf16().count() >= NAME_UNITS { return Err(Error::Bounds); }
+        let original = self.reserve(Kind::Directory, Some(parent_index), &rel_name, canonical)?;
+        self.call(Call::Open(original.index), null_mut(), Vec::new())?;
+        self.noninherited(original.index)?; Ok(original)
     }
     pub fn recheck_location(&mut self, location: &KnownLocation) -> Result<()> {
         self.clear()?;
@@ -1136,11 +1244,14 @@ impl NativeBook {
     pub(crate) fn managed_webview_image_metadata(&mut self, original: &Original) -> Result<Metadata> {
         self.metadata_with_profile(original, MetadataObservationProfile::ManagedWebViewImage)
     }
+    pub fn msix_package_file_metadata(&mut self, original: &Original) -> Result<Metadata> {
+        self.metadata_with_profile(original, MetadataObservationProfile::MsixPackageFile)
+    }
     fn metadata_with_profile(&mut self, original: &Original, profile: MetadataObservationProfile) -> Result<Metadata> {
         self.clear()?; let index = self.index(original)?;
         let slot = self.slot(index)?;
         // Reject role mixing BEFORE FileType or any native metadata call.
-        if !profile.admits(slot.kind, &slot.name, slot.system_image.is_some()) {
+        if !profile.admits(slot.kind, &slot.name, &slot.canonical, slot.system_image.is_some()) {
             return Err(self.admission.at(AdmissionOp::Metadata).unsafe_at(C::ObjectKind));
         }
         let kind = match slot.kind { Kind::Directory => FileKind::Directory, Kind::File => FileKind::File, _ => return Err(Error::State) };
@@ -1156,6 +1267,8 @@ impl NativeBook {
         let id = id.bytes_in(size_of::<FS::FILE_ID_INFO>(), trace)?;
         let facts = if profile == MetadataObservationProfile::ManagedWebViewImage {
             decode::Observed::new(trace).managed_webview_image_metadata(kind, basic, standard, tag, id)?
+        } else if profile == MetadataObservationProfile::MsixPackageFile {
+            decode::Observed::new(trace).msix_package_file_metadata(kind, basic, standard, tag, id)?
         } else if self.slot(index)?.system_image.is_some() {
             decode::Observed::new(trace).system_image_metadata(kind, basic, standard, tag, id)?
         } else { decode::Observed::new(trace).metadata(kind, basic, standard, tag, id)? };

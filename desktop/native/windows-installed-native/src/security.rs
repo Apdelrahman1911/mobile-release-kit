@@ -156,13 +156,24 @@ fn descriptor_for(self, raw: &[u8], purpose: DescriptorPurpose<'_>) -> Result<Se
         let head = d.span(raw, offset, size_of::<S::ACE_HEADER>())?;
         let ace_type = head[offset_of!(S::ACE_HEADER, AceType)] as u32;
         // Refuse EVERY unsupported ACE before considering INHERIT_ONLY or allow.
-        let allow = match ace_type { SS::ACCESS_ALLOWED_ACE_TYPE => true, SS::ACCESS_DENIED_ACE_TYPE => false, _ => return Err(trace.unsafe_at(C::AceType)) };
+        // WindowsApps package directories attach conditional callback ACEs
+        // (WIN://SYSAPPID) to read/execute grants. Only Runtime descriptors
+        // admit callback ACEs, and safe_ace still enforces read/execute-only
+        // unconditionally (any conditional evaluation can only grant a subset).
+        let (allow, callback) = match ace_type {
+            SS::ACCESS_ALLOWED_ACE_TYPE => (true, false),
+            SS::ACCESS_DENIED_ACE_TYPE => (false, false),
+            SS::ACCESS_ALLOWED_CALLBACK_ACE_TYPE if matches!(purpose, DescriptorPurpose::Runtime(_, _)) => (true, true),
+            SS::ACCESS_DENIED_CALLBACK_ACE_TYPE if matches!(purpose, DescriptorPurpose::Runtime(_, _)) => (false, true),
+            _ => return Err(trace.unsafe_at(C::AceType)),
+        };
         let size = d.u16_at(head, offset_of!(S::ACE_HEADER, AceSize))? as usize;
         let sid_offset = offset_of!(S::ACCESS_ALLOWED_ACE, SidStart);
         let end = offset.checked_add(size).ok_or(Error::Bounds)?;
         if size < sid_offset + 8 || size % 4 != 0 || end > acl_end { return Err(trace.unsafe_at(C::AceSize)); }
         let sid = observed.sid_at(raw, offset + sid_offset, end)?;
-        if offset + sid_offset + sid.bytes.len() != end { return Err(trace.unsafe_at(C::AceSidSize)); }
+        let sid_end = offset.checked_add(sid_offset).and_then(|n| n.checked_add(sid.bytes.len())).ok_or(Error::Bounds)?;
+        if (!callback && sid_end != end) || (callback && sid_end > end) { return Err(trace.unsafe_at(C::AceSidSize)); }
         let ace = AceFact { allow, flags: head[offset_of!(S::ACE_HEADER, AceFlags)],
             mask: d.u32_at(raw, offset + offset_of!(S::ACCESS_ALLOWED_ACE, Mask))?, sid };
         match purpose {
@@ -617,5 +628,52 @@ mod token_boundary_tests {
             ]);
             assert_eq!(descriptor(&bad_ace, FileKind::File, AuthorityScope::ImmutableVersion), Err(Error::Unsafe));
         }
+    }
+
+    #[test]
+    fn msix_callback_aces_require_runtime_scope_and_read_execute_only() {
+        let sys = system_sid();
+        let usr = ordinary_user();
+        let users = users_sid();
+        let build_with_callback = |owner: &Sid, ace_type: u8, mask: u32, trustee: &Sid, cond: &[u8]| -> Vec<u8> {
+            let cond_padded = (cond.len() + 3) & !3;
+            let ace1_len = 8 + sys.bytes().len();
+            let ace2_len = 8 + trustee.bytes().len() + cond_padded;
+            let acl_len = 8 + ace1_len + ace2_len;
+            let owner_off = 20usize;
+            let acl_off = owner_off + owner.bytes().len();
+            let mut buf = vec![0u8; acl_off + acl_len];
+            buf[0] = 1;
+            buf[2..4].copy_from_slice(&(S::SE_SELF_RELATIVE | S::SE_DACL_PRESENT | S::SE_DACL_PROTECTED).to_le_bytes());
+            buf[4..8].copy_from_slice(&(owner_off as u32).to_le_bytes());
+            buf[16..20].copy_from_slice(&(acl_off as u32).to_le_bytes());
+            buf[owner_off..owner_off + owner.bytes().len()].copy_from_slice(owner.bytes());
+            buf[acl_off] = 4;
+            buf[acl_off + 2..acl_off + 4].copy_from_slice(&(acl_len as u16).to_le_bytes());
+            buf[acl_off + 4..acl_off + 6].copy_from_slice(&2u16.to_le_bytes());
+            let mut off = acl_off + 8;
+            buf[off] = SS::ACCESS_ALLOWED_ACE_TYPE as u8;
+            buf[off + 2..off + 4].copy_from_slice(&(ace1_len as u16).to_le_bytes());
+            buf[off + 4..off + 8].copy_from_slice(&FS::FILE_ALL_ACCESS.to_le_bytes());
+            buf[off + 8..off + 8 + sys.bytes().len()].copy_from_slice(sys.bytes());
+            off += ace1_len;
+            buf[off] = ace_type;
+            buf[off + 2..off + 4].copy_from_slice(&(ace2_len as u16).to_le_bytes());
+            buf[off + 4..off + 8].copy_from_slice(&mask.to_le_bytes());
+            buf[off + 8..off + 8 + trustee.bytes().len()].copy_from_slice(trustee.bytes());
+            buf[off + 8 + trustee.bytes().len()..off + 8 + trustee.bytes().len() + cond.len()].copy_from_slice(cond);
+            buf
+        };
+        let cond = b"artx\x00\x00\x00\x00";
+        let rx_cb = build_with_callback(&sys, SS::ACCESS_ALLOWED_CALLBACK_ACE_TYPE as u8, FS::FILE_GENERIC_READ | FS::FILE_GENERIC_EXECUTE, &users, cond);
+        assert!(descriptor(&rx_cb, FileKind::Directory, AuthorityScope::ImmutableVersion).is_ok());
+        let deny_cb = build_with_callback(&sys, SS::ACCESS_DENIED_CALLBACK_ACE_TYPE as u8, FS::FILE_ALL_ACCESS, &users, cond);
+        assert!(descriptor(&deny_cb, FileKind::Directory, AuthorityScope::ImmutableVersion).is_ok());
+        // Write rights in a callback ACE must still refuse
+        let write_cb = build_with_callback(&sys, SS::ACCESS_ALLOWED_CALLBACK_ACE_TYPE as u8, FS::FILE_GENERIC_READ | FS::FILE_WRITE_DATA, &users, cond);
+        assert_eq!(descriptor(&write_cb, FileKind::Directory, AuthorityScope::ImmutableVersion), Err(Error::Unsafe));
+        // PrivateCredential descriptors must never accept callback ACEs
+        let cred_cb = build_with_callback(&usr, SS::ACCESS_ALLOWED_CALLBACK_ACE_TYPE as u8, FS::FILE_GENERIC_READ, &users, cond);
+        assert_eq!(Observed::new(Refusal::none()).credential_descriptor(&cred_cb, &usr), Err(Error::Unsafe));
     }
 }

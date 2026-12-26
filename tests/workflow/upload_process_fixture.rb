@@ -5275,7 +5275,7 @@ module UploadProcessFixture
   class MissingCleanupDriver < NativeSetupDriver
     PREARM_NS = 5_000_000_000
     FALLBACK_DELAY_NS = 5_300_000_000
-    FALLBACK_FINISH_NS = 1_000_000_000
+    FALLBACK_FINISH_NS = 2_000_000_000
 
     class FallbackControl < WorkerControl
       attr_accessor :driver
@@ -5477,9 +5477,13 @@ module UploadProcessFixture
           raise Failure.new("fixture-control", "original fallback effective window expired")
         end
         if arm && now >= arm.fetch(:fallback_ns)
-          @observed["watchdogIntervened"] = @observed["fallbackUsed"] = true
-          @control.close_writer
-          return true
+          if arm.fetch(:capture).finished? && !arm.fetch(:thread).alive?
+            @observed["watchdogIntervened"] = @observed["fallbackUsed"] = true
+            @control.close_writer
+            return true
+          end
+          sleep [10_000_000, cutoff - now].min.fdiv(1_000_000_000)
+          next
         end
         next_boundary = arm ? arm.fetch(:fallback_ns) : @watchdog_prearm_ns
         sleep [10_000_000, next_boundary - now].min.fdiv(1_000_000_000)

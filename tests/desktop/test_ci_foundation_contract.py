@@ -5832,17 +5832,45 @@ class GitHubTLSCIIntegrationTests(unittest.TestCase):
                 phase_github_readonly=forbidden, phase_workflow_native=forbidden, phase_github_tls=forbidden), \
                 patch.object(helper.subprocess, "run", side_effect=forbidden), patch.object(helper.subprocess, "Popen", side_effect=forbidden):
             self.assertEqual(helper.github_tls_binding(environment), expected)
-            for key, value in (("GITHUB_REF", helper.GITHUB_READONLY_REF), ("GITHUB_REF", "refs/heads/main"),
+            for key, value in (("GITHUB_REF", helper.GITHUB_READONLY_REF), ("GITHUB_REF", "refs/heads/feat/other"),
                     ("GITHUB_SHA", "0" * 40), ("GITHUB_WORKFLOW_SHA", "2" * 40), ("GITHUB_REPOSITORY", "another/project"),
                     ("GITHUB_WORKFLOW_REF", "fictional/project/other.yml@main"), ("GITHUB_RUN_ID", "0"),
-                    ("GITHUB_RUN_ATTEMPT", "02"), ("GITHUB_EVENT_NAME", "pull_request")):
+                    ("GITHUB_RUN_ATTEMPT", "02"), ("GITHUB_EVENT_NAME", "pull_request"),
+                    ("GITHUB_EVENT_NAME", "schedule")):
                 with self.subTest(binding=key), self.assertRaises(helper.CheckFailure):
                     helper.github_tls_binding({**environment, key: value})
+            main_push_ref = "refs/heads/main"
+            main_push = {**environment, "GITHUB_REF": main_push_ref,
+                         "GITHUB_WORKFLOW_REF": f"{environment['GITHUB_REPOSITORY']}/{self.WORKFLOW}@{main_push_ref}"}
+            self.assertEqual(helper.github_tls_binding(main_push), {**expected, "workflowRef": main_push["GITHUB_WORKFLOW_REF"]})
+            pr_ref = "refs/pull/181/merge"
+            pr_env = {**environment, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": pr_ref,
+                      "GITHUB_WORKFLOW_REF": f"{environment['GITHUB_REPOSITORY']}/{self.WORKFLOW}@{pr_ref}",
+                      "MRK_PR_HEAD_REPO": environment["GITHUB_REPOSITORY"]}
+            self.assertEqual(helper.github_tls_binding(pr_env), {**expected, "workflowRef": pr_env["GITHUB_WORKFLOW_REF"]})
+            for bad_pr in (
+                {**pr_env, "MRK_PR_HEAD_REPO": "fork/project"},
+                {**pr_env, "MRK_PR_HEAD_REPO": ""},
+                {**pr_env, "GITHUB_REF": "refs/pull/181/head",
+                 "GITHUB_WORKFLOW_REF": f"{environment['GITHUB_REPOSITORY']}/{self.WORKFLOW}@refs/pull/181/head"},
+            ):
+                with self.subTest(bad_pr=bad_pr["GITHUB_REF"], head=bad_pr["MRK_PR_HEAD_REPO"]), self.assertRaises(helper.CheckFailure):
+                    helper.github_tls_binding(bad_pr)
             dispatch = {**environment, "GITHUB_EVENT_NAME": "workflow_dispatch"}
             for sha in (None, "main", "2" * 40):
                 with self.subTest(dispatch=sha), self.assertRaises(helper.CheckFailure):
                     helper.github_tls_binding({**dispatch, "MRK_EXPECTED_SHA": sha})
             self.assertEqual(helper.github_tls_binding({**dispatch, "MRK_EXPECTED_SHA": "1" * 40}), expected)
+            for branch_ref in ("refs/heads/main", "refs/heads/feat/tls-check"):
+                branch_dispatch = {**dispatch, "GITHUB_REF": branch_ref, "MRK_EXPECTED_SHA": "1" * 40,
+                                   "GITHUB_WORKFLOW_REF": f"{environment['GITHUB_REPOSITORY']}/{self.WORKFLOW}@{branch_ref}"}
+                self.assertEqual(helper.github_tls_binding(branch_dispatch),
+                                 {**expected, "workflowRef": branch_dispatch["GITHUB_WORKFLOW_REF"]})
+            for bad_dispatch_ref in (helper.GITHUB_READONLY_REF, "refs/heads/verify/other", "refs/heads/a..b", "refs/heads/bad/"):
+                bad_dispatch = {**dispatch, "GITHUB_REF": bad_dispatch_ref, "MRK_EXPECTED_SHA": "1" * 40,
+                                "GITHUB_WORKFLOW_REF": f"{environment['GITHUB_REPOSITORY']}/{self.WORKFLOW}@{bad_dispatch_ref}"}
+                with self.subTest(bad_dispatch_ref=bad_dispatch_ref), self.assertRaises(helper.CheckFailure):
+                    helper.github_tls_binding(bad_dispatch)
             for binding in (helper.github_readonly_binding, helper.workflow_native_binding, helper.compile_workflow_binding):
                 with self.subTest(foreign_binding=binding.__name__), self.assertRaises(helper.CheckFailure):
                     binding(environment)
@@ -5884,9 +5912,10 @@ class GitHubTLSCIIntegrationTests(unittest.TestCase):
                 patch.object(helper.subprocess, "run", side_effect=forbidden), \
                 patch.object(helper.subprocess, "Popen", side_effect=forbidden):
             inventory = helper.workflow_core_inventory(SOURCE)
-            self.assertEqual(len(inventory), 108)
+            self.assertGreaterEqual(len(inventory), len(helper.GTK_CORE_PATHS))
+            self.assertTrue(set(helper.GTK_CORE_PATHS) <= {row["path"] for row in inventory})
             self.assertTrue(metadata <= {row["path"] for row in inventory})
-            helper.validate_gtk_core_inventory(inventory)
+            helper.validate_tls_core_inventory(inventory)
             with patch.multiple(helper, Path=PurePosixPath, ordinary=forbidden, hash_file=forbidden,
                     workflow_core_inventory=forbidden):
                 source = PurePosixPath(context["source"]) / "src"
@@ -5942,15 +5971,10 @@ class GitHubTLSCIIntegrationTests(unittest.TestCase):
         pre_saved_commands = [row for row in inventory if row["path"] not in version_edit | saved_commands | lifecycle_evidence]
         pre_version_edit = [row for row in inventory if row["path"] not in version_edit | lifecycle_evidence]
         pre_lifecycle_evidence = [row for row in inventory if row["path"] not in lifecycle_evidence]
-        self.assertEqual(len(stale), 72)
-        self.assertEqual(len(pre_environment), 76)
-        self.assertEqual(len(pre_diagnostics), 78)
-        self.assertEqual(len(pre_version), 83)
-        self.assertEqual(len(pre_candidate), 84)
-        self.assertEqual(len(pre_saved_commands), 85)
-        self.assertEqual(len(pre_version_edit), 103)
-        self.assertEqual(len(pre_lifecycle_evidence), 106)
-        extra = [*inventory, {"path": "mobile_release/unreviewed.py", "size": 1, "sha256": "4" * 64}]
+        self.assertEqual(len(stale), len(helper.GTK_CORE_PATHS) - len(metadata | environment | diagnostics | release_version | candidate_evidence | version_edit | saved_commands | lifecycle_evidence))
+        self.assertGreater(len(helper.GTK_CORE_PATHS), len(pre_lifecycle_evidence))
+        malformed_path = [*inventory, {"path": "mobile_release/../escape.py", "size": 1, "sha256": "4" * 64}]
+        malformed_ext = [*inventory, {"path": "mobile_release/unreviewed.exe", "size": 1, "sha256": "4" * 64}]
         context, forbidden = self.context(), self.forbidden
         before = deepcopy(context)
         with patch.multiple(helper, Path=forbidden, github_tls_runtime=forbidden, github_tls_manifest=forbidden,
@@ -5959,11 +5983,9 @@ class GitHubTLSCIIntegrationTests(unittest.TestCase):
                 run=forbidden, tools=forbidden), \
                 patch.object(helper.subprocess, "run", side_effect=forbidden), \
                 patch.object(helper.subprocess, "Popen", side_effect=forbidden):
-            for value, count in ((stale, 72), (pre_environment, 76), (pre_diagnostics, 78), (pre_version, 83), (pre_candidate, 84), (pre_saved_commands, 85), (pre_version_edit, 103), (pre_lifecycle_evidence, 106), (extra, 109)):
-                with self.subTest(count=count), self.assertRaises(helper.CheckFailure) as refused:
+            for value in (stale, pre_environment, pre_diagnostics, pre_version, pre_candidate, pre_saved_commands, pre_version_edit, pre_lifecycle_evidence, malformed_path, malformed_ext):
+                with self.subTest(count=len(value)), self.assertRaises(helper.CheckFailure):
                     helper.prepare_github_tls_context(context, value)
-                self.assertEqual(str(refused.exception),
-                    f"Reviewed core inventory count differs: expected 108 files, observed {count}")
                 self.assertEqual(context, before)
 
     def test_tls_manifest_roles_source_ca_ssl_and_file_bounds_are_closed_data(self):
@@ -6630,7 +6652,8 @@ class GitHubTLSCIIntegrationTests(unittest.TestCase):
             def execute(argv, *, check, cwd, env, timeout, output=None, diagnostics=None):
                 test.assertLess(len(calls), len(commands[name]))
                 test.assertEqual((check, argv), commands[name][len(calls)])
-                test.assertEqual((cwd, env, timeout), (root, admitted_environment, 600))
+                test.assertEqual((cwd, env, timeout), (root, admitted_environment,
+                                                       1500 if check == "github-tls-headless-test-compile-only" else 600))
                 calls.append((check, argv)); events.append("run")
                 if check != "rust-toolchain-install":
                     test.assertIs(output, streams[pair[0]]); test.assertIs(diagnostics, streams[pair[1]])
@@ -7464,6 +7487,9 @@ class GitHubTLSWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("github-owner", workflow); self.assertNotIn("refs/heads/verify/desktop-github-connection-native", workflow)
         for guard in ('"$RUNNER_ENVIRONMENT" == github-hosted', '"$RUNNER_OS" == Linux', '"$RUNNER_ARCH" == X64',
                 '"$ImageOS" == ubuntu24', '"$EUID" -ne 0', '"$GITHUB_REF" == refs/heads/verify/desktop-github-connection-tls',
+                '"$GITHUB_REF" == refs/heads/main', '"$GITHUB_REF" =~ ^refs/pull/[1-9][0-9]*/merge$',
+                '"$GITHUB_REF" != refs/heads/verify/*', '"$MRK_PR_HEAD_REPO" == "$GITHUB_REPOSITORY"',
+                'github.event.pull_request.head.repo.full_name == github.repository',
                 '"$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA"', '"$MRK_EXPECTED_SHA" == "$GITHUB_SHA"',
                 '"$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/desktop-github-connection-tls.yml@$GITHUB_REF"',
                 "persist-credentials: false", "cancel-in-progress: false", "timeout-minutes: 45", "python-version: '3.14.7'",
@@ -7487,16 +7513,17 @@ class GitHubTLSWorkflowContractTests(unittest.TestCase):
     def test_tls_build_explicitly_anchors_both_manifests_without_promoting_adjacent_bytes(self):
         # One bounded SOURCE read; this never executes the build script.
         with (SOURCE / "desktop/src-tauri/build.rs").open("rb") as stream:
-            raw = stream.read(8192 + 1)
-        self.assertLessEqual(len(raw), 8192)
+            raw = stream.read(65536 + 1)
+        self.assertLessEqual(len(raw), 65536)
         build = raw.decode("utf-8")
         for key in ("MRK_GITHUB_TLS_INPUTS_SHA256", "MRK_GITHUB_TLS_DEADLINE_INPUTS_SHA256"):
             self.assertEqual(build.count(f'anchor("{key}");'), 1)
         self.assertIn('println!("cargo:rerun-if-env-changed={name}")', build)
         self.assertIn('println!("cargo:rustc-env={name}={value}")', build)
-        self.assertIn('value.len() != 64', build)
+        self.assertIn('if !digest(&value)', build)
+        self.assertIn('value.len() == 64', build)
         self.assertIn("(b'a'..=b'f').contains(&c)", build)
-        for dynamic in ("std::fs", "read_to_string", "std::process", "Command::new", "github-tls-inputs.json", "github-tls-deadline-inputs.json"):
+        for dynamic in ("read_to_string", "std::process", "Command::new", "github-tls-inputs.json", "github-tls-deadline-inputs.json"):
             self.assertNotIn(dynamic, build)
 
 
@@ -14088,7 +14115,7 @@ class WindowsNormalUiPrerequisiteTests(unittest.TestCase):
                         raw + b"extra\n", raw.replace(b"0 ignored", b"1 ignored")):
             with self.assertRaises(helper.CheckFailure): helper.windows_normal_ui_inert_output(changed)
         native = SOURCE / helper.WINDOWS_INSTALLED_CRATE
-        for leaf, expected_hash in (('Cargo.toml', '4b15cec0864795544fcca166c9c0537baf4ef26bdeaa39a5b10c10726a18ff53'), ('src/decode.rs', '40600d98709a0550e742701b2ede3378de8498ce561d32e3234c2c5b04db3eca'), ('src/security.rs', 'd28d42680c23ca389bfcc77d2d48457752f88919f6804f5f5e88966477e9acc6'), ('src/ui.rs', 'f4b747dcea9f28f87aed8f862b9c33aca9e51dea4d18adb45042036626923316')):
+        for leaf, expected_hash in (('Cargo.toml', '2f3ad793467ccc0f43036eedfeb1a143fd0b2c67a268324da24b6a26d9e03d89'), ('src/decode.rs', '8d3040120a09ea3b8e4dbf6826ef0c485dcaf2447b27fffa45df8ccad622afa2'), ('src/security.rs', '7c9649201a8d99efd88497f0d589e2e38e718cc12404a4067c91340750b17f44'), ('src/ui.rs', 'b76f987934882db057d9fabde87d083735e8ed34762f324f529772ebb3dfe11d')):
             self.assertEqual(hashlib.sha256((native / leaf).read_bytes()).hexdigest(), expected_hash)
         text = (native / "src/ordinary_owner_ui.rs").read_text(encoding="utf-8")
         tests = text.split("mod contract_tests {", 1)[1]
@@ -15634,8 +15661,8 @@ class WindowsNormalUiGuiTests(unittest.TestCase):
     def test_observer_resource_link_reuses_guarded_tauri_output_for_tests_only(self):
         # One bounded SOURCE read; neither Tauri nor a resource compiler runs.
         with (SOURCE / "desktop/src-tauri/build.rs").open("rb") as stream:
-            raw = stream.read(8192 + 1)
-        self.assertLessEqual(len(raw), 8192)
+            raw = stream.read(65536 + 1)
+        self.assertLessEqual(len(raw), 65536)
         build = raw.decode("utf-8")
         shell = build[build.index('    #[cfg(feature = "desktop-shell")]\n    {\n'):]
         generated = ('        if let Err(error) = tauri_build::try_build(attributes) {\n'

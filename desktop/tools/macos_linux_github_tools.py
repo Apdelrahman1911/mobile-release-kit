@@ -38,6 +38,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "desktop/tools"
 TARGET = "aarch64-apple-darwin"
+TARGETS = {
+    "aarch64-apple-darwin": ("arm64", "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"),
+    "x86_64-apple-darwin": ("x86_64", "CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER"),
+}
+INTEL_GH_BYTES = 39889552
+INTEL_GH_SHA256 = "aca3bcfd4fc35d9bcd800f06fe09f7d6c50ab4d2428f04c4ba081a32bfebbe4e"
 LINUX_WORKFLOW = "Apdelrahman1911/mobile-release-kit/.github/workflows/macos-release-linux.yml"
 
 RELEASE_0214_DMG_URL = (
@@ -128,6 +134,9 @@ def record_call(role: str, argv: list[str], calls: list[dict], *, timeout: int =
 
 def cmd_build_seal(args: argparse.Namespace) -> None:
     stager, helper, matcher = load_modules()
+    target = getattr(args, "target", TARGET)
+    need(target in TARGETS, "build-seal-target")
+    clang_arch, cargo_linker_var = TARGETS[target]
     sdk = os.environ["SDKROOT"]
     macos_min = os.environ.get("MACOS_MIN", "26.0")
     out = args.out.resolve()
@@ -153,8 +162,8 @@ def cmd_build_seal(args: argparse.Namespace) -> None:
         prefix = work / "prefix"
         build_dir = work / "sodium-build"
         build_dir.mkdir(mode=0o700)
-        cflags = f"-O2 -g0 -fPIC --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-        ldflags = f"--target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
+        cflags = f"-O2 -g0 -fPIC --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+        ldflags = f"--target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
         env = dict(os.environ)
         env.update({
             "CC": "/usr/bin/clang-18",
@@ -169,7 +178,7 @@ def cmd_build_seal(args: argparse.Namespace) -> None:
         run_checked([
             str(sodium_src / "configure"),
             "--build=x86_64-pc-linux-gnu",
-            "--host=aarch64-apple-darwin",
+            f"--host={target}",
             f"--prefix={prefix}",
             "--enable-static",
             "--disable-shared",
@@ -180,7 +189,7 @@ def cmd_build_seal(args: argparse.Namespace) -> None:
 
         lib = prefix / "lib/libsodium.a"
         need(lib.is_file(), "libsodium-static-missing")
-        syms = run_checked(["llvm-nm-18", "-gU", str(lib)], label="libsodium-nm").stdout.decode("utf-8", "replace")
+        syms = run_checked(["llvm-nm-18", "--quiet", "-gU", str(lib)], label="libsodium-nm").stdout.decode("utf-8", "replace")
         for sym in ("_sodium_init", "_crypto_box_seal", "_sodium_memzero", "_randombytes_close"):
             need(sym in syms, "libsodium-symbol:" + sym)
 
@@ -190,10 +199,10 @@ def cmd_build_seal(args: argparse.Namespace) -> None:
         rust_env = dict(os.environ)
         rust_env["CARGO_TARGET_DIR"] = str(cargo_target)
         rust_env["MACOSX_DEPLOYMENT_TARGET"] = macos_min
-        rust_env["CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"] = "/usr/bin/clang-18"
+        rust_env[cargo_linker_var] = "/usr/bin/clang-18"
         extra_rustflags = (
             f"-L native={prefix / 'lib'} "
-            f"-C link-arg=--target=arm64-apple-macos{macos_min} "
+            f"-C link-arg=--target={clang_arch}-apple-macos{macos_min} "
             f"-C link-arg=-isysroot -C link-arg={sdk} "
             f"-C link-arg=-mmacosx-version-min={macos_min} "
             f"-C link-arg=-fuse-ld=lld"
@@ -203,25 +212,25 @@ def cmd_build_seal(args: argparse.Namespace) -> None:
             "cargo", "build",
             "--manifest-path", str(helper_dir / "Cargo.toml"),
             "--locked", "--release",
-            "--target", TARGET,
+            "--target", target,
         ], env=rust_env, timeout=300, label="cargo-build-seal")
 
-        built = cargo_target / TARGET / "release/mrk-github-seal"
+        built = cargo_target / target / "release/mrk-github-seal"
         need(built.is_file(), "seal-binary-missing")
         body = built.read_bytes()
-        helper.tool_loader(body, "github-seal", TARGET, stager, matcher)
+        helper.tool_loader(body, "github-seal", target, stager, matcher)
 
         dest = out / "mrk-github-seal"
         dest.write_bytes(body)
         dest.chmod(0o755)
 
         existing = json.loads((ROOT / "desktop/macos-installed-inputs/github-tool-signing.json").read_text())
-        source_manifest_sha = existing["tools"]["github-seal"][TARGET]["build"]["sourceManifestSha256"]
+        source_manifest_sha = existing["tools"]["github-seal"][target]["build"]["sourceManifestSha256"]
         build_receipt = {
             "schemaVersion": 1,
             "kind": "current-tool-build-capsule",
             "purpose": "github-seal",
-            "target": TARGET,
+            "target": target,
             "sourceCommit": os.environ["GITHUB_SHA"],
             "sourceManifestSha256": source_manifest_sha,
             "binary": {"sha256": sha(body), "bytes": len(body)},
@@ -247,7 +256,7 @@ def cmd_build_seal(args: argparse.Namespace) -> None:
             "notices": None,
         }
         (out / "github-seal-build.json").write_text(json.dumps(build_row, indent=2, sort_keys=True) + "\n")
-        print(json.dumps({"github-seal": {"bytes": len(body), "sha256": sha(body)}}, indent=1))
+        print(json.dumps({"target": target, "github-seal": {"bytes": len(body), "sha256": sha(body)}}, indent=1))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -314,69 +323,84 @@ def _extract_odc_cpio_member(raw: bytes, suffix: str) -> bytes | None:
 
 def cmd_extract_history(args: argparse.Namespace) -> None:
     stager, helper, matcher = load_modules()
+    target = getattr(args, "target", TARGET)
+    need(target in TARGETS, "extract-history-target")
     out = args.out.resolve()
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    history_binary = getattr(args, "history_binary", None)
     work = Path(tempfile.mkdtemp(prefix="mrk-history-extract-", dir=os.environ.get("RUNNER_TEMP", "/tmp")))
     try:
-        dmg = work / "Install.dmg"
-        req = urllib.request.Request(RELEASE_0214_DMG_URL, headers={"User-Agent": "mobile-release-kit-ci"})
-        with urllib.request.urlopen(req, timeout=300) as resp, dmg.open("wb") as dst:
-            shutil.copyfileobj(resp, dst, 1024 * 1024)
-        dmg_bytes = dmg.stat().st_size
-        with dmg.open("rb") as f:
-            dmg_sha = hashlib.file_digest(f, "sha256").hexdigest()
-        need(dmg_bytes == RELEASE_0214_DMG_BYTES and dmg_sha == RELEASE_0214_DMG_SHA256,
-             f"release-0214-dmg-pin:{dmg_bytes}:{dmg_sha}")
+        if target == "x86_64-apple-darwin":
+            need(history_binary is not None and Path(history_binary).is_file(),
+                 "intel-history-binary-required")
+            gh_body = Path(history_binary).read_bytes()
+            need(len(gh_body) == INTEL_GH_BYTES and sha(gh_body) == INTEL_GH_SHA256,
+                 f"gh-intel-pin:{len(gh_body)}:{sha(gh_body)}")
+        elif history_binary is not None:
+            gh_body = Path(history_binary).read_bytes()
+            need(len(gh_body) == RELEASE_0214_GH_BYTES and sha(gh_body) == RELEASE_0214_GH_SHA256,
+                 f"gh-release-pin:{len(gh_body)}:{sha(gh_body)}")
+        else:
+            dmg = work / "Install.dmg"
+            req = urllib.request.Request(RELEASE_0214_DMG_URL, headers={"User-Agent": "mobile-release-kit-ci"})
+            with urllib.request.urlopen(req, timeout=300) as resp, dmg.open("wb") as dst:
+                shutil.copyfileobj(resp, dst, 1024 * 1024)
+            dmg_bytes = dmg.stat().st_size
+            with dmg.open("rb") as f:
+                dmg_sha = hashlib.file_digest(f, "sha256").hexdigest()
+            need(dmg_bytes == RELEASE_0214_DMG_BYTES and dmg_sha == RELEASE_0214_DMG_SHA256,
+                 f"release-0214-dmg-pin:{dmg_bytes}:{dmg_sha}")
 
-        dmg_dir = work / "dmg"
-        dmg_dir.mkdir(mode=0o700)
-        run_checked(["7z", "x", "-y", f"-o{dmg_dir}", str(dmg)], timeout=180, label="7z-extract-dmg")
-        # 7z extracts the HFS+ partition from UDZO DMG; if an .hfs image was extracted, unpack it too.
-        for hfs in list(dmg_dir.rglob("*.hfs")):
-            hfs_dir = dmg_dir / ("hfs-" + hfs.stem)
-            hfs_dir.mkdir(mode=0o700, exist_ok=True)
-            run_checked(["7z", "x", "-y", f"-o{hfs_dir}", str(hfs)], timeout=180, label="7z-extract-hfs")
+            dmg_dir = work / "dmg"
+            dmg_dir.mkdir(mode=0o700)
+            run_checked(["7z", "x", "-y", f"-o{dmg_dir}", str(dmg)], timeout=180, label="7z-extract-dmg")
+            for hfs in list(dmg_dir.rglob("*.hfs")):
+                hfs_dir = dmg_dir / ("hfs-" + hfs.stem)
+                hfs_dir.mkdir(mode=0o700, exist_ok=True)
+                run_checked(["7z", "x", "-y", f"-o{hfs_dir}", str(hfs)], timeout=180, label="7z-extract-hfs")
 
-        pkgs = sorted(dmg_dir.rglob("*.pkg"))
-        need(len(pkgs) >= 1, f"install-pkg-missing-in-dmg")
+            pkgs = sorted(dmg_dir.rglob("*.pkg"))
+            need(len(pkgs) >= 1, "install-pkg-missing-in-dmg")
 
-        gh_body = None
-        for pkg in pkgs:
-            if not pkg.is_file():
-                continue
-            members = _xar_extract_files(pkg.read_bytes())
-            for member_name, member_bytes in members.items():
-                if not member_name.endswith(("Scripts", "Payload")):
+            gh_body = None
+            for pkg in pkgs:
+                if not pkg.is_file():
                     continue
-                raw_cpio = gzip.decompress(member_bytes) if member_bytes[:2] == b"\x1f\x8b" else member_bytes
-                found = _extract_odc_cpio_member(raw_cpio, "runtime/tools/gh")
-                if found is not None:
-                    gh_body = found
+                members = _xar_extract_files(pkg.read_bytes())
+                for member_name, member_bytes in members.items():
+                    if not member_name.endswith(("Scripts", "Payload")):
+                        continue
+                    raw_cpio = gzip.decompress(member_bytes) if member_bytes[:2] == b"\x1f\x8b" else member_bytes
+                    found = _extract_odc_cpio_member(raw_cpio, "runtime/tools/gh")
+                    if found is not None:
+                        gh_body = found
+                        break
+                if gh_body is not None:
                     break
-            if gh_body is not None:
-                break
-        need(gh_body is not None, "gh-binary-not-found-in-release")
-        need(len(gh_body) == RELEASE_0214_GH_BYTES and sha(gh_body) == RELEASE_0214_GH_SHA256,
-             f"gh-release-pin:{len(gh_body)}:{sha(gh_body)}")
-        helper.tool_loader(gh_body, "history-provider", TARGET, stager, matcher)
+            need(gh_body is not None, "gh-binary-not-found-in-release")
+            need(len(gh_body) == RELEASE_0214_GH_BYTES and sha(gh_body) == RELEASE_0214_GH_SHA256,
+                 f"gh-release-pin:{len(gh_body)}:{sha(gh_body)}")
+        helper.tool_loader(gh_body, "history-provider", target, stager, matcher)
 
         dest = out / "gh"
         dest.write_bytes(gh_body)
         dest.chmod(0o755)
 
         existing = json.loads((ROOT / "desktop/macos-installed-inputs/github-tool-signing.json").read_text())
-        orig_build = existing["tools"]["history-provider"][TARGET]["build"]
+        orig_build = existing["tools"]["history-provider"][target]["build"]
         build_row = dict(orig_build)
         build_row["binarySha256"] = sha(gh_body)
         build_row["binaryBytes"] = len(gh_body)
         (out / "history-provider-build.json").write_text(json.dumps(build_row, indent=2, sort_keys=True) + "\n")
-        print(json.dumps({"history-provider": {"bytes": len(gh_body), "sha256": sha(gh_body)}}, indent=1))
+        print(json.dumps({"target": target, "history-provider": {"bytes": len(gh_body), "sha256": sha(gh_body)}}, indent=1))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
 def cmd_sign(args: argparse.Namespace) -> None:
     stager, helper, matcher = load_modules()
+    target = getattr(args, "target", TARGET)
+    need(target in TARGETS, "sign-target")
     selection, producer, service, entitlements = identity_files(stager)
     need((os.environ["MRK_TEAM"], os.environ["MRK_LEAF_SHA1"]) == (selection.team, selection.leaf_sha1),
          "signing-identity-profile")
@@ -389,7 +413,7 @@ def cmd_sign(args: argparse.Namespace) -> None:
 
     state = {
         "schemaVersion": 1,
-        "target": TARGET,
+        "target": target,
         "signingSourceCommit": os.environ["GITHUB_SHA"],
         "signingWorkflow": os.environ["GITHUB_WORKFLOW_REF"],
         "signingRunId": os.environ["GITHUB_RUN_ID"],
@@ -429,7 +453,7 @@ def cmd_sign(args: argparse.Namespace) -> None:
         record_call("rcodesign-verify-" + purpose, ["rcodesign", "verify", str(dst_bin)], calls)
 
         signed_bytes = dst_bin.read_bytes()
-        helper.tool_loader(signed_bytes, purpose, TARGET, stager, matcher)
+        helper.tool_loader(signed_bytes, purpose, target, stager, matcher)
 
         state["tools"][purpose] = {
             "filename": filename,
@@ -510,11 +534,13 @@ def cmd_receipt(args: argparse.Namespace) -> None:
     selection, producer, service, entitlements = identity_files(stager)
     inp = args.input.resolve()
     state = json.loads((inp / "tools-signing-state.json").read_text())
+    target = getattr(args, "target", None) or state.get("target") or TARGET
+    need(target in TARGETS, "receipt-target")
     native = json.loads(args.native.read_text())
     out = args.out.resolve()
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    summary = {"target": TARGET, "tools": {}}
+    summary = {"target": target, "tools": {}}
     for purpose in ("history-provider", "github-seal"):
         info = state["tools"][purpose]
         probe = native[purpose]
@@ -527,7 +553,7 @@ def cmd_receipt(args: argparse.Namespace) -> None:
         receipt = {
             "schemaVersion": 1,
             "phase": "sign-" + purpose,
-            "target": TARGET,
+            "target": target,
             "source": state["signingSourceCommit"],
             "workflowSource": state["signingSourceCommit"],
             "workflow": state["signingWorkflow"],
@@ -586,13 +612,13 @@ def cmd_receipt(args: argparse.Namespace) -> None:
             receipt_body,
             {"build": build_row, "signed": signed_row},
             purpose,
-            TARGET,
+            target,
             producer,
             service,
             entitlements,
         )
 
-        cap_dir = out / f"tool-signed-{purpose}-{TARGET}"
+        cap_dir = out / f"tool-signed-{purpose}-{target}"
         cap_dir.mkdir(mode=0o700, parents=True)
         bin_path = cap_dir / info["filename"]
         bin_path.write_bytes(binary_bytes)
@@ -612,18 +638,24 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("build-seal")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS), default=TARGET)
     p = sub.add_parser("extract-history")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS), default=TARGET)
+    p.add_argument("--history-binary", type=Path, default=None)
     p = sub.add_parser("sign")
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS), default=TARGET)
     p = sub.add_parser("probe")
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     p = sub.add_parser("receipt")
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--native", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     args = parser.parse_args(argv)
     {
         "build-seal": cmd_build_seal,

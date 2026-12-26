@@ -338,13 +338,26 @@ class AscDirectDeliveryTests(unittest.TestCase):
         self.assertTrue(rec.matched)
 
     def test_build_uploads_api_4_1_marked_unverified_until_live_64(self):
-        client = AscDirectDelivery(token_provider=lambda: SECRET_ASC_JWT, transport=_FakeTransport(lambda *a: (_ for _ in ()).throw(AssertionError("No ASC call permitted"))))
+        client = AscDirectDelivery(
+            token_provider=lambda: SECRET_ASC_JWT,
+            transport=_FakeTransport(lambda *a: (_ for _ in ()).throw(AssertionError("No ASC call permitted"))),
+        )
 
         pf_default = client.preflight(capability=self._cap(), operation="ipa-build-upload", app_id="app123")
         self.assertFalse(pf_default.ready)
         self.assertEqual(pf_default.verification_status, ASC_BUILD_UPLOAD_VERIFICATION_STATUS)
         self.assertIn("unverified-build-uploads-api-opt-in-required", pf_default.blockers)
-        self.assertIn("ipa-build-upload-not-implemented", pf_default.blockers)
+        self.assertNotIn("ipa-build-upload-not-implemented", pf_default.blockers)
+
+        pf_opt_in = client.preflight(
+            capability=self._cap(),
+            operation="ipa-build-upload",
+            app_id="app123",
+            allow_unverified_build_uploads_api=True,
+        )
+        self.assertTrue(pf_opt_in.ready)
+        self.assertEqual(pf_opt_in.blockers, ())
+        self.assertEqual(pf_opt_in.verification_status, ASC_BUILD_UPLOAD_VERIFICATION_STATUS)
 
         with self.assertRaises(DirectDeliveryError) as ctx:
             client.prepare(
@@ -357,21 +370,364 @@ class AscDirectDeliveryTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.code, "unverified-build-uploads-api-opt-in-required")
 
+    def test_asc_ipa_build_upload_five_step_chunked_bytes_and_reconcile(self):
+        ipa_bytes = _make_zip({
+            "Payload/Demo.app/Info.plist": b"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleVersion</key><string>420</string></dict></plist>",
+            "Payload/Demo.app/Demo": b"A" * 256,
+        })
+        expected_sha = hashlib.sha256(ipa_bytes).hexdigest()
+        expected_md5 = hashlib.md5(ipa_bytes, usedforsecurity=False).hexdigest()
+        split = len(ipa_bytes) // 2
+        received_chunks: list[bytes] = []
+        part1_attempts = 0
+
+        def asc_handler(method, url, headers, body):
+            self.assertEqual(headers["Authorization"], f"Bearer {SECRET_ASC_JWT}")
+            if method == "POST" and url.endswith("/v1/buildUploads"):
+                req = json.loads(body.decode())
+                self.assertEqual(req["data"]["type"], "buildUploads")
+                self.assertEqual(req["data"]["attributes"]["cfBundleShortVersionString"], "1.2.4")
+                self.assertEqual(req["data"]["attributes"]["cfBundleVersion"], "420")
+                self.assertEqual(req["data"]["attributes"]["platform"], "IOS")
+                self.assertEqual(req["data"]["relationships"]["app"]["data"]["id"], "app123")
+                return WireResponse(201, {}, json.dumps({"data": {"type": "buildUploads", "id": "bu-1"}}).encode())
+            if method == "POST" and url.endswith("/v1/buildUploadFiles"):
+                req = json.loads(body.decode())
+                self.assertEqual(req["data"]["attributes"]["fileName"], "App.ipa")
+                self.assertEqual(req["data"]["attributes"]["fileSize"], len(ipa_bytes))
+                self.assertEqual(req["data"]["attributes"]["uti"], "com.apple.ipa")
+                self.assertEqual(req["data"]["attributes"]["assetType"], "ASSET")
+                return WireResponse(201, {}, json.dumps({
+                    "data": {
+                        "type": "buildUploadFiles",
+                        "id": "buf-1",
+                        "attributes": {
+                            "uploadOperations": [
+                                {
+                                    "method": "PUT",
+                                    "url": "https://store-01.blobstore.apple.com/upload/part2?sig=2",
+                                    "offset": split,
+                                    "length": len(ipa_bytes) - split,
+                                    "requestHeaders": [{"name": "Content-Type", "value": "application/octet-stream"}],
+                                },
+                                {
+                                    "method": "PUT",
+                                    "url": "https://store-01.blobstore.apple.com/upload/part1?sig=1",
+                                    "offset": 0,
+                                    "length": split,
+                                    "requestHeaders": [{"name": "Content-Type", "value": "application/octet-stream"}],
+                                },
+                            ]
+                        },
+                    }
+                }).encode())
+            if method == "PATCH" and url.endswith("/v1/buildUploadFiles/buf-1"):
+                req = json.loads(body.decode())
+                self.assertIs(req["data"]["attributes"]["uploaded"], True)
+                self.assertEqual(req["data"]["attributes"]["sourceFileChecksums"]["file"]["hash"], expected_sha)
+                self.assertEqual(req["data"]["attributes"]["sourceFileChecksums"]["file"]["algorithm"], "SHA_256")
+                return WireResponse(200, {}, json.dumps({"data": {"id": "buf-1"}}).encode())
+            if method == "GET" and url.endswith("/v1/buildUploadFiles/buf-1"):
+                return WireResponse(200, {}, json.dumps({
+                    "data": {
+                        "id": "buf-1",
+                        "attributes": {
+                            "uploaded": True,
+                            "assetDeliveryState": {"state": "UPLOAD_COMPLETE", "errors": []},
+                            "sourceFileChecksums": {"file": {"hash": expected_sha, "algorithm": "SHA_256"}},
+                        },
+                    }
+                }).encode())
+            if method == "GET" and url.endswith("/v1/buildUploads/bu-1"):
+                return WireResponse(200, {}, json.dumps({
+                    "data": {
+                        "id": "bu-1",
+                        "attributes": {
+                            "cfBundleShortVersionString": "1.2.4",
+                            "cfBundleVersion": "420",
+                            "platform": "IOS",
+                            "state": {"state": "COMPLETE", "errors": []},
+                        },
+                    }
+                }).encode())
+            raise AssertionError(f"Unexpected ASC call: {method} {url}")
+
+        def upload_handler(method, url, headers, body):
+            nonlocal part1_attempts
+            self.assertEqual(method, "PUT")
+            self.assertFalse(any(k.lower() == "authorization" for k in headers))
+            self.assertFalse(any(SECRET_ASC_JWT in v for v in headers.values()))
+            if "part1" in url:
+                part1_attempts += 1
+                if part1_attempts == 1:
+                    return WireResponse(503, {}, b"transient error")
+            received_chunks.append(body)
+            return WireResponse(200, {}, b"")
+
+        client = AscDirectDelivery(
+            token_provider=lambda: SECRET_ASC_JWT,
+            transport=_FakeTransport(asc_handler),
+            upload_transport=_FakeTransport(upload_handler),
+        )
         plan = client.prepare(
             capability=self._cap(),
             operation="ipa-build-upload",
             app_id="app123",
             version_string="1.2.4",
             ipa_filename="App.ipa",
-            ipa_bytes=VALID_IPA,
+            ipa_bytes=ipa_bytes,
             allow_unverified_build_uploads_api=True,
         )
         self.assertEqual(plan.verification_status, ASC_BUILD_UPLOAD_VERIFICATION_STATUS)
+        self.assertEqual(plan.payload["cfBundleVersion"], "420")
         confirm_delivery(plan, expected_digest=plan.confirmation_digest, explicit_confirm=True)
-        # Must fail closed rather than returning ok:True after transmitting 0 bytes.
-        with self.assertRaises(DirectDeliveryError) as exec_ctx:
+        receipt = client.execute(plan)
+        self.assertEqual(receipt.outcome["buildUploadId"], "bu-1")
+        self.assertEqual(receipt.outcome["buildUploadFileId"], "buf-1")
+        self.assertEqual(receipt.outcome["chunksUploaded"], 2)
+        self.assertEqual(receipt.outcome["ipaSha256"], expected_sha)
+        self.assertEqual(receipt.outcome["ipaMd5"], expected_md5)
+        self.assertEqual(receipt.outcome["fileDeliveryState"], "UPLOAD_COMPLETE")
+        self.assertEqual(receipt.outcome["buildUploadState"], "COMPLETE")
+        self.assertTrue(receipt.outcome["committed"])
+        self.assertEqual(b"".join(received_chunks), ipa_bytes)
+        self.assertEqual(part1_attempts, 2)
+        self.assertNotIn(SECRET_ASC_JWT, json.dumps(receipt.as_dict()))
+
+        # Replay fails closed
+        with self.assertRaises(DirectDeliveryError) as replay_ctx:
             client.execute(plan)
-        self.assertEqual(exec_ctx.exception.code, "ipa-build-upload-not-implemented")
+        self.assertEqual(replay_ctx.exception.code, "plan-consumed")
+
+        rec = client.reconcile_build_upload(build_upload_id="bu-1")
+        self.assertTrue(rec.matched)
+        self.assertEqual(rec.observed["state"], "COMPLETE")
+
+    def test_asc_ipa_build_upload_streaming_path_and_toctou_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ipa_path = Path(tmp) / "Release.ipa"
+            ipa_path.write_bytes(VALID_IPA)
+            expected_sha = hashlib.sha256(VALID_IPA).hexdigest()
+            uploaded: list[bytes] = []
+
+            def asc_handler(method, url, headers, body):
+                if method == "POST" and url.endswith("/v1/buildUploads"):
+                    return WireResponse(201, {}, json.dumps({"data": {"type": "buildUploads", "id": "bu-stream"}}).encode())
+                if method == "POST" and url.endswith("/v1/buildUploadFiles"):
+                    return WireResponse(201, {}, json.dumps({
+                        "data": {
+                            "type": "buildUploadFiles",
+                            "id": "buf-stream",
+                            "attributes": {
+                                "uploadOperations": [{
+                                    "method": "PUT",
+                                    "url": "https://bucket.s3.amazonaws.com/key?X-Amz-Signature=1",
+                                    "offset": 0,
+                                    "length": len(VALID_IPA),
+                                    "requestHeaders": [],
+                                }]
+                            },
+                        }
+                    }).encode())
+                if method == "PATCH":
+                    return WireResponse(200, {}, json.dumps({"data": {"id": "buf-stream"}}).encode())
+                if method == "GET" and "/buildUploadFiles/" in url:
+                    return WireResponse(200, {}, json.dumps({
+                        "data": {"id": "buf-stream", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "COMPLETE"}}}
+                    }).encode())
+                if method == "GET" and "/buildUploads/" in url:
+                    return WireResponse(200, {}, json.dumps({
+                        "data": {"id": "bu-stream", "attributes": {"state": "PROCESSING"}}
+                    }).encode())
+                raise AssertionError(f"Unexpected: {method} {url}")
+
+            client = AscDirectDelivery(
+                token_provider=lambda: SECRET_ASC_JWT,
+                transport=_FakeTransport(asc_handler),
+                upload_transport=_FakeTransport(lambda m, u, h, b: (uploaded.append(b), WireResponse(200, {}, b""))[1]),
+            )
+            plan = client.prepare(
+                capability=self._cap(),
+                operation="ipa-build-upload",
+                app_id="app123",
+                version_string="2.0.0",
+                build_version="200",
+                ipa_path=ipa_path,
+                allow_unverified_build_uploads_api=True,
+            )
+            confirm_delivery(plan, expected_digest=plan.confirmation_digest, explicit_confirm=True)
+            receipt = client.execute(plan)
+            self.assertEqual(receipt.outcome["ipaSha256"], expected_sha)
+            self.assertEqual(receipt.outcome["buildUploadState"], "PROCESSING")
+            self.assertEqual(b"".join(uploaded), VALID_IPA)
+
+            # Mutating file on disk between prepare and execute fails closed (TOCTOU)
+            plan2 = client.prepare(
+                capability=self._cap(),
+                operation="ipa-build-upload",
+                app_id="app123",
+                version_string="2.0.0",
+                build_version="201",
+                ipa_path=ipa_path,
+                allow_unverified_build_uploads_api=True,
+            )
+            confirm_delivery(plan2, expected_digest=plan2.confirmation_digest, explicit_confirm=True)
+            ipa_path.write_bytes(VALID_IPA + b"\x00")
+            with self.assertRaises(DirectDeliveryError) as toctou_ctx:
+                client.execute(plan2)
+            self.assertEqual(toctou_ctx.exception.code, "artifact-modified-during-upload")
+
+    def test_asc_ipa_build_upload_fail_closed_security_and_error_cases(self):
+        from mobile_release.direct_store_delivery import validate_presigned_upload_url
+
+        # URL allowlist checks
+        for bad_url in (
+            "http://store-01.blobstore.apple.com/upload",
+            "https://store-01.blobstore.apple.com:8443/upload",
+            "https://127.0.0.1/upload",
+            "https://localhost/upload",
+            "https://api.appstoreconnect.apple.com/v1/buildUploads",
+            "https://evil.example.com/upload",
+            "https://user:pass@store-01.blobstore.apple.com/upload",
+            "https://store-01.blobstore.apple.com/upload#frag",
+        ):
+            with self.assertRaises(DirectDeliveryError) as uctx:
+                validate_presigned_upload_url(bad_url)
+            self.assertEqual(uctx.exception.code, "invalid-upload-url")
+
+        def make_client_with_ops(ops, *, upload_fn=None, commit_resp=None, file_rb=None, upload_rb=None, cancel=None, clock=None):
+            def asc_handler(method, url, headers, body):
+                if method == "POST" and url.endswith("/v1/buildUploads"):
+                    return WireResponse(201, {}, json.dumps({"data": {"type": "buildUploads", "id": "bu-x"}}).encode())
+                if method == "POST" and url.endswith("/v1/buildUploadFiles"):
+                    return WireResponse(201, {}, json.dumps({
+                        "data": {"type": "buildUploadFiles", "id": "buf-x", "attributes": {"uploadOperations": ops}}
+                    }).encode())
+                if method == "PATCH":
+                    if callable(commit_resp):
+                        return commit_resp()
+                    return commit_resp or WireResponse(200, {}, json.dumps({"data": {"id": "buf-x"}}).encode())
+                if method == "GET" and "/buildUploadFiles/" in url:
+                    return file_rb or WireResponse(200, {}, json.dumps({
+                        "data": {"id": "buf-x", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "UPLOAD_COMPLETE"}}}
+                    }).encode())
+                if method == "GET" and "/buildUploads/" in url:
+                    return upload_rb or WireResponse(200, {}, json.dumps({
+                        "data": {"id": "bu-x", "attributes": {"state": {"state": "COMPLETE"}}}
+                    }).encode())
+                raise AssertionError(f"Unexpected: {method} {url}")
+
+            return AscDirectDelivery(
+                token_provider=lambda: SECRET_ASC_JWT,
+                transport=_FakeTransport(asc_handler),
+                upload_transport=_FakeTransport(upload_fn or (lambda m, u, h, b: WireResponse(200, {}, b""))),
+                cancel_check=cancel,
+                clock=clock,
+                upload_timeout=10,
+            )
+
+        def run_exec(client):
+            p = client.prepare(
+                capability=self._cap(),
+                operation="ipa-build-upload",
+                app_id="app123",
+                version_string="1.0.0",
+                ipa_filename="App.ipa",
+                ipa_bytes=VALID_IPA,
+                allow_unverified_build_uploads_api=True,
+            )
+            confirm_delivery(p, expected_digest=p.confirmation_digest, explicit_confirm=True)
+            return client.execute(p)
+
+        n = len(VALID_IPA)
+        good_op = {"method": "PUT", "url": "https://store-01.blobstore.apple.com/p1", "offset": 0, "length": n, "requestHeaders": []}
+
+        # Invalid uploadOperations variants
+        for bad_ops, expected_code in (
+            ([], "invalid-upload-operations"),
+            ([{**good_op, "method": "POST"}], "invalid-upload-operation"),
+            ([{**good_op, "offset": True}], "invalid-upload-operation"),
+            ([{**good_op, "length": n + 1}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Authorization", "value": "Bearer x"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "X-Foo", "value": SECRET_ASC_JWT}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "Host", "value": "evil.com"}]}], "invalid-upload-operation"),
+            ([{**good_op, "requestHeaders": [{"name": "X-Bad", "value": "a\r\nb"}]}], "invalid-upload-operation"),
+            ([
+                {**good_op, "offset": 0, "length": 10},
+                {**good_op, "offset": 9, "length": n - 9},
+            ], "invalid-upload-operations-overlap"),
+            ([
+                {**good_op, "offset": 0, "length": 10},
+                {**good_op, "offset": 11, "length": n - 11},
+            ], "invalid-upload-operations-gap"),
+            ([{**good_op, "offset": 0, "length": n - 1}], "invalid-upload-operations-incomplete"),
+        ):
+            with self.assertRaises(DirectDeliveryError) as ctx:
+                run_exec(make_client_with_ops(bad_ops))
+            self.assertEqual(ctx.exception.code, expected_code, f"ops={bad_ops}")
+
+        # Presigned chunk 302 redirect refused
+        with self.assertRaises(DirectDeliveryError) as ctx_redir:
+            run_exec(make_client_with_ops([good_op], upload_fn=lambda *a: WireResponse(302, {"location": "https://evil.example.com"}, b"")))
+        self.assertEqual(ctx_redir.exception.code, "redirect-refused")
+
+        # Presigned chunk 403 fails closed immediately
+        with self.assertRaises(DirectDeliveryError) as ctx_403:
+            run_exec(make_client_with_ops([good_op], upload_fn=lambda *a: WireResponse(403, {}, b"denied")))
+        self.assertEqual(ctx_403.exception.code, "chunk-upload-failed")
+
+        # Commit 502 -> commit-outcome-ambiguous
+        with self.assertRaises(DirectDeliveryError) as ctx_ambig:
+            run_exec(make_client_with_ops([good_op], commit_resp=WireResponse(502, {}, b"bad gateway")))
+        self.assertEqual(ctx_ambig.exception.code, "commit-outcome-ambiguous")
+
+        # Readback FAILED on buildUploadFile
+        with self.assertRaises(DirectDeliveryError) as ctx_file_fail:
+            run_exec(make_client_with_ops(
+                [good_op],
+                file_rb=WireResponse(200, {}, json.dumps({
+                    "data": {"id": "buf-x", "attributes": {"uploaded": True, "assetDeliveryState": {"state": "FAILED", "errors": [{"code": "CHECKSUM_MISMATCH"}]}}}
+                }).encode()),
+            ))
+        self.assertEqual(ctx_file_fail.exception.code, "build-upload-file-failed")
+
+        # Readback checksum mismatch on buildUploadFile
+        with self.assertRaises(DirectDeliveryError) as ctx_ck:
+            run_exec(make_client_with_ops(
+                [good_op],
+                file_rb=WireResponse(200, {}, json.dumps({
+                    "data": {
+                        "id": "buf-x",
+                        "attributes": {
+                            "uploaded": True,
+                            "assetDeliveryState": {"state": "UPLOAD_COMPLETE"},
+                            "sourceFileChecksums": {"file": {"algorithm": "SHA_256", "hash": "0" * 64}},
+                        },
+                    }
+                }).encode()),
+            ))
+        self.assertEqual(ctx_ck.exception.code, "checksum-mismatch")
+
+        # Readback FAILED on buildUpload
+        with self.assertRaises(DirectDeliveryError) as ctx_up_fail:
+            run_exec(make_client_with_ops(
+                [good_op],
+                upload_rb=WireResponse(200, {}, json.dumps({
+                    "data": {"id": "bu-x", "attributes": {"state": {"state": "FAILED", "errors": [{"code": "INVALID_BINARY"}]}}}
+                }).encode()),
+            ))
+        self.assertEqual(ctx_up_fail.exception.code, "build-upload-failed")
+
+        # Cancellation fails closed
+        with self.assertRaises(DirectDeliveryError) as ctx_cancel:
+            run_exec(make_client_with_ops([good_op], cancel=lambda: True))
+        self.assertEqual(ctx_cancel.exception.code, "upload-cancelled")
+
+        # Overall deadline timeout fails closed
+        ticks = iter([100.0, 200.0])
+        with self.assertRaises(DirectDeliveryError) as ctx_timeout:
+            run_exec(make_client_with_ops([good_op], clock=lambda: next(ticks, 200.0)))
+        self.assertEqual(ctx_timeout.exception.code, "upload-timeout")
 
     def test_asc_midflight_error_redacts_jwt_and_handles_429_500_malformed(self):
         for status, body, expected_code in (

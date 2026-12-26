@@ -38,6 +38,10 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "desktop/tools"
 TARGET = "aarch64-apple-darwin"
+TARGETS = {
+    "aarch64-apple-darwin": "arm64",
+    "x86_64-apple-darwin": "x86_64",
+}
 MIB = 1024 * 1024
 LINUX_WORKFLOW = ".github/workflows/macos-release-linux.yml"
 PYTHON_IDENTIFIER = "org.mobile-release-kit.python.source"
@@ -58,16 +62,18 @@ need, digest, canonical, decode = build.need, build.digest, build.canonical, bui
 
 
 def linux_compiler_flags(sdk, target=TARGET):
-    need(target == TARGET, "linux-target")
-    return f"-O2 -g0 -fPIC --target=arm64-apple-macos26.0 -isysroot {sdk} -mmacosx-version-min=26.0"
+    need(target in TARGETS, "linux-target")
+    arch = TARGETS[target]
+    return f"-O2 -g0 -fPIC --target={arch}-apple-macos26.0 -isysroot {sdk} -mmacosx-version-min=26.0"
 
 
 def linux_linker_flags(sdk, target=TARGET):
-    need(target == TARGET, "linux-target")
-    return f"--target=arm64-apple-macos26.0 -isysroot {sdk} -mmacosx-version-min=26.0 -fuse-ld=lld"
+    need(target in TARGETS, "linux-target")
+    arch = TARGETS[target]
+    return f"--target={arch}-apple-macos26.0 -isysroot {sdk} -mmacosx-version-min=26.0 -fuse-ld=lld"
 
 
-# The Mac producer spells the same target as "-arch arm64" with Apple's
+# The Mac producer spells the same target as "-arch arm64"/"-arch x86_64" with Apple's
 # clang/ld64; clang on Linux needs the explicit triple and lld. The rest of
 # the admission (module roster, inittab, platform features, ffi, expat,
 # OpenSSL and zlib seams) is applied unchanged.
@@ -75,11 +81,11 @@ build.compiler_flags = linux_compiler_flags
 build.linker_flags = linux_linker_flags
 
 
-def lock():
-    body = (ROOT / "desktop/macos-cpython-source-inputs/source-lock.json").read_bytes()
-    binding = recipe.source_binding(TARGET)
+def lock(target=TARGET):
+    binding = recipe.source_binding(target)
+    body = (ROOT / binding["path"]).read_bytes()
     need((len(body), digest(body)) == (binding["bytes"], binding["sha256"]), "source-lock-pin")
-    return body, recipe.source_nomination(body, TARGET)
+    return body, recipe.source_nomination(body, target)
 
 
 def archive_members(path, source):
@@ -104,16 +110,18 @@ def configuration_files(directory):
 
 
 def cmd_admit(args):
+    target = getattr(args, "target", TARGET)
     files = configuration_files(args.build)
     setup = (TOOLS / "macos_cpython_source_setup.local").read_bytes().replace(b"@MRK_PREFIX@", str(args.prefix).encode())
     need(files["Modules/Setup.local"] == setup, "python-setup-changed")
-    value = build.python_configuration(files, args.prefix, args.sdk, args.cc, args.orchestrator, TARGET)
+    value = build.python_configuration(files, args.prefix, args.sdk, args.cc, args.orchestrator, target)
     args.output.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n")
     print(json.dumps({"admission": "passed", **value}, indent=1))
 
 
 def cmd_project(args):
-    lock_body, inputs = lock()
+    target = getattr(args, "target", TARGET)
+    lock_body, inputs = lock(target)
     sources = {source.component: source for source in inputs}
     trees = {}
     cpython_tar = None
@@ -124,12 +132,18 @@ def cmd_project(args):
     provenance = decode((ROOT / build.PROVENANCE[0]).read_bytes())
     modes = next(row for row in provenance["sources"] if row["id"] == "cpython")["modeProjection"]
     cpython = sources["cpython"]
-    need((len(cpython_tar), digest(cpython_tar)) == (cpython.archive_inventory["decodedTar"]["size"],
-                                                   cpython.archive_inventory["decodedTar"]["sha256"]),
-         "decoded-source-identity")
-    inventory_body, _ = build.derive_source_inventory(cpython_tar, cpython, modes, lambda: None)
+    if cpython.archive_inventory is not None:
+        need((len(cpython_tar), digest(cpython_tar)) == (cpython.archive_inventory["decodedTar"]["size"],
+                                                       cpython.archive_inventory["decodedTar"]["sha256"]),
+             "decoded-source-identity")
+        inventory_body, _ = build.derive_source_inventory(cpython_tar, cpython, modes, lambda: None)
+    else:
+        need(cpython.inventory_path is not None, "cpython-inventory-path-missing")
+        inventory_body = (ROOT / cpython.inventory_path).read_bytes()
+        need((len(inventory_body), digest(inventory_body)) == (cpython.inventory_size, cpython.inventory_sha256),
+             "cpython-inventory-pin")
     rows = build.inventory(inventory_body, cpython)
-    stdlib = recipe.stdlib_projection(lock_body, inventory_body, TARGET)
+    stdlib = recipe.stdlib_projection(lock_body, inventory_body, target)
     configuration = json.loads(args.config.read_text())
 
     payload = args.out
@@ -184,35 +198,38 @@ def cmd_project(args):
         "privateLibffi": "source-nominated/not-incorporated; LICENSE retained conservatively",
         "systemReferences": "Apple frameworks/system libffi are not bundled bytes",
         "objects": objects, "incorporated": components, "linkMapSha256": digest(link_map)}
-    state = {"files": sorted(files.values(), key=lambda row: row["path"]), "notices": sorted(notices),
+    state = {"target": target, "files": sorted(files.values(), key=lambda row: row["path"]), "notices": sorted(notices),
              "noticeEvidence": notice_evidence, "configuration": configuration,
              "linkMapSha256": digest(link_map)}
     args.state.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
-    print(json.dumps({"files": len(files), "stdlib": len(stdlib), "notices": len(notices),
+    print(json.dumps({"target": target, "files": len(files), "stdlib": len(stdlib), "notices": len(notices),
                       "incorporated": components, "generated": configuration["generated"]}, indent=1))
 
 
 def cmd_seal(args):
     state = json.loads(args.state.read_text())
+    target = getattr(args, "target", None) or state.get("target") or TARGET
     executable = args.payload / "python/bin/python3"
     os.chmod(executable, 0o555)
     signed = executable.read_bytes()
-    facts = probe.macho(signed, TARGET)
+    facts = probe.macho(signed, target)
     rows = {row["path"]: row for row in state["files"]}
     rows["python/bin/python3"].update(size=len(signed), sha256=digest(signed))
+    state["target"] = target
     state["files"] = sorted(rows.values(), key=lambda row: row["path"])
     build.seal(args.payload)
     actual = build.tree_rows(args.payload, maximum=build.PAYLOAD_LIMIT, max_files=build.PAYLOAD_FILES)
     need(list(actual.values()) == state["files"], "supplier-complete-byte-mode-correspondence")
     state["macho"] = facts
     args.state.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
-    print(json.dumps({"python3": rows["python/bin/python3"], "macho": facts,
+    print(json.dumps({"target": target, "python3": rows["python/bin/python3"], "macho": facts,
                       "inventorySha256": digest(canonical(state["files"]))}, indent=1))
 
 
 def cmd_probe(args):
     """macOS runner only: the shipped interpreter runs the unchanged probe roles."""
     state = json.loads(args.state.read_text())
+    target = getattr(args, "target", None) or state.get("target") or TARGET
     work = args.work.resolve()
     payload = (work / "supplier").resolve(strict=True)
     scratch = work / "probe-scratch"
@@ -224,7 +241,7 @@ def cmd_probe(args):
     need(list(actual.values()) == state["files"], "probe-payload-correspondence")
 
     def run_set(label, root, roles):
-        context = {"schemaVersion": 1, "target": TARGET, "payload": str(root), "checkout": str(ROOT),
+        context = {"schemaVersion": 1, "target": target, "payload": str(root), "checkout": str(ROOT),
                    "scratch": str(scratch.resolve()), "sourceCommit": args.source_commit,
                    "builtins": state["configuration"]["builtins"], "files": state["files"],
                    "sourceFiles": state["sourceFiles"]}
@@ -232,13 +249,13 @@ def cmd_probe(args):
         path.write_bytes(canonical(context))
         results = {}
         for role in roles:
-            done = subprocess.run([str(root / "python/bin/python3"), "-I", "-S", "-B", script, role, TARGET, str(path)],
+            done = subprocess.run([str(root / "python/bin/python3"), "-I", "-S", "-B", script, role, target, str(path)],
                                   env=clean, capture_output=True, timeout=120, check=False)
             print(f"{label}-{role}: exit {done.returncode}", file=sys.stderr)
             if done.returncode:
                 sys.stderr.write(done.stderr.decode("utf-8", "replace")[-4000:])
             need(done.returncode == 0, "native-probe-exit:" + label + "-" + role)
-            results[role] = build.probe_result(done.stdout, role, TARGET, probe)
+            results[role] = build.probe_result(done.stdout, role, target, probe)
         after = build.tree_rows(root, maximum=build.PAYLOAD_LIMIT, max_files=build.PAYLOAD_FILES)
         need(list(after.values()) == state["files"], label + "-payload-post")
         return results
@@ -267,11 +284,11 @@ def cmd_probe(args):
     print(json.dumps({"probes": sorted(native), "inventorySha256": inventory}, indent=1))
 
 
-def source_binding():
+def source_binding(target=TARGET):
     names = [LINUX_WORKFLOW, "desktop/tools/macos_linux_cpython_supplier.py",
              "desktop/tools/macos_cpython_source_build.py", "desktop/tools/macos_cpython_source_probe.py",
              "desktop/tools/macos_cpython_source_setup.local", "desktop/tools/macos_cpython_source_recipe.py",
-             "desktop/macos-cpython-source-inputs/source-lock.json", build.PROVENANCE[0]]
+             recipe.source_binding(target)["path"], build.PROVENANCE[0]]
     names += ["desktop/cpython-source-inputs/" + name + "-source-inventory.json" for name in ("libffi", "zlib")]
     names += ["desktop/src-tauri/tests/fixtures/github_tls/" + name for name in
               ("api-valid.pem", "root-ca.pem", "other-root-ca.pem", "server-key.pem")]
@@ -290,15 +307,18 @@ def source_binding():
 
 def cmd_sources(args):
     state = json.loads(args.state.read_text())
-    state["sourceBinding"] = source_binding()
+    target = getattr(args, "target", None) or state.get("target") or TARGET
+    state["target"] = target
+    state["sourceBinding"] = source_binding(target)
     state["sourceFiles"] = {name: row["sha256"] for name, row in state["sourceBinding"].items()}
     args.state.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
 
 
 def cmd_receipt(args):
     state = json.loads(args.state.read_text())
-    lock_body, inputs = lock()
-    need(state["sourceBinding"] == source_binding(), "producer-source-drift")
+    target = getattr(args, "target", None) or state.get("target") or TARGET
+    lock_body, inputs = lock(target)
+    need(state["sourceBinding"] == source_binding(target), "producer-source-drift")
     evidence = {}
     for role in ("modules", "loader", "tls", "cancellation", "relocation"):
         evidence[role + ".json"] = (args.native / (role + ".json")).read_bytes()
@@ -306,7 +326,7 @@ def cmd_receipt(args):
         need(value["inventorySha256"] == digest(canonical(state["files"]))
              and value["sourceCommit"] == args.source_commit, "native-evidence-binding:" + role)
     toolchain = json.loads(args.toolchain.read_text())
-    toolchain.update(host="ubuntu-24.04 (Linux cross build; Mach-O output)", target=TARGET,
+    toolchain.update(host="ubuntu-24.04 (Linux cross build; Mach-O output)", target=target,
                      systemLibffi="Apple SDK headers/system dylib; private source 3.4.8 not incorporated")
     evidence["toolchain.json"] = canonical(toolchain)
     evidence["build.json"] = canonical({"sourceCommit": args.source_commit, "configuration": state["configuration"],
@@ -319,7 +339,7 @@ def cmd_receipt(args):
     (export / "evidence").mkdir(mode=0o700, parents=True)
     for name, body in sorted(evidence.items()):
         build.write(export / "evidence" / name, body, 0o444)
-    receipt = {"schemaVersion": 1, "kind": "mrk-macos-cpython-source-supplier-v1", "target": TARGET,
+    receipt = {"schemaVersion": 1, "kind": "mrk-macos-cpython-source-supplier-v1", "target": target,
                "pythonVersion": inputs[0].version, "gil": True,
                "sourceLockSha256": digest(lock_body),
                "producerSourceSha256": state["sourceBinding"]["desktop/tools/macos_linux_cpython_supplier.py"]["sha256"],
@@ -334,7 +354,7 @@ def cmd_receipt(args):
     build.write(export / "evidence/supplier-archive.json", canonical(record), 0o444)
     build.write(export / "supplier-receipt.json", body, 0o444)
     stager = load("_mrk_linux_stager", TOOLS / "stage_macos_installed.py")
-    value, rows = stager.fresh_supplier_receipt(body, digest(body), lock_body, target=TARGET)
+    value, rows = stager.fresh_supplier_receipt(body, digest(body), lock_body, target=target)
     need(len(rows) == len(state["files"]), "stager-receipt-roster")
     summary = {"receiptSha256": digest(body), "tarSha256": record["sha256"], "tarBytes": record["size"],
                "files": record["files"], "inventorySha256": receipt["inventorySha256"],
@@ -358,13 +378,13 @@ def _signing_modules():
     return stager, helper, transport, matcher
 
 
-def _original_supplier(stager, transport, directory):
-    pins = stager.SIGNED_ORIGINAL_SUPPLIERS[TARGET]
+def _original_supplier(stager, transport, directory, target=TARGET):
+    pins = stager.SIGNED_ORIGINAL_SUPPLIERS[target]
     receipt = (directory / "supplier-receipt.json").read_bytes()
     archive = (directory / "supplier.tar").read_bytes()
     need(digest(receipt) == pins["receiptSha256"] and digest(archive) == pins["tarSha256"], "python-original-six-pins")
-    lock_body, _ = lock()
-    provenance, rows = stager.fresh_supplier_receipt(receipt, pins["receiptSha256"], lock_body, target=TARGET)
+    lock_body, _ = lock(target)
+    provenance, rows = stager.fresh_supplier_receipt(receipt, pins["receiptSha256"], lock_body, target=target)
     original = transport.project_archive(archive, rows, stager)
     need(set(original) == set(rows), "python-original-complete-inventory")
     return pins, receipt, provenance, original
@@ -390,8 +410,10 @@ def _identity(stager):
 
 
 def cmd_sign_python(args):
+    target = getattr(args, "target", TARGET)
+    arch = TARGETS[target]
     stager, helper, transport, matcher = _signing_modules()
-    pins, _receipt, provenance, original = _original_supplier(stager, transport, args.supplier)
+    pins, _receipt, provenance, original = _original_supplier(stager, transport, args.supplier, target=target)
     selection, _producer, _service, _entitlements = _identity(stager)
     need((os.environ["MRK_TEAM"], os.environ["MRK_LEAF_SHA1"]) == (selection.team, selection.leaf_sha1),
          "python-signing-identity-profile")
@@ -407,8 +429,8 @@ def cmd_sign_python(args):
                             "--entitlements-xml-path", str(ROOT / "desktop/packaging/macos-empty-entitlements.plist"),
                             str(slot)], calls)
     signed = slot.read_bytes()
-    matcher.macho_content_valid(python, signed, "arm64", signing=True)
-    flags = helper.python_code_flags(signed, "arm64", "python-shipping", matcher)
+    matcher.macho_content_valid(python, signed, arch, signing=True)
+    flags = helper.python_code_flags(signed, arch, "python-shipping", matcher)
     payload = out / "signed-payload"
     payload.mkdir(mode=0o700)
     derived = dict(original)
@@ -419,23 +441,24 @@ def cmd_sign_python(args):
         build.write(path, body, mode)
     build.seal(payload)
     row = lambda body: {"path": stager.SIGNED_PYTHON_PATH, "size": len(body), "mode": 0o555, "sha256": digest(body)}
-    state = {"pins": pins, "originalInventorySha256": provenance["inventorySha256"],
+    state = {"target": target, "pins": pins, "originalInventorySha256": provenance["inventorySha256"],
              "originalPython": row(python), "signedPython": row(signed), "codeDirectoryFlags": flags,
              "files": [{"path": name, "size": len(body), "sha256": digest(body), "mode": mode}
                        for name, (body, mode) in sorted(derived.items())],
              "calls": calls, "team": selection.team, "leafSha1": selection.leaf_sha1,
              "signingWorkflow": os.environ["GITHUB_WORKFLOW_REF"], "signingRunId": os.environ["GITHUB_RUN_ID"],
              "signingRunAttempt": os.environ["GITHUB_RUN_ATTEMPT"], "signingSourceCommit": os.environ["GITHUB_SHA"],
-             "sourceBinding": source_binding()}
+             "sourceBinding": source_binding(target)}
     state["sourceFiles"] = {name: value["sha256"] for name, value in state["sourceBinding"].items()}
     (out / "signing-state.json").write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
-    print(json.dumps({"signedPython": state["signedPython"], "codeDirectoryFlags": flags}, indent=1))
+    print(json.dumps({"target": target, "signedPython": state["signedPython"], "codeDirectoryFlags": flags}, indent=1))
 
 
 def cmd_sign_probe(args):
     """macOS runner only: native strict verification against the designated requirement, then the probes."""
     stager, helper, _transport, _matcher = _signing_modules()
     state = json.loads(args.state.read_text())
+    target = getattr(args, "target", None) or state.get("target") or TARGET
     selection, _producer, _service, _entitlements = _identity(stager)
     work = args.work.resolve()
     payload = (work / "signed-payload").resolve(strict=True)
@@ -454,7 +477,7 @@ def cmd_sign_probe(args):
     scratch.mkdir(mode=0o700)
     builtins = sorted(set(build.BOOTSTRAP + build.INTRINSIC + build.OPTIONAL))
     need(len(builtins) == 61, "python-exact-builtin-roster")
-    context = {"schemaVersion": 1, "target": TARGET, "payload": str(payload), "checkout": str(ROOT),
+    context = {"schemaVersion": 1, "target": target, "payload": str(payload), "checkout": str(ROOT),
                "scratch": str(scratch.resolve()), "sourceCommit": state["signingSourceCommit"], "builtins": builtins,
                "files": state["files"], "sourceFiles": state["sourceFiles"]}
     context_path = work / "python-probe-context.json"
@@ -463,14 +486,14 @@ def cmd_sign_probe(args):
     clean.update(LANG="C", LC_ALL="C", TZ="UTC")
     for role in ("modules", "loader", "tls", "cancellation"):
         done = subprocess.run([str(executable), "-I", "-S", "-B", str(TOOLS / "macos_cpython_source_probe.py"),
-                               role, TARGET, str(context_path)], env=clean, capture_output=True, timeout=120, check=False)
+                               role, target, str(context_path)], env=clean, capture_output=True, timeout=120, check=False)
         calls.append({"role": "python-" + role, "returncode": done.returncode,
                       "stdoutSha256": digest(done.stdout), "stderrSha256": digest(done.stderr)})
         print("python-" + role + ": exit", done.returncode, file=sys.stderr)
         if done.returncode:
             sys.stderr.write(done.stderr.decode("utf-8", "replace")[-4000:])
         need(done.returncode == 0, "native-probe-exit:" + role)
-        build.probe_result(done.stdout, role, TARGET, probe)
+        build.probe_result(done.stdout, role, target, probe)
     after = build.tree_rows(payload, maximum=build.PAYLOAD_LIMIT, max_files=build.PAYLOAD_FILES)
     need(list(after.values()) == state["files"], "python-signed-payload-post")
     args.output.write_text(json.dumps(calls, indent=1, sort_keys=True) + "\n")
@@ -480,8 +503,9 @@ def cmd_sign_probe(args):
 def cmd_sign_receipt(args):
     stager, _helper, transport, _matcher = _signing_modules()
     state = json.loads(args.state.read_text())
-    pins, original_receipt, _provenance, original = _original_supplier(stager, transport, args.supplier)
-    need(state["pins"] == pins and state["sourceBinding"] == source_binding(), "python-signing-state-drift")
+    target = getattr(args, "target", None) or state.get("target") or TARGET
+    pins, original_receipt, _provenance, original = _original_supplier(stager, transport, args.supplier, target=target)
+    need(state["pins"] == pins and state["sourceBinding"] == source_binding(target), "python-signing-state-drift")
     selection, producer, service, entitlements = _identity(stager)
     signed = args.signed.read_bytes()
     calls = state["calls"] + json.loads(args.native.read_text())
@@ -489,7 +513,7 @@ def cmd_sign_receipt(args):
     need(roles == ["python-sign", "python-verify", "python-modules", "python-loader", "python-tls", "python-cancellation"]
          and all(call["returncode"] == 0 for call in calls), "python-evidence-roster")
     receipt = {"schemaVersion": 1, "kind": stager.SIGNED_PYTHON_KIND, "purpose": "configured-shipping",
-               "target": TARGET, "pythonVersion": stager.supplier_python_version(TARGET), "originalSupplier": pins,
+               "target": target, "pythonVersion": stager.supplier_python_version(target), "originalSupplier": pins,
                "originalInventorySha256": state["originalInventorySha256"], "originalPython": state["originalPython"],
                "signedPython": state["signedPython"],
                "signer": {"sourceCommit": state["signingSourceCommit"], "workflow": state["signingWorkflow"],
@@ -504,7 +528,7 @@ def cmd_sign_receipt(args):
                "targetRetired": True, "closesKnown": True, "outerExitRequired": True,
                "assurance": "pinned-native-signature-and-probes-not-notarization-or-installed-authority"}
     body = stager.canonical(receipt)
-    check = argparse.Namespace(target=TARGET, expected_signing_receipt=digest(body), expected_signed_python=digest(signed),
+    check = argparse.Namespace(target=target, expected_signing_receipt=digest(body), expected_signed_python=digest(signed),
                                expected_supplier=pins["receiptSha256"], expected_signing_source=state["signingSourceCommit"],
                                expected_signing_run=state["signingRunId"], expected_signing_attempt=state["signingRunAttempt"])
     stager.signed_python_receipt(body, signed, check, original, original_receipt, producer, service, entitlements)
@@ -526,31 +550,40 @@ def main():
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--cc", required=True)
     p.add_argument("--orchestrator", required=True)
+    p.add_argument("--target", choices=tuple(TARGETS), default=TARGET)
     p = sub.add_parser("project")
     for name in ("build", "prefix", "sdk", "archives", "config", "link-map", "out", "state"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS), default=TARGET)
     p = sub.add_parser("sources")
     p.add_argument("--state", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     p = sub.add_parser("seal")
     for name in ("payload", "state"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     p = sub.add_parser("probe")
     for name in ("work", "state", "evidence"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--source-commit", required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     p = sub.add_parser("receipt")
     for name in ("payload", "state", "native", "toolchain", "out"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--source-commit", required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     p = sub.add_parser("sign-python")
     for name in ("supplier", "out"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS), default=TARGET)
     p = sub.add_parser("sign-probe")
     for name in ("work", "state", "output"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     p = sub.add_parser("sign-receipt")
     for name in ("supplier", "state", "signed", "native", "out"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGETS))
     args = parser.parse_args()
     try:
         {"admit": cmd_admit, "project": cmd_project, "sources": cmd_sources, "seal": cmd_seal,

@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "desktop/tools"
 TARGET = "aarch64-apple-darwin"
+TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 REPOSITORY = "Apdelrahman1911/mobile-release-kit"
 WORKFLOW = REPOSITORY + "/.github/workflows/macos-release-linux.yml@"
 REFS = ("refs/heads/main", "refs/heads/release/macos-on-linux")
@@ -99,19 +100,22 @@ def main(argv=None):
         return stager_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("select-github-tools-signed")
+    p_sel = sub.add_parser("select-github-tools-signed")
+    p_sel.add_argument("--target", choices=TARGETS, default=TARGET)
     sub.add_parser("stager", help="unchanged stage_macos_installed.py command, printing its refusal code on refusal")
     p = sub.add_parser("project-tool")
     p.add_argument("purpose", choices=("history-provider", "github-seal"))
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     args = parser.parse_args(argv)
     admit()
     module = helper()
     stager = module.load_data(ROOT, "stage_macos_installed.py", "_mrk_linux_route_stager")
+    target = args.target
     if args.command == "select-github-tools-signed":
-        selected, _ = module.tool_selected(stager, TARGET)
-        emit(module, {"schemaVersion": 1, "target": TARGET, "tools": selected, "nativeAuthority": False})
+        selected, _ = module.tool_selected(stager, target)
+        emit(module, {"schemaVersion": 1, "target": target, "tools": selected, "nativeAuthority": False})
     else:
-        emit(module, module.tool_project_signed(stager, args.purpose, TARGET, os.environ))
+        emit(module, module.tool_project_signed(stager, args.purpose, target, os.environ))
     return 0
 
 

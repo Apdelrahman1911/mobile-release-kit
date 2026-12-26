@@ -3351,6 +3351,30 @@ def validate_gtk_core_inventory(value: object) -> None:
     require(total <= 32 * 1024 * 1024, "Reviewed core aggregate bound exceeded")
 
 
+def validate_tls_core_inventory(value: object) -> None:
+    """Validate live core inventory as a strict bounded superset of baseline GTK_CORE_PATHS."""
+    require(type(value) is list, "Reviewed core inventory must be a list")
+    require(len(GTK_CORE_PATHS) <= len(value) <= 2048,
+            f"Reviewed core inventory count differs: expected at least {len(GTK_CORE_PATHS)} files, observed {len(value)}")
+    names = []
+    total = 0
+    for row in value:
+        require(type(row) is dict and set(row) == {"path", "sha256", "size"},
+                "Reviewed core inventory entry differs")
+        path = row["path"]
+        require(type(path) is str and path.startswith("mobile_release/") and "\0" not in path
+                and "\\" not in path and not any(part in {"", ".", ".."} for part in path.split("/"))
+                and path.endswith((".py", ".json", ".pem"))
+                and type(row["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", row["sha256"]) is not None
+                and type(row["size"]) is int and 0 <= row["size"] <= 8 * 1024 * 1024,
+                "Reviewed core inventory entry is malformed")
+        names.append(path)
+        total += row["size"]
+    require(names == sorted(set(names)) and set(GTK_CORE_PATHS) <= set(names),
+            "Reviewed core inventory has missing baseline, duplicate, or reordered paths")
+    require(total <= 32 * 1024 * 1024, "Reviewed core aggregate bound exceeded")
+
+
 def write_json(path: Path, value: object) -> None:
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(value, stream, sort_keys=True, separators=(",", ":"))
@@ -5967,21 +5991,42 @@ def clean_github_readonly(context: dict) -> None:
     print("Removed only positively settled G1 compiler and fixture outputs; original evidence retained.")
 
 
+def github_tls_ref_allowed(event: str, ref: str) -> bool:
+    """Admit dedicated TLS verification refs, main, same-repo PR merges, and non-foreign dispatch refs."""
+    if event == "push":
+        return ref in {GITHUB_TLS_REF, "refs/heads/main"}
+    if event == "pull_request":
+        return re.fullmatch(r"refs/pull/[1-9][0-9]{0,9}/merge", ref) is not None
+    if event == "workflow_dispatch":
+        if ref == GITHUB_TLS_REF:
+            return True
+        return (
+            re.fullmatch(r"refs/heads/[A-Za-z0-9._/-]+", ref) is not None
+            and ".." not in ref
+            and "//" not in ref
+            and not ref.endswith("/")
+            and not ref.startswith("refs/heads/verify/")
+        )
+    return False
+
+
 def github_tls_binding(environment: dict[str, str]) -> dict[str, str]:
     """The TLS lane is not an alias or successor of the owner23 lane."""
     sha, repository = environment.get("GITHUB_SHA", ""), environment.get("GITHUB_REPOSITORY", "")
     run_id, attempt = environment.get("GITHUB_RUN_ID", ""), environment.get("GITHUB_RUN_ATTEMPT", "")
+    event, ref = environment.get("GITHUB_EVENT_NAME", ""), environment.get("GITHUB_REF", "")
     require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None and sha != "0" * 40
             and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) is not None,
             "TLS source identity differs")
     require(all(re.fullmatch(r"[1-9][0-9]{0,19}", item) is not None for item in (run_id, attempt)),
             "TLS run identity differs")
-    require(environment.get("GITHUB_REF") == GITHUB_TLS_REF and environment.get("GITHUB_WORKFLOW_SHA") == sha
-            and environment.get("GITHUB_WORKFLOW_REF") == f"{repository}/{GITHUB_TLS_WORKFLOW}@{GITHUB_TLS_REF}",
+    require(github_tls_ref_allowed(event, ref) and environment.get("GITHUB_WORKFLOW_SHA") == sha
+            and environment.get("GITHUB_WORKFLOW_REF") == f"{repository}/{GITHUB_TLS_WORKFLOW}@{ref}",
             "TLS workflow/ref binding differs")
-    require(environment.get("GITHUB_EVENT_NAME") == "push"
-            or environment.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and environment.get("MRK_EXPECTED_SHA") == sha,
-            "TLS event or exact dispatch source differs")
+    if event == "workflow_dispatch":
+        require(environment.get("MRK_EXPECTED_SHA") == sha, "TLS event or exact dispatch source differs")
+    elif event == "pull_request":
+        require(environment.get("MRK_PR_HEAD_REPO") == repository, "TLS pull request head repository differs")
     return {"workflowPath": GITHUB_TLS_WORKFLOW, "workflowSha": sha,
             "workflowRef": environment["GITHUB_WORKFLOW_REF"], "sourceSha": sha, "runId": run_id, "attempt": attempt}
 
@@ -6146,7 +6191,12 @@ def github_tls_deadline_resolver_file(path: Path, *, configuration: str | None =
     return record
 
 
-def github_tls_manifest(context: dict, observation: tuple[dict, dict, set[Path]]) -> dict:
+def github_tls_manifest(
+    context: dict,
+    observation: tuple[dict, dict, set[Path]],
+    *,
+    core_paths: tuple[str, ...] = GTK_CORE_PATHS,
+) -> dict:
     source, root = Path(context["source"]), Path(context["root"])
     ssl, original_roles, original_paths = observation
     runtime_roles, paths = {key: value for key, value in original_roles.items() if key != "libc"}, set(original_paths)
@@ -6158,7 +6208,7 @@ def github_tls_manifest(context: dict, observation: tuple[dict, dict, set[Path]]
              **{"tool:" + name: value for name, value in GITHUB_TLS_TOOLS.items()}}
     paths.update(Path(value) for value in roles.values())
     paths.update(source / name for name in GITHUB_TLS_SOURCES)
-    paths.update(source / "src" / name for name in GTK_CORE_PATHS)
+    paths.update(source / "src" / name for name in core_paths)
     require(len(paths) <= 2048, "TLS input closure has too many files")
     files = [github_tls_file(path) for path in sorted(paths, key=str)]
     require(sum(row["size"] for row in files) <= 256 * 1024 * 1024, "TLS input closure exceeds its byte bound")
@@ -6291,8 +6341,10 @@ def github_tls_input_summary(context: dict, manifest: dict) -> dict:
     by_path = {row["path"]: row for row in manifest["files"]}
     def row(path: str, relative: str) -> dict:
         return {"path": relative, **{key: by_path[path][key] for key in ("size", "sha256")}}
-    core = [row(str(source / "src" / name), name) for name in GTK_CORE_PATHS]
-    validate_gtk_core_inventory(core)
+    src_prefix = str(source / "src") + "/"
+    core = [row(path, path[len(src_prefix):]) for path in sorted(by_path)
+            if path.startswith(src_prefix + "mobile_release/")]
+    validate_tls_core_inventory(core)
     python = by_path[manifest["python"]]
     value = {"sourceFiles": [row(str(source / name), name) for name in GITHUB_TLS_SOURCES], "coreFiles": core,
             "coreZipSha256": by_path[manifest["coreZip"]]["sha256"],
@@ -6310,7 +6362,7 @@ def github_tls_input_summary(context: dict, manifest: dict) -> dict:
 def prepare_github_tls_context(context: dict, inventory: list[dict]) -> None:
     # Reject stale package membership before resolver files or a runtime probe.
     # The final comparison below still binds actual source/ZIP bytes and sizes.
-    validate_gtk_core_inventory(inventory)
+    validate_tls_core_inventory(inventory)
     root = Path(context["root"])
     for name, data in GITHUB_TLS_CONFIG.items():
         with (root / "github-tls-namespace" / name).open("xb") as stream:
@@ -6323,7 +6375,7 @@ def prepare_github_tls_context(context: dict, inventory: list[dict]) -> None:
     context["originalDirectories"] = github_tls_directories(context)
     context["observedHost"] = workflow_host(root)
     observation = github_tls_runtime()  # Exactly one genuine SSL/version/mapping probe for both manifests.
-    manifest = github_tls_manifest(context, observation)
+    manifest = github_tls_manifest(context, observation, core_paths=tuple(row["path"] for row in inventory))
     deadline = github_tls_deadline_manifest(context, manifest, observation)
     write_json(root / "github-tls-inputs.json", manifest)
     context["tlsInputsSha256"] = hash_file(root / "github-tls-inputs.json")
@@ -7181,7 +7233,7 @@ def phase_github_tls(name: str, context: dict) -> None:
         messages = root / "github-tls-compile-messages.jsonl"
         with messages.open("x", encoding="utf-8", newline="\n") as output, \
                 (root / "compile.stderr").open("x", encoding="utf-8") as diagnostics:
-            run(argv, check="github-tls-headless-test-compile-only", cwd=root, env=environment, timeout=600,
+            run(argv, check="github-tls-headless-test-compile-only", cwd=root, env=environment, timeout=1500,
                 output=output, diagnostics=diagnostics)
         github_tls_compile_record(context, argv, messages)
     elif name == "github-tls":

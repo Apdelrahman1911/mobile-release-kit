@@ -17,6 +17,7 @@ IDENTITY = json.loads((ROOT / "identity.json").read_text(encoding="utf-8"))
 STORE = "https://manage.devcenter.microsoft.com"
 AUDIENCE = "api://AzureADTokenExchange"
 FOUNDATION = "http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+UAP = "http://schemas.microsoft.com/appx/manifest/uap/windows10"
 UAP5 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
 RESCAP = FOUNDATION + "/restrictedcapabilities"
 
@@ -72,8 +73,8 @@ def check_manifest(path):
     manifest = ET.parse(path).getroot()
     package = manifest.find("m:Identity", ns)
     properties = manifest.find("m:Properties", ns)
-    app = manifest.find("m:Applications/m:Application", ns)
-    if package is None or properties is None or app is None:
+    apps = manifest.findall("m:Applications/m:Application", ns)
+    if package is None or properties is None or not apps:
         raise SystemExit("MSIX manifest is missing a required element.")
     require_equal(package.get("Name"), IDENTITY["package_name"], "package identity name")
     require_equal(package.get("Publisher"), IDENTITY["publisher"], "publisher")
@@ -91,24 +92,40 @@ def check_manifest(path):
                   IDENTITY["publisher_display_name"], "publisher display name")
     require_equal(properties.findtext("m:DisplayName", namespaces=ns),
                   IDENTITY["display_name"], "display name")
-    require_equal(app.get("Executable"), "MobileReleaseKit.exe", "entry executable")
-    require_equal(app.get("EntryPoint"), "Windows.FullTrustApplication", "entry point")
+    expected_apps = [
+        ("MobileReleaseKit", "MobileReleaseKit.exe", None),
+        ("MrkCli", "mrk.exe", "none"),
+    ]
+    if len(apps) != len(expected_apps):
+        raise SystemExit("Microsoft Store manifest must declare only MobileReleaseKit and MrkCli applications.")
+    seen_aliases = []
+    for app_elem, (expected_id, expected_exe, expected_list_entry) in zip(apps, expected_apps):
+        require_equal(app_elem.get("Id"), expected_id, f"{expected_id} application id")
+        require_equal(app_elem.get("Executable"), expected_exe, f"{expected_id} entry executable")
+        require_equal(app_elem.get("EntryPoint"), "Windows.FullTrustApplication", f"{expected_id} entry point")
+        visual = app_elem.find(f"{{{UAP}}}VisualElements")
+        if visual is None:
+            raise SystemExit(f"MSIX application {expected_id} is missing VisualElements.")
+        require_equal(visual.get("AppListEntry"), expected_list_entry, f"{expected_id} AppListEntry")
+        app_ext_groups = app_elem.findall("m:Extensions", ns)
+        if len(app_ext_groups) != 1 or len(list(app_ext_groups[0])) != 1:
+            raise SystemExit(f"MSIX application {expected_id} must declare exactly one execution alias extension.")
+        ext = list(app_ext_groups[0])[0]
+        require_equal(ext.tag, f"{{{UAP5}}}Extension", f"{expected_id} desktop extension tag")
+        require_equal(ext.get("Category"), "windows.appExecutionAlias", f"{expected_id} desktop extension category")
+        require_equal(ext.get("Executable"), expected_exe, f"{expected_id} alias executable")
+        require_equal(ext.get("EntryPoint"), "Windows.FullTrustApplication", f"{expected_id} alias entry point")
+        aliases = ext.findall(f"{{{UAP5}}}AppExecutionAlias/{{{UAP5}}}ExecutionAlias")
+        require_equal([a.get("Alias") for a in aliases], [expected_exe], f"{expected_id} execution alias")
+        seen_aliases.append((expected_exe, aliases[0].get("Alias")))
+    require_equal(seen_aliases, [("MobileReleaseKit.exe", "MobileReleaseKit.exe"), ("mrk.exe", "mrk.exe")], "desktop execution aliases")
+    if len(manifest.findall(".//m:Extensions", ns)) != len(expected_apps):
+        raise SystemExit("Unexpected package-level Extensions element in MSIX manifest.")
     capabilities = manifest.find("m:Capabilities", ns)
     declarations = [] if capabilities is None else [
         (item.tag, item.get("Name")) for item in capabilities
     ]
     require_equal(declarations, [(f"{{{RESCAP}}}Capability", "runFullTrust")], "capabilities")
-    ext_groups = manifest.findall(".//m:Extensions", ns)
-    if ext_groups:
-        if len(ext_groups) != 1 or len(list(ext_groups[0])) != 1:
-            raise SystemExit("Microsoft Store desktop extensions must contain only the mrk.exe execution alias.")
-        ext = list(ext_groups[0])[0]
-        require_equal(ext.tag, f"{{{UAP5}}}Extension", "desktop extension tag")
-        require_equal(ext.get("Category"), "windows.appExecutionAlias", "desktop extension category")
-        require_equal(ext.get("Executable"), "mrk.exe", "CLI alias executable")
-        require_equal(ext.get("EntryPoint"), "Windows.FullTrustApplication", "CLI alias entry point")
-        aliases = ext.findall(f"{{{UAP5}}}AppExecutionAlias/{{{UAP5}}}ExecutionAlias")
-        require_equal([a.get("Alias") for a in aliases], ["mrk.exe"], "CLI execution alias")
     print("Microsoft Store manifest identity verified.")
 
 

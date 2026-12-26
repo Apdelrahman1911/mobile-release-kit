@@ -38,12 +38,15 @@ struct Record {
     path: Vec<String>,
     entries: Option<Vec<native::DirectoryEntry>>,
     enumeration_strict: bool,
+    expected_dotdot_file_id: Option<[u8; 16]>,
+    msix_file: bool,
 }
 impl Record {
     fn new(original: native::Original, parent: Option<usize>, scope: native::AuthorityScope,
         protected_boundary: bool, keep: bool) -> Self {
         Self { original, parent, scope, protected_boundary, keep, closed: false, metadata: None, security: None,
-            volume: 0, path: Vec::new(), entries: None, enumeration_strict: false }
+            volume: 0, path: Vec::new(), entries: None, enumeration_strict: false,
+            expected_dotdot_file_id: None, msix_file: false }
     }
 }
 
@@ -73,6 +76,7 @@ pub(crate) struct WindowsVersionBook {
     records: Vec<Record>,
     identities: BTreeSet<(u64, [u8; 16])>,
     locations: Option<native::KnownLocations>,
+    msix_package: Option<native::KnownLocation>,
     selected: [Option<usize>; 3],
     entries: usize,
     observation: Option<VersionObservation>,
@@ -139,7 +143,7 @@ struct LoaderPlan {
     system_root: String,
 }
 impl LoaderPlan {
-    fn new(locations: &native::KnownLocations, spec: &VersionSpec) -> Result<Self> {
+    fn new(locations: &native::KnownLocations, msix_package: Option<&native::KnownLocation>, spec: &VersionSpec) -> Result<Self> {
         let locations_array = [&locations.program_files, &locations.windows, &locations.system];
         let mut roots = [0, 1, 2];
         for index in 0..3 { for prior in 0..index {
@@ -152,15 +156,56 @@ impl LoaderPlan {
             || !system.last().is_some_and(|n| n.eq_ignore_ascii_case("System32")) {
             return Err(InspectionFailure::Binding);
         }
-        let layout = windows_version::launch_layout(locations.program_files.path(), spec).map_err(|_| InspectionFailure::Bounds)?;
-        let mut version = locations.program_files.components().to_vec();
-        version.extend(spec.components().into_iter().map(str::to_owned));
-        let mut python = version.clone(); python.push("python".to_owned());
-        let mut legacy = windows.to_vec(); legacy.push("System".to_owned());
         let mut selectors = BTreeMap::new();
         let mut directories = BTreeSet::new();
-        for (root, branch) in [(roots[0], &python), (roots[1], &windows),
-            (roots[2], &system), (roots[1], &legacy)] {
+        let layout = if let Some(msix_loc) = msix_package {
+            let pf = locations.program_files.components();
+            let mc = msix_loc.components();
+            if !msix_loc.same_volume(&locations.program_files)
+                || mc.len() != pf.len().checked_add(2).ok_or(InspectionFailure::Bounds)?
+                || !mc.iter().zip(pf).all(|(a, b)| a.eq_ignore_ascii_case(b))
+                || !mc[pf.len()].eq_ignore_ascii_case("WindowsApps") {
+                return Err(InspectionFailure::Binding);
+            }
+            let layout = windows_version::launch_layout_at(msix_loc.path(), &spec.msix_components())
+                .map_err(|_| InspectionFailure::Bounds)?;
+            // Select C:\ -> Program Files -> WindowsApps without opening WindowsApps itself.
+            directories.insert(Self::key(roots[0], &[]));
+            let mut pf_path = Vec::new();
+            for component in pf {
+                Self::select(&mut selectors, (roots[0], pf_path.clone()), component)?;
+                pf_path.push(component.clone()); directories.insert(Self::key(roots[0], &pf_path));
+                if directories.len() > native::MAX_ORIGINALS { return Err(InspectionFailure::Bounds); }
+            }
+            Self::select(&mut selectors, (roots[0], pf_path), &mc[pf.len()])?;
+            // Select from the MSIX package root down to versions/target/sha/python.
+            let mut pkg_path = mc.to_vec();
+            directories.insert(Self::key(roots[0], &pkg_path));
+            let mut tail: Vec<String> = spec.msix_components().into_iter().map(str::to_owned).collect();
+            tail.push("python".to_owned());
+            for component in &tail {
+                Self::select(&mut selectors, (roots[0], pkg_path.clone()), component)?;
+                pkg_path.push(component.clone()); directories.insert(Self::key(roots[0], &pkg_path));
+                if directories.len() > native::MAX_ORIGINALS { return Err(InspectionFailure::Bounds); }
+            }
+            layout
+        } else {
+            let layout = windows_version::launch_layout(locations.program_files.path(), spec)
+                .map_err(|_| InspectionFailure::Bounds)?;
+            let mut version = locations.program_files.components().to_vec();
+            version.extend(spec.components().into_iter().map(str::to_owned));
+            let mut python = version.clone(); python.push("python".to_owned());
+            directories.insert(Self::key(roots[0], &[]));
+            let mut path = Vec::new();
+            for component in &python {
+                Self::select(&mut selectors, (roots[0], path.clone()), component)?;
+                path.push(component.clone()); directories.insert(Self::key(roots[0], &path));
+                if directories.len() > native::MAX_ORIGINALS { return Err(InspectionFailure::Bounds); }
+            }
+            layout
+        };
+        let mut legacy = windows.to_vec(); legacy.push("System".to_owned());
+        for (root, branch) in [(roots[1], &windows), (roots[2], &system), (roots[1], &legacy)] {
             directories.insert(Self::key(root, &[]));
             let mut path = Vec::new();
             for component in branch {
@@ -204,7 +249,7 @@ impl WindowsVersionBook {
     pub(crate) fn new() -> Self {
         Self { native: native::NativeBook::new(), phase: Phase::New, call_pending: false,
             settlement_attempted: false, records: Vec::new(), identities: BTreeSet::new(), locations: None,
-            selected: [None; 3], entries: 0, observation: None, loader: None, volumes: [None; 3], loader_ready: false }
+            msix_package: None, selected: [None; 3], entries: 0, observation: None, loader: None, volumes: [None; 3], loader_ready: false }
     }
     pub(crate) fn never_started(&self) -> bool {
         self.phase == Phase::New && !self.call_pending && !self.settlement_attempted
@@ -248,23 +293,62 @@ impl WindowsVersionBook {
         method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| {
             *locations = Some(book.known_locations_once()?); Ok(())
         })?;
+        let msix_package = &mut self.msix_package;
+        method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| {
+            *msix_package = book.msix_package_location()?; Ok(())
+        })?;
         if passive {
-            self.loader = Some(LoaderPlan::new(self.locations.as_ref().ok_or(InspectionFailure::Unknown)?, &spec)?);
+            self.loader = Some(LoaderPlan::new(
+                self.locations.as_ref().ok_or(InspectionFailure::Unknown)?,
+                self.msix_package.as_ref(),
+                &spec,
+            )?);
         }
-        let mut components = self.locations.as_ref().ok_or(InspectionFailure::Unknown)?.program_files.components().to_vec();
-        components.extend(spec.components().into_iter().map(str::to_owned));
-        let mut current = self.open_volume(end, stop)?;
-        for (index, name) in components.iter().enumerate() {
-            // Outside the version, unrelated sibling attributes are DATA only.
-            // No sibling is opened. Every selected component remains ordinary.
-            let entries = self.enumerate(current, Some(name), end, stop)?;
-            let entry = entries.iter().find(|entry| entry.name == *name).ok_or(InspectionFailure::Inventory)?;
-            if entry.kind != native::FileKind::Directory { return Err(InspectionFailure::Inventory); }
-            let boundary = index + 1 == components.len();
-            let scope = if boundary { native::AuthorityScope::ImmutableVersion } else { native::AuthorityScope::AncestorOutsideVersion };
-            current = self.open_child(current, entry, scope, boundary, true, end, stop)?;
-        }
-        let version = current;
+        let version = if let Some(msix_loc) = self.msix_package.as_ref() {
+            let pf_loc = &self.locations.as_ref().ok_or(InspectionFailure::Unknown)?.program_files;
+            let pf = pf_loc.components().to_vec();
+            let mc = msix_loc.components().to_vec();
+            if !msix_loc.same_volume(pf_loc)
+                || mc.len() != pf.len().checked_add(2).ok_or(InspectionFailure::Bounds)?
+                || !mc.iter().zip(&pf).all(|(a, b)| a.eq_ignore_ascii_case(b))
+                || !mc[pf.len()].eq_ignore_ascii_case("WindowsApps") {
+                return Err(InspectionFailure::Binding);
+            }
+            let package_full_name = mc[pf.len() + 1].clone();
+            let mut current = self.open_volume(end, stop)?;
+            for name in &pf {
+                let entries = self.enumerate(current, Some(name), end, stop)?;
+                let entry = entries.iter().find(|entry| entry.name.eq_ignore_ascii_case(name)).ok_or(InspectionFailure::Inventory)?;
+                if entry.kind != native::FileKind::Directory { return Err(InspectionFailure::Inventory); }
+                current = self.open_child(current, entry, native::AuthorityScope::AncestorOutsideVersion, false, true, end, stop)?;
+            }
+            let entries = self.enumerate(current, Some("WindowsApps"), end, stop)?;
+            let wa_entry = entries.iter().find(|entry| entry.name.eq_ignore_ascii_case("WindowsApps")).ok_or(InspectionFailure::Inventory)?;
+            if wa_entry.kind != native::FileKind::Directory { return Err(InspectionFailure::Inventory); }
+            current = self.open_msix_package_root(current, wa_entry, &package_full_name, end, stop)?;
+            for name in spec.msix_components() {
+                let entries = self.enumerate(current, Some(name), end, stop)?;
+                let entry = entries.iter().find(|entry| entry.name == name).ok_or(InspectionFailure::Inventory)?;
+                if entry.kind != native::FileKind::Directory { return Err(InspectionFailure::Inventory); }
+                current = self.open_child(current, entry, native::AuthorityScope::ImmutableVersion, false, true, end, stop)?;
+            }
+            current
+        } else {
+            let mut components = self.locations.as_ref().ok_or(InspectionFailure::Unknown)?.program_files.components().to_vec();
+            components.extend(spec.components().into_iter().map(str::to_owned));
+            let mut current = self.open_volume(end, stop)?;
+            for (index, name) in components.iter().enumerate() {
+                // Outside the version, unrelated sibling attributes are DATA only.
+                // No sibling is opened. Every selected component remains ordinary.
+                let entries = self.enumerate(current, Some(name), end, stop)?;
+                let entry = entries.iter().find(|entry| entry.name == *name).ok_or(InspectionFailure::Inventory)?;
+                if entry.kind != native::FileKind::Directory { return Err(InspectionFailure::Inventory); }
+                let boundary = index + 1 == components.len();
+                let scope = if boundary { native::AuthorityScope::ImmutableVersion } else { native::AuthorityScope::AncestorOutsideVersion };
+                current = self.open_child(current, entry, scope, boundary, true, end, stop)?;
+            }
+            current
+        };
         // The version's original cursor is consumed once and cached as bounded
         // DATA. Reading manifest first never restarts/reopens that directory.
         let entries = self.enumerate(version, None, end, stop)?;
@@ -295,6 +379,9 @@ impl WindowsVersionBook {
         let locations = self.locations.as_ref().ok_or(InspectionFailure::Unknown)?;
         for location in [&locations.program_files, &locations.windows, &locations.system] {
             method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| book.recheck_location(location))?;
+        }
+        if let Some(msix_loc) = self.msix_package.as_ref() {
+            method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| book.recheck_location(msix_loc))?;
         }
         let selected = self.selected.map(|index| index.ok_or(InspectionFailure::Inventory));
         let selected_identities = [self.metadata(selected[0]?)?.identity,
@@ -387,6 +474,9 @@ impl WindowsVersionBook {
             for location in [&locations.program_files, &locations.windows, &locations.system] {
                 method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| book.recheck_location(location))?;
             }
+            if let Some(msix_loc) = self.msix_package.as_ref() {
+                method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| book.recheck_location(msix_loc))?;
+            }
             let loader = self.loader.as_ref().ok_or(InspectionFailure::Unknown)?;
             // Same fixed strings; this is not a new selection or pathname reopen.
             if !windows_version::python_path_fits(loader.selection.python.to_str().ok_or(InspectionFailure::Binding)?) {
@@ -425,19 +515,47 @@ impl WindowsVersionBook {
         })?;
         self.admit(index, None, end, stop)?; Ok(index)
     }
+    fn open_msix_package_root(&mut self, parent: usize, wa_entry: &native::DirectoryEntry,
+        package_full_name: &str, end: Instant, stop: &watch::Receiver<bool>) -> Result<usize> {
+        self.records.try_reserve(1).map_err(|_| InspectionFailure::Bounds)?;
+        let parent_record = self.records.get(parent).ok_or(InspectionFailure::Unknown)?;
+        let volume = parent_record.volume;
+        let mut path = parent_record.path.clone();
+        path.push(wa_entry.name.clone());
+        path.push(package_full_name.to_owned());
+        let msix_location = self.msix_package.as_ref().ok_or(InspectionFailure::Unknown)?;
+        let records = &mut self.records;
+        let index = records.len();
+        method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| {
+            let parent_original = &records.get(parent).ok_or(native::Error::State)?.original;
+            let original = book.open_msix_package_root(parent_original, msix_location, &wa_entry.name, package_full_name)?;
+            let mut record = Record::new(original, Some(parent), native::AuthorityScope::ImmutableVersion, false, true);
+            record.volume = volume;
+            record.path = path;
+            record.expected_dotdot_file_id = Some(wa_entry.file_id);
+            records.push(record);
+            Ok(())
+        })?;
+        self.admit(index, None, end, stop)?;
+        if self.metadata(index)?.identity.volume_serial != self.metadata(parent)?.identity.volume_serial {
+            return Err(InspectionFailure::Identity);
+        }
+        Ok(index)
+    }
     fn open_child(&mut self, parent: usize, entry: &native::DirectoryEntry, scope: native::AuthorityScope,
         protected: bool, keep: bool, end: Instant, stop: &watch::Receiver<bool>) -> Result<usize> {
         self.records.try_reserve(1).map_err(|_| InspectionFailure::Bounds)?;
         let parent_record = self.records.get(parent).ok_or(InspectionFailure::Unknown)?;
         let volume = parent_record.volume;
         let mut path = parent_record.path.clone(); path.push(entry.name.clone());
+        let msix_file = self.msix_package.is_some() && entry.kind == native::FileKind::File;
         let records = &mut self.records;
         let index = records.len();
         method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| {
             let parent_original = &records.get(parent).ok_or(native::Error::State)?.original;
             let original = book.open_child(parent_original, &entry.name, entry.kind)?;
             let mut record = Record::new(original, Some(parent), scope, protected, keep);
-            record.volume = volume; record.path = path; records.push(record); Ok(())
+            record.volume = volume; record.path = path; record.msix_file = msix_file; records.push(record); Ok(())
         })?;
         self.admit(index, Some(entry), end, stop)?; Ok(index)
     }
@@ -447,7 +565,7 @@ impl WindowsVersionBook {
         method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop, |book| book.local_ntfs(&record.original))?;
         // metadata() also requires the retained canonical name, not a path reopen.
         let metadata = method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop,
-            |book| book.metadata(&record.original))?;
+            |book| if record.msix_file { book.msix_package_file_metadata(&record.original) } else { book.metadata(&record.original) })?;
         let security = method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop,
             |book| book.security(&record.original, record.scope))?;
         method(&mut self.native, &mut self.phase, &mut self.call_pending, end, stop,
@@ -510,8 +628,14 @@ impl WindowsVersionBook {
             for entry in batch {
                 if !names.insert(entry.name.to_ascii_lowercase()) { return Err(InspectionFailure::Inventory); }
                 if entry.name == "." || entry.name == ".." {
-                    let expected = if entry.name == "." { index } else { record.parent.unwrap_or(index) };
-                    if entry.kind != native::FileKind::Directory || entry.file_id != self.metadata(expected)?.identity.file_id {
+                    let expected_id = if entry.name == "." {
+                        self.metadata(index)?.identity.file_id
+                    } else if let Some(dotdot_id) = record.expected_dotdot_file_id {
+                        dotdot_id
+                    } else {
+                        self.metadata(record.parent.unwrap_or(index))?.identity.file_id
+                    };
+                    if entry.kind != native::FileKind::Directory || entry.file_id != expected_id {
                         return Err(InspectionFailure::Identity);
                     }
                     continue;

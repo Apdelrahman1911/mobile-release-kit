@@ -40,7 +40,6 @@ const BLOCKER_LABELS: Record<string, string> = {
   'asc-numeric-app-id-required': 'Enter a numeric App Store Connect App ID (e.g. 1234567890).',
   'production-requires-draft-only': 'Production releases must use draft status.',
   'unverified-build-uploads-api-opt-in-required': 'Acknowledge the unverified API 4.1 notice before uploading an IPA.',
-  'ipa-build-upload-not-implemented': 'IPA build upload requires live Build Uploads API 4.1 verification (#64).',
   'production-track-draft-only:requires-separate-production-confirmation': 'Production track uploads stay in draft and require separate production confirmation.',
 };
 
@@ -198,7 +197,6 @@ export function DirectDeliveryPanel({
             if (!allowUnverifiedIpa) {
               blockers.push('unverified-build-uploads-api-opt-in-required');
             }
-            blockers.push('ipa-build-upload-not-implemented');
           }
           if (provider === 'google-play' && track === 'production') {
             warnings.push('production-track-draft-only:requires-separate-production-confirmation');
@@ -354,7 +352,7 @@ export function DirectDeliveryPanel({
               <option value="ipa-build-upload">IPA build upload (API 4.1 · unverified)</option>
             </select>
           </label>
-          {ascOperation === 'app-store-version-manual-draft' && (
+          {(ascOperation === 'app-store-version-manual-draft' || ascOperation === 'ipa-build-upload') && (
             <label className="direct-delivery-field">
               <span>Version string</span>
               <input type="text" value={versionString} placeholder="1.0.0"

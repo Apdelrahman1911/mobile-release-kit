@@ -348,6 +348,12 @@ pub(super) fn prepare() -> Result<(), InitializationFailed> {
         match original.original.prepare() {
             Ok(path) => { original.user_data = Some(path); Ok(()) },
             Err(error) => {
+                if error == native::UiError::UserDataParent {
+                    if let Some((stage, depth)) = original.original.user_data_diagnostic() {
+                        use std::io::Write;
+                        let _ = writeln!(std::io::stderr(), "MRKDBG_WINDOWS_USERDATA={stage}:{depth}");
+                    }
+                }
                 startup_refusal(error);
                 // No WebView creation was permitted. Only this fresh scope and
                 // same inspector's actual known originals are eligible to settle.

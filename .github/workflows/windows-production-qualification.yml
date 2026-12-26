@@ -6,6 +6,8 @@ on:
       - 'packaging/microsoft-store/**'
       - 'desktop/packaging/windows/**'
       - 'desktop/native/windows-installed-native/**'
+      - 'desktop/src-tauri/src/installed_runtime_windows.rs'
+      - 'desktop/src-tauri/src/runtime_windows_version.rs'
       - 'desktop/tools/prepare_windows_*.py'
       - 'desktop/tools/build_windows_transaction.py'
       - 'desktop/tools/windows_security_ui_check.py'
@@ -16,6 +18,8 @@ on:
       - 'packaging/microsoft-store/**'
       - 'desktop/packaging/windows/**'
       - 'desktop/native/windows-installed-native/**'
+      - 'desktop/src-tauri/src/installed_runtime_windows.rs'
+      - 'desktop/src-tauri/src/runtime_windows_version.rs'
       - 'desktop/tools/prepare_windows_*.py'
       - 'desktop/tools/build_windows_transaction.py'
       - '.github/workflows/windows-production-qualification.yml'
@@ -54,7 +58,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: '3.12'
+          python-version: '3.14.7'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.20.0'
@@ -62,6 +66,46 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - name: Run Microsoft Store identity and listing offline tests
         run: python -B -m unittest discover -s packaging/microsoft-store
+      - name: Prepare embedded Python 3.14.7 runtime and compile anchors for MSIX (#177)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prepScript = @'
+          import hashlib, json, os, sys, urllib.request
+          from pathlib import Path
+          source = Path(os.environ["GITHUB_WORKSPACE"])
+          sys.path.insert(0, str(source / "desktop/tools"))
+          import prepare_windows_embedded_payload as embedded
+          import prepare_windows_msi as msi
+          out = Path(os.environ["RUNNER_TEMP"]) / "mrk-msix-runtime-stage"
+          out.mkdir(parents=True, exist_ok=True)
+          archive = out / embedded.ZIP_NAME
+          req = urllib.request.Request(embedded.ZIP_URL, headers={"User-Agent": "MRK-msix-runtime-prepare/1"})
+          with urllib.request.urlopen(req, timeout=60) as incoming, archive.open("xb") as target:
+              count = 0
+              h = hashlib.sha256()
+              while True:
+                  chunk = incoming.read(65536)
+                  if not chunk:
+                      break
+                  count += len(chunk)
+                  msi.need(count <= embedded.ZIP_BYTES, "archive bound")
+                  h.update(chunk)
+                  target.write(chunk)
+          msi.need(count == embedded.ZIP_BYTES and h.hexdigest() == embedded.ZIP_SHA256, "public archive pin")
+          runtime = out / "runtime"
+          prepared = embedded.prepare(source, archive, runtime)
+          prepared_paths = {p.relative_to(runtime).as_posix() for p in runtime.rglob("*") if p.is_file()}
+          expected_paths = set(msi.roster(source))
+          msi.need(prepared_paths == expected_paths, f"Windows runtime roster differs: missing={sorted(expected_paths - prepared_paths)}, extra={sorted(prepared_paths - expected_paths)}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write(f"MRK_BUNDLED_RUNTIME_MANIFEST_SHA256={prepared['manifestSha256']}\n")
+              fh.write(f"MRK_BUNDLED_PROTOCOL_SHA256={prepared['protocolSha256']}\n")
+              fh.write(f"MRK_MSIX_RUNTIME_DIR={runtime}\n")
+          print(json.dumps({"manifestSha256": prepared["manifestSha256"], "protocolSha256": prepared["protocolSha256"], "files": len(prepared_paths)}))
+          '@
+          python -B -c $prepScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build production desktop frontend
         working-directory: desktop
         run: |
@@ -101,15 +145,13 @@ jobs:
           ./packaging/microsoft-store/Build-And-Validate-Msix.ps1 `
             -DesktopExe "$env:GITHUB_WORKSPACE\desktop\src-tauri\target\release\mobile-release-kit-desktop.exe" `
             -CliExe "$env:GITHUB_WORKSPACE\desktop\src-tauri\target\release\mrk.exe" `
+            -RuntimeDir "$env:MRK_MSIX_RUNTIME_DIR" `
+            -ManifestSha256 "$env:MRK_BUNDLED_RUNTIME_MANIFEST_SHA256" `
             -OutputDir "$env:RUNNER_TEMP\mrk-real-msix" `
             -SideloadTest
-          # Every native call in the script (python, MakeAppx, SignTool, mrk.exe,
-          # the mrk.exe alias) checks $LASTEXITCODE explicitly and throws; cmdlets
-          # (Add-/Get-/Remove-AppxPackage, certificate cmdlets) run under
-          # $ErrorActionPreference = 'Stop'. The last native call is the deliberate
-          # fail-closed `mrk status --json` (exit 3), so the step's exit code is set
-          # only after this independent success assertion over the report and file.
-          Write-Output "Last native exit code before assertion (expected fail-closed 3): $LASTEXITCODE"
+          # Every native call in the script checks $LASTEXITCODE explicitly and throws;
+          # cmdlets run under $ErrorActionPreference = 'Stop'. Perform an independent
+          # assertion over the emitted qualification report and MSIX package hash.
           $out = "$env:RUNNER_TEMP\mrk-real-msix"
           $r = Get-Content -Raw (Join-Path $out 'msix-qualification-report.json') | ConvertFrom-Json
           $r | ConvertTo-Json -Depth 8
@@ -118,12 +160,12 @@ jobs:
           if ((Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash -cne $r.msixSha256) { throw 'MSIX SHA-256 does not match the report.' }
           if ($r.submissionEnabled -ne $false) { throw 'Store submission must stay disabled.' }
           if ($r.sideload.executed -ne $true) { throw 'Sideload test did not run.' }
-          $expect = [ordered]@{ 'install' = 'PASS'; 'installed-cli' = 'PASS'; 'app-execution-alias' = 'PASS'; 'desktop-shell-launch' = 'KNOWN-GAP'; 'reinstall-update' = 'PASS'; 'remove' = 'PASS' }
+          $expect = [ordered]@{ 'install' = 'PASS'; 'installed-cli' = 'PASS'; 'app-execution-alias' = 'PASS'; 'desktop-shell-launch' = 'PASS'; 'reinstall-update' = 'PASS'; 'remove' = 'PASS' }
           $got = @($r.sideload.steps | ForEach-Object { "$($_.step)=$($_.status)" })
           $want = @($expect.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
           if (($got -join ',') -cne ($want -join ',')) { throw "MSIX sideload steps differ. got: $($got -join ',') want: $($want -join ',')" }
-          if ((@($r.knownGaps) -join ',') -cne 'desktop-shell-not-runnable-inside-msix') { throw "Unexpected knownGaps: $(@($r.knownGaps) -join ',')" }
-          Write-Output 'MSIX qualification assertion passed (one recorded KNOWN-GAP: desktop shell inside MSIX).'
+          if (@($r.knownGaps).Count -ne 0) { throw "Unexpected knownGaps: $(@($r.knownGaps) -join ',')" }
+          Write-Output 'MSIX qualification assertion passed with ZERO knownGaps (desktop shell + embedded Python IPC verified live inside MSIX).'
           exit 0
       - name: Attest Windows MSIX package (#55)
         if: github.event_name != 'pull_request'
