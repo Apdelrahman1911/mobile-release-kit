@@ -54,8 +54,20 @@ function anotherModalOpen() {
   return document.querySelector('dialog[open]:not(.command-palette), :not(dialog)[role="dialog"], [role="alertdialog"]') !== null;
 }
 
+function closePaletteDialog() {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+  const dialog = document.querySelector('dialog.command-palette[open]');
+  if (!dialog) return;
+  if (typeof (dialog as HTMLDialogElement).close === 'function') {
+    (dialog as HTMLDialogElement).close();
+  } else {
+    dialog.removeAttribute?.('open');
+  }
+}
+
 export function selectPaletteCommand(command: Command, close: () => void) {
   if (anotherModalOpen()) return;
+  closePaletteDialog();
   close();
   command.select();
 }
@@ -70,21 +82,25 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const restoreFocusRef = useRef(true);
   const list = useId();
-  const filtered = filterCommands(commands, query);
+  const matches = orderGroupedCommands(filterCommands(commands, query));
   const grouped = COMMAND_GROUPS.map(group => ({
     group,
-    items: filtered.filter(command => command.group === group),
+    items: matches.filter(command => command.group === group),
   })).filter(section => section.items.length > 0);
-  const matches = grouped.flatMap(section => section.items);
   const active = matches[index];
   const optionId = (command: Command) => list + '-' + command.id;
   const activeId = active && optionId(active);
+  const closeForCommand = () => {
+    restoreFocusRef.current = false;
+    close();
+  };
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
   }, [activeId]);
 
-  return <DialogContent className="command-palette" showClose={false} initialFocusRef={input} aria-describedby={undefined}>
+  return <DialogContent className="command-palette" showClose={false} initialFocusRef={input} restoreFocusRef={restoreFocusRef} aria-describedby={undefined}>
     <DialogTitle className="ui-sr-only">Quick jump</DialogTitle>
     <div className="command-search">
       <Icon name="search" size={18} />
@@ -99,7 +115,7 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
             setIndex(moveCommandIndex(index, event.key === 'ArrowDown' ? 1 : -1, matches.length));
           } else if (event.key === 'Enter') {
             event.preventDefault();
-            if (active && !event.repeat) selectPaletteCommand(active, close);
+            if (active && !event.repeat) selectPaletteCommand(active, closeForCommand);
           }
         }} />
       <button type="button" className="command-dismiss" aria-label="Esc, close quick jump" onClick={close}><kbd>Esc</kbd></button>
@@ -110,7 +126,7 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
           <div className="command-group-title" aria-hidden="true">{group}</div>
           {items.map(command => <div key={command.id} id={optionId(command)} role="option"
             aria-selected={command === active} onMouseDown={event => event.preventDefault()}
-            onClick={() => selectPaletteCommand(command, close)} className="command-option">
+            onClick={() => selectPaletteCommand(command, closeForCommand)} className="command-option">
             <Icon name={command.icon} size={16} /><span>{command.label}</span>
             {command.shortcut && <kbd>{command.shortcut}</kbd>}
           </div>)}

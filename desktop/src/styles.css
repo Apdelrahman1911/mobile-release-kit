@@ -36,32 +36,6 @@
   --on-accent: var(--mrk-primary-foreground);
   --shadow: 0 1px 2px rgb(0 0 0 / .05);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not([data-theme="light"]) {
-    --mrk-background: var(--background, #09090b);
-    --mrk-foreground: var(--foreground, #fafafa);
-    --mrk-card: var(--card, #09090b);
-    --mrk-card-foreground: var(--card-foreground, #fafafa);
-    --mrk-muted: var(--muted, #27272a);
-    --mrk-muted-foreground: var(--muted-foreground, #a1a1aa);
-    --mrk-border: var(--border, #27272a);
-    --mrk-input: var(--input, #27272a);
-    --mrk-primary: var(--primary, #fafafa);
-    --mrk-primary-hover: var(--primary-hover, #e4e4e7);
-    --mrk-primary-foreground: var(--primary-foreground, #18181b);
-    --mrk-secondary: var(--secondary, #27272a);
-    --mrk-secondary-foreground: var(--secondary-foreground, #fafafa);
-    --mrk-accent: var(--accent, #27272a);
-    --mrk-accent-foreground: var(--accent-foreground, #fafafa);
-    --mrk-destructive: var(--destructive, #7f1d1d);
-    --mrk-destructive-foreground: var(--destructive-foreground, #fafafa);
-    --mrk-ring: var(--ring, #d4d4d8);
-    --mrk-info-bg: #172554; --mrk-info-fg: #93c5fd; --mrk-info-border: #1e3a8a;
-    --mrk-warn-bg: #451a03; --mrk-warn-fg: #fcd34d; --mrk-warn-border: #78350f;
-    --mrk-danger-bg: #450a0a; --mrk-danger-fg: #fca5a5; --mrk-danger-border: #7f1d1d;
-    --mrk-success-bg: #052e16; --mrk-success-fg: #86efac; --mrk-success-border: #14532d;
-  }
-}
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 375px; }
@@ -273,6 +247,7 @@ main:focus { outline: none; }
 .form-field { min-width: 0; }
 .full-width { grid-column: 1 / -1; }
 .field-label-row { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; }
+.field-label-row input[type="checkbox"] { margin: 0; flex-shrink: 0; }
 .field-label-row label { font-size: 13px; font-weight: 600; color: var(--c-51656b); }
 .requiredness { font-size: 12px; color: var(--c-97a2a6); margin-left: auto; }
 .requiredness.required { color: var(--c-7f97a7); }
@@ -408,7 +383,7 @@ main:focus { outline: none; }
 .save-confirm-dialog p { font-size: 14px; line-height: 1.8; }
 .save-confirm-dialog .button-row { justify-content: flex-end; margin-top: 24px; }
 .save-confirm-choice { display: flex; align-items: flex-start; gap: 9px; font-size: 14px; line-height: 1.8; color: var(--c-60766c); margin-top: 20px; }
-.save-confirm-choice input { accent-color: var(--mrk-primary); flex-shrink: 0; margin-top: 5px; }
+.save-confirm-choice input { accent-color: var(--mrk-primary); flex-shrink: 0; margin: 5px 0 0; }
 .environment-summary { display: grid; grid-template-columns: 1.1fr 1fr; gap: 21px; }
 .runtime-card h2 { margin: 9px 0 10px; font-size: 24px; }
 .runtime-card > p { font-size: 13px; margin-top: 13px; }
@@ -802,7 +777,7 @@ main:focus { outline: none; }
 .github-comparison legend { padding: 0 7px; font-size: 14.5px; font-weight: 600; }
 .github-legend-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .github-comparison-toggle { display: flex; align-items: flex-start; gap: 9px; margin: 20px 0 10px; font-size: 14px; line-height: 1.7; }
-.github-comparison-toggle input { margin-top: 4px; accent-color: var(--mrk-primary); }
+.github-comparison-toggle input { margin: 4px 0 0; flex-shrink: 0; accent-color: var(--mrk-primary); }
 .github-assertion { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; }
 .github-assertion > .form-grid { margin-top: 14px; }
 .github-guidance { margin: 25px 0; }
@@ -892,6 +867,7 @@ main:focus { outline: none; }
 .metadata-confirm-dialog input:not([type="checkbox"]) { display: block; width: 100%; margin: 8px 0 16px; padding: 10px 12px; border: 1px solid var(--c-ccd9de); border-radius: 6px; }
 .metadata-confirm-dialog label { font-size: 14px; }
 .metadata-confirm-dialog .save-confirm-check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 16px; line-height: 1.7; }
+.metadata-confirm-dialog .save-confirm-check input { margin: 0; flex-shrink: 0; }
 .metadata-retained > p { margin: 14px 0; }
 .metadata-retained ul { list-style: none; padding: 0; margin: 0; }
 .metadata-retained li { display: flex; align-items: center; gap: 15px; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 14px 0; font-size: 14px; }
@@ -913,7 +889,7 @@ main:focus { outline: none; }
 /* Saved offline-preflight review: bounded report DATA, never a raw console. */
 .offline-preflight .notice p { margin: 0; }
 .offline-ack { display: flex; align-items: flex-start; gap: .7rem; margin: 1rem 0; line-height: 1.6; }
-.offline-ack input { flex: 0 0 auto; margin-top: .35rem; }
+.offline-ack input { flex: 0 0 auto; margin: .35rem 0 0; }
 .offline-global > div { min-width: 0; }
 .offline-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: .65rem; }
 .offline-counts > div { padding: .65rem; border: 1px solid var(--line); border-radius: 8px; }
@@ -1113,6 +1089,9 @@ main .search-field input:focus,
 .badge { gap: 5px; padding: 2px 8px; border: 1px solid transparent; border-radius: 999px; background: var(--mrk-muted); color: var(--mrk-muted-foreground); font-size: 11px; font-weight: 500; line-height: 1.45; }
 .badge-neutral { background: var(--mrk-muted); color: var(--mrk-muted-foreground); border-color: var(--mrk-border); }
 .dark .badge-neutral, [data-theme="dark"] .badge-neutral { color: var(--mrk-foreground); border-color: var(--mrk-input); }
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not([data-theme="light"]) .badge-neutral { color: var(--mrk-foreground); border-color: var(--mrk-input); }
+}
 .badge-info { background: var(--mrk-info-bg); color: var(--mrk-info-fg); border-color: var(--mrk-info-border); }
 .badge-warning { background: var(--mrk-warn-bg); color: var(--mrk-warn-fg); border-color: var(--mrk-warn-border); }
 .badge-danger { background: var(--mrk-danger-bg); color: var(--mrk-danger-fg); border-color: var(--mrk-danger-border); }
@@ -1423,6 +1402,10 @@ fieldset.native-panel > legend + * { clear: both; }
   font-weight: 520;
   color: var(--mrk-foreground);
   cursor: pointer;
+}
+.capability-option input {
+  margin: 0;
+  flex-shrink: 0;
 }
 .native-panel-status {
   display: grid;

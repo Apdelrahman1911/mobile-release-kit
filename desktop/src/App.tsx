@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { appleP12FingerprintView } from './appleP12Fingerprint.ts';
 import { emptyDraft, getValue, textValue } from './catalog.ts';
 import { editStartReason } from './configEdit.ts';
@@ -68,6 +68,7 @@ export function App() {
   const initialThemeSyncRef = useRef(true);
   const [cliAccessReveal, setCliAccessReveal] = useState(0);
   const [identityReveal, setIdentityReveal] = useState(0);
+  const [toolSetupReveal, setToolSetupReveal] = useState(0);
   const [releaseCheckFocus, setReleaseCheckFocus] = useState<'offline' | 'android-signing' | 'store-access' | null>(null);
   const [help, setHelp] = useState<HelpContent | null>(null);
   const [discardProject, setDiscardProject] = useState<string | null>(null);
@@ -76,7 +77,16 @@ export function App() {
   const offlineCheckSection = useRef<HTMLDivElement>(null);
   const androidSigningSection = useRef<HTMLDivElement>(null);
   const storeAccessSection = useRef<HTMLElement>(null);
-  const androidToolSetupSection = useRef<HTMLElement>(null);
+  const androidToolSetupSection = useRef<HTMLElement | null>(null);
+  const pendingToolSetupFocusRef = useRef(false);
+  const setAndroidToolSetupSection = useCallback((node: HTMLElement | null) => {
+    androidToolSetupSection.current = node;
+    if (node && pendingToolSetupFocusRef.current) {
+      pendingToolSetupFocusRef.current = false;
+      node.focus({ preventScroll: true });
+      node.scrollIntoView({ block: 'start' });
+    }
+  }, []);
 
   const desktop = useDesktopControllers({
     page,
@@ -84,6 +94,7 @@ export function App() {
     setHelp,
     setCliAccessReveal,
     setIdentityReveal,
+    setToolSetupReveal,
     setReleaseCheckFocus,
     mainRef: main,
   });
@@ -208,6 +219,19 @@ export function App() {
   }, [page, releaseCheckFocus]);
 
   useEffect(() => {
+    if (page !== 'environment') {
+      pendingToolSetupFocusRef.current = false;
+      return;
+    }
+    if (toolSetupReveal === 0) return;
+    const section = androidToolSetupSection.current;
+    if (!section) return;
+    pendingToolSetupFocusRef.current = false;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start' });
+  }, [page, toolSetupReveal]);
+
+  useEffect(() => {
     document.title = `${currentNavigation.label} · Mobile Release Kit${preview ? ' · Browser preview' : ''}`;
   }, [currentNavigation, preview]);
 
@@ -233,6 +257,7 @@ export function App() {
 
   useEffect(() => {
     const toggleSidebar = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'b') return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
@@ -289,11 +314,8 @@ export function App() {
     readSavedInputs: readReleaseVersion,
     readSavedInputsReason: releaseVersion.startReason(),
     openRegistration: () => {
-      const section = androidToolSetupSection.current;
-      const disclosure = section?.closest('details');
-      if (disclosure) disclosure.open = true;
-      section?.focus({ preventScroll: true });
-      section?.scrollIntoView({ block: 'start' });
+      pendingToolSetupFocusRef.current = true;
+      setToolSetupReveal((value) => value + 1);
     },
   };
 
@@ -375,7 +397,7 @@ export function App() {
         onChoose={() => void chooseProject()} onRefresh={() => { if (session) void loadSnapshot(session.project.id); }} onNavigate={navigate} onHelp={setHelp} />}
       {page === 'settings' && <SettingsPageView desktop={desktop} identityReveal={identityReveal} cliAccessReveal={cliAccessReveal} editor={editor()} configurationSave={configurationSave} />}
       {page === 'environment' && <Environment info={info} api={api} preparationController={installationPreparation.current(api)} preview={preview} session={session} state={environmentState} controller={environment}
-        diagnosticsState={diagnosticsState} diagnosticsController={diagnostics} toolDelegation={<ProgressiveDisclosure title="Let a command-line tool do this" description="Optional. Give a command-line tool on this computer one-time permission for this step." needsAttention={!!agentToolSetup.ownerReason()}><AgentToolSetup controller={agentToolSetup} /></ProgressiveDisclosure>} toolPreparation={toolPreparationView} toolSetup={{ state: androidBuildState, controller: androidBuild, onHelp: setHelp, sectionRef: androidToolSetupSection }} onRetry={() => void bootstrap()} onSettings={() => navigate('settings')} onHelp={setHelp} loading={loading} />}
+        diagnosticsState={diagnosticsState} diagnosticsController={diagnostics} toolDelegation={<ProgressiveDisclosure title="Let a command-line tool do this" description="Optional. Give a command-line tool on this computer one-time permission for this step." needsAttention={!!agentToolSetup.ownerReason()}><AgentToolSetup controller={agentToolSetup} /></ProgressiveDisclosure>} toolPreparation={toolPreparationView} toolSetup={{ state: androidBuildState, controller: androidBuild, onHelp: setHelp, sectionRef: setAndroidToolSetupSection }} toolSetupReveal={toolSetupReveal} onRetry={() => void bootstrap()} onSettings={() => navigate('settings')} onHelp={setHelp} loading={loading} />}
       {page === 'credentials' && <Credentials showAndroidSigning={showAndroidSigning} catalog={catalog} state={assetState} controller={assetSession} project={session} inputState={releaseInputState} inputController={releaseInputs} onSettings={() => navigate('settings')} onHelp={setHelp}
         onOfflineChecks={() => reviewCredentialChecks('offline')} onAndroidSigning={() => reviewCredentialChecks('android-signing')}
         onStoreAccess={() => reviewCredentialChecks('store-access')}
@@ -387,7 +409,7 @@ export function App() {
       {page === 'releases' && <ReleasesPageView desktop={desktop} offlineCheckSection={offlineCheckSection} androidSigningSection={androidSigningSection} storeAccessSection={storeAccessSection} onHelp={setHelp} />}
       {page === 'store-console' && (
         <Suspense fallback={<section className="card" aria-busy="true"><p>Loading Store Console…</p></section>}>
-          <LazyStoreConsole projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} iosAppStoreAppId={configuredIosAppStoreAppId} preview={preview} onNavigate={navigate} />
+          <LazyStoreConsole projectId={session?.project.id ?? null} projectName={session?.project.name ?? null} androidApplicationId={configuredAndroidId} iosBundleId={configuredIosId} iosAppStoreAppId={configuredIosAppStoreAppId} preview={preview} onNavigate={navigate} />
         </Suspense>
       )}
       {page === 'artifacts' && <><Artifacts state={evidenceState} controller={releaseEvidence} inspectionState={artifactInspectionState} inspectionController={artifactInspection} projectName={session?.project.name ?? null} onHelp={setHelp} />

@@ -67,11 +67,12 @@ function ratingLabel(review: PlayReview): string {
   return review.rating === null ? 'No rating reported' : `${review.rating} of 5 stars`;
 }
 
-function PackageSummary({ entry, selected, actions, onNavigate }: {
+function PackageSummary({ entry, selected, actions, onNavigate, onInspectDetails }: {
   entry: PlayPackageView;
   selected: boolean;
   actions: Partial<PlayDashboardActions>;
   onNavigate?: (target: PlayNavigationTarget) => void;
+  onInspectDetails?: (packageName: string) => void;
 }) {
   const snapshot = entry.snapshot;
   const snapshotTitle = snapshot?.details.title && snapshot.details.title !== entry.label ? `${snapshot.details.title} · ` : '';
@@ -96,11 +97,13 @@ function PackageSummary({ entry, selected, actions, onNavigate }: {
         {entry.stale && <span className="play-stale-label"> · stale after a failed refresh</span>}
         {entry.error && <span className="play-error-label"> · {entry.error.message}</span>}
       </p>
-      {snapshot && onNavigate && <div className="play-package-actions">
-        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'details', packageName: entry.packageName })}>Details</button>
-        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'build', packageName: entry.packageName })}>Builds</button>
-        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'listing', packageName: entry.packageName })}>Listing</button>
-        <button type="button" className="text-button" onClick={() => onNavigate({ page: 'accounts', packageName: entry.packageName })}>Accounts</button>
+      {snapshot && (onInspectDetails || onNavigate) && <div className="play-package-actions">
+        {onInspectDetails && <button type="button" className="text-button" onClick={() => onInspectDetails(entry.packageName)}>Details</button>}
+        {onNavigate && <>
+          <button type="button" className="text-button" onClick={() => onNavigate({ page: 'build', packageName: entry.packageName })}>Builds</button>
+          <button type="button" className="text-button" onClick={() => onNavigate({ page: 'listing', packageName: entry.packageName })}>Listing</button>
+          <button type="button" className="text-button" onClick={() => onNavigate({ page: 'accounts', packageName: entry.packageName })}>Accounts</button>
+        </>}
       </div>}
     </div>
   </div>;
@@ -333,12 +336,15 @@ function VitalsSection({ view }: { view: PlayPackageView }) {
   </>;
 }
 
-function MonetizationSection({ view }: { view: PlayPackageView }) {
+function MonetizationSection({ view, onOpenConsole }: {
+  view: PlayPackageView;
+  onOpenConsole?: (url: string, area: PlayConsoleArea) => void;
+}) {
   const snapshot = view.snapshot;
   if (!snapshot) return null;
   return <section className="store-console-section">
     <SectionHeading title="Monetization" description="Read-only products and subscriptions. Prices, offers, base plans and purchases are not changed here.">
-      <ConsoleLink packageName={snapshot.packageName} area="monetization" label="Open monetization in Play Console" links={snapshot.capabilities.consoleLinksData} />
+      <ConsoleLink packageName={snapshot.packageName} area="monetization" label="Open monetization in Play Console" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
     </SectionHeading>
     <div className="play-monetization-grid">
       <div>
@@ -373,10 +379,28 @@ function MonetizationSection({ view }: { view: PlayPackageView }) {
 export function GooglePlayDashboard({ state, actions = {}, prepareReason = null, submitReason = null, onNavigate, onOpenConsole }: GooglePlayDashboardProps) {
   const titleId = useId();
   const replyTrigger = useRef<HTMLButtonElement>(null);
+  const overviewRef = useRef<HTMLElement>(null);
+  const pendingOverviewPackageRef = useRef<string | null>(null);
   const readConsentId = `${titleId}-read-consent`;
   const [reviewFilters, setReviewFilters] = useState<PlayReviewFilters>({ ...DEFAULT_PLAY_REVIEW_FILTERS });
   const selected = state.packages.find((entry) => entry.packageName === state.selectedPackageName) ?? null;
   const snapshot = selected?.snapshot ?? null;
+  useEffect(() => {
+    if (!pendingOverviewPackageRef.current) return;
+    if (state.selectedPackageName !== pendingOverviewPackageRef.current || !snapshot) return;
+    pendingOverviewPackageRef.current = null;
+    overviewRef.current?.scrollIntoView({ block: 'start' });
+    overviewRef.current?.focus({ preventScroll: true });
+  }, [state.selectedPackageName, snapshot]);
+  const inspectPackageDetails = (packageName: string) => {
+    if (packageName === state.selectedPackageName && overviewRef.current) {
+      overviewRef.current.scrollIntoView({ block: 'start' });
+      overviewRef.current.focus({ preventScroll: true });
+      return;
+    }
+    pendingOverviewPackageRef.current = packageName;
+    actions.selectPackage?.(packageName);
+  };
   const canReply = snapshot !== null && hasPlayReplyCapability(snapshot);
   const replyBlocked = !actions.startReply ? 'Reply in Play Console.'
     : !snapshot ? 'Read a Play snapshot before replying.'
@@ -440,7 +464,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
       : <>
         <div className="play-package-list" aria-label="Configured Play packages">
           {state.packages.map((entry) => <PackageSummary key={`${entry.packageName}:${entry.authMode}`} entry={entry}
-            selected={entry.packageName === state.selectedPackageName} actions={actions} onNavigate={onNavigate} />)}
+            selected={entry.packageName === state.selectedPackageName} actions={actions} onNavigate={onNavigate} onInspectDetails={inspectPackageDetails} />)}
         </div>
 
         {selected?.error && !snapshot && <div className="notice notice-danger" role="alert">
@@ -573,7 +597,7 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
               <VitalsSection view={selected} />
             </TabsContent>
             <TabsContent value="monetization">
-              <MonetizationSection view={selected} />
+              <MonetizationSection view={selected} onOpenConsole={onOpenConsole} />
             </TabsContent>
             <TabsContent value="capabilities">
               <section className="store-console-section">
@@ -596,10 +620,9 @@ export function GooglePlayDashboard({ state, actions = {}, prepareReason = null,
             </TabsContent>
           </Tabs>
 
-          <section className="store-console-section play-overview">
+          <section className="store-console-section play-overview" ref={overviewRef} tabIndex={-1}>
             <SectionHeading title="Overview" description="Details reported by the selected Play response. This is not a live or release-ready assessment.">
               <div className="store-console-heading-actions">
-                {onNavigate && <button type="button" className="button small secondary" onClick={() => onNavigate({ page: 'details', packageName: selected.packageName })}>Details</button>}
                 {onNavigate && <button type="button" className="button small secondary" onClick={() => onNavigate({ page: 'listing', packageName: selected.packageName })}>Listing</button>}
                 <ConsoleLink packageName={selected.packageName} area="overview" label="Open overview" links={snapshot.capabilities.consoleLinksData} onOpenConsole={onOpenConsole} />
               </div>

@@ -53,12 +53,15 @@ export function Modal({
   const titleId = `${contentId}-title`;
   const descriptionId = `${contentId}-description`;
 
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+
   const setOpen = useCallback(
     (next: boolean) => {
       if (!controlled) setUncontrolledOpen(next);
-      onOpenChange?.(next);
+      onOpenChangeRef.current?.(next);
     },
-    [controlled, onOpenChange],
+    [controlled],
   );
 
   const registerDescription = useCallback(() => {
@@ -112,6 +115,8 @@ export interface ModalContentProps extends Omit<HTMLAttributes<HTMLDialogElement
   closeOnEscape?: boolean;
   closeOnOverlayClick?: boolean;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  restoreFocus?: boolean;
+  restoreFocusRef?: RefObject<boolean>;
   showClose?: boolean;
   forceMount?: boolean;
   children?: ReactNode;
@@ -124,6 +129,8 @@ export function ModalContent({
   closeOnEscape = true,
   closeOnOverlayClick = true,
   initialFocusRef,
+  restoreFocus = true,
+  restoreFocusRef,
   showClose = true,
   forceMount = false,
   className,
@@ -135,6 +142,12 @@ export function ModalContent({
   const { open, setOpen, variant, titleId, descriptionId, hasDescription } = useModal('ModalContent');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const closeOnEscapeRef = useRef(closeOnEscape);
+  closeOnEscapeRef.current = closeOnEscape;
+  const restoreFocusPropRef = useRef(restoreFocus);
+  restoreFocusPropRef.current = restoreFocus;
+  const restoreFocusExternalRef = useRef(restoreFocusRef);
+  restoreFocusExternalRef.current = restoreFocusRef;
 
   useEffect(() => {
     const element = dialogRef.current;
@@ -170,7 +183,7 @@ export function ModalContent({
     initialFocusRef?.current?.focus();
 
     const onFallbackKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && closeOnEscape) {
+      if (event.key === 'Escape' && closeOnEscapeRef.current) {
         event.preventDefault();
         setOpen(false);
       }
@@ -187,9 +200,14 @@ export function ModalContent({
         if (typeof element.close === 'function') element.close();
         else element.removeAttribute('open');
       }
-      if (previousFocus.current?.isConnected) previousFocus.current.focus();
+      const shouldRestoreFocus =
+        restoreFocusPropRef.current &&
+        (restoreFocusExternalRef.current ? restoreFocusExternalRef.current.current : true);
+      if (shouldRestoreFocus && previousFocus.current?.isConnected) {
+        previousFocus.current.focus();
+      }
     };
-  }, [closeOnEscape, initialFocusRef, open, setOpen]);
+  }, [initialFocusRef, open, setOpen]);
 
   if (!open && !forceMount) return null;
 
@@ -214,7 +232,7 @@ export function ModalContent({
         onCancel?.(event);
         if (!event.defaultPrevented) {
           event.preventDefault();
-          if (closeOnEscape) setOpen(false);
+          if (closeOnEscapeRef.current) setOpen(false);
         }
       }}
       onClick={(event) => {

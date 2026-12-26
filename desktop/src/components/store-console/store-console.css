@@ -7,9 +7,9 @@
   --sc-ink: var(--foreground, var(--ink));
   --sc-muted: var(--muted-foreground, var(--muted));
   --sc-accent: var(--primary);
-  --sc-warning: var(--warning, var(--c-9a7128));
+  --sc-warning: var(--warning-subtle-foreground, var(--warning));
   --sc-warning-bg: color-mix(in srgb, var(--sc-warning) 12%, var(--sc-surface));
-  --sc-danger: var(--destructive, var(--c-a05148));
+  --sc-danger: var(--destructive-subtle-foreground, var(--destructive));
   --sc-danger-bg: color-mix(in srgb, var(--sc-danger) 12%, var(--sc-surface));
   --sc-info: var(--c-416f91);
   --sc-info-bg: var(--c-edf3f9);
