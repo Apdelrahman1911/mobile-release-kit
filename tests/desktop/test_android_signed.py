@@ -647,20 +647,21 @@ class LinuxRealAndroidSigningE2ETests(unittest.TestCase):
                 )
 
             # 5. Build a minimal real ZIP/AAB and sign with real jarsigner using the exact
-            # production JVM/locale/env flags under umask 0077 (matching android_build_bootstrap.py),
+            # production _jvm_arguments/locale/env flags under umask 0077 (matching android_build_bootstrap.py),
             # proving in-place signing preserves 0600 mode even if the parent process had umask 0022.
+            from mobile_release.android_build_tools import _jvm_arguments
             with zipfile.ZipFile(aab, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr("BundleConfig.pb", b"mrk-linux-e2e-bundle-config")
                 zf.writestr("base/manifest/AndroidManifest.xml", b"<manifest package='org.example.app'/>")
                 zf.writestr("base/dex/classes.dex", b"dex\n035\x00" + b"\x00" * 32)
             os.chmod(aab, 0o600)
-            tmp_jvm = root / "jvm-tmp"
+            tmp_jvm = root / "jvm-work"
             tmp_jvm.mkdir(mode=0o700)
+            (tmp_jvm / "home").mkdir(mode=0o700)
+            (tmp_jvm / "tmp").mkdir(mode=0o700)
             sign_argv = [
                 jarsigner,
-                "-J-Xms16m", "-J-Xmx128m", "-J-XX:ActiveProcessorCount=2",
-                "-J-Duser.language=en", "-J-Duser.country=US",
-                f"-J-Djava.io.tmpdir={tmp_jvm}",
+                *("-J" + option for option in _jvm_arguments(tmp_jvm, bundletool=True)),
                 "-keystore", str(keystore),
                 "-storepass:env", "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD",
                 "-keypass:env", "MOBILE_RELEASE_ANDROID_KEY_PASSWORD",
@@ -674,6 +675,9 @@ class LinuxRealAndroidSigningE2ETests(unittest.TestCase):
                     sign_argv,
                     env={
                         **os.environ,
+                        "LANG": "C.UTF-8",
+                        "LC_ALL": "C.UTF-8",
+                        "TZ": "UTC",
                         "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD": store_pass,
                         "MOBILE_RELEASE_ANDROID_KEY_PASSWORD": key_pass,
                     },

@@ -23,16 +23,16 @@ def _supported_host() -> bool:
 
 def main() -> int:
     started = time.monotonic()  # Before host checks/core imports; never reset by a stage.
-    if os.name == "posix":
-        # Harden temp-file confidentiality and ensure OpenJDK jarsigner's
-        # in-place rename (.sig -> .aab) creates 0600 files even when the
-        # parent desktop session runs with umask 0022/0002.
-        os.umask(0o077)
     if (len(sys.argv) != 2 or not sys.flags.isolated or not sys.flags.no_site
             or not sys.dont_write_bytecode or sys.version_info < (3, 11)
             or not _supported_host() or not os.path.isabs(sys.argv[1])
             or not os.path.isabs(__file__)):
         return 78
+    if os.name == "posix":
+        # Harden temp-file confidentiality and ensure OpenJDK jarsigner's
+        # in-place rename (.sig -> .aab) creates 0600 files even when the
+        # parent desktop session runs with umask 0022/0002.
+        os.umask(0o077)
     sys.path.insert(0, sys.argv[1])  # Sole native-qualified fixed core directory/ZIP.
     from mobile_release._desktop_android_build_engine import main as run_engine
     return run_engine(started=started)

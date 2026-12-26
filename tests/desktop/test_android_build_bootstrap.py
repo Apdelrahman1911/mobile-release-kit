@@ -40,6 +40,10 @@ class AndroidBootstrapTests(unittest.TestCase):
             calls.append("clock")
             return 123.25
 
+        def record_umask(mask):
+            calls.append(("umask", mask))
+            return 0o022
+
         engine = ModuleType("mobile_release._desktop_android_build_engine")
 
         def enter(*, started):
@@ -47,7 +51,9 @@ class AndroidBootstrapTests(unittest.TestCase):
             return 0
 
         engine.main = enter
-        namespace = {"sys": model_sys, "os": SimpleNamespace(uname=uname, path=posixpath),
+        os_name = "nt" if platform == "win32" else "posix"
+        namespace = {"sys": model_sys,
+                     "os": SimpleNamespace(name=os_name, uname=uname, path=posixpath, umask=record_umask),
                      "time": SimpleNamespace(monotonic=clock), "__file__": filename}
         exec(compile(ast.Module(body=definitions, type_ignores=[]), str(SOURCE), "exec"), namespace)
         # Replace just the closed engine import. A denied gate must never enter it.
@@ -62,6 +68,7 @@ class AndroidBootstrapTests(unittest.TestCase):
                 self.assertEqual(result, 0)
                 self.assertEqual(calls[0], "clock")
                 self.assertEqual(calls.count("clock"), 1)
+                self.assertIn(("umask", 0o077), calls)
                 self.assertEqual(calls[-1], ("engine", 123.25))
                 self.assertEqual(path, ["/protected/core.zip", "fixed-stdlib"])
                 self.assertEqual(calls.count("uname"), int(platform == "darwin"))
