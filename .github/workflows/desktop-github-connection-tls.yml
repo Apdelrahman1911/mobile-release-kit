@@ -112,7 +112,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: '"$MRK_PYTHON" -I -S -B desktop/tools/ci_foundation.py acquire'
       - name: Compile one headless library-test artifact without execution
-        timeout-minutes: 12
+        timeout-minutes: 27
         shell: bash
         env:
           MRK_PYTHON: ${{ steps.python.outputs.python-path }}

@@ -6652,7 +6652,8 @@ class GitHubTLSCIIntegrationTests(unittest.TestCase):
             def execute(argv, *, check, cwd, env, timeout, output=None, diagnostics=None):
                 test.assertLess(len(calls), len(commands[name]))
                 test.assertEqual((check, argv), commands[name][len(calls)])
-                test.assertEqual((cwd, env, timeout), (root, admitted_environment, 600))
+                test.assertEqual((cwd, env, timeout), (root, admitted_environment,
+                                                       1500 if check == "github-tls-headless-test-compile-only" else 600))
                 calls.append((check, argv)); events.append("run")
                 if check != "rust-toolchain-install":
                     test.assertIs(output, streams[pair[0]]); test.assertIs(diagnostics, streams[pair[1]])

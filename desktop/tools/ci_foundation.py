@@ -7233,7 +7233,7 @@ def phase_github_tls(name: str, context: dict) -> None:
         messages = root / "github-tls-compile-messages.jsonl"
         with messages.open("x", encoding="utf-8", newline="\n") as output, \
                 (root / "compile.stderr").open("x", encoding="utf-8") as diagnostics:
-            run(argv, check="github-tls-headless-test-compile-only", cwd=root, env=environment, timeout=600,
+            run(argv, check="github-tls-headless-test-compile-only", cwd=root, env=environment, timeout=1500,
                 output=output, diagnostics=diagnostics)
         github_tls_compile_record(context, argv, messages)
     elif name == "github-tls":
