@@ -313,7 +313,7 @@ function result(value: unknown): value is AndroidBuildResult {
   if (!record(value)) return false;
   const mac = value.toolchainProfile === ANDROID_BUILD_MAC_TOOLCHAIN_PROFILE || value.toolchainProfile === ANDROID_BUILD_MAC_X64_TOOLCHAIN_PROFILE,
     signed = Object.hasOwn(value, 'signing');
-  if (signed && (!mac || value.signing !== 'local-upload-key')) return false;
+  if (signed && value.signing !== 'local-upload-key') return false;
   if (!keys(value, ['schemaVersion', 'scope', 'usedConfig', 'usedVersion', 'selection', 'toolchainProfile', 'command', 'findings', 'summary',
       'artifacts', 'assurances', 'limitations', 'artifactValidation', ...(mac ? ['toolchainSelection'] : []), ...(signed ? ['signing'] : [])]) ||
       value.schemaVersion !== (mac ? 2 : 1) || value.scope !== ANDROID_BUILD_SCOPE ||

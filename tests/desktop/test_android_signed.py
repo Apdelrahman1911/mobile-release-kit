@@ -646,30 +646,45 @@ class LinuxRealAndroidSigningE2ETests(unittest.TestCase):
                     keystore.read_bytes(),
                 )
 
-            # 5. Build a minimal real ZIP/AAB and sign with real jarsigner (env-only passwords).
+            # 5. Build a minimal real ZIP/AAB and sign with real jarsigner using the exact
+            # production JVM/locale/env flags under umask 0077 (matching android_build_bootstrap.py),
+            # proving in-place signing preserves 0600 mode even if the parent process had umask 0022.
             with zipfile.ZipFile(aab, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr("BundleConfig.pb", b"mrk-linux-e2e-bundle-config")
                 zf.writestr("base/manifest/AndroidManifest.xml", b"<manifest package='org.example.app'/>")
                 zf.writestr("base/dex/classes.dex", b"dex\n035\x00" + b"\x00" * 32)
+            os.chmod(aab, 0o600)
+            tmp_jvm = root / "jvm-tmp"
+            tmp_jvm.mkdir(mode=0o700)
             sign_argv = [
-                jarsigner, "-keystore", str(keystore),
+                jarsigner,
+                "-J-Xms16m", "-J-Xmx128m", "-J-XX:ActiveProcessorCount=2",
+                "-J-Duser.language=en", "-J-Duser.country=US",
+                f"-J-Djava.io.tmpdir={tmp_jvm}",
+                "-keystore", str(keystore),
                 "-storepass:env", "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD",
                 "-keypass:env", "MOBILE_RELEASE_ANDROID_KEY_PASSWORD",
-                "-sigalg", "SHA256withRSA", "-digestalg", "SHA-256",
                 str(aab), alias,
             ]
             self.assertNotIn(store_pass, sign_argv)
             self.assertNotIn(key_pass, sign_argv)
-            signed = subprocess.run(
-                sign_argv,
-                env={
-                    **os.environ,
-                    "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD": store_pass,
-                    "MOBILE_RELEASE_ANDROID_KEY_PASSWORD": key_pass,
-                },
-                capture_output=True, text=True, check=False, timeout=60,
-            )
+            old_umask = os.umask(0o022)
+            try:
+                signed = subprocess.run(
+                    sign_argv,
+                    env={
+                        **os.environ,
+                        "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD": store_pass,
+                        "MOBILE_RELEASE_ANDROID_KEY_PASSWORD": key_pass,
+                    },
+                    umask=0o077,
+                    capture_output=True, text=True, check=False, timeout=60,
+                )
+            finally:
+                os.umask(old_umask)
             self.assertEqual(signed.returncode, 0, signed.stderr or signed.stdout)
+            import stat as _stat
+            self.assertEqual(_stat.S_IMODE(aab.stat().st_mode), 0o600)
 
             # 6. Verify real signature integrity and signer SHA-256 via jarsigner & keytool + shared parsers.
             verified = subprocess.run(
