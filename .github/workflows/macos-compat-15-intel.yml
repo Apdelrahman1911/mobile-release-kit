@@ -112,7 +112,7 @@ jobs:
           # 2. Swift Applications launcher (using setup-apple-sdk SWIFT_MACOS_*_FLAGS with MACOS_MIN=15.0)
           swift_flags="${!SWIFT_FLAGS_VAR}"
           # shellcheck disable=SC2086
-          "$SWIFTC" $swift_flags -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
+          "$SWIFTC" $swift_flags -swift-version 6 -O -whole-module-optimization -no-stdlib-rpath -no-toolchain-stdlib-rpath -module-cache-path "$RUNNER_TEMP/swift-mc" \
             -framework AppKit -framework Security desktop/native/macos-applications-launcher/main.swift \
             -o "$out/mrk-macos-launcher"
 
@@ -148,6 +148,10 @@ jobs:
                 *) echo "UNEXPECTED DYLIB in $bin: $lib"; exit 1 ;;
               esac
             done
+            if llvm-objdump-18 --macho --private-headers "$out/$bin" | grep -q LC_RPATH; then
+              echo "UNEXPECTED LC_RPATH in $bin"
+              exit 1
+            fi
           done
 
           # Record exact binary sizes and SHA-256 inventory for #72 / #73 sizing analysis

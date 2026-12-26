@@ -198,7 +198,7 @@ jobs:
           "$SWIFTC" --version
           app="$OUT/MobileReleaseKitLauncher.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           # shellcheck disable=SC2086
-          "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
+          "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -swift-version 6 -O -whole-module-optimization -no-stdlib-rpath -no-toolchain-stdlib-rpath -module-cache-path "$RUNNER_TEMP/swift-mc" \
             -framework AppKit -framework Security "$l/main.swift" -o "$app/Contents/MacOS/mrk-macos-launcher"
           echo "launcher built: $(llvm-lipo-18 -archs "$app/Contents/MacOS/mrk-macos-launcher" 2>&1 || true)"
           install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
@@ -360,7 +360,7 @@ jobs:
           "$SWIFTC" --version
           app="$OUT/MobileReleaseKitLauncher.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           # shellcheck disable=SC2086
-          "$SWIFTC" $SWIFT_MACOS_X86_64_FLAGS -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc-x86_64" \
+          "$SWIFTC" $SWIFT_MACOS_X86_64_FLAGS -swift-version 6 -O -whole-module-optimization -no-stdlib-rpath -no-toolchain-stdlib-rpath -module-cache-path "$RUNNER_TEMP/swift-mc-x86_64" \
             -framework AppKit -framework Security "$l/main.swift" -o "$app/Contents/MacOS/mrk-macos-launcher"
           echo "launcher built: $(llvm-lipo-18 -archs "$app/Contents/MacOS/mrk-macos-launcher" 2>&1 || true)"
           install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
@@ -1646,7 +1646,7 @@ jobs:
           chmod 0755 "$app" "$app/Contents" "$app/Contents/MacOS" "$app/Contents/Resources"
           "$SWIFTC" --version
           # shellcheck disable=SC2086
-          "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc" \
+          "$SWIFTC" $SWIFT_MACOS_ARM64_FLAGS -swift-version 6 -O -whole-module-optimization -no-stdlib-rpath -no-toolchain-stdlib-rpath -module-cache-path "$RUNNER_TEMP/swift-mc" \
             -framework AppKit -framework Security "$l/main.swift" -o "$app/Contents/MacOS/mrk-macos-launcher"
           llvm-objdump-18 --macho --dylibs-used "$app/Contents/MacOS/mrk-macos-launcher"
           if llvm-objdump-18 --macho --private-headers "$app/Contents/MacOS/mrk-macos-launcher" | grep -q LC_RPATH; then
