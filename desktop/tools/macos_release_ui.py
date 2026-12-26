@@ -15,7 +15,7 @@ import subprocess
 import time
 
 
-UI_TEST_ACTION_REVISION = "90ee90a4519805aa5075b50d58a0639474278b28"  # v5.8.2
+UI_TEST_ACTION_REVISION = "08b217d7d09cf1504d99a7dc920212b2a0a669c5"  # v5.9.0
 
 APP = Path("/Applications/Mobile Release Kit.app")
 PRODUCT = Path("/Library/Application Support/MobileReleaseKit")

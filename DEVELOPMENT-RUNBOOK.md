@@ -70,8 +70,8 @@ The Vite command builds the frontend only. Review the bundled tool build policy 
 Exact current release history is tracked in [CHANGELOG.md](CHANGELOG.md) (and historical `0.2.13` evidence is archived under [docs/archive/0.2.13/](docs/archive/0.2.13/RELEASE-0213-STATUS.md)). Prefer `gh run view RUN_ID --json status,conclusion,headSha,url`, exact artifact, then original job. Green branch CI is not an installed case. A source or docs branch push is not protected release authority.
 
 - Batch by compatible user state and setup. One exact signed installation for workspace, metadata, CLI or Vault lanes. Independent Git, provider read, tool and host lanes can progress at once. Sequence fixture-dependent mutation, avoid shared state, retain smallest evidence. Use current exact package and scoped test harness to iterate. Trigger full protected/signing jobs once at a qualified coherent change. Source+installed-wheel control gates do not require any signing secret.
-- Build, sign, notarize, staple, and package every macOS artifact on `ubuntu-24.04` using `.github/workflows/macos-release-linux.yml` with `ios-linux/darwinkit@v1.2.0` (`12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8`), reusing pinned supplier runs (`MRK_LINUX_*_RUN`) for unchanged stages.
-- UI audit workflows and Python harnesses pin `ui-test-actions/ui-test-actions@v5.8.2` (`90ee90a4519805aa5075b50d58a0639474278b28`). Evaluate compatibility and pass real replay before changing pinned tools.
+- Build, sign, notarize, staple, and package every macOS artifact on `ubuntu-24.04` using `.github/workflows/macos-release-linux.yml` with `ios-linux/darwinkit@v1.2.3` (`8eff66f98f3f122127773d86699d004a95bf9f54`), reusing pinned supplier runs (`MRK_LINUX_*_RUN`) for unchanged stages.
+- UI audit workflows and Python harnesses pin `ui-test-actions/ui-test-actions@v5.9.0` (`08b217d7d09cf1504d99a7dc920212b2a0a669c5`). Evaluate compatibility and pass real replay before changing pinned tools.
 
 ## Protected release operations
 
@@ -117,13 +117,13 @@ Names below come from the checked source. Treat each file as the owner of its tr
 | [desktop-macos-native-compatibility.yml](.github/workflows/desktop-macos-native-compatibility.yml) | macOS native lifecycle compatibility (Linux darwinkit static syntax + live macOS kernel probes) |
 | [desktop-session-gtk-compile.yml](.github/workflows/desktop-session-gtk-compile.yml) | Desktop GTK session compilation |
 | [desktop-ubuntu-publication.yml](.github/workflows/desktop-ubuntu-publication.yml) | Installed production shell verification |
-| [desktop-ui-audit-3os.yml](.github/workflows/desktop-ui-audit-3os.yml) | Desktop 3-OS UI & Geometry Audit (`ui-test-actions v5.8.2`) |
+| [desktop-ui-audit-3os.yml](.github/workflows/desktop-ui-audit-3os.yml) | Desktop 3-OS UI & Geometry Audit (`ui-test-actions v5.9.0`) |
 | [github-device-flow-tests.yml](.github/workflows/github-device-flow-tests.yml) | GitHub Device Flow unit tests |
 | [linux-multi-distro-qualification.yml](.github/workflows/linux-multi-distro-qualification.yml) | Linux multi-distro qualification |
 | [macos-compat-15-intel.yml](.github/workflows/macos-compat-15-intel.yml) | macOS 15 & Intel x86_64 Compatibility |
 | [macos-installed-acceptance.yml](.github/workflows/macos-installed-acceptance.yml) | macOS Installed Acceptance |
 | [macos-linux-signing-lab.yml](.github/workflows/macos-linux-signing-lab.yml) | macOS signing lab on Linux |
-| [macos-release-linux.yml](.github/workflows/macos-release-linux.yml) | macOS release on Linux (`darwinkit v1.2.0`) |
+| [macos-release-linux.yml](.github/workflows/macos-release-linux.yml) | macOS release on Linux (`darwinkit v1.2.3`) |
 | [release-attestation-verify.yml](.github/workflows/release-attestation-verify.yml) | Verify published Desktop release attestations |
 | [reusable-candidate.yml](.github/workflows/reusable-candidate.yml) | Reusable internal mobile candidate |
 | [reusable-external-testing.yml](.github/workflows/reusable-external-testing.yml) | Reusable external mobile testing promotion |

@@ -75,7 +75,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IOL_SHA: 12cacef89cb3ef9c804b5773d6836f0b8bf0e2f8 # v1.2.0
+  IOL_SHA: 8eff66f98f3f122127773d86699d004a95bf9f54 # v1.2.3
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'

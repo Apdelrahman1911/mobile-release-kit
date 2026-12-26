@@ -1,4 +1,4 @@
-name: Desktop 3-OS UI & Geometry Audit (ui-test-actions v5.8.2)
+name: Desktop 3-OS UI & Geometry Audit (ui-test-actions v5.9.0)
 
 # Manual / UI-release qualification workflow only: routine non-UI PRs stay at
 # 0 automatic macos-* runners. Exercises real installed builds across macOS,
@@ -46,7 +46,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UI_TEST_ACTIONS_SHA: 90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
+  UI_TEST_ACTIONS_SHA: 08b217d7d09cf1504d99a7dc920212b2a0a669c5 # v5.9.0
 
 jobs:
   browser-geometry-audit:
@@ -124,7 +124,7 @@ jobs:
           if-no-files-found: warn
 
   macos-installed-ui-audit:
-    name: macOS installed app UI audit (macos-26, ui-test-actions v5.8.2)
+    name: macOS installed app UI audit (macos-26, ui-test-actions v5.9.0)
     if: inputs.os_scope == 'all' || inputs.os_scope == 'macos'
     runs-on: macos-26
     timeout-minutes: 30
@@ -217,7 +217,7 @@ jobs:
             printf '%s\n' "$?" > "$work/observer-status"
           ) > "$work/evidence/observer.log" 2>&1 &
           echo "$!" > "$work/observer.pid"
-      - uses: ui-test-actions/ui-test-actions@90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
+      - uses: ui-test-actions/ui-test-actions@08b217d7d09cf1504d99a7dc920212b2a0a669c5 # v5.9.0
         with:
           target: macos
           transport: local
@@ -253,7 +253,7 @@ jobs:
           if-no-files-found: warn
 
   windows-installed-ui-audit:
-    name: Windows installed app UI audit (windows-2025, ui-test-actions v5.8.2)
+    name: Windows installed app UI audit (windows-2025, ui-test-actions v5.9.0)
     if: inputs.os_scope == 'all' || inputs.os_scope == 'windows'
     runs-on: windows-2025
     timeout-minutes: 30
@@ -347,7 +347,7 @@ jobs:
             printf '%s\n' "$?" > "$work/observer-status"
           ) > "$work/evidence/observer.log" 2>&1 &
           echo "$!" > "$work/observer.pid"
-      - uses: ui-test-actions/ui-test-actions@90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
+      - uses: ui-test-actions/ui-test-actions@08b217d7d09cf1504d99a7dc920212b2a0a669c5 # v5.9.0
         with:
           target: windows
           transport: local
@@ -384,7 +384,7 @@ jobs:
           if-no-files-found: warn
 
   linux-installed-ui-audit:
-    name: Linux installed app UI audit (ubuntu-24.04 X11/AT-SPI, ui-test-actions v5.8.2)
+    name: Linux installed app UI audit (ubuntu-24.04 X11/AT-SPI, ui-test-actions v5.9.0)
     if: inputs.os_scope == 'all' || inputs.os_scope == 'linux'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -467,7 +467,7 @@ jobs:
             printf '%s\n' "$?" > "$work/observer-status"
           ) > "$work/evidence/observer.log" 2>&1 &
           echo "$!" > "$work/observer.pid"
-      - uses: ui-test-actions/ui-test-actions@90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
+      - uses: ui-test-actions/ui-test-actions@08b217d7d09cf1504d99a7dc920212b2a0a669c5 # v5.9.0
         with:
           target: linux
           transport: local

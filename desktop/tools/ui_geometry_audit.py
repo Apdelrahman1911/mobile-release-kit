@@ -1,4 +1,4 @@
-"""Programmatic UI geometry, CSP, interactive-flow, and 100%-screen screenshot audit via ui-test-actions v5.8.2.
+"""Programmatic UI geometry, CSP, interactive-flow, and 100%-screen screenshot audit via ui-test-actions v5.9.0.
 
 Drives the live Vite browser preview through ui-test-actions' loopback WebDriver transport
 across ALL 11 workspace pages, ALL 33 tabs & sub-tabs (including all 7 App Store Connect

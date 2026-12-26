@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-PINNED_UI_ACTION_SHA = "90ee90a4519805aa5075b50d58a0639474278b28"  # v5.8.2
+PINNED_UI_ACTION_SHA = "08b217d7d09cf1504d99a7dc920212b2a0a669c5"  # v5.9.0
 
 
 def require(condition: bool, reason: str) -> None:

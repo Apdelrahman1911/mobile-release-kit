@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ui-test-actions/ui-test-actions
-          ref: 90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
+          ref: 08b217d7d09cf1504d99a7dc920212b2a0a669c5 # v5.9.0
           path: ui-action-source
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -161,7 +161,7 @@ jobs:
             printf '%s\n' "$?" > "$work/observer-status"
           ) > "$work/evidence/observer.log" 2>&1 &
           echo "$!" > "$work/observer.pid"
-      - uses: ui-test-actions/ui-test-actions@90ee90a4519805aa5075b50d58a0639474278b28 # v5.8.2
+      - uses: ui-test-actions/ui-test-actions@08b217d7d09cf1504d99a7dc920212b2a0a669c5 # v5.9.0
         with:
           target: windows
           transport: local
