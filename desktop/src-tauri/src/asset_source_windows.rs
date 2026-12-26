@@ -10,6 +10,9 @@ impl SourceBook {
     pub(crate) fn settled(&self) -> bool { self.project.settled() }
     pub(crate) fn not_started(&self) -> bool { self.project.never_started() }
     pub(crate) fn retained_bytes(&self) -> Option<usize> { Some(std::mem::size_of::<Self>()) }
+    pub(crate) fn retire_application_probe(&mut self) -> bool { self.settled() || self.not_started() }
+    #[cfg(test)]
+    pub(crate) fn unstarted_backing_data() -> Self { Self::new() }
 }
 fn reason(error: native::Error) -> Reason {
     match error {

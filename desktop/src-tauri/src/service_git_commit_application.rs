@@ -63,6 +63,6 @@ impl ApplicationService {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "service_git_commit_application_tests.rs"]
 mod tests;

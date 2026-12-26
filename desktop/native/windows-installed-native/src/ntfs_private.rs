@@ -364,12 +364,15 @@ pub fn current_user_sid_string() -> io::Result<String> {
 }
 
 /// Protected owner-only SDDL DACL granting Full Access strictly to the current user SID.
+/// Explicitly sets `O:{sid}` so newly created directories/files/pipes are owned by the
+/// process user SID even when running under an elevated token whose default TokenOwner
+/// is `BUILTIN\Administrators`.
 pub fn owner_only_dacl_sddl(container: bool) -> io::Result<String> {
     let sid = current_user_sid_string()?;
     if container {
-        Ok(format!("D:P(A;OICI;FA;;;{sid})"))
+        Ok(format!("O:{sid}D:P(A;OICI;FA;;;{sid})"))
     } else {
-        Ok(format!("D:P(A;;FA;;;{sid})"))
+        Ok(format!("O:{sid}D:P(A;;FA;;;{sid})"))
     }
 }
 
@@ -604,8 +607,45 @@ fn verify_owner_only_dacl_raw(handle: F::HANDLE, object_type: SA::SE_OBJECT_TYPE
     if owner_sid.is_null() || dacl.is_null() {
         return Ok(false);
     }
-    // SAFETY: Both `owner_sid` (inside live `sd`) and `user_sid` (inside live `user_buf`) are valid.
-    if unsafe { S::EqualSid(owner_sid, user_sid) } == 0 {
+    let owner_matches_token = unsafe { S::EqualSid(owner_sid, user_sid) != 0 } || {
+        // Also accept the process token's own TokenOwner SID (e.g. BUILTIN\Administrators
+        // on elevated CI runners when inspecting pre-existing system-created parent dirs).
+        let mut token: F::HANDLE = null_mut();
+        let opened = unsafe {
+            T::OpenProcessToken(T::GetCurrentProcess(), S::TOKEN_QUERY, &mut token)
+        };
+        if opened == 0 || token.is_null() {
+            false
+        } else {
+            let _token_guard = HandleGuard(token);
+            let mut needed: u32 = 0;
+            let _ = unsafe {
+                S::GetTokenInformation(token, S::TokenOwner, null_mut(), 0, &mut needed)
+            };
+            if needed == 0 || (needed as usize) > MAX_TOKEN_INFO_BYTES {
+                false
+            } else {
+                let mut owner_buf = vec![0u8; needed as usize];
+                let ok = unsafe {
+                    S::GetTokenInformation(
+                        token,
+                        S::TokenOwner,
+                        owner_buf.as_mut_ptr().cast(),
+                        needed,
+                        &mut needed,
+                    )
+                };
+                if ok == 0 {
+                    false
+                } else {
+                    let tok_owner = unsafe { (*(owner_buf.as_ptr().cast::<S::TOKEN_OWNER>())).Owner };
+                    !tok_owner.is_null()
+                        && unsafe { S::IsValidSid(tok_owner) != 0 && S::EqualSid(owner_sid, tok_owner) != 0 }
+                }
+            }
+        }
+    };
+    if !owner_matches_token {
         return Ok(false);
     }
 

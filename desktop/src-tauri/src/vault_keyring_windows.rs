@@ -602,7 +602,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        assert_eq!(key.identity(), id);
+        assert!(key.identity() == id);
         assert!(init_book.dispose_settled_storage());
         assert!(init_book.allocations_released());
 
@@ -621,7 +621,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        assert_eq!(key2.identity(), id);
+        assert!(key2.identity() == id);
         assert!(unlock_book.dispose_settled_storage());
 
         // Duplicate initialize must fail with IdentityMismatch

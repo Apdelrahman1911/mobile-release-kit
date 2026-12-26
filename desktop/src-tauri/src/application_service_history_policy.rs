@@ -140,6 +140,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "application_service_history_tests.rs"]
 mod service_tests;

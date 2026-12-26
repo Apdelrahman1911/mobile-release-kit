@@ -42,6 +42,26 @@ impl CredentialOrigin {
             .checked_add(self.ancestry.capacity().checked_mul(size_of::<DirectoryFacts>())?)?
             .checked_add(self.security.retained_heap_bytes()?)
     }
+    #[cfg(feature = "qualification-result")]
+    pub fn inert_census_data() -> Self {
+        // Inert test-only census DATA; never compiled into shipping binaries.
+        Self {
+            path: String::from(r"C:\inert\census"),
+            ancestry: Vec::new(),
+            leaf: Metadata {
+                identity: FileIdentity { volume_serial: 1, file_id: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+                kind: FileKind::File,
+                attributes: 0x80,
+                size: 0,
+                allocation_size: 0,
+                links: 1,
+                creation: 0,
+                write: 0,
+                change: 0,
+            },
+            security: SecurityFacts { owner: Sid { bytes: Vec::new() }, control: 0, revision: 1, aces: Vec::new() },
+        }
+    }
 }
 pub struct CredentialSnapshot { pub bytes: Vec<u8>, pub origin: CredentialOrigin }
 

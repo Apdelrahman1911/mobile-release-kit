@@ -3296,7 +3296,7 @@ impl DocumentBinding {
             #[cfg(all(test, debug_assertions, feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             github_fixture: None,
             state: Mutex::new(DocumentState {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_check_grant: None,
                 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_android_build_grant: None,

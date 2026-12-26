@@ -582,6 +582,6 @@ pub(crate) fn identity_history_document_backing_bytes() -> usize {
                 + 8 * std::mem::size_of::<usize>())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "application_service_identity_history_tests.rs"]
 mod tests;

@@ -934,7 +934,7 @@ impl ResultValue {
     fn matches_operation(&self,operation:&str)->bool{match self{
         Self::Build(_)=>true,Self::Candidate(value)=>candidate_uuid(operation).is_some_and(|id|value.candidate_inputs.valid(&id)),
     }}
-    fn matches_toolchain(&self,expected:Option<&(Profile,MacToolchainSelection)>)->bool{self.build().matches_toolchain(expected)}
+    fn matches_toolchain(&self,expected:Option<&(Profile,Option<MacToolchainSelection>)>)->bool{self.build().matches_toolchain(expected)}
     fn retained_heap_bytes(&self)->Option<usize>{
         self.build().retained_heap_bytes()?.checked_add(match self{Self::Build(_)=>0,
             Self::Candidate(value)=>value.scope.capacity().checked_add(value.candidate_inputs.retained_heap_bytes()?)?})
@@ -2613,50 +2613,37 @@ mod mac_toolchain_contract_tests {
         assert!(request(&"a".repeat(32), &"b".repeat(32), &context, Profile::WindowsX64, &posix_project, &win_project.path, &win_toolchain).is_err());
         assert!(request(&"a".repeat(32), &"b".repeat(32), &context, Profile::LinuxX64, &win_project, &win_project.path, &win_toolchain).is_err());
 
-        // Signed Android build request works on WindowsX64 too.
-        let mut signed_ctx = super::tests::context();
-        signed_ctx.operation = Operation::SignedAab;
-        signed_ctx.consent = SIGNED_CONSENT.into();
-        signed_ctx.signing = Some(SigningContext {
-            record_id: "1".repeat(32),
-            record_revision: 1,
-            context_revision: 1,
-            source: "session".into(),
-            mode: "android-local-upload-key-v1".into(),
-        });
+        // Signed Android build request works on WindowsX64 too, while candidate inputs remain macOS-only.
+        let signed_ctx = super::tests::signed_context();
         let signing_content = Content { bytes: 16, sha256: "f".repeat(64) };
         let signed_bytes = request_signed(&"a".repeat(32), &"b".repeat(32), &signed_ctx, Profile::WindowsX64, &win_project, &win_project.path, &win_toolchain, &signing_content).unwrap();
         let signed_json: Value = serde_json::from_slice(&signed_bytes).unwrap();
         assert_eq!(signed_json["native"]["profile"], json!("windows-msvc-x86_64"));
         assert_eq!(signed_json["native"]["signingContext"]["sha256"], json!("f".repeat(64)));
 
-        // FrameDecoder::new_windows accepts Windows toolchain profile and rejects Linux/macOS profiles.
-        let mut decoder = FrameDecoder::new_windows(&"a".repeat(32), &"b".repeat(32), &context).unwrap();
-        decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":context}))).unwrap();
-        let mut win_result = super::tests::result_value(&context);
-        win_result["toolchainProfile"] = json!(WINDOWS_TOOLCHAIN_PROFILE);
-        let win_terminal = json!({
-            "schemaVersion": 1, "context": context, "outcome": "complete", "reason": "none",
-            "activity": { "stage": "disposing-work", "command": { "outcome": "exited", "exitCode": 0, "signal": null },
-                "selection": win_result["selection"], "findings": win_result["findings"] },
-            "lifetime": { "stopObserved": "none", "commandDispatched": true, "commands": 1, "activeProcess": false, "childrenSettled": true },
-            "disposition": { "work": "disposed", "outputs": "closed" },
-            "result": win_result
-        });
-        assert!(decoder.push(&frame(1, "terminal", win_terminal)).is_ok());
+        // FrameDecoder::new_windows accepts Windows signed v1 result and rejects Linux/macOS profiles.
+        let mut win_complete = super::tests::signed_complete();
+        win_complete["result"]["schemaVersion"] = json!(1);
+        win_complete["result"]["toolchainProfile"] = json!(WINDOWS_TOOLCHAIN_PROFILE);
+        win_complete["result"].as_object_mut().unwrap().remove("toolchainSelection");
+        let mut decoder = FrameDecoder::new_windows(&"a".repeat(32), &"b".repeat(32), &signed_ctx).unwrap();
+        decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":signed_ctx}))).unwrap();
+        for (index, stage) in [Stage::InputsBound, Stage::ValidatingSigning, Stage::Building, Stage::Capturing,
+            Stage::Signing, Stage::RestoringInputs, Stage::Inspecting, Stage::DisposingWork].into_iter().enumerate() {
+            decoder.push(&frame(index as u32 + 1, "progress", json!({"schemaVersion":1,"stage":stage}))).unwrap();
+        }
+        decoder.push(&frame(9, "terminal", win_complete.clone())).unwrap();
+        decoder.finish().unwrap();
 
-        let mut bad_decoder = FrameDecoder::new_windows(&"a".repeat(32), &"b".repeat(32), &context).unwrap();
-        bad_decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":context}))).unwrap();
-        let linux_result = super::tests::result_value(&context);
-        let linux_terminal = json!({
-            "schemaVersion": 1, "context": context, "outcome": "complete", "reason": "none",
-            "activity": { "stage": "disposing-work", "command": { "outcome": "exited", "exitCode": 0, "signal": null },
-                "selection": linux_result["selection"], "findings": linux_result["findings"] },
-            "lifetime": { "stopObserved": "none", "commandDispatched": true, "commands": 1, "activeProcess": false, "childrenSettled": true },
-            "disposition": { "work": "disposed", "outputs": "closed" },
-            "result": linux_result
-        });
-        assert!(bad_decoder.push(&frame(1, "terminal", linux_terminal)).is_err());
+        let mut bad_decoder = FrameDecoder::new_windows(&"a".repeat(32), &"b".repeat(32), &signed_ctx).unwrap();
+        bad_decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":signed_ctx}))).unwrap();
+        assert!(bad_decoder.push(&frame(1, "terminal", super::tests::signed_complete())).is_err());
+
+        let mut linux_complete = win_complete;
+        linux_complete["result"]["toolchainProfile"] = json!(TOOLCHAIN_PROFILE);
+        let mut bad_linux = FrameDecoder::new_windows(&"a".repeat(32), &"b".repeat(32), &signed_ctx).unwrap();
+        bad_linux.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":signed_ctx}))).unwrap();
+        assert!(bad_linux.push(&frame(1, "terminal", linux_complete)).is_err());
     }
 }
 

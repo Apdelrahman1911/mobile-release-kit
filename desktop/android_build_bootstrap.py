@@ -11,6 +11,8 @@ import time
 def _supported_host() -> bool:
     if sys.platform == "linux":
         return True  # Existing Linux gate; the native owner admits its exact ABI.
+    if sys.platform == "win32":
+        return sys.maxsize == 2**63 - 1
     if sys.platform != "darwin":
         return False
     # Host shape only; the native owner still proves exact ABI and refuses Rosetta.

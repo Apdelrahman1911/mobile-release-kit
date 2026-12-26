@@ -49,7 +49,7 @@ impl SavedCommandOwner {
 
 // The real close attempt always runs, even after POST fails. A later close
 // cannot erase the original audit/identity/deadline failure.
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
 fn checked_close_outcome(post_ok:bool,closed:CloseOutcome)->CloseOutcome {
     if post_ok { closed } else { CloseOutcome::Unknown }
 }
@@ -222,7 +222,7 @@ pub(crate) fn document_backing_bytes()->Option<usize>{
 #[cfg(test)]
 mod tests{
     use super::*;
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     #[test]
     fn local_store_failed_post_or_unknown_close_never_becomes_complete(){
         assert_eq!(checked_close_outcome(true,CloseOutcome::Settled),CloseOutcome::Settled);

@@ -326,7 +326,7 @@ fn native_kind_for(profile: Profile, path: &str, pin: &NativeResourcePin) -> Opt
                 _ => None,
             }
         }
-        Profile::LinuxX64 => None,
+        Profile::LinuxX64 | Profile::WindowsX64 => None,
     }
 }
 fn intel_member_pin(file: &CanonicalFile, member: &NestedNative) -> Option<&'static native_profile::MachPin> {
@@ -365,7 +365,7 @@ fn native_members_match_for(authority: &native_profile::NativeAuthority,
         return match authority.profile() {
             Profile::MacArm64 => members.iter().all(|m| m.kind == NativeResourceKind::Arm64 && m.header.is_some()),
             Profile::MacX64 => members.is_empty(),
-            Profile::LinuxX64 => false,
+            Profile::LinuxX64 | Profile::WindowsX64 => false,
         };
     };
     file.size == archive.bytes && file.sha256 == archive.sha256 && file.mode == 0o444
@@ -1307,7 +1307,7 @@ impl ReferenceValidation for Reference {
             let selected_pin = match authority.profile() {
                 Profile::MacArm64 => &BUNDLETOOL_MANIFEST_NATIVE,
                 Profile::MacX64 => { let Some(pin) = intel_member_pin(file, member) else { return false; }; pin },
-                Profile::LinuxX64 => return false,
+                Profile::LinuxX64 | Profile::WindowsX64 => return false,
             };
             return self.profile == authority.toolchain()
                 && self.roles.bundletool == file.path && inventory.data.roles.bundletool == file.path
@@ -1480,7 +1480,7 @@ fn compiled_catalogue_for(profile: Profile) -> Option<&'static CheckedCatalogue>
             CheckedReference::new_for(profile, &REFERENCES[index])))),
         Profile::MacX64 => Some(INTEL_COMPILED_CATALOGUE.get_or_init(|| std::array::from_fn(|index|
             CheckedReference::new_for(profile, &intel_catalogue::REFERENCES[index])))),
-        Profile::LinuxX64 => None,
+        Profile::LinuxX64 | Profile::WindowsX64 => None,
     }
 }
 /// Pure synchronous bootstrap before the ordinary Android owner's short books
@@ -1501,7 +1501,7 @@ pub(crate) fn available_for(profile: Profile) -> bool {
     native_profile::authority(profile).is_some() && match profile {
         Profile::MacArm64 => catalogue_available(&COMPILED_CATALOGUE),
         Profile::MacX64 => catalogue_available(&INTEL_COMPILED_CATALOGUE),
-        Profile::LinuxX64 => false,
+        Profile::LinuxX64 | Profile::WindowsX64 => false,
     }
 }
 
@@ -1518,7 +1518,7 @@ pub(crate) fn preparation_policies_for(profile: Profile) -> Option<Vec<Preparati
     let catalogue = match profile {
         Profile::MacArm64 => COMPILED_CATALOGUE.get()?,
         Profile::MacX64 => INTEL_COMPILED_CATALOGUE.get()?,
-        Profile::LinuxX64 => return None,
+        Profile::LinuxX64 | Profile::WindowsX64 => return None,
     };
     if catalogue.len() > 8 { return None; }
     catalogue.iter().map(|entry| {
@@ -1641,7 +1641,7 @@ pub(crate) fn recipe_for(profile: Profile, layout: &SourceLayouts<'_>) -> Result
             compiled_catalogue_for(profile).and_then(|catalogue| catalogue[index])),
         Profile::MacX64 => choose_checked_for(profile, intel_catalogue::REFERENCES, layout, |index, _|
             compiled_catalogue_for(profile).and_then(|catalogue| catalogue[index])),
-        Profile::LinuxX64 => Err(Failure::Unavailable),
+        Profile::LinuxX64 | Profile::WindowsX64 => Err(Failure::Unavailable),
     }
 }
 impl Recipe {

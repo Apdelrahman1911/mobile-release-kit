@@ -234,6 +234,12 @@ impl CapturedSource {
         }) }
     }
 }
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+impl CapturedSource {
+    pub(crate) fn memory_data(bytes: Vec<u8>) -> Self {
+        Self { bytes, origin: Arc::new(mrk_windows_installed_native::CredentialOrigin::inert_census_data()) }
+    }
+}
 pub(crate) struct ProjectProbe {
     path: PathBuf, identity: ProjectIdentity,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
