@@ -242,6 +242,23 @@ fn set_capability(webview: Webview, capability: String, enabled: bool) -> Result
     capability_settings(webview)
 }
 
+fn parse_window_theme(theme: &str) -> Result<Option<tauri::Theme>, BridgeError> {
+    match theme {
+        "light" => Ok(Some(tauri::Theme::Light)),
+        "dark" => Ok(Some(tauri::Theme::Dark)),
+        "system" => Ok(None),
+        _ => Err(BridgeError::new("invalid_request", "Unsupported window theme.")),
+    }
+}
+
+#[tauri::command]
+fn set_window_theme(webview: Webview, theme: String) -> Result<(), BridgeError> {
+    edit_window(&webview)?;
+    let next = parse_window_theme(&theme)?;
+    let _ = webview.window().set_theme(next);
+    Ok(())
+}
+
 #[tauri::command]
 fn retained_data_preview(webview: Webview) -> Result<crate::retained_data::RetainedDataReport, BridgeError> {
     edit_window(&webview)?;
@@ -1319,9 +1336,23 @@ mod tool_acquisition_shell_tests {
 
 #[cfg(test)]
 mod relay_dedup_shell_tests {
-    use super::serialized_status_changed;
+    use super::{parse_window_theme, serialized_status_changed};
     use crate::edit_protocol::{Capability, ConfigEditStatus, EditAvailability};
+    use crate::error::BridgeError;
     use crate::github_workflow_edit_protocol::{WorkflowEditStatus, DOMAIN};
+
+    #[test]
+    fn window_theme_parser_is_closed_to_light_dark_and_system() {
+        assert_eq!(parse_window_theme("light"), Ok(Some(tauri::Theme::Light)));
+        assert_eq!(parse_window_theme("dark"), Ok(Some(tauri::Theme::Dark)));
+        assert_eq!(parse_window_theme("system"), Ok(None));
+        for rejected in ["", "auto", "Dark", "Light", " high-contrast"] {
+            assert_eq!(
+                parse_window_theme(rejected),
+                Err(BridgeError::new("invalid_request", "Unsupported window theme.")),
+            );
+        }
+    }
 
     #[test]
     fn edit_and_workflow_status_relay_suppresses_idle_duplicates_and_emits_changes() {
@@ -6197,30 +6228,74 @@ fn builder() -> tauri::Builder<tauri::Wry> {
     });
     builder
         .menu(|app| {
-            use tauri::menu::{Menu, MenuItem, Submenu};
-            // A custom action, never the predefined Quit item: the existing
-            // main-window CloseRequested path alone owns confirmation/cleanup.
-            let quit = MenuItem::with_id(app, QUIT_MENU_ID, "Quit", true, Some("CmdOrCtrl+Q"))?;
-            let file = Submenu::with_items(app, "File", true, &[&quit])?;
-            let menu = Menu::with_items(app, &[&file])?;
             #[cfg(target_os = "macos")]
             {
-                use tauri::menu::PredefinedMenuItem;
-                // The custom File menu replaces Tauri's default menu. Retain
-                // standard AppKit responder-chain editing for native panels
-                // and web inputs; no renderer shortcut or clipboard access.
+                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
+                // Standard macOS Application menu as the first submenu, with a
+                // custom Quit action (never the predefined Quit item) so the
+                // existing main-window CloseRequested path alone owns
+                // confirmation/cleanup.
+                let about = PredefinedMenuItem::about(app, None, None)?;
+                let app_sep_1 = PredefinedMenuItem::separator(app)?;
+                let hide = PredefinedMenuItem::hide(app, None)?;
+                let hide_others = PredefinedMenuItem::hide_others(app, None)?;
+                let show_all = PredefinedMenuItem::show_all(app, None)?;
+                let app_sep_2 = PredefinedMenuItem::separator(app)?;
+                let quit = MenuItem::with_id(
+                    app,
+                    QUIT_MENU_ID,
+                    "Quit Mobile Release Kit",
+                    true,
+                    Some("CmdOrCtrl+Q"),
+                )?;
+                let app_menu = Submenu::with_items(
+                    app,
+                    "Mobile Release Kit",
+                    true,
+                    &[&about, &app_sep_1, &hide, &hide_others, &show_all, &app_sep_2, &quit],
+                )?;
+
+                // Retain standard AppKit responder-chain editing for native
+                // panels and web inputs; no renderer shortcut or clipboard access.
                 let undo = PredefinedMenuItem::undo(app, None)?;
                 let redo = PredefinedMenuItem::redo(app, None)?;
-                let separator = PredefinedMenuItem::separator(app)?;
+                let edit_sep = PredefinedMenuItem::separator(app)?;
                 let cut = PredefinedMenuItem::cut(app, None)?;
                 let copy = PredefinedMenuItem::copy(app, None)?;
                 let paste = PredefinedMenuItem::paste(app, None)?;
                 let select_all = PredefinedMenuItem::select_all(app, None)?;
-                let edit = Submenu::with_items(app, "Edit", true,
-                    &[&undo, &redo, &separator, &cut, &copy, &paste, &select_all])?;
-                menu.append(&edit)?;
+                let edit_menu = Submenu::with_items(
+                    app,
+                    "Edit",
+                    true,
+                    &[&undo, &redo, &edit_sep, &cut, &copy, &paste, &select_all],
+                )?;
+
+                let minimize = PredefinedMenuItem::minimize(app, None)?;
+                let maximize = PredefinedMenuItem::maximize(app, None)?;
+                let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
+                let window_sep = PredefinedMenuItem::separator(app)?;
+                let close_window = PredefinedMenuItem::close_window(app, None)?;
+                let window_menu = Submenu::with_id_and_items(
+                    app,
+                    WINDOW_SUBMENU_ID,
+                    "Window",
+                    true,
+                    &[&minimize, &maximize, &fullscreen, &window_sep, &close_window],
+                )?;
+                window_menu.set_as_windows_menu_for_nsapp()?;
+
+                Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])
             }
-            Ok(menu)
+            #[cfg(not(target_os = "macos"))]
+            {
+                use tauri::menu::{Menu, MenuItem, Submenu};
+                // A custom action, never the predefined Quit item: the existing
+                // main-window CloseRequested path alone owns confirmation/cleanup.
+                let quit = MenuItem::with_id(app, QUIT_MENU_ID, "Quit", true, Some("CmdOrCtrl+Q"))?;
+                let file = Submenu::with_items(app, "File", true, &[&quit])?;
+                Menu::with_items(app, &[&file])
+            }
         })
         .on_menu_event(|app, event| {
             if event.id().as_ref() != QUIT_MENU_ID { return; }
@@ -6518,7 +6593,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             }
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
                 tauri::generate_handler![
-            github_account_action, github_account_connect, capability_settings, set_capability,
+            github_account_action, github_account_connect, capability_settings, set_capability, set_window_theme,
             retained_data_preview, retained_data_remove, direct_store_delivery,
             app_info, application_read_status, allow_application_read, revoke_application_read,
             allow_agent_identity_action, agent_identity_action_status, revoke_agent_identity_action,
