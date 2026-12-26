@@ -199,6 +199,119 @@ class LinuxMacosCapsulesEnrollmentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 STORE._signed_origin(run_id, source, "arm64", artifact_id, expected_attempt=1)
 
+    def test_store_signed_origin_admits_linux_x86_64_target_job_name(self):
+        source = "7b3ff3361784f9e502db126ae98cd10097a01945"
+        run_id = 49519459299
+        artifact_id = 16868298099
+        digest = "sha256:" + ("b" * 64)
+        responses = {
+            f"actions/artifacts/{artifact_id}": {
+                "id": artifact_id,
+                "name": "store-signed-x86_64-apple-darwin-linux",
+                "expired": False,
+                "size_in_bytes": 26114290,
+                "digest": digest,
+                "workflow_run": {"id": run_id, "head_sha": source},
+            },
+            f"actions/runs/{run_id}": {
+                "id": run_id,
+                "repository": {"full_name": STORE.REPOSITORY},
+                "head_repository": {"full_name": STORE.REPOSITORY},
+                "head_branch": "main",
+                "event": "workflow_dispatch",
+                "head_sha": source,
+                "workflow_id": 999,
+            },
+            "actions/workflows/macos-release-linux.yml": {
+                "id": 999,
+                "path": ".github/workflows/macos-release-linux.yml",
+            },
+            f"actions/runs/{run_id}/attempts/1/jobs?per_page=100": {
+                "total_count": 1,
+                "jobs": [{
+                    "name": "Store signing receipt (ubuntu-24.04, x86_64-apple-darwin)",
+                    "run_id": run_id,
+                    "run_attempt": 1,
+                    "head_sha": source,
+                    "status": "completed",
+                    "conclusion": "success",
+                }],
+            },
+        }
+        with patch.object(STORE, "api", side_effect=lambda route: responses[route]):
+            origin = STORE._signed_origin(run_id, source, "x86_64", artifact_id, expected_attempt=1)
+            self.assertEqual(origin["artifactId"], str(artifact_id))
+            self.assertEqual(origin["runId"], str(run_id))
+
+    def test_macho_admits_cpu_subtype_lib64_strictly_for_x86_64_executables(self):
+        import struct
+
+        probe_mod = load("_mrk_linux_capsules_probe", "desktop/tools/macos_cpython_source_probe.py")
+
+        def make_thin_macho(cpu: int, subtype: int, kind: int) -> bytes:
+            build_ver = struct.pack("<IIIIII", 0x32, 24, 1, 26 << 16, 26 << 16, 0)
+            hdr = struct.pack("<8I", 0xFEEDFACF, cpu, subtype, kind, 1, len(build_ver), 0, 0)
+            return hdr + build_ver
+
+        # x86_64 MH_EXECUTE with CPU_SUBTYPE_LIB64 (0x80000003) emitted by ld64.lld is admitted
+        x64_lib64 = make_thin_macho(0x01000007, 0x80000003, 2)
+        STAGE.macho(x64_lib64, target=STAGE.INTEL_TARGET)
+
+        # x86_64 MH_DYLIB (kind=6) MUST reject 0x80000003
+        x64_dylib_lib64 = make_thin_macho(0x01000007, 0x80000003, 6)
+        with self.assertRaises(STAGE.Refused):
+            STAGE._macho_commands(x64_dylib_lib64, target=STAGE.INTEL_TARGET, allowed_kinds=(6,))
+
+        # arm64 MH_EXECUTE MUST reject 0x80000003 and x86_64 MUST reject subtype=4
+        arm_lib64 = make_thin_macho(0x0100000C, 0x80000003, 2)
+        with self.assertRaises(STAGE.Refused):
+            STAGE.macho(arm_lib64, target=STAGE.ARM_TARGET)
+        x64_bad_sub = make_thin_macho(0x01000007, 4, 2)
+        with self.assertRaises(STAGE.Refused):
+            STAGE.macho(x64_bad_sub, target=STAGE.INTEL_TARGET)
+
+        # macos_cpython_source_probe.macho also accepts 0x80000003 for x86_64 MH_EXECUTE
+        def make_probe_macho(cpu: int, subtype: int) -> bytes:
+            dyld_name = b"/usr/lib/dyld\x00"
+            dyld_pad = b"\x00" * ((8 - ((12 + len(dyld_name)) % 8)) % 8)
+            lc_dyld = struct.pack("<III", 0xE, 12 + len(dyld_name) + len(dyld_pad), 12) + dyld_name + dyld_pad
+            lib_name = b"/usr/lib/libSystem.B.dylib\x00"
+            lib_pad = b"\x00" * ((8 - ((24 + len(lib_name)) % 8)) % 8)
+            lc_lib = struct.pack("<IIIIII", 0xC, 24 + len(lib_name) + len(lib_pad), 24, 0, 0, 0) + lib_name + lib_pad
+            lc_build = struct.pack("<IIIIII", 0x32, 24, 1, 26 << 16, 26 << 16, 0)
+            lc_main = struct.pack("<IIQQ", 0x80000028, 24, 0, 0)
+            lc_sig = struct.pack("<IIII", 0x1D, 16, 0, 0)
+            cmds = lc_dyld + lc_lib + lc_build + lc_main + lc_sig
+            return struct.pack("<8I", 0xFEEDFACF, cpu, subtype, 2, 5, len(cmds), 0, 0) + cmds
+
+        res = probe_mod.macho(make_probe_macho(0x01000007, 0x80000003), target=STAGE.INTEL_TARGET)
+        self.assertEqual(res["architecture"], "x86_64")
+        with self.assertRaises(probe_mod.ProbeRefused):
+            probe_mod.macho(make_probe_macho(0x0100000C, 0x80000003), target=STAGE.ARM_TARGET)
+
+    def test_macos_linux_release_and_workflow_support_x86_64_pipeline(self):
+        import struct
+
+        rel = load("_mrk_linux_capsules_rel", "desktop/tools/macos_linux_release.py")
+        arm_thin = struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 2, 0, 0, 0, 0)
+        x64_thin = struct.pack("<8I", 0xFEEDFACF, 0x01000007, 0x80000003, 2, 0, 0, 0, 0)
+        fat = (
+            struct.pack(">II", 0xCAFEBABE, 2)
+            + struct.pack(">IIIII", 0x0100000C, 0, 48, len(arm_thin), 0)
+            + struct.pack(">IIIII", 0x01000007, 0x80000003, 48 + len(arm_thin), len(x64_thin), 0)
+            + arm_thin
+            + x64_thin
+        )
+        slices = rel.parse_fat_slices(fat)
+        self.assertEqual(slices["arm64"], arm_thin)
+        self.assertEqual(slices["x86_64"], x64_thin)
+
+        workflow = (ROOT / ".github/workflows/macos-release-linux.yml").read_text(encoding="utf-8")
+        self.assertIn("compile-x86_64:", workflow)
+        self.assertIn("[compile-x86_64]", workflow)
+        self.assertIn("SWIFT_MACOS_X86_64_FLAGS", workflow)
+        self.assertIn("macos-components-x86_64-unsigned", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

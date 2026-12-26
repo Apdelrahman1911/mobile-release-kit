@@ -35,11 +35,14 @@ import os
 from pathlib import Path
 import plistlib
 import stat
+import struct
 import subprocess
 import sys
 
 TOOLS = Path(__file__).absolute().parent
 TARGET = "aarch64-apple-darwin"
+TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
+TARGET_ARCH = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
 ENTITLEMENTS = TOOLS.parent / "packaging/macos-empty-entitlements.plist"
 CODE_RESOURCES = "Contents/_CodeSignature/CodeResources"
 
@@ -56,7 +59,31 @@ def digest(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
-def probe(work: Path, package_version: str) -> int:
+def parse_fat_slices(body: bytes) -> dict[str, bytes]:
+    """Parse a universal FAT Mach-O binary into {arch_name: thin_slice_bytes}."""
+    need(len(body) >= 8, "universal-fat-header")
+    magic, count = struct.unpack_from(">II", body, 0)
+    need(magic == 0xCAFEBABE and count == 2 and len(body) >= 8 + count * 20, "universal-fat-two-slices")
+    cpu_names = {0x0100000C: "arm64", 0x01000007: "x86_64"}
+    slices: dict[str, bytes] = {}
+    for index in range(count):
+        cpu, _subtype, offset, size, _align = struct.unpack_from(">IIIII", body, 8 + index * 20)
+        name = cpu_names.get(cpu)
+        need(name is not None and name not in slices and offset >= 8 + count * 20 and size >= 32 and offset + size <= len(body),
+             "universal-fat-slice")
+        slices[name] = body[offset:offset + size]
+    need(set(slices) == {"arm64", "x86_64"}, "universal-fat-archs")
+    return slices
+
+
+def _macho_min_version_check(stager, body: bytes, *, system_only: bool, target: str, allowed_kinds: tuple[int, ...], major_min: int):
+    complete, minimum, _records = stager._macho_commands(body, system_only=system_only, target=target, allowed_kinds=allowed_kinds)
+    stager.need(complete and minimum == [(1, major_min << 16)], f"macho-minimum-macos{major_min}")
+
+
+def probe(work: Path, package_version: str, *, target: str = TARGET, macos_min: str = "26.0") -> int:
+    need(target in TARGETS, "probe-target")
+    need(macos_min in ("26.0", "15.0"), "probe-macos-min")
     stager = load_stager()
     release = work / "targets"
     rows = []
@@ -78,29 +105,58 @@ def probe(work: Path, package_version: str) -> int:
         return (work / (name + "-build.jsonl")).read_bytes()
 
     out = work / "components"
-    check("entry", out / "mrk-macos-entry", lambda b: stager.entry_macho(b, target=TARGET))
-    check("desktop-facade", out / "mobile-release-kit-desktop", lambda b: stager.entry_macho(b, target=TARGET))
-    check("resident-facade", out / "mrk-android-register", lambda b: stager.entry_macho(b, target=TARGET))
-    resident = release / "resident" / TARGET / "release/libmrk_resident_image.dylib"
-    check("resident-image", resident, lambda b: stager.image_macho(b, "resident", target=TARGET))
-    desktop_dir = release / "desktop-image"
-    desktop = desktop_dir / TARGET / "release/libmrk_desktop_image.dylib"
-    check("desktop-image", desktop, lambda b: stager.image_cargo_artifact(
-        messages("normal"), desktop, desktop_dir, b, "desktop", target=TARGET, package_version=package_version))
-    remover_dir = work / "remover-target"
-    remover = remover_dir / TARGET / "release/mrk-macos-remove"
-    check("remover", remover, lambda b: stager.remover_cargo_artifact(
-        messages("remover"), remover, remover_dir, b, target=TARGET, package_version=package_version))
-    cli_dir = work / "installed-cli-target"
-    cli = cli_dir / TARGET / "release/mrk"
-    check("installed-cli", cli, lambda b: stager.installed_cli_cargo_artifact(
-        messages("installed-cli"), cli, cli_dir, b, target=TARGET, package_version=package_version))
-    check("vault-helper", work / "vault-helper-target" / TARGET / "release/mrk-vault-keychain",
-          lambda b: stager.macho(b, system_only=True, target=TARGET))
-    check("root-installer", release / "installer" / TARGET / "release/mrk-macos-install",
-          lambda b: stager.macho(b, system_only=True, target=TARGET))
-    check("launcher", out / "MobileReleaseKitLauncher.app/Contents/MacOS/mrk-macos-launcher",
-          lambda b: stager.macho(b, system_only=True, target=TARGET))
+    major_min = int(macos_min.split(".", 1)[0])
+    if macos_min == "26.0":
+        check("entry", out / "mrk-macos-entry", lambda b: stager.entry_macho(b, target=target))
+        check("desktop-facade", out / "mobile-release-kit-desktop", lambda b: stager.entry_macho(b, target=target))
+        check("resident-facade", out / "mrk-android-register", lambda b: stager.entry_macho(b, target=target))
+        resident = release / "resident" / target / "release/libmrk_resident_image.dylib"
+        check("resident-image", resident, lambda b: stager.image_macho(b, "resident", target=target))
+        desktop_dir = release / "desktop-image"
+        desktop = desktop_dir / target / "release/libmrk_desktop_image.dylib"
+        check("desktop-image", desktop, lambda b: stager.image_cargo_artifact(
+            messages("normal"), desktop, desktop_dir, b, "desktop", target=target, package_version=package_version))
+        remover_dir = work / "remover-target"
+        remover = remover_dir / target / "release/mrk-macos-remove"
+        check("remover", remover, lambda b: stager.remover_cargo_artifact(
+            messages("remover"), remover, remover_dir, b, target=target, package_version=package_version))
+        cli_dir = work / "installed-cli-target"
+        cli = cli_dir / target / "release/mrk"
+        check("installed-cli", cli, lambda b: stager.installed_cli_cargo_artifact(
+            messages("installed-cli"), cli, cli_dir, b, target=target, package_version=package_version))
+        check("vault-helper", work / "vault-helper-target" / target / "release/mrk-vault-keychain",
+              lambda b: stager.macho(b, system_only=True, target=target))
+        check("root-installer", release / "installer" / target / "release/mrk-macos-install",
+              lambda b: stager.macho(b, system_only=True, target=target))
+        check("launcher", out / "MobileReleaseKitLauncher.app/Contents/MacOS/mrk-macos-launcher",
+              lambda b: stager.macho(b, system_only=True, target=target))
+    else:
+        # Compatibility target (macOS 15.0): validate exact Mach-O target, system-only loads, and minOS == 15.0.
+        check("entry", out / "mrk-macos-entry", lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+        check("desktop-facade", out / "mobile-release-kit-desktop", lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+        check("resident-facade", out / "mrk-android-register", lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+        resident = release / "resident" / target / "release/libmrk_resident_image.dylib"
+        check("resident-image", resident, lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(6,), major_min=major_min))
+        desktop_dir = release / "desktop-image"
+        desktop = desktop_dir / target / "release/libmrk_desktop_image.dylib"
+        check("desktop-image", desktop, lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(6,), major_min=major_min))
+        remover = work / "remover-target" / target / "release/mrk-macos-remove"
+        check("remover", remover, lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+        cli = work / "installed-cli-target" / target / "release/mrk"
+        check("installed-cli", cli, lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+        check("vault-helper", work / "vault-helper-target" / target / "release/mrk-vault-keychain",
+              lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+        check("root-installer", release / "installer" / target / "release/mrk-macos-install",
+              lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+        check("launcher", out / "MobileReleaseKitLauncher.app/Contents/MacOS/mrk-macos-launcher",
+              lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
+    uninstaller = out / "mrk-macos-uninstaller"
+    if uninstaller.is_file():
+        def check_universal(body: bytes):
+            slices = parse_fat_slices(body)
+            _macho_min_version_check(stager, slices["arm64"], system_only=True, target="aarch64-apple-darwin", allowed_kinds=(2,), major_min=major_min)
+            _macho_min_version_check(stager, slices["x86_64"], system_only=True, target="x86_64-apple-darwin", allowed_kinds=(2,), major_min=major_min)
+        check("uninstaller-universal", uninstaller, check_universal)
     print(json.dumps(rows, indent=1))
     failed = [row["component"] for row in rows if not row["ok"]]
     print("validators: %d passed, %d failed %s" % (len(rows) - len(failed), len(failed), failed or ""))
@@ -131,11 +187,11 @@ def rcodesign(stager, extra, path):
     need(result.returncode == 0, "rcodesign-status-%d" % result.returncode)
 
 
-def validator(stager, role):
-    return {"macho": lambda b: stager.macho(b, system_only=True, target=TARGET),
-            "entry": lambda b: stager.entry_macho(b, target=TARGET),
-            "resident-image": lambda b: stager.image_macho(b, "resident", target=TARGET),
-            "desktop-image": lambda b: stager.image_macho(b, "desktop", target=TARGET)}[role]
+def validator(stager, role, target: str = TARGET):
+    return {"macho": lambda b: stager.macho(b, system_only=True, target=target),
+            "entry": lambda b: stager.entry_macho(b, target=target),
+            "resident-image": lambda b: stager.image_macho(b, "resident", target=target),
+            "desktop-image": lambda b: stager.image_macho(b, "desktop", target=target)}[role]
 
 
 def regular(path):
@@ -162,19 +218,33 @@ def unlink_cargo_hardlink(path: Path):
     sys.stderr.write("replaced the cargo hard link %s with a single-link copy of the same bytes\n" % path.name)
 
 
-def sign_file(path: Path, identifier: str, role: str) -> int:
+def sign_file(path: Path, identifier: str, role: str, target: str = TARGET) -> int:
     stager = load_stager()
     matcher = load("_mrk_linux_signing_matcher", TOOLS / "macos_cpython_orchestrator.py")
     unlink_cargo_hardlink(path)
     before, mode = regular(path)
-    validator(stager, role)(before)
-    rcodesign(stager, ["--binary-identifier", identifier], path)
-    after, after_mode = regular(path)
-    need(after_mode == mode, "mode-changed")
-    matcher.macho_content_valid(before, after, "arm64", signing=True)
-    validator(stager, role)(after)
+    if target == "universal":
+        before_slices = parse_fat_slices(before)
+        for arch, tgt in (("arm64", "aarch64-apple-darwin"), ("x86_64", "x86_64-apple-darwin")):
+            validator(stager, role, tgt)(before_slices[arch])
+        rcodesign(stager, ["--binary-identifier", identifier], path)
+        after, after_mode = regular(path)
+        need(after_mode == mode, "mode-changed")
+        after_slices = parse_fat_slices(after)
+        for arch, tgt in (("arm64", "aarch64-apple-darwin"), ("x86_64", "x86_64-apple-darwin")):
+            matcher.macho_content_valid(before_slices[arch], after_slices[arch], arch, signing=True)
+            validator(stager, role, tgt)(after_slices[arch])
+    else:
+        need(target in TARGETS, "sign-file-target")
+        arch = TARGET_ARCH[target]
+        validator(stager, role, target)(before)
+        rcodesign(stager, ["--binary-identifier", identifier], path)
+        after, after_mode = regular(path)
+        need(after_mode == mode, "mode-changed")
+        matcher.macho_content_valid(before, after, arch, signing=True)
+        validator(stager, role, target)(after)
     print("sha256=" + digest(after))
-    sys.stderr.write("signed %s as %s: %d -> %d bytes\n" % (path.name, identifier, len(before), len(after)))
+    sys.stderr.write("signed %s (%s) as %s: %d -> %d bytes\n" % (path.name, target, identifier, len(before), len(after)))
     return 0
 
 
@@ -190,7 +260,9 @@ def snapshot(root: Path):
     return files
 
 
-def sign_bundle(bundle: Path, role: str) -> int:
+def sign_bundle(bundle: Path, role: str, target: str = TARGET) -> int:
+    need(target in TARGETS, "sign-bundle-target")
+    arch = TARGET_ARCH[target]
     stager = load_stager()
     matcher = load("_mrk_linux_signing_matcher", TOOLS / "macos_cpython_orchestrator.py")
     before = snapshot(bundle)
@@ -200,7 +272,7 @@ def sign_bundle(bundle: Path, role: str) -> int:
     expected = {"launcher": "dev.mobile-release-kit.desktop.launcher", "payload": stager.BUNDLE_ID,
                 "root": stager.ENTRY_BUNDLE_ID}[role]
     need(info.get("CFBundleIdentifier") == expected and main_name in before, "bundle-identity")
-    check = validator(stager, "macho" if role == "launcher" else "entry")
+    check = validator(stager, "macho" if role == "launcher" else "entry", target)
     check(before[main_name][0])
     rcodesign(stager, ["--shallow", "--exclude", "**"], bundle)
     after = snapshot(bundle)
@@ -208,15 +280,15 @@ def sign_bundle(bundle: Path, role: str) -> int:
     for name, (body, mode) in before.items():
         if name == main_name:
             need(after[name][1] == mode, "main-mode-changed")
-            matcher.macho_content_valid(body, after[name][0], "arm64", signing=True)
+            matcher.macho_content_valid(body, after[name][0], arch, signing=True)
         else:
             need(after[name] == (body, mode), "nested-or-resource-changed:" + name)
     check(after[main_name][0])
     sealed = plistlib.loads(after[CODE_RESOURCES][0])
     need(type(sealed) is dict and "files2" in sealed, "code-resources-shape")
     print("sha256=" + digest(after[main_name][0]))
-    sys.stderr.write("sealed %s (%s): %d files, CodeResources %s\n"
-                     % (bundle.name, expected, len(after), digest(after[CODE_RESOURCES][0])))
+    sys.stderr.write("sealed %s (%s, %s): %d files, CodeResources %s\n"
+                     % (bundle.name, expected, target, len(after), digest(after[CODE_RESOURCES][0])))
     return 0
 
 
@@ -249,11 +321,12 @@ def notary_tool(arguments, timeout):
     return text
 
 
-def input_arguments(stager, work: Path, env) -> dict:
+def input_arguments(stager, work: Path, env, target: str = TARGET) -> dict:
     """The stager input_command arguments shared by the notary preflight and the final ticket-bound input."""
+    need(target in TARGETS, "input-arguments-target")
     app = work / "app" / stager.APP_NAME
     launcher = app / stager.LAUNCHER_BUNDLE
-    return dict(target=TARGET, package_role=env["MRK_MACOS_PACKAGE_ROLE"], current_runtime=True,
+    return dict(target=target, package_role=env["MRK_MACOS_PACKAGE_ROLE"], current_runtime=True,
                   expected_entry=env["MRK_MACOS_SIGNED_ENTRY_SHA256"], expected_app_binary=env["MRK_MACOS_SIGNED_PAYLOAD_SHA256"],
                   expected_vault_helper=env["MRK_MACOS_VAULT_HELPER_SHA256"], expected_installed_cli=env["MRK_MACOS_INSTALLED_CLI_SHA256"],
                   expected_github_seal=env["MRK_MACOS_GITHUB_SEAL_SHA256"], expected_github_seal_bytes=int(env["MRK_MACOS_GITHUB_SEAL_BYTES"]),
@@ -264,7 +337,7 @@ def input_arguments(stager, work: Path, env) -> dict:
                   applications_launcher=launcher, expected_applications_launcher=env["MRK_MACOS_APPLICATIONS_LAUNCHER_SHA256"])
 
 
-def final_input(work: Path) -> int:
+def final_input(work: Path, target: str = TARGET) -> int:
     """Rebuild the final ticket-bound installer input from an already stapled app (a reused notarize run).
 
     Requires the three stapled ticket digests recorded by notarize-payload and the recorded inventory,
@@ -272,7 +345,7 @@ def final_input(work: Path) -> int:
     import argparse as _argparse
     stager = load_stager()
     env = os.environ
-    common = input_arguments(stager, work, env)
+    common = input_arguments(stager, work, env, target=target)
     record = json.loads((work / "payload-notarization.json").read_text())
     tickets = record["tickets"]
     app = common["app"]
@@ -313,13 +386,13 @@ def rename_notary_copy(copy: Path) -> None:
     sys.stderr.write("notary copy: renamed the root app directory to %s (disposable copy only)\n" % NOTARY_APP_NAME)
 
 
-def notarize_payload(work: Path) -> int:
+def notarize_payload(work: Path, target: str = TARGET) -> int:
     import argparse as _argparse
     stager = load_stager()
     env = os.environ
-    common = input_arguments(stager, work, env)
+    common = input_arguments(stager, work, env, target=target)
     app, launcher = common["app"], common["applications_launcher"]
-    target_dir = work / TARGET
+    target_dir = work / target
     target_dir.mkdir(mode=0o700)
     preflight = stager.input_command(_argparse.Namespace(**common, output=target_dir / "payload-input"))
     need(preflight.get("qualification") == "fresh-install-input-not-installed", "preflight-input")
@@ -357,34 +430,40 @@ def main(argv=None) -> int:
     p = sub.add_parser("probe")
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--package-version", required=True)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
+    p.add_argument("--macos-min", choices=("26.0", "15.0"), default="26.0")
     p = sub.add_parser("sign-file")
     p.add_argument("--path", required=True, type=Path)
     p.add_argument("--identifier", required=True)
     p.add_argument("--role", required=True, choices=("macho", "entry", "resident-image", "desktop-image"))
+    p.add_argument("--target", choices=(*TARGETS, "universal"), default=TARGET)
     p = sub.add_parser("single-link", help="replace a cargo hard link with a single-link copy of the same bytes (no signing)")
     p.add_argument("--path", required=True, type=Path)
     p = sub.add_parser("sign-bundle")
     p.add_argument("--path", required=True, type=Path)
     p.add_argument("--role", required=True, choices=("launcher", "payload", "root"))
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("notarize-payload")
     p.add_argument("--work", required=True, type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("final-input", help="rebuild the final ticket-bound input from a stapled app (reused notarize run)")
     p.add_argument("--work", required=True, type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     args = parser.parse_args(argv)
     if args.command == "final-input":
-        return final_input(args.work.absolute())
+        return final_input(args.work.absolute(), target=args.target)
     if args.command == "notarize-payload":
-        return notarize_payload(args.work.absolute())
+        return notarize_payload(args.work.absolute(), target=args.target)
     if args.command == "sign-file":
-        return sign_file(args.path.absolute(), args.identifier, args.role)
+        return sign_file(args.path.absolute(), args.identifier, args.role, target=args.target)
     if args.command == "single-link":
         unlink_cargo_hardlink(args.path.absolute())
         print("sha256=" + digest(regular(args.path.absolute())[0]))
         return 0
     if args.command == "sign-bundle":
-        return sign_bundle(args.path.absolute(), args.role)
+        return sign_bundle(args.path.absolute(), args.role, target=args.target)
     if args.command == "probe":
-        return probe(args.work.absolute(), args.package_version)
+        return probe(args.work.absolute(), args.package_version, target=args.target, macos_min=args.macos_min)
     return 2
 
 

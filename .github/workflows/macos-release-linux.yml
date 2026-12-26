@@ -7,8 +7,10 @@ name: macOS release on Linux
 #
 # Jobs (push to release/macos-on-linux, or workflow_dispatch on main with the tags in `stages`;
 # a job runs when the commit message or `stages` names it):
-#   [compile]   cross-compile every shipping native component, unsigned, check each Mach-O.
-#   [suppliers] produce the signed supplier inputs (Android support today) with rcodesign
+#   [compile]        cross-compile every shipping native component (aarch64), unsigned, check each Mach-O.
+#   [compile-x86_64] cross-compile every shipping native component (x86_64 Intel + universal uninstaller),
+#                    unsigned, on ubuntu-24.04 via darwinkit@v1.2.3 and validate every Mach-O.
+#   [suppliers]      produce the signed supplier inputs (Android support today) with rcodesign
 #               and the Developer ID Application identity (environment macos-developer-id).
 #   [cpython]   cross-build the static CPython supplier on ubuntu; a macos-26 job only executes
 #               its native probes (live runtime); the receipt and supplier.tar are written on ubuntu.
@@ -66,6 +68,22 @@ on:
         type: boolean
         required: false
         default: false
+      target:
+        description: Target Apple triple for parameterized Linux cross-build stages (aarch64-apple-darwin or x86_64-apple-darwin)
+        type: choice
+        required: false
+        default: aarch64-apple-darwin
+        options:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+      macos_min:
+        description: macOS deployment target for [compile-x86_64] (26.0 production default, or 15.0 compatibility)
+        type: choice
+        required: false
+        default: '26.0'
+        options:
+          - '26.0'
+          - '15.0'
 
 permissions:
   contents: read
@@ -248,6 +266,172 @@ jobs:
         with:
           name: macos-components-unsigned
           path: ${{ runner.temp }}/collect
+          retention-days: 7
+          if-no-files-found: warn
+
+  compile-x86_64:
+    name: Cross-compile all shipping macOS components (x86_64 Intel, unsigned) on ubuntu-24.04
+    if: contains(format('{0} {1}', github.event.head_commit.message, inputs.stages), '[compile-x86_64]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      TARGET: x86_64-apple-darwin
+      RUSTUP_TOOLCHAIN: 1.98.0
+      MACOS_MIN: ${{ inputs.macos_min || '26.0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out ios-on-linux at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ios-linux/darwinkit
+          ref: ${{ env.IOL_SHA }}
+          path: .ios-on-linux
+          persist-credentials: false
+
+      - uses: ./.ios-on-linux/actions/setup-toolchain
+        with:
+          install_xtool: 'false'
+          install_x86sim: 'false'
+          install_rcodesign: 'true'
+          install_packaging_tools: 'true'
+
+      - uses: ./.ios-on-linux/actions/setup-apple-sdk
+        with:
+          platform: macos
+          sdk_mode: apple-clt
+          accept_apple_clt_license: 'true'
+          macos_deployment_target: ${{ env.MACOS_MIN }}
+          install_swift: 'true'
+
+      - name: Intel release projection and Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/tools/desktop_version.py check
+          release=$(python3 -c 'import json;print(json.load(open("desktop/macos-installed-inputs/build-release-intel.json"))["release"])')
+          version=$(python3 -c 'import json;print(json.load(open("desktop/macos-installed-inputs/build-release-intel.json"))["packageVersion"])')
+          {
+            echo "MRK_MACOS_INSTALL_SOURCE_COMMIT=$GITHUB_SHA"
+            echo "MRK_IMAGE_RELEASE_ID=$release"
+            echo "MRK_VERSION=$version"
+            echo "MACOSX_DEPLOYMENT_TARGET=$MACOS_MIN"
+            echo "W=$RUNNER_TEMP/work"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/work/components"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          rustc +"$RUSTUP_TOOLCHAIN" -vV | sed -n '1,4p'
+          echo "target=$TARGET macos_min=$MACOS_MIN release=$release version=$version"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Build the embedded frontend
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+
+      - name: C entry and facades (x86_64 clang, libSystem only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$W/components"
+          cc=(clang-18 --target=x86_64-apple-macos"$MACOS_MIN" -isysroot "$SDKROOT" -fuse-ld=lld -x c -std=c11 -Wall -Wextra -Werror -O2 -DMRK_ENTRY_METADATA_ONLY=1)
+          e=desktop/native/macos-installed-entry
+          "${cc[@]}" "$e/entry.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/mrk-macos-entry"
+          for role in desktop resident; do
+            name=$([ "$role" = desktop ] && echo mobile-release-kit-desktop || echo mrk-android-register)
+            "${cc[@]}" -DMRK_IMAGE_SOURCE_COMMIT="\"$MRK_MACOS_INSTALL_SOURCE_COMMIT\"" -DMRK_IMAGE_RELEASE_ID="\"$MRK_IMAGE_RELEASE_ID\"" \
+              "$e/${role}_facade.c" "$e/gate.c" desktop/native/macos-installed-native/src/native.m -o "$OUT/$name"
+          done
+
+      - name: Applications launcher (x86_64 Swift) and universal Remove-image uninstaller
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$W/components"; l=desktop/native/macos-applications-launcher
+          "$SWIFTC" --version
+          app="$OUT/MobileReleaseKitLauncher.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          # shellcheck disable=SC2086
+          "$SWIFTC" $SWIFT_MACOS_X86_64_FLAGS -swift-version 6 -O -whole-module-optimization -module-cache-path "$RUNNER_TEMP/swift-mc-x86_64" \
+            -framework AppKit -framework Security "$l/main.swift" -o "$app/Contents/MacOS/mrk-macos-launcher"
+          echo "launcher built: $(llvm-lipo-18 -archs "$app/Contents/MacOS/mrk-macos-launcher" 2>&1 || true)"
+          install -m 0644 "$l/Info.plist" "$app/Contents/Info.plist"
+          install -m 0644 desktop/src-tauri/icons/icon.png "$app/Contents/Resources/icon.png"
+          desktop/tools/macos_linux_swift_uninstaller.sh "$OUT/mrk-macos-uninstaller"
+
+      - name: Resident image (x86_64 cdylib)
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: desktop/helpers/macos-android-register
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_DIR="$W/targets/resident" cargo build --manifest-path Cargo.toml --locked --release \
+            --config profile.release.package.mobile-release-kit-desktop.opt-level=1 \
+            --config profile.release.package.mrk-android-catalogue-schema.opt-level=1 \
+            --target "$TARGET" --lib --message-format=json-render-diagnostics > "$W/resident-build.jsonl"
+
+      - name: Vault helper (x86_64)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_DIR="$W/vault-helper-target" cargo build --manifest-path desktop/helpers/macos-vault-helper/Cargo.toml \
+            --locked --release --target "$TARGET" --message-format=json > "$W/vault-helper-build.jsonl"
+          h="$W/vault-helper-target/$TARGET/release/mrk-vault-keychain"
+          { echo "MRK_MACOS_VAULT_HELPER_SHA256=$(sha256sum "$h" | cut -d' ' -f1)"; echo "MRK_MACOS_VAULT_HELPER_BYTES=$(stat -c %s "$h")"; } >> "$GITHUB_ENV"
+
+      - name: Desktop image (x86_64 cdylib), remover, installed CLI and root installer
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_DIR="$W/targets/desktop-image" cargo build --locked --release --manifest-path ../helpers/macos-desktop-image/Cargo.toml --lib \
+            --target "$TARGET" --message-format=json-render-diagnostics > "$W/normal-build.jsonl"
+          CARGO_TARGET_DIR="$W/remover-target" cargo build --locked --release --no-default-features --features macos-installed-remover \
+            --bin mrk-macos-remove --target "$TARGET" --message-format=json-render-diagnostics > "$W/remover-build.jsonl"
+          CARGO_TARGET_DIR="$W/installed-cli-target" cargo build --locked --release --no-default-features --features installed-cli \
+            --bin mrk --target "$TARGET" --message-format=json-render-diagnostics > "$W/installed-cli-build.jsonl"
+          CARGO_TARGET_DIR="$W/targets/installer" cargo build --locked --release --no-default-features --features macos-installed-installer \
+            --bin mrk-macos-install --target "$TARGET" --message-format=json-render-diagnostics > "$W/installer-build.jsonl"
+
+      - name: Validate every Linux-compiled x86_64 component and universal uninstaller
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I desktop/tools/macos_linux_release.py probe --work "$W" --package-version "$MRK_VERSION" \
+            --target "$TARGET" --macos-min "$MACOS_MIN"
+
+      - name: Collect the unsigned x86_64 components and cargo records
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          c="$RUNNER_TEMP/collect-x86_64"; mkdir -p "$c"
+          cp -a "$W/components/." "$c/"
+          cp "$W"/*-build.jsonl "$c/" 2>/dev/null || true
+          for f in "targets/resident/$TARGET/release/libmrk_resident_image.dylib" "targets/desktop-image/$TARGET/release/libmrk_desktop_image.dylib" \
+                   "remover-target/$TARGET/release/mrk-macos-remove" "installed-cli-target/$TARGET/release/mrk" \
+                   "vault-helper-target/$TARGET/release/mrk-vault-keychain" "targets/installer/$TARGET/release/mrk-macos-install"; do
+            [ -f "$W/$f" ] && cp "$W/$f" "$c/"
+          done
+          (cd "$c" && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-components-x86_64-unsigned
+          path: ${{ runner.temp }}/collect-x86_64
           retention-days: 7
           if-no-files-found: warn
 
@@ -679,18 +863,22 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.10'
-      - name: Install Rust toolchain for aarch64-apple-darwin
+      - name: Install Rust toolchain for target architecture
         shell: bash
+        env:
+          BUILD_TARGET: ${{ inputs.target || 'aarch64-apple-darwin' }}
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$BUILD_TARGET" --no-self-update
           rustup default "$RUSTUP_TOOLCHAIN"
-      - name: Cross-build mrk-github-seal and extract immutable desktop-v0.2.14 history-provider
+      - name: Cross-build mrk-github-seal and extract immutable history-provider
         shell: bash
+        env:
+          BUILD_TARGET: ${{ inputs.target || 'aarch64-apple-darwin' }}
         run: |
           set -euo pipefail
-          python3 -I desktop/tools/macos_linux_github_tools.py build-seal --out "$RUNNER_TEMP/tools-unsigned"
-          python3 -I desktop/tools/macos_linux_github_tools.py extract-history --out "$RUNNER_TEMP/tools-unsigned"
+          python3 -I desktop/tools/macos_linux_github_tools.py build-seal --target "$BUILD_TARGET" --out "$RUNNER_TEMP/tools-unsigned"
+          python3 -I desktop/tools/macos_linux_github_tools.py extract-history --target "$BUILD_TARGET" --out "$RUNNER_TEMP/tools-unsigned"
           sha256sum -- "$RUNNER_TEMP/tools-unsigned/"*
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -741,9 +929,11 @@ jobs:
           notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
       - name: Sign gh and mrk-github-seal with rcodesign
         shell: bash
+        env:
+          BUILD_TARGET: ${{ inputs.target || 'aarch64-apple-darwin' }}
         run: |
           set -euo pipefail
-          python3 -I desktop/tools/macos_linux_github_tools.py sign --input "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/signed"
+          python3 -I desktop/tools/macos_linux_github_tools.py sign --target "$BUILD_TARGET" --input "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/signed"
       - name: Wipe key material
         if: always()
         uses: ./.github/actions/macos-linux-wipe-keys
@@ -866,9 +1056,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends autoconf bison build-essential libssl-dev libyaml-dev zlib1g-dev libffi-dev
       - name: Cross-build OpenSSL 3.5.9, libyaml 0.2.5, Ruby 3.3.14 and locked gems
         shell: bash
+        env:
+          BUILD_TARGET: ${{ inputs.target || 'aarch64-apple-darwin' }}
         run: |
           set -euo pipefail
-          python3 -I desktop/tools/macos_linux_store_supplier.py build --out "$RUNNER_TEMP/store-unsigned"
+          python3 -I desktop/tools/macos_linux_store_supplier.py build --target "$BUILD_TARGET" --out "$RUNNER_TEMP/store-unsigned"
           sha256sum -- "$RUNNER_TEMP/store-unsigned/"*
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -919,9 +1111,11 @@ jobs:
           notary-p8: ${{ secrets.MRK_MACOS_NOTARY_API_KEY_BASE64 }}
       - name: Sign every Mach-O in the Store runtime with rcodesign
         shell: bash
+        env:
+          BUILD_TARGET: ${{ inputs.target || 'aarch64-apple-darwin' }}
         run: |
           set -euo pipefail
-          python3 -I desktop/tools/macos_linux_store_supplier.py sign --input "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/signed"
+          python3 -I desktop/tools/macos_linux_store_supplier.py sign --target "$BUILD_TARGET" --input "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/signed"
       - name: Wipe key material
         if: always()
         uses: ./.github/actions/macos-linux-wipe-keys
@@ -995,7 +1189,7 @@ jobs:
           { echo "### Linux-signed Store runtime capsule"; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: store-signed-aarch64-apple-darwin-linux
+          name: store-signed-${{ inputs.target || 'aarch64-apple-darwin' }}-linux
           path: |
             ${{ runner.temp }}/capsule/store-signed.tar.gz
             ${{ runner.temp }}/capsule/store-signed-receipt.json

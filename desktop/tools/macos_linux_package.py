@@ -33,6 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "aarch64-apple-darwin"
+TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 # Fixed archive timestamp (2026-01-01T00:00:00Z): the stager audits no times; fixed values keep the
 # archives reproducible from the same inputs.
 EPOCH = 1767225600
@@ -184,11 +185,12 @@ def write_xar(path: Path, entries) -> None:
 
 def component(args) -> int:
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     work = args.work.absolute()
-    version = stager.source_build_selection(TARGET).package_version
+    version = stager.source_build_selection(target).package_version
     scripts = work / "scripts"
     result = stager.scripts_command(argparse.Namespace(
-        target=TARGET, fixture=False, store_runtime=True, input=work / "input", installer=args.installer.absolute(),
+        target=target, fixture=False, store_runtime=True, input=work / "input", installer=args.installer.absolute(),
         expected_inventory=os.environ["MRK_MACOS_INSTALL_INVENTORY_SHA256"], expected_source=args.source, output=scripts))
     sys.stderr.write("scripts: %s\n" % json.dumps(result, sort_keys=True))
     info = package_info(version)
@@ -196,7 +198,7 @@ def component(args) -> int:
     original = work / "MobileReleaseKit-original.pkg"
     write_xar(original, [("PackageInfo", info, 0o644), ("Scripts", gzip_bytes(odc_cpio(scripts, owner)), 0o644)])
     prepared = stager.prepare_package_command(argparse.Namespace(
-        target=TARGET, fixture=False, store_runtime=True, scripts=scripts, package=original, output=work / "package-parts"))
+        target=target, fixture=False, store_runtime=True, scripts=scripts, package=original, output=work / "package-parts"))
     need(prepared.get("packageIdentifier") == PACKAGE_ID, "prepare-package")
     parts_info = (work / "package-parts" / "PackageInfo").read_bytes()
     need(parts_info == info, "prepared-package-info")
@@ -204,7 +206,7 @@ def component(args) -> int:
     final = work / "package-component" / COMPONENT
     write_xar(final, [("PackageInfo", parts_info, 0o444), ("Scripts", gzip_bytes(odc_cpio(scripts, (0, 0))), 0o644)])
     audit = stager.audit_command(argparse.Namespace(
-        target=TARGET, fixture=False, store_runtime=True, scripts=scripts, package=final, original_package=original))
+        target=target, fixture=False, store_runtime=True, scripts=scripts, package=final, original_package=original))
     print(json.dumps({"scripts": result, "prepared": prepared, "componentAudit": audit}, sort_keys=True))
     return 0
 
@@ -227,10 +229,11 @@ def productbuild_distribution(source: bytes, component: str = COMPONENT, identif
 
 def product(args) -> int:
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     work = args.work.absolute()
-    product_input = work / TARGET / "product-input"
+    product_input = work / target / "product-input"
     product_input.parent.mkdir(mode=0o700, exist_ok=True)
-    prepared = stager.prepare_install_product_command(argparse.Namespace(target=TARGET, output=product_input))
+    prepared = stager.prepare_install_product_command(argparse.Namespace(target=target, output=product_input))
     distribution = (product_input / "Distribution").read_bytes()
     readme = (product_input / "resources" / "InstallerReadMe.html").read_bytes()
     need(digest(distribution) == prepared["distributionSha256"] and digest(readme) == prepared["readMeSha256"], "product-presentation")
@@ -242,7 +245,7 @@ def product(args) -> int:
                          (COMPONENT + "/Scripts", xar_raw_member(work / "package-component" / COMPONENT, "Scripts"), 0o644),
                          ("Resources/InstallerReadMe.html", readme, 0o644),
                          ("Distribution", productbuild_distribution(distribution), 0o644)])
-    audit = product_audit(stager, work, unsigned)
+    audit = product_audit(stager, work, unsigned, target=target)
     print(json.dumps({"presentation": prepared, "productAudit": audit}, sort_keys=True))
     return 0
 
@@ -260,16 +263,17 @@ def xar_raw_member(path: Path, name: str) -> bytes:
     raise Refused("MRK_LINUX_PACKAGE_REFUSED=component-member")
 
 
-def product_audit(stager, work: Path, package: Path) -> dict:
+def product_audit(stager, work: Path, package: Path, *, target: str = TARGET) -> dict:
     return stager.audit_install_product_command(argparse.Namespace(
-        target=TARGET, fixture=False, remove=False, store_runtime=True, scripts=work / "scripts",
+        target=target, fixture=False, remove=False, store_runtime=True, scripts=work / "scripts",
         package=package, original_package=work / "MobileReleaseKit-original.pkg"))
 
 
 def audit(args) -> int:
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     work = args.work.absolute()
-    result = product_audit(stager, work, args.package.absolute())
+    result = product_audit(stager, work, args.package.absolute(), target=target)
     if args.expect_same_as:
         before = json.loads(args.expect_same_as.read_text())
         keep = lambda value: {k: v for k, v in value.items() if k not in ("packageSha256", "packageSize")}
@@ -283,11 +287,12 @@ def producer(args) -> int:
     package-install phase builds (stager packaging_descriptor_data), both 0444. producer.sig is
     made afterwards with the Developer ID Application key over these exact descriptor bytes."""
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     work = args.work.absolute()
     body = args.package.read_bytes()
     recorded = json.loads(args.package_audit.read_text())
     need(recorded.get("packageSha256") == digest(body) and recorded.get("packageSize") == len(body), "image-package-audit-binding")
-    selection = stager.source_build_selection(TARGET)
+    selection = stager.source_build_selection(target)
     source = stager.packaging_signing_data(stager.source_packaging_input("producer-profile"),
                                            stager.source_packaging_input("service-profile"))
     need(source.leaf_sha1 == os.environ["MRK_LEAF_SHA1"], "image-producer-signer")
@@ -313,12 +318,13 @@ def producer(args) -> int:
 def layout(args) -> int:
     """The stager's closed three-file roster check of the image root (names, bytes, 0444)."""
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     root = args.root.absolute()
     names = sorted(os.listdir(root))
     actual = {name: ((root / name).read_bytes(), stat.S_IMODE(os.lstat(root / name).st_mode)) for name in names}
     expected = {name: value for name, (value, _) in actual.items()}
     stager.distribution_layout_data(names, "Install.pkg", expected, actual)
-    producer_data = stager.maintenance_producer_data(actual["producer.json"][0], target=TARGET)
+    producer_data = stager.maintenance_producer_data(actual["producer.json"][0], target=target)
     need(producer_data["releaseSet"]["current"]["packageSha256"] == digest(actual["Install.pkg"][0]), "image-producer-package-binding")
     print(json.dumps({name: digest(value) for name, value in expected.items()}, sort_keys=True))
     return 0
@@ -328,8 +334,8 @@ REMOVE_ID = "dev.mobile-release-kit.desktop.remove"
 REMOVER_IN_INPUT = "input/app/Contents/Helpers/MobileReleaseKitPayload.app/Contents/Helpers/mrk-macos-remove"
 
 
-def remove_arguments(**values):
-    return argparse.Namespace(target=TARGET, fixture=False, remove=True, store_runtime=False, **values)
+def remove_arguments(*, target: str = TARGET, **values):
+    return argparse.Namespace(target=target, fixture=False, remove=True, store_runtime=False, **values)
 
 
 def remove_component(args) -> int:
@@ -337,17 +343,18 @@ def remove_component(args) -> int:
     --nopayload (id dev.mobile-release-kit.desktop.remove), prepare-remove-package, the final
     PackageInfo + root-owned Scripts component, audit-remove-package."""
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     work = args.work.absolute()
-    version = stager.source_build_selection(TARGET).package_version
+    version = stager.source_build_selection(target).package_version
     scripts = work / "remove-scripts"
     remover = work / REMOVER_IN_INPUT
-    result = stager.remove_scripts_command(argparse.Namespace(target=TARGET, remover=remover,
+    result = stager.remove_scripts_command(argparse.Namespace(target=target, remover=remover,
         expected_remover=args.expected_remover, output=scripts))
     info = package_info(version, REMOVE_ID)
     owner = (os.getuid(), os.getgid())
     original = work / "Remove-original.pkg"
     write_xar(original, [("PackageInfo", info, 0o644), ("Scripts", gzip_bytes(odc_cpio(scripts, owner)), 0o644)])
-    prepared = stager.prepare_package_command(remove_arguments(expected_remover=args.expected_remover,
+    prepared = stager.prepare_package_command(remove_arguments(target=target, expected_remover=args.expected_remover,
         scripts=scripts, package=original, output=work / "remove-package-parts"))
     need(prepared.get("packageIdentifier") == REMOVE_ID, "prepare-remove-package")
     parts_info = (work / "remove-package-parts" / "PackageInfo").read_bytes()
@@ -355,7 +362,7 @@ def remove_component(args) -> int:
     (work / "remove-package-unsigned").mkdir(mode=0o700)
     final = work / "remove-package-unsigned" / "Remove.pkg"
     write_xar(final, [("PackageInfo", parts_info, 0o444), ("Scripts", gzip_bytes(odc_cpio(scripts, (0, 0))), 0o644)])
-    audit = stager.audit_command(remove_arguments(expected_remover=args.expected_remover,
+    audit = stager.audit_command(remove_arguments(target=target, expected_remover=args.expected_remover,
         scripts=scripts, package=final, original_package=original))
     print(json.dumps({"removeScripts": result, "prepared": prepared, "removeAudit": audit}, sort_keys=True))
     return 0
@@ -363,8 +370,9 @@ def remove_component(args) -> int:
 
 def remove_audit(args) -> int:
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     work = args.work.absolute()
-    result = stager.audit_command(remove_arguments(expected_remover=args.expected_remover, scripts=work / "remove-scripts",
+    result = stager.audit_command(remove_arguments(target=target, expected_remover=args.expected_remover, scripts=work / "remove-scripts",
         package=args.package.absolute(), original_package=work / "Remove-original.pkg"))
     if args.expect_same_as:
         before = json.loads(args.expect_same_as.read_text())["removeAudit"]
@@ -379,9 +387,10 @@ def remove_producer(args) -> int:
     remover and the stapled Remove.pkg; the Remove image root gets Remove.pkg and
     remove-producer.json (0444). remove-producer.sig is made afterwards over these exact bytes."""
     stager = load_stager()
+    target = getattr(args, "target", TARGET)
     work = args.work.absolute()
     emitter = work / "remove-emitter-input"
-    result = stager.remove_input_command(argparse.Namespace(target=TARGET,
+    result = stager.remove_input_command(argparse.Namespace(target=target,
         installed_producer=args.installed_producer.absolute(), installed_signature=args.installed_signature.absolute(),
         inventory=work / "input" / stager.INSTALLATION_INVENTORY_NAME, remover=work / REMOVER_IN_INPUT,
         package=args.package.absolute(), output=emitter, expected_source=args.source,
@@ -486,28 +495,35 @@ def main(argv=None) -> int:
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--installer", required=True, type=Path)
     p.add_argument("--source", required=True)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("product")
     p.add_argument("--work", required=True, type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("audit")
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--package", required=True, type=Path)
     p.add_argument("--expect-same-as", type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("producer")
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--package", required=True, type=Path)
     p.add_argument("--package-audit", required=True, type=Path)
     p.add_argument("--source", required=True)
     p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("layout")
     p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("remove-component")
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--expected-remover", required=True)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("remove-audit")
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--package", required=True, type=Path)
     p.add_argument("--expected-remover", required=True)
     p.add_argument("--expect-same-as", type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("remove-producer")
     p.add_argument("--work", required=True, type=Path)
     p.add_argument("--package", required=True, type=Path)
@@ -515,8 +531,10 @@ def main(argv=None) -> int:
     p.add_argument("--installed-signature", required=True, type=Path)
     p.add_argument("--source", required=True)
     p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("remove-layout")
     p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--target", choices=TARGETS, default=TARGET)
     p = sub.add_parser("hfs-hide")
     p.add_argument("--image", required=True, type=Path)
     p.add_argument("names", nargs="+")

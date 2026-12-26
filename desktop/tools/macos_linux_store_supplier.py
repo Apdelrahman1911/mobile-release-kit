@@ -34,6 +34,30 @@ RUBY_VERSION = "3.3.14"
 BUNDLER_VERSION = "4.0.16"
 MACOS_PLATFORM = "arm64-darwin-25"
 DARWIN_HOST = "aarch64-apple-darwin25"
+TARGET_SPECS = {
+    "aarch64-apple-darwin": {
+        "target": "aarch64-apple-darwin",
+        "arch": "arm64",
+        "clang_arch": "arm64",
+        "macos_platform": "arm64-darwin-25",
+        "darwin_host": "aarch64-apple-darwin25",
+        "cross_compiling": "arm64-darwin25",
+        "openssl_target": "darwin64-arm64-cc",
+        "coroutine": "arm64",
+        "cpu_re": r'CONFIG\["(?:target|host)_cpu"\]\s*=\s*"(?:arm64|aarch64)"',
+    },
+    "x86_64-apple-darwin": {
+        "target": "x86_64-apple-darwin",
+        "arch": "x86_64",
+        "clang_arch": "x86_64",
+        "macos_platform": "x86_64-darwin-25",
+        "darwin_host": "x86_64-apple-darwin25",
+        "cross_compiling": "x86_64-darwin25",
+        "openssl_target": "darwin64-x86_64-cc",
+        "coroutine": "amd64",
+        "cpu_re": r'CONFIG\["(?:target|host)_cpu"\]\s*=\s*"x86_64"',
+    },
+}
 LINUX_WORKFLOW = "Apdelrahman1911/mobile-release-kit/.github/workflows/macos-release-linux.yml"
 MAGICS = {
     b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
@@ -285,18 +309,28 @@ puts "Installed #{locked.length} locked gems cleanly."
 '''
 
 
-def write_cross_rbconfig_shim(shim_dir: Path, target_rbconfig: Path, prefix: Path, host_ruby: Path, sdk: str, macos_min: str) -> None:
-    """Create an rbconfig.rb shim loaded by host Ruby to cross-compile Darwin arm64 gem C extensions."""
+def write_cross_rbconfig_shim(
+    shim_dir: Path,
+    target_rbconfig: Path,
+    prefix: Path,
+    host_ruby: Path,
+    sdk: str,
+    macos_min: str,
+    spec: dict[str, str],
+) -> None:
+    """Create an rbconfig.rb shim loaded by host Ruby to cross-compile Darwin gem C extensions."""
     shim_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    cc_cmd = f"/usr/bin/clang-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-    cxx_cmd = f"/usr/bin/clang++-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-    cfl = f"-O2 -fPIC --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-    lfl = f"--target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
+    clang_arch = spec["clang_arch"]
+    cross_compiling = spec["cross_compiling"]
+    cc_cmd = f"/usr/bin/clang-18 --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+    cxx_cmd = f"/usr/bin/clang++-18 --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+    cfl = f"-O2 -fPIC --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+    lfl = f"--target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
     ldshared = f"/usr/bin/clang-18 -dynamic -bundle -Wl,-undefined,dynamic_lookup {lfl}"
     ldsharedxx = f"/usr/bin/clang++-18 -dynamic -bundle -Wl,-undefined,dynamic_lookup {lfl}"
     rb = f'''# frozen_string_literal: false
-# Cross-compilation RbConfig shim for building macOS arm64 Ruby C extensions on Linux.
-CROSS_COMPILING = "arm64-darwin25" unless defined? CROSS_COMPILING
+# Cross-compilation RbConfig shim for building macOS {clang_arch} Ruby C extensions on Linux.
+CROSS_COMPILING = {cross_compiling!r} unless defined? CROSS_COMPILING
 original = File.read({str(target_rbconfig)!r})
 # Point TOPDIR at the staged cross-built Ruby prefix rather than host Ruby's location.
 patched = original.sub(/TOPDIR = .*$/, "TOPDIR = " + {str(prefix)!r}.inspect + ".freeze")
@@ -305,7 +339,7 @@ eval(patched, TOPLEVEL_BINDING, {str(target_rbconfig)!r}, 1)
 overrides = {{
   "CC" => {cc_cmd!r},
   "CXX" => {cxx_cmd!r},
-  "CPP" => "/usr/bin/clang-18 -E --target=arm64-apple-macos{macos_min} -isysroot {sdk}",
+  "CPP" => "/usr/bin/clang-18 -E --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk}",
   "AR" => "llvm-ar-18",
   "RANLIB" => "llvm-ranlib-18",
   "NM" => "llvm-nm-18",
@@ -338,6 +372,11 @@ end
 
 def cmd_build(args: argparse.Namespace) -> None:
     signing, stager, matcher, _helper = load_modules()
+    target = getattr(args, "target", TARGET)
+    need(target in TARGET_SPECS, "store-build-target")
+    spec = TARGET_SPECS[target]
+    arch = spec["arch"]
+    clang_arch = spec["clang_arch"]
     sdk = os.environ["SDKROOT"]
     macos_min = os.environ.get("MACOS_MIN", "26.0")
     out = args.out.resolve()
@@ -389,20 +428,20 @@ def cmd_build(args: argparse.Namespace) -> None:
         need(host_ruby.is_file(), "host-ruby-missing")
         print("Built host Ruby:", run_checked([str(host_ruby), "--version"], env=host_env).stdout.decode().strip())
 
-        # 3. Cross-compile static OpenSSL 3.5.9 & static libyaml 0.2.5 for arm64-apple-macos26.0
+        # 3. Cross-compile static OpenSSL 3.5.9 & static libyaml 0.2.5
         deps = work / "deps"
         deps.mkdir(mode=0o700)
-        cc_target = f"/usr/bin/clang-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-        cxx_target = f"/usr/bin/clang++-18 --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-        cflags = f"-O2 -g0 -fPIC --target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
-        ldflags = f"--target=arm64-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
+        cc_target = f"/usr/bin/clang-18 --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+        cxx_target = f"/usr/bin/clang++-18 --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+        cflags = f"-O2 -g0 -fPIC --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min}"
+        ldflags = f"--target={clang_arch}-apple-macos{macos_min} -isysroot {sdk} -mmacosx-version-min={macos_min} -fuse-ld=lld"
         cross_env = dict(host_env)
         cross_env.update({
             "SDKROOT": sdk,
             "MACOSX_DEPLOYMENT_TARGET": macos_min,
             "CC": "/usr/bin/clang-18",
             "CXX": "/usr/bin/clang++-18",
-            "CPP": f"/usr/bin/clang-18 -E --target=arm64-apple-macos{macos_min} -isysroot {sdk}",
+            "CPP": f"/usr/bin/clang-18 -E --target={clang_arch}-apple-macos{macos_min} -isysroot {sdk}",
             "AR": "llvm-ar-18",
             "RANLIB": "llvm-ranlib-18",
             "NM": "llvm-nm-18",
@@ -417,7 +456,7 @@ def cmd_build(args: argparse.Namespace) -> None:
         openssl_build = work / "openssl-build"
         openssl_build.mkdir(mode=0o700)
         run_checked([
-            "perl", str(openssl_src / "Configure"), "darwin64-arm64-cc",
+            "perl", str(openssl_src / "Configure"), spec["openssl_target"],
             "no-shared", "no-module", "no-tests",
             f"--prefix={deps}", "--openssldir=/mrk-no-system-openssl-config",
         ], cwd=openssl_build, env=cross_env, timeout=300, label="openssl-configure")
@@ -429,7 +468,7 @@ def cmd_build(args: argparse.Namespace) -> None:
         run_checked([
             str(yaml_src / "configure"),
             "--build=x86_64-pc-linux-gnu",
-            "--host=aarch64-apple-darwin",
+            f"--host={target}",
             f"--prefix={deps}",
             "--disable-shared",
             "--enable-static",
@@ -437,7 +476,7 @@ def cmd_build(args: argparse.Namespace) -> None:
         run_checked(["make", "-j4"], cwd=yaml_build, env=cross_env, timeout=300, label="libyaml-make")
         run_checked(["make", "install"], cwd=yaml_build, env=cross_env, timeout=120, label="libyaml-install")
 
-        # 4. Cross-compile Ruby 3.3.14 for arm64-apple-darwin25 (static libruby, load-relative)
+        # 4. Cross-compile Ruby 3.3.14 (static libruby, load-relative)
         runtime_dir = work / "runtime"
         ruby_build = work / "target-ruby-build"
         ruby_build.mkdir(mode=0o700)
@@ -454,9 +493,9 @@ def cmd_build(args: argparse.Namespace) -> None:
         run_checked([
             str(ruby_src / "configure"),
             "--build=x86_64-pc-linux-gnu",
-            f"--host={DARWIN_HOST}",
+            f"--host={spec['darwin_host']}",
             f"--with-baseruby={host_ruby}",
-            "--with-coroutine=arm64",
+            f"--with-coroutine={spec['coroutine']}",
             f"--prefix={runtime_dir}",
             "--enable-load-relative",
             "--disable-shared",
@@ -490,21 +529,21 @@ def cmd_build(args: argparse.Namespace) -> None:
                     dst_hdr.chmod(0o644)
         need((hdr_dst / "ruby.h").is_file() and (hdr_dst / "ruby/version.h").is_file(), "common-ruby-headers")
 
-        # Locate cross-built rbconfig.rb and verify target_cpu == arm64 and target_os starts with darwin
+        # Locate cross-built rbconfig.rb and verify target_cpu and target_os
         rbconfigs = list(runtime_dir.glob(f"lib/ruby/{RUBY_API}/*/rbconfig.rb"))
         need(len(rbconfigs) == 1, f"target-rbconfig-count:{len(rbconfigs)}")
         target_rbconfig = rbconfigs[0]
         rbc_text = target_rbconfig.read_text()
         need(
-            re.search(r'CONFIG\["(?:target|host)_cpu"\]\s*=\s*"(?:arm64|aarch64)"', rbc_text) is not None,
+            re.search(spec["cpu_re"], rbc_text) is not None,
             "target-rbconfig-cpu",
         )
-        # Ensure host_cpu / target_cpu matches projected_smoke ("arm64") if GNU canonicalized it to aarch64
-        updated_rbc = rbc_text.replace('CONFIG["target_cpu"] = "aarch64"', 'CONFIG["target_cpu"] = "arm64"')
-        updated_rbc = updated_rbc.replace('CONFIG["host_cpu"] = "aarch64"', 'CONFIG["host_cpu"] = "arm64"')
-        if updated_rbc != rbc_text:
-            target_rbconfig.write_text(updated_rbc)
-            rbc_text = updated_rbc
+        if arch == "arm64":
+            updated_rbc = rbc_text.replace('CONFIG["target_cpu"] = "aarch64"', 'CONFIG["target_cpu"] = "arm64"')
+            updated_rbc = updated_rbc.replace('CONFIG["host_cpu"] = "aarch64"', 'CONFIG["host_cpu"] = "arm64"')
+            if updated_rbc != rbc_text:
+                target_rbconfig.write_text(updated_rbc)
+                rbc_text = updated_rbc
         need(
             re.search(r'CONFIG\["(?:target|host)_os"\]\s*=\s*"darwin', rbc_text) is not None,
             "target-rbconfig-os",
@@ -536,17 +575,17 @@ def cmd_build(args: argparse.Namespace) -> None:
 
         # 6. Cross-install Bundler 4.0.16 and all locked gems (cross-compiling the 5 native C gem extensions)
         shim_dir = work / "rbconfig-shim"
-        write_cross_rbconfig_shim(shim_dir, target_rbconfig, runtime_dir, host_ruby, sdk, macos_min)
+        write_cross_rbconfig_shim(shim_dir, target_rbconfig, runtime_dir, host_ruby, sdk, macos_min, spec)
         installer_rb = work / "cross_install_gems.rb"
         installer_rb.write_text(CROSS_GEM_INSTALLER_RB)
         run_checked([
             str(host_ruby), str(installer_rb),
             str(runtime_dir), str(gems_cache), str(shim_dir), str(host_ruby),
-            sdk, macos_min, MACOS_PLATFORM, RUBY_API,
+            sdk, macos_min, spec["macos_platform"], RUBY_API,
         ], env=host_env, timeout=900, label="cross-install-gems")
 
         # 7. Strip any symlinks (there should be none) and verify every single Mach-O against native_policy
-        current = SimpleNamespace(stager=stager, target=TARGET, arch=ARCH)
+        current = SimpleNamespace(stager=stager, target=target, arch=arch)
         machos = []
         for path in sorted(runtime_dir.rglob("*")):
             need(not path.is_symlink(), f"symlink-in-runtime:{path.relative_to(runtime_dir)}")
@@ -572,8 +611,8 @@ def cmd_build(args: argparse.Namespace) -> None:
         need(scanned == rows, "archive-scan-mismatch")
         state = {
             "schemaVersion": 1,
-            "target": TARGET,
-            "arch": ARCH,
+            "target": target,
+            "arch": arch,
             "rubyVersion": RUBY_VERSION,
             "bundlerVersion": BUNDLER_VERSION,
             "sourceCommit": os.environ["GITHUB_SHA"],
@@ -624,7 +663,10 @@ def cmd_sign(args: argparse.Namespace) -> None:
         runtime_dir = work / "runtime"
         need(runtime_dir.is_dir(), "extracted-runtime-missing")
 
-        current = SimpleNamespace(stager=stager, target=TARGET, arch=ARCH)
+        target = getattr(args, "target", None) or build_state.get("target") or TARGET
+        need(target in TARGET_SPECS, "store-sign-target")
+        arch = TARGET_SPECS[target]["arch"]
+        current = SimpleNamespace(stager=stager, target=target, arch=arch)
         native_members = []
         for idx, rel in enumerate(build_state["nativePaths"]):
             path = work / rel
@@ -644,7 +686,7 @@ def cmd_sign(args: argparse.Namespace) -> None:
             run_checked(["rcodesign", "verify", str(path)], timeout=60, label=f"rcodesign-verify-{idx:03d}")
             after = path.read_bytes()
             signing.native_policy(after, rel, current, matcher)
-            flags = helper.python_code_flags(after, ARCH, "python-shipping", matcher)
+            flags = helper.python_code_flags(after, arch, "python-shipping", matcher)
             native_members.append({
                 "path": rel,
                 "identifier": ident,
@@ -662,8 +704,8 @@ def cmd_sign(args: argparse.Namespace) -> None:
 
         sign_state = {
             "schemaVersion": 1,
-            "target": TARGET,
-            "arch": ARCH,
+            "target": target,
+            "arch": arch,
             "signingSourceCommit": os.environ["GITHUB_SHA"],
             "signingWorkflow": os.environ["GITHUB_WORKFLOW_REF"],
             "signingRunId": os.environ["GITHUB_RUN_ID"],
@@ -751,12 +793,13 @@ def cmd_probe(args: argparse.Namespace) -> None:
             }
             (work / "home").mkdir(exist_ok=True)
             (work / "tmp").mkdir(exist_ok=True)
-            out_default = run_checked([str(root / "bin/ruby"), "--disable=gems", verifier, str(root), ARCH, "default"],
+            probe_arch = sign_state.get("arch") or ARCH
+            out_default = run_checked([str(root / "bin/ruby"), "--disable=gems", verifier, str(root), probe_arch, "default"],
                                       env=env, timeout=180, label=f"probe-{label}-default")
             run_checked([str(root / "bin/bundle"), "check"], env=env, timeout=120, label=f"probe-{label}-bundle-check")
-            out_bundle = run_checked([str(root / "bin/bundle"), "exec", "ruby", verifier, str(root), ARCH, "bundle"],
+            out_bundle = run_checked([str(root / "bin/bundle"), "exec", "ruby", verifier, str(root), probe_arch, "bundle"],
                                      env=env, timeout=180, label=f"probe-{label}-bundle")
-            out_smoke = run_checked([str(root / "bin/bundle"), "exec", "ruby", verifier, str(root), ARCH, "projected-smoke"],
+            out_smoke = run_checked([str(root / "bin/bundle"), "exec", "ruby", verifier, str(root), probe_arch, "projected-smoke"],
                                     env=env, timeout=180, label=f"probe-{label}-projected-smoke")
             probe_outputs[label] = {
                 "default": out_default.stdout.decode("utf-8", "replace").strip(),
@@ -788,6 +831,8 @@ def cmd_receipt(args: argparse.Namespace) -> None:
     need(sha(archive_bytes) == sign_state["signedArchiveSha256"]
          and len(archive_bytes) == sign_state["signedArchiveBytes"], "receipt-archive-pin")
 
+    target = getattr(args, "target", None) or sign_state.get("target") or TARGET
+    need(target in TARGET_SPECS, "store-receipt-target")
     receipt = {
         "schemaVersion": 1,
         "kind": "macos-store-signed-v1",
@@ -796,7 +841,7 @@ def cmd_receipt(args: argparse.Namespace) -> None:
         "runId": sign_state["signingRunId"],
         "runAttempt": sign_state["signingRunAttempt"],
         "workflow": sign_state["signingWorkflow"],
-        "target": TARGET,
+        "target": target,
         "signer": sign_state["signer"],
         "signingTool": sign_state["signingTool"],
         "originalsClosed": True,
@@ -827,7 +872,7 @@ def cmd_receipt(args: argparse.Namespace) -> None:
         "source": sign_state["signingSourceCommit"],
         "runId": sign_state["signingRunId"],
         "runAttempt": sign_state["signingRunAttempt"],
-        "target": TARGET,
+        "target": target,
         "nativeCount": sign_state["nativeCount"],
         "memberCount": sign_state["memberCount"],
         "signedArchiveSha256": sign_state["signedArchiveSha256"],
@@ -842,16 +887,20 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("build")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGET_SPECS), default=TARGET)
     p = sub.add_parser("sign")
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGET_SPECS))
     p = sub.add_parser("probe")
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGET_SPECS))
     p = sub.add_parser("receipt")
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--native", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--target", choices=tuple(TARGET_SPECS))
     args = parser.parse_args(argv)
     {
         "build": cmd_build,

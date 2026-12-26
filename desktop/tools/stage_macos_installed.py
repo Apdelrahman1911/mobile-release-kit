@@ -2447,7 +2447,8 @@ def _macho_commands(body, *, system_only=False, target=ARM_TARGET, allowed_kinds
   expected_cpu, expected_subtype = target_machine(target)
   need(len(body) >= 32, "macho-header")
   magic, cpu, subtype, kind, count, size, flags, reserved = struct.unpack_from("<8I", body)
-  need(magic == 0xFEEDFACF and cpu == expected_cpu and subtype == expected_subtype and kind in allowed_kinds and count <= 128
+  allowed_subtypes = (expected_subtype, 0x80000003) if (target == INTEL_TARGET and kind == 2) else (expected_subtype,)
+  need(magic == 0xFEEDFACF and cpu == expected_cpu and subtype in allowed_subtypes and kind in allowed_kinds and count <= 128
      and size <= 65536 and 32 + size <= len(body), "macho-target")
   offset = 32
   minimum, records = [], []
