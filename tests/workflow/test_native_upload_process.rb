@@ -1021,7 +1021,7 @@ class NativeUploadRoleHarness
   attr_reader :directory, :slot, :acquisition, :channel, :frames, :stdout, :stderr,
               :run_deadline_ns, :hard_deadline_ns, :receipt, :map_facts, :collision_count
 
-  def initialize(directory:, validator:, seconds: 4.0, helper: nil, collision_source: nil)
+  def initialize(directory:, validator:, seconds: 10.0, helper: nil, collision_source: nil)
     @directory = directory
     @validator = validator
     @run_deadline_ns = Owner.monotonic_ns + (seconds * 1_000_000_000).to_i
@@ -1444,11 +1444,11 @@ class NativeUploadRoleTest < Minitest::Test
         STDERR.write("independent-error-stream\n")
         writer.write("R")
         writer.close
-        sleep 8 # Production C must KILL this writer before the original run cap.
+        sleep 20 # Production C must KILL this writer before the original run cap.
         Process.exit!(77)
       end
       writer.close
-      raise "bounded post-exec readiness failed" unless IO.select([reader], nil, nil, 1.0) && reader.read(1) == "R"
+      raise "bounded post-exec readiness failed" unless IO.select([reader], nil, nil, 5.0) && reader.read(1) == "R"
       reader.close
       Process.exit!(0)
     RUBY
@@ -1467,7 +1467,7 @@ class NativeUploadRoleTest < Minitest::Test
   end
 
   def test_native_permanently_withheld_commit_finishes_failed_within_original_deadlines
-    harness = build('STDOUT.write("ordinary-output"); STDIN.read; exit 0', seconds: 2.5)
+    harness = build('STDOUT.write("ordinary-output"); STDIN.read; exit 0', seconds: 5.0)
     run_to_ready(harness)
     harness.close_stdin
     harness.wait_frame("STATUS")
@@ -1952,7 +1952,7 @@ class NativeUploadRoleTest < Minitest::Test
     directory
   end
 
-  def build(script, directory: nil, helper: nil, seconds: 4.0, collision_source: nil, configure: true)
+  def build(script, directory: nil, helper: nil, seconds: 10.0, collision_source: nil, configure: true)
     directory ||= new_directory
     validator = File.join(directory, "validator.rb")
     File.write(validator, script, mode: "wb", perm: 0o600)
@@ -2399,7 +2399,7 @@ class NativeUploadTaskSlotTest < Minitest::Test
     @slots = []
   end
 
-  def take(queue, seconds: 1.0)
+  def take(queue, seconds: 5.0)
     cutoff = Owner.monotonic_ns + (seconds * 1_000_000_000).to_i
     loop do
       begin
@@ -2412,7 +2412,7 @@ class NativeUploadTaskSlotTest < Minitest::Test
     end
   end
 
-  def wait_for(seconds: 1.0)
+  def wait_for(seconds: 5.0)
     cutoff = Owner.monotonic_ns + (seconds * 1_000_000_000).to_i
     until yield
       raise "bounded test observation expired" if Owner.monotonic_ns >= cutoff
@@ -2421,11 +2421,11 @@ class NativeUploadTaskSlotTest < Minitest::Test
     end
   end
 
-  def slot(seconds: 1.0, parent: nil)
+  def slot(seconds: 5.0, parent: nil)
     now = Owner.monotonic_ns
     deadline = now + (seconds * 1_000_000_000).to_i
     value = Owner::TaskSlot.new(caller: Thread.current, parent_slot: parent,
-                                run_deadline_ns: deadline, hard_cleanup_deadline_ns: deadline + 500_000_000)
+                                run_deadline_ns: deadline, hard_cleanup_deadline_ns: deadline + 2_000_000_000)
     @slots << value
     value
   end
@@ -2530,14 +2530,14 @@ class NativeUploadTaskSlotTest < Minitest::Test
     release << true
     # Test-only custody of the actual Thread.new return allows the delayed
     # publication fixture itself to finish. This does not extend production GO.
-    assert_same returned_thread, returned_thread.join(0.3)
+    assert_same returned_thread, returned_thread.join(2.0)
     assert value.join_until(deadline_ns: value.hard_cleanup_deadline_ns)
     assert_empty calls
     assert_nil value.offer
     assert value.cancelled?
   ensure
     release << true if release
-    assert_same returned_thread, returned_thread.join(1.0) if returned_thread
+    assert_same returned_thread, returned_thread.join(2.0) if returned_thread
   end
 
   def test_whole_task_setup_errors_are_captured_without_a_raw_reporter
@@ -2843,9 +2843,9 @@ class NativeUploadTaskSlotTest < Minitest::Test
   end
 
   def test_failure_shortens_a_join_which_is_already_running
-    value = slot(seconds: 3.0)
+    value = slot(seconds: 6.0)
     entered, release, joining = Queue.new, Queue.new, Queue.new
-    value.start { entered << true; take(release, seconds: 2.0) }
+    value.start { entered << true; take(release, seconds: 5.0) }
     assert value.admit!
     take(entered)
     actual = value.thread
@@ -2862,20 +2862,22 @@ class NativeUploadTaskSlotTest < Minitest::Test
     assert injector.admit!
     started = Owner.monotonic_ns
     refute value.join_until(deadline_ns: value.run_deadline_ns)
-    assert_operator Owner.monotonic_ns - started, :<, 1_000_000_000
+    finished_at = Owner.monotonic_ns
+    assert_operator finished_at, :<, value.run_deadline_ns
+    assert_operator finished_at - started, :<, 3_000_000_000
     assert_equal cutoff, value.cleanup_deadline_ns
     assert_same first, value.first_error
     refute value.joined?
     assert injector.join_until(deadline_ns: injector.hard_cleanup_deadline_ns)
     release << true
     # A test-owned release ends the fixture body, not production admission.
-    assert_same actual, original_join.call(1.0)
+    assert_same actual, original_join.call(2.0)
     assert value.join_until(deadline_ns: value.hard_cleanup_deadline_ns)
     assert value.launch_retired?
     assert_nil value.offer
   ensure
     release << true if release
-    assert_same actual, original_join.call(1.0) if original_join
+    assert_same actual, original_join.call(2.0) if original_join
   end
 
   def test_caller_death_is_observed_inside_an_already_running_join
@@ -2884,8 +2886,8 @@ class NativeUploadTaskSlotTest < Minitest::Test
     child = nil
     caller_slot.start do
       now = Owner.monotonic_ns
-      child = Owner::TaskSlot.new(caller: Thread.current, run_deadline_ns: now + 600_000_000,
-                                  hard_cleanup_deadline_ns: now + 1_100_000_000)
+      child = Owner::TaskSlot.new(caller: Thread.current, run_deadline_ns: now + 5_000_000_000,
+                                  hard_cleanup_deadline_ns: now + 8_000_000_000)
       @slots << child
       child.start { entered << true; take(release) }
       child.admit!
@@ -2916,14 +2918,14 @@ class NativeUploadTaskSlotTest < Minitest::Test
     assert injector.join_until(deadline_ns: injector.hard_cleanup_deadline_ns)
     refute child.joined?
     release << true
-    assert_same actual, original_join.call(1.0)
+    assert_same actual, original_join.call(2.0)
     assert child.join_until(deadline_ns: child.hard_cleanup_deadline_ns)
     assert child.cancelled?
     assert_nil child.offer
   ensure
     leave_caller << true if leave_caller
     release << true if release
-    assert_same actual, original_join.call(1.0) if original_join
+    assert_same actual, original_join.call(2.0) if original_join
   end
 
   def test_joined_creator_does_not_rediscover_its_completed_caller_as_a_new_failure

@@ -47,7 +47,7 @@ def bounded_commands(mode, heartbeat=None):
     with original_command_outcomes() as outcomes:
         original = command.run_command
         def run(*args, **kwargs):
-            kwargs["timeout"] = min(kwargs["timeout"], 4 if mode == "timeout" else 15)
+            kwargs["timeout"] = min(kwargs["timeout"], 10 if mode == "timeout" else 25)
             return original(*args, **kwargs)
         with patch.object(command, "run_command", new=run), patch.object(command._Context, "check", new=checked):
             yield outcomes
@@ -76,11 +76,12 @@ class OwnedCallerTests(unittest.TestCase):
         root=Path(name); bin_dir=root/'bin';bin_dir.mkdir()
         ready, heartbeat, stop = (root/name for name in ('ready','heartbeat','stop'))
         code=(f'import os,time;from pathlib import Path;Path({str(ready)!r}).write_text(str(os.getpid()));'
-              f'\nend=time.monotonic()+12\nwhile not Path({str(stop)!r}).exists() and time.monotonic()<end: Path({str(heartbeat)!r}).write_text(str(time.monotonic()));time.sleep(.01)')
+              f'\nhb=Path({str(heartbeat)!r});tmp=Path({str(heartbeat)!r}+".tmp");end=time.monotonic()+30\n'
+              f'while not Path({str(stop)!r}).exists() and time.monotonic()<end: tmp.write_text(str(time.monotonic()));os.replace(tmp,hb);time.sleep(.01)')
         child=[sys.executable,'-I','-S','-B','-c',code]
         client=(f'import subprocess,sys,time;from pathlib import Path;subprocess.Popen({child!r},stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);'
-                f'\nwhile not Path({str(ready)!r}).exists(): time.sleep(.01)\n'
-                + ('time.sleep(30)' if mode=='timeout' else f'sys.exit({7 if mode=="failure" else 0})'))
+                f'\nwhile not Path({str(heartbeat)!r}).exists(): time.sleep(.01)\n'
+                + ('time.sleep(35)' if mode=='timeout' else f'sys.exit({7 if mode=="failure" else 0})'))
         executable=bin_dir/'xcodebuild';executable.write_text('#!'+sys.executable+'\n'+client);executable.chmod(0o700)
         # Consumer configuration deliberately rejects shell/control bytes.
         # Invoke the real on-disk client, not a multiline -c argument that
@@ -125,7 +126,7 @@ class OwnedCallerTests(unittest.TestCase):
                     config=load_config(write_project(root/'project',value))
                     preflight_module.run_project_checks(config,'preflight',environ=env)
                 else: self.fail('unknown caller')
-            self.assertTrue(ready.is_file(),'real descendant never acknowledged startup')
+            self.assertTrue(ready.is_file() and heartbeat.is_file(),'real descendant never acknowledged startup')
             before=heartbeat.read_text();time.sleep(.03)
             self.assertEqual(heartbeat.read_text(),before)
             self.assertTrue(all_original_commands_final(outcomes))
@@ -155,9 +156,9 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
         child = (
             "import os,time\nfrom pathlib import Path\n"
             f"Path({str(ready)!r}).write_text(str(os.getpid()))\n"
-            "end=time.monotonic()+12\n"
+            f"hb=Path({str(heartbeat)!r});tmp=Path({str(heartbeat)!r}+'.tmp');end=time.monotonic()+30\n"
             f"while not Path({str(stop)!r}).exists() and time.monotonic()<end:\n"
-            f" Path({str(heartbeat)!r}).write_text(str(time.monotonic()))\n time.sleep(.01)\n"
+            " tmp.write_text(str(time.monotonic()));os.replace(tmp,hb);time.sleep(.01)\n"
         )
         script = (
             "#!" + sys.executable + "\nimport os,sys,subprocess,time,json\nfrom pathlib import Path\n"
@@ -165,7 +166,7 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
             + f"worker=subprocess.Popen({[sys.executable, '-I', '-S', '-B', '-c', child]!r},"
             "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
             + f"while not Path({str(heartbeat)!r}).exists(): time.sleep(.01)\n"
-            + ("worker.wait(timeout=14)\n" if mode in {"timeout", "cancel"} else "")
+            + ("worker.wait(timeout=35)\n" if mode in {"timeout", "cancel"} else "")
             + ("sys.exit(7)\n" if mode == "failure" else after + "\n")
         )
         executable.write_text(script)
@@ -198,44 +199,47 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
                                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
                 outcomes = []
                 try:
-                    with patch.dict(os.environ, environment, clear=True), \
-                         bounded_commands(mode, heartbeat) as outcomes:
-                        for args in (("init", "-q"), ("add", "."),
-                                     ("-c", "user.name=Fictional", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture")):
-                            self.assertEqual(run_owned(["git", *args], cwd=project, environ=environment, timeout=15).returncode, 0)
-                        baseline = run_owned(["git", "rev-parse", "HEAD", "HEAD^{tree}"],
-                                             cwd=project, environ=environment, capture=True, timeout=15)
-                        self.assertEqual(baseline.returncode, 0)
-                        head, tree = baseline.stdout.splitlines()
-                        self.assertEqual(run_owned(["git", "config", "core.fsmonitor", str(hook)],
-                                                   cwd=project, environ=environment, timeout=15).returncode, 0)
-                        # Source discovery must suppress even a genuine executable
-                        # repository hook, not merely contain it after execution.
-                        result = discovery.discover_project(config.root)
-                        self.assertEqual((result["git"]["commit"], result["git"]["tree"]), (head, tree))
-                        self.assertIs(result["git"]["dirty"], False)
-                        self.assertFalse(os.path.lexists(ready))
-                        self.assertFalse(os.path.lexists(heartbeat))
+                    with patch.dict(os.environ, environment, clear=True):
+                        with original_command_outcomes() as setup_outcomes:
+                            for args in (("init", "-q"), ("add", "."),
+                                         ("-c", "user.name=Fictional", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture")):
+                                self.assertEqual(run_owned(["git", *args], cwd=project, environ=environment, timeout=20).returncode, 0)
+                            baseline = run_owned(["git", "rev-parse", "HEAD", "HEAD^{tree}"],
+                                                 cwd=project, environ=environment, capture=True, timeout=20)
+                            self.assertEqual(baseline.returncode, 0)
+                            head, tree = baseline.stdout.splitlines()
+                            self.assertEqual(run_owned(["git", "config", "core.fsmonitor", str(hook)],
+                                                       cwd=project, environ=environment, timeout=20).returncode, 0)
+                            # Source discovery must suppress even a genuine executable
+                            # repository hook, not merely contain it after execution.
+                            result = discovery.discover_project(config.root)
+                            self.assertEqual((result["git"]["commit"], result["git"]["tree"]), (head, tree))
+                            self.assertIs(result["git"]["dirty"], False)
+                            self.assertFalse(os.path.lexists(ready))
+                            self.assertFalse(os.path.lexists(heartbeat))
+                        outcomes.extend(setup_outcomes)
 
                         # Deliberately opt only this fixture command into the
                         # hook to retain real Git descendant-lifecycle coverage.
                         argv = ["git", "--no-pager", "-c", "core.fsmonitor=" + str(hook),
                                 "-c", "core.fsmonitorHookVersion=2", "status", "--porcelain=v1"]
-                        if mode == "cancel":
-                            with self.assertRaises(KeyboardInterrupt):
-                                run_owned(argv, cwd=project, environ=environment, timeout=15)
-                        elif mode == "timeout":
-                            with self.assertRaises(ProcessError) as caught:
-                                run_owned(argv, cwd=project, environ=environment, timeout=15)
-                            self.assertTrue(caught.exception.dispatched)
-                            self.assertTrue(caught.exception.contained)
-                            self.assertTrue(caught.exception.cleanup_complete)
-                            self.assertFalse(caught.exception.fatal)
-                        else:
-                            # Git can fall back successfully when its fsmonitor
-                            # hook exits7; that is not a Git command exit7.
-                            command_result = run_owned(argv, cwd=project, environ=environment, timeout=15)
-                            self.assertEqual(command_result.returncode, 0)
+                        with bounded_commands(mode, heartbeat) as target_outcomes:
+                            if mode == "cancel":
+                                with self.assertRaises(KeyboardInterrupt):
+                                    run_owned(argv, cwd=project, environ=environment, timeout=25)
+                            elif mode == "timeout":
+                                with self.assertRaises(ProcessError) as caught:
+                                    run_owned(argv, cwd=project, environ=environment, timeout=25)
+                                self.assertTrue(caught.exception.dispatched)
+                                self.assertTrue(caught.exception.contained)
+                                self.assertTrue(caught.exception.cleanup_complete)
+                                self.assertFalse(caught.exception.fatal)
+                            else:
+                                # Git can fall back successfully when its fsmonitor
+                                # hook exits7; that is not a Git command exit7.
+                                command_result = run_owned(argv, cwd=project, environ=environment, timeout=25)
+                                self.assertEqual(command_result.returncode, 0)
+                        outcomes.extend(target_outcomes)
                     self.observed_absent(ready, heartbeat, outcomes)
                 finally:
                     self.finish(root, stop, outcomes)

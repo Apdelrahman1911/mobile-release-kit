@@ -906,16 +906,20 @@ class NativeUploadValidationTest < Minitest::Test
       assert capture_task.fetch("joined")
       assert capture_task.fetch("actualJoinObserved")
     end
-    assert_equal [custody.fetch("preparedNs") + 5_000_000_000, dispatch.fetch("deadlineNs") - 6_300_000_000].min,
+    prearm_ns = UploadProcessFixture::MissingCleanupDriver::PREARM_NS
+    fallback_delay_ns = UploadProcessFixture::MissingCleanupDriver::FALLBACK_DELAY_NS
+    fallback_finish_ns = UploadProcessFixture::MissingCleanupDriver::FALLBACK_FINISH_NS
+    fallback_span_ns = fallback_delay_ns + fallback_finish_ns
+    assert_equal [custody.fetch("preparedNs") + prearm_ns, dispatch.fetch("deadlineNs") - fallback_span_ns].min,
                  custody.fetch("prearmDeadlineNs")
-    assert_equal custody.fetch("prearmDeadlineNs") + 6_300_000_000, custody.fetch("slotCeilingNs")
+    assert_equal custody.fetch("prearmDeadlineNs") + fallback_span_ns, custody.fetch("slotCeilingNs")
     assert_operator custody.fetch("slotCeilingNs"), :<=, dispatch.fetch("deadlineNs")
     %w[preparedNs startReturnedNs admitReturnedNs captureEntryNs armNs].each_cons(2) do |earlier, later|
       assert_operator custody.fetch(earlier), :<=, custody.fetch(later)
     end
     assert_operator custody.fetch("armNs"), :<, custody.fetch("prearmDeadlineNs")
-    assert_equal custody.fetch("armNs") + 5_300_000_000, custody.fetch("fallbackNs")
-    assert_equal custody.fetch("fallbackNs") + 1_000_000_000, custody.fetch("effectiveHardDeadlineNs")
+    assert_equal custody.fetch("armNs") + fallback_delay_ns, custody.fetch("fallbackNs")
+    assert_equal custody.fetch("fallbackNs") + fallback_finish_ns, custody.fetch("effectiveHardDeadlineNs")
     assert_operator custody.fetch("effectiveHardDeadlineNs"), :<=, custody.fetch("slotCeilingNs")
     assert_equal [custody.fetch("slotCeilingNs")] * 2, close.values_at("watchdogRunDeadlineNs", "watchdogHardDeadlineNs")
     assert_operator close.fetch("closeEntryNs"), :>=, custody.fetch("fallbackNs")
@@ -6967,8 +6971,8 @@ class NativeUploadValidationTest < Minitest::Test
     prepare = lambda do |rig|
       assert_equal true, rig[:driver].prepare_watchdog
       assert_same rig[:slot], rig[:driver].instance_variable_get(:@watchdog)
-      assert_equal [{caller: rig[:driver_thread], parent_slot: nil, run_deadline_ns: 12_300_000_000,
-                     hard_cleanup_deadline_ns: 12_300_000_000}], rig[:factories]
+      assert_equal [{caller: rig[:driver_thread], parent_slot: nil, run_deadline_ns: 13_300_000_000,
+                     hard_cleanup_deadline_ns: 13_300_000_000}], rig[:factories]
       assert_equal [[:start, rig[:driver_thread], rig[:slot]], [:admit, rig[:driver_thread], true]], rig[:events]
       assert_equal true, rig[:driver].observed.fetch("watchdogPreadmitted")
       refute rig[:driver].observed.fetch("watchdogStarted")
@@ -6984,8 +6988,8 @@ class NativeUploadValidationTest < Minitest::Test
       assert_same rig[:session], record.fetch(:session)
       assert_same rig[:capture], record.fetch(:capture)
       assert_same rig[:capture_thread], record.fetch(:thread)
-      assert_equal [2_000_000_000, 7_300_000_000, 8_300_000_000], record.values_at(:at_ns, :fallback_ns, :hard_ns)
-      assert_equal 8_300_000_000, rig[:driver].watchdog_join_deadline_ns
+      assert_equal [2_000_000_000, 7_300_000_000, 9_300_000_000], record.values_at(:at_ns, :fallback_ns, :hard_ns)
+      assert_equal 9_300_000_000, rig[:driver].watchdog_join_deadline_ns
       assert_equal 1, rig[:factories].length
       record
     end
@@ -7038,7 +7042,7 @@ class NativeUploadValidationTest < Minitest::Test
       path, report = rig[:writes].first
       assert_equal "/inert-missing-cleanup/fallback-writer-close.json", path
       custody = report.fetch("watchdogOwnership")
-      assert_equal [700, 20_000_000_000, 6_000_000_000, 12_300_000_000, 7_300_000_000, 8_300_000_000],
+      assert_equal [700, 20_000_000_000, 6_000_000_000, 13_300_000_000, 7_300_000_000, 9_300_000_000],
         custody.values_at("driverPid", "driverDeadlineNs", "prearmDeadlineNs", "slotCeilingNs", "fallbackNs", "effectiveHardDeadlineNs")
       assert_equal [true, false, true], custody.values_at("captureFinishedBeforeClose", "captureJoinedBeforeClose", "captureThreadExitedBeforeClose")
       assert_equal true, report.fetch("actualOriginalWriterClose")
@@ -7077,10 +7081,40 @@ class NativeUploadValidationTest < Minitest::Test
       rig[:after_read] = nil
       assert_equal 1, rig[:writer_attempts]
       rig[:now] = 30_000_000_000
-      assert_equal 8_300_000_000, rig[:driver].watchdog_join_deadline_ns
+      assert_equal 9_300_000_000, rig[:driver].watchdog_join_deadline_ns
       rig[:driver].finish_resources
-      assert_includes rig[:events], [:join, 8_300_000_000, true]
+      assert_includes rig[:events], [:join, 9_300_000_000, true]
       assert_equal 1, rig[:writer_attempts]
+    end
+    # Watchdog waits inside [fallbackNs, hardNs) for capture to finish unwinding
+    # under hosted VM scheduling stalls, and fails closed if capture never exits before hardNs.
+    delayed = make.call
+    within.call(delayed) do
+      prepare.call(delayed)
+      arm.call(delayed)
+      delayed[:current], delayed[:now] = delayed[:worker_thread], 7_300_000_000
+      delayed[:session].unknown = true
+      delayed[:session].primary_error = Interrupt.new("inert delayed capture primary")
+      delayed[:sleep_hook] = lambda do |c|
+        c[:now] += 10_000_000
+        c[:capture_thread].live = false
+        c[:capture_flags].merge!(finished: true, joined: false, cancelled: true, retired: true)
+      end
+      assert_equal true, delayed.fetch(:worker).call
+      assert_equal 1, delayed[:writer_attempts]
+      report = delayed[:writes].first.last
+      assert_equal [true, true], report.fetch("watchdogOwnership").values_at("captureFinishedBeforeClose", "captureThreadExitedBeforeClose")
+      assert_operator report.fetch("closeReturnNs"), :<, 9_300_000_000
+    end
+    hung = make.call
+    within.call(hung) do
+      prepare.call(hung)
+      arm.call(hung)
+      hung[:current], hung[:now] = hung[:worker_thread], 7_300_000_000
+      hung[:sleep_hook] = ->(c) { c[:now] = 9_300_000_000 }
+      assert_raises(UploadProcessFixture::Failure) { hung.fetch(:worker).call }
+      assert_equal 0, hung[:writer_attempts]
+      assert_empty hung[:writes]
     end
     # Only materially different entry/source/file/temporal boundaries. Shared
     # bounded-file permission/size tests and prior watchdog matrices stay reused.
@@ -7116,7 +7150,7 @@ class NativeUploadValidationTest < Minitest::Test
           candidate[:manifest_read] = JSON.parse(JSON.generate(candidate[:omissions][:manifest]))
           candidate[:manifest_read]["helperCopy"]["sha256"] = "c" * 64
         else
-          candidate[:after_read] = ->(c, read_name) { c[:now] = 8_300_000_000 if read_name == name }
+          candidate[:after_read] = ->(c, read_name) { c[:now] = 9_300_000_000 if read_name == name }
         end
         expected = fault.start_with?("missing-") ? Errno::ENOENT : UploadProcessFixture::Failure
         error = assert_raises(expected, fault) { candidate[:control].close_writer }
@@ -7162,7 +7196,7 @@ class NativeUploadValidationTest < Minitest::Test
       assert_equal 0, candidate[:writer_attempts]
     end
     # Stop-before-prepare and exhausted original D cannot acquire a new slot.
-    [make.call, make.call(deadline: 7_300_000_000), make.call].each_with_index do |candidate, index|
+    [make.call, make.call(deadline: 8_300_000_000), make.call].each_with_index do |candidate, index|
       within.call(candidate) do
         candidate[:driver].stop_watchdog! if index.zero?
         candidate[:current] = candidate[:worker_thread] if index == 2
@@ -7234,8 +7268,8 @@ class NativeUploadValidationTest < Minitest::Test
     end
     action_refusals = [->(c) { c[:driver].stop_watchdog! }, ->(c) { c[:current] = c[:capture_thread] },
       ->(c) { c[:driver_thread].live = false }, ->(c) { c[:flags][:cancelled] = true },
-      ->(c) { c[:flags][:retired] = true }, ->(c) { c[:now] = 7_300_000_000 - 1 }, ->(c) { c[:now] = 8_300_000_000 },
-      ->(c) { c[:query_hooks][:launch_retired?] = ->(r) { r[:now] = 8_300_000_000 } }]
+      ->(c) { c[:flags][:retired] = true }, ->(c) { c[:now] = 7_300_000_000 - 1 }, ->(c) { c[:now] = 9_300_000_000 },
+      ->(c) { c[:query_hooks][:launch_retired?] = ->(r) { r[:now] = 9_300_000_000 } }]
     action_refusals.each do |mutate|
       candidate = make.call
       within.call(candidate) do
@@ -7339,7 +7373,7 @@ class NativeUploadValidationTest < Minitest::Test
     end
     # A real close effect arriving at/after H is retained but never published as
     # timely proof, and neither it nor a close exception authorizes a second call.
-    [8_300_000_000, 8_300_000_001, IOError.new("original inert writer close failure")].each do |outcome|
+    [9_300_000_000, 9_300_000_001, IOError.new("original inert writer close failure")].each do |outcome|
       candidate = make.call
       within.call(candidate) do
         prepare.call(candidate)
