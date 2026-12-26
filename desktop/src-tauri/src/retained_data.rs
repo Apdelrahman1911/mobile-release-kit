@@ -18,6 +18,8 @@ const REPLAY_FILE: &str = "direct-delivery-replay.json";
 const REPLAY_LOCK_FILE: &str = "direct-delivery-replay.json.lock";
 #[cfg(any(test, target_os = "windows"))]
 const MSIX_PACKAGE_FAMILY: &str = "Abdelrahmanfahmyawad.MobileReleaseKit_vgwanhnc69znr";
+#[cfg(any(test, target_os = "windows"))]
+const WINDOWS_VAULT_KEYS_DIR: &str = "vault-keys";
 #[cfg(any(test, all(target_os = "linux", any(feature = "desktop-shell", feature = "installed-cli"))))]
 const LINUX_VAULT_PURPOSE: &str = "vault-wrapping-key-v1";
 
@@ -140,6 +142,81 @@ fn normalize_windows_local_app_data(local: &Path) -> PathBuf {
         }
     }
     local.to_path_buf()
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_vault_key_dirs(home: &Path, local: &Path) -> Result<Vec<PathBuf>, String> {
+    validate_confined_base(home, local, "LOCALAPPDATA")?;
+    let host_local = normalize_windows_local_app_data(local);
+    if host_local != local {
+        validate_confined_base(home, &host_local, "LOCALAPPDATA")?;
+    }
+    let msix_root = host_local.join("Packages").join(MSIX_PACKAGE_FAMILY);
+    Ok(vec![
+        host_local.join(APP_ID).join(WINDOWS_VAULT_KEYS_DIR),
+        msix_root
+            .join("LocalState")
+            .join(APP_ID)
+            .join(WINDOWS_VAULT_KEYS_DIR),
+        msix_root
+            .join("LocalCache")
+            .join("Local")
+            .join(APP_ID)
+            .join(WINDOWS_VAULT_KEYS_DIR),
+    ])
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn clear_windows_dpapi_vault_keys_in(home: &Path, local: &Path) -> Result<(), String> {
+    let dirs = windows_vault_key_dirs(home, local)?;
+    let mut existing = Vec::new();
+    for dir in dirs {
+        if existing.contains(&dir) {
+            continue;
+        }
+        ensure_no_ancestor_symlinks(home, &dir)?;
+        match fs::symlink_metadata(&dir) {
+            Ok(meta) => {
+                check_not_symlink_or_reparse(
+                    &meta,
+                    "Refused symbolic link or reparse point in Windows DPAPI vault keys directory",
+                )?;
+                if !meta.is_dir() {
+                    return Err("Windows DPAPI vault keys path is not a directory".into());
+                }
+                ensure_no_symlinks_in_tree(&dir)?;
+                for entry in fs::read_dir(&dir)
+                    .map_err(|_| "Failed to list Windows DPAPI vault keys directory".to_string())?
+                {
+                    let entry = entry
+                        .map_err(|_| "Failed to read Windows DPAPI vault key entry".to_string())?;
+                    let child_meta = inspect_safe_entry(&entry.path())?;
+                    if !child_meta.is_file() {
+                        return Err(
+                            "Refused non-file entry inside Windows DPAPI vault keys directory"
+                                .into(),
+                        );
+                    }
+                }
+                existing.push(dir);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("Failed to inspect Windows DPAPI vault keys directory".into()),
+        }
+    }
+    for dir in existing {
+        ensure_no_ancestor_symlinks(home, &dir)?;
+        remove_safe_tree(&dir)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn clear_windows_dpapi_vault_keys() -> Result<(), String> {
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").ok_or("USERPROFILE is unavailable")?);
+    let local =
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?);
+    clear_windows_dpapi_vault_keys_in(&home, &local)
 }
 
 #[cfg(any(test, target_os = "windows"))]
@@ -441,11 +518,16 @@ fn clear_platform_credentials() -> Result<(), String> {
     {
         clear_linux_vault_wrapping_keys()?;
     }
+    #[cfg(target_os = "windows")]
+    {
+        clear_windows_dpapi_vault_keys()?;
+    }
     #[cfg(not(any(
         target_os = "macos",
+        target_os = "windows",
         all(
             any(feature = "desktop-shell", feature = "installed-cli"),
-            any(target_os = "linux", target_os = "windows")
+            target_os = "linux"
         )
     )))]
     {
@@ -453,9 +535,10 @@ fn clear_platform_credentials() -> Result<(), String> {
     }
     #[cfg(any(
         target_os = "macos",
+        target_os = "windows",
         all(
             any(feature = "desktop-shell", feature = "installed-cli"),
-            any(target_os = "linux", target_os = "windows")
+            target_os = "linux"
         )
     ))]
     Ok(())
@@ -749,6 +832,37 @@ mod tests {
         // Non-ASCII path longer than 78 bytes must never panic when checking redirect suffix.
         let unicode_local = Path::new("C:\\Users\\日本語の長いユーザー名テスト環境アプリケーション設定フォルダ\\AppData\\Local");
         assert_eq!(normalize_windows_local_app_data(unicode_local), unicode_local.to_path_buf());
+    }
+
+    #[test]
+    fn windows_dpapi_vault_key_cleanup_covers_host_and_msix_and_refuses_subdirs() {
+        let scratch = Scratch::new();
+        let home = &scratch.0;
+        let local = home.join("AppData/Local");
+        let msix = local.join("Packages").join(MSIX_PACKAGE_FAMILY);
+        let host_keys = local.join(APP_ID).join(WINDOWS_VAULT_KEYS_DIR);
+        let msix_state_keys = msix.join("LocalState").join(APP_ID).join(WINDOWS_VAULT_KEYS_DIR);
+        let msix_cache_keys = msix
+            .join("LocalCache")
+            .join("Local")
+            .join(APP_ID)
+            .join(WINDOWS_VAULT_KEYS_DIR);
+
+        for dir in [&host_keys, &msix_state_keys, &msix_cache_keys] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("g-11111111111111111111111111111111.dpapi"), b"dpapi-blob").unwrap();
+        }
+        // Unexpected subdirectory inside vault-keys must fail closed before any deletion.
+        let bad_subdir = host_keys.join("unexpected-dir");
+        fs::create_dir(&bad_subdir).unwrap();
+        assert!(clear_windows_dpapi_vault_keys_in(home, &local).is_err());
+        assert!(host_keys.exists() && msix_state_keys.exists() && msix_cache_keys.exists());
+
+        fs::remove_dir(&bad_subdir).unwrap();
+        assert!(clear_windows_dpapi_vault_keys_in(home, &local).is_ok());
+        assert!(!host_keys.exists() && !msix_state_keys.exists() && !msix_cache_keys.exists());
+        // Idempotent when already absent.
+        assert!(clear_windows_dpapi_vault_keys_in(home, &local).is_ok());
     }
 
     #[test]

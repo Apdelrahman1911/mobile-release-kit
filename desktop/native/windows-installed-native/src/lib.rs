@@ -31,6 +31,7 @@ use windows_sys::Win32::UI::Shell as SH;
 mod decode;
 mod security;
 pub mod elevated_policy;
+pub mod ntfs_private;
 pub mod windows_vault;
 mod loader;
 pub use loader::SystemImage;

@@ -6,9 +6,18 @@
 use crate::{application_service::{ApplicationService, ClientSession}, application_state_store as store, service_protocol as p};
 use p::{Error, Id};
 use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Duration};
-use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{UnixListener, UnixStream}, sync::watch, task::{JoinHandle, JoinSet}, time::{timeout_at, Instant}};
+use tokio::{io::{AsyncReadExt, AsyncWriteExt}, sync::watch, task::{JoinHandle, JoinSet}, time::{timeout_at, Instant}};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+use mrk_windows_installed_native::ntfs_private;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+use std::os::windows::io::AsRawHandle;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
 use zeroize::Zeroizing;
 
+#[cfg(unix)]
 const SOCKET: &str = "s";
 const DESCRIPTOR: &str = "agent.connection";
 const MAGIC: &[u8; 8] = b"MRKIPC01";
@@ -17,7 +26,7 @@ pub(crate) const CLIENTS: usize = 8;
 const SERVER_DEADLINE: Duration = Duration::from_secs(5);
 const CLIENT_DEADLINE: Duration = Duration::from_secs(8);
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 thread_local! { static CLIENT_CLOSE_UNKNOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 struct ConnectionCapability { instance: Id, secret: Zeroizing<[u8; 32]> }
@@ -47,7 +56,10 @@ impl ConnectionCapability {
     }
 }
 
+#[cfg(unix)]
 struct Endpoint { socket: store::FileKey, descriptor: store::FileKey, capability: ConnectionCapability, metadata_exchange: AtomicBool }
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+struct Endpoint { descriptor: store::FileKey, pipe_name: String, capability: ConnectionCapability, metadata_exchange: AtomicBool }
 // Only concurrent allocation exclusion on the SAME endpoint, not a service
 // grant/native owner. No waiting queue or renewed deadline is introduced.
 struct MetadataExchange<'a> { active: &'a AtomicBool }
@@ -88,8 +100,13 @@ impl Endpoint {
         let guard = service.state_directory().ipc_directory().map_err(|e| e.code)?;
         let directory = guard.directory().map_err(|e| e.code)?;
         let fd = directory.file().map_err(|e| e.code)?;
+        #[cfg(unix)]
         if store::named(fd, SOCKET).map_err(|e| e.code)? != Some(self.socket)
             || store::named(fd, DESCRIPTOR).map_err(|e| e.code)? != Some(self.descriptor) { return Err(Error::Conflict); }
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        if store::named(fd, DESCRIPTOR).map_err(|e| e.code)? != Some(self.descriptor) {
+            return Err(Error::Conflict);
+        }
         Ok(())
     }
     fn remove(self, service: &ApplicationService) -> Result<(), Error> {
@@ -99,6 +116,7 @@ impl Endpoint {
         // Only after original listener/workers close and join. A replaced name
         // is retained, never adopted or deleted because a PID appears absent.
         store::remove_original(fd, DESCRIPTOR, self.descriptor).map_err(|e| e.code)?;
+        #[cfg(unix)]
         store::remove_original(fd, SOCKET, self.socket).map_err(|e| e.code)?;
         store::sync(fd).map_err(|e| e.code)
     }
@@ -155,6 +173,7 @@ pub(crate) async fn start(service: Arc<ApplicationService>) -> Result<ServerHand
     Ok(ServerHandle { stop, task: Some(task), service, outcome: None, shutdown_error: None })
 }
 
+#[cfg(unix)]
 fn bind(service: &ApplicationService) -> Result<(UnixListener, Endpoint), (Error, bool)> {
     use nix::sys::stat::{fchmodat, FchmodatFlags, Mode};
     use std::os::unix::{ffi::OsStrExt, net::UnixListener as NativeListener};
@@ -195,6 +214,62 @@ fn bind(service: &ApplicationService) -> Result<(UnixListener, Endpoint), (Error
     }
 }
 
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn pipe_name_for(instance: &Id) -> String {
+    format!(r"\\.\pipe\mrk-ipc-{}", instance.as_str())
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn create_pipe_instance(pipe_name: &str, first: bool) -> Result<NamedPipeServer, Error> {
+    let mut opts = ServerOptions::new();
+    opts.first_pipe_instance(first)
+        .reject_remote_clients(true)
+        .write_dac(first)
+        .in_buffer_size(64 * 1024)
+        .out_buffer_size(64 * 1024);
+    let server = opts.create(pipe_name).map_err(|_| Error::Unavailable)?;
+    if first {
+        // Lock the pipe kernel object's DACL to protected owner-only access
+        // (D:P(A;;GA;;;<current-user-sid>)) before publishing agent.connection.
+        // Subsequent instances of the same pipe inherit this FCB security descriptor.
+        ntfs_private::apply_owner_only_pipe_dacl(server.as_raw_handle() as isize)
+            .map_err(|_| Error::AccessDenied)?;
+    }
+    Ok(server)
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn bind(service: &ApplicationService) -> Result<(NamedPipeServer, Endpoint), (Error, bool)> {
+    let guard = service.state_directory().ipc_directory().map_err(|e| (e.code, true))?;
+    let directory = guard.directory().map_err(|e| (e.code, true))?;
+    let fd = directory.file().map_err(|e| (e.code, true))?;
+    if store::named(fd, DESCRIPTOR).map_err(|e| (e.code, true))?.is_some() {
+        return Err((Error::RecoveryRequired, true));
+    }
+    let capability = ConnectionCapability::new(service.instance().clone()).map_err(|e| (e, true))?;
+    let pipe_name = pipe_name_for(&capability.instance);
+    let listener = create_pipe_instance(&pipe_name, true).map_err(|e| (e, true))?;
+    let prepared = (|| {
+        let descriptor = store::create_private(fd, DESCRIPTOR, &capability.bytes()).map_err(|e| e.code)?;
+        store::sync(fd).map_err(|e| e.code)?;
+        directory.check().map_err(|e| e.code)?;
+        Ok(Endpoint {
+            descriptor,
+            pipe_name,
+            capability,
+            metadata_exchange: AtomicBool::new(false),
+        })
+    })();
+    match prepared {
+        Ok(endpoint) => Ok((listener, endpoint)),
+        Err(error) => {
+            drop(listener);
+            Err((error, false))
+        }
+    }
+}
+
+#[cfg(unix)]
 async fn run(service: Arc<ApplicationService>, listener: UnixListener, endpoint: Endpoint, mut stop: watch::Receiver<bool>, signal: watch::Sender<bool>) -> Result<Shutdown, Error> {
     let endpoint = Arc::new(endpoint);
     let mut workers = JoinSet::new();
@@ -249,10 +324,69 @@ async fn run(service: Arc<ApplicationService>, listener: UnixListener, endpoint:
     Ok(Shutdown { workers_joined: joined })
 }
 
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+async fn run(service: Arc<ApplicationService>, mut listener: NamedPipeServer, endpoint: Endpoint, mut stop: watch::Receiver<bool>, signal: watch::Sender<bool>) -> Result<Shutdown, Error> {
+    let endpoint = Arc::new(endpoint);
+    let mut workers = JoinSet::new();
+    let mut joined = 0usize;
+    let mut first_error = None;
+    let mut resources_known = true;
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => break,
+            finished = workers.join_next(), if !workers.is_empty() => {
+                joined += 1;
+                if !matches!(finished, Some(Ok(Ok(())))) { resources_known = false; first_error.get_or_insert(Error::StateUnknown); }
+            }
+            connected = listener.connect() => {
+                match connected {
+                    Ok(()) => {
+                        let next = match create_pipe_instance(&endpoint.pipe_name, false) {
+                            Ok(pipe) => pipe,
+                            Err(error) => { first_error.get_or_insert(error); break; }
+                        };
+                        let stream = std::mem::replace(&mut listener, next);
+                        if workers.len() >= CLIENTS {
+                            drop(stream);
+                            continue;
+                        }
+                        let service = service.clone();
+                        let endpoint = endpoint.clone();
+                        let stop = stop.clone();
+                        let deadline = Instant::now() + SERVER_DEADLINE;
+                        workers.spawn(async move { serve_one(stream, service, endpoint, stop, deadline).await });
+                    }
+                    Err(_) => { first_error.get_or_insert(Error::Unavailable); break; }
+                }
+            }
+        }
+    }
+    let _ = signal.send(true);
+    if let Err(error) = service.revoke_agent_read() { first_error.get_or_insert(error); }
+    drop(listener);
+    while let Some(finished) = workers.join_next().await {
+        joined += 1;
+        if !matches!(finished, Ok(Ok(()))) { resources_known = false; first_error.get_or_insert(Error::StateUnknown); }
+    }
+    if resources_known {
+        match Arc::try_unwrap(endpoint) {
+            Ok(endpoint) => if let Err(error) = endpoint.remove(&service) { first_error = Some(error); },
+            Err(_) => { resources_known = false; first_error = Some(Error::StateUnknown); },
+        }
+    }
+    let settled = service.state_directory().endpoint_settled(resources_known).map_err(|e| e.code);
+    if let Some(error) = first_error { return Err(error); }
+    settled?;
+    Ok(Shutdown { workers_joined: joined })
+}
+
+#[cfg(unix)]
 fn close_stream(stream: UnixStream) -> Result<(), Error> {
     let native = stream.into_std().map_err(|_| Error::StateUnknown)?;
     nix::unistd::close(native).map_err(|_| Error::StateUnknown)
 }
+#[cfg(unix)]
 async fn serve_one(mut stream: UnixStream, service: Arc<ApplicationService>, endpoint: Arc<Endpoint>, mut stop: watch::Receiver<bool>, deadline: Instant) -> Result<(), Error> {
     // Errors/refusals/disconnects are not leaked to logs and are not operation
     // outcomes. The owner still closes this exact stream before its task joins.
@@ -267,8 +401,32 @@ async fn serve_one(mut stream: UnixStream, service: Arc<ApplicationService>, end
     drop(metadata);
     closed
 }
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+async fn serve_one(mut stream: NamedPipeServer, service: Arc<ApplicationService>, endpoint: Arc<Endpoint>, mut stop: watch::Receiver<bool>, deadline: Instant) -> Result<(), Error> {
+    let mut metadata = None;
+    let _exchange = tokio::select! {
+        _ = stop.changed() => Err(Error::Unavailable),
+        result = timeout_at(deadline, serve_exchange(&mut stream, &service, &endpoint, &mut metadata)) => result.unwrap_or(Err(Error::Unavailable)),
+    };
+    // Closing the handle without DisconnectNamedPipe preserves buffered response
+    // bytes in NPFS until the client drains them, then signals EOF cleanly.
+    drop(stream);
+    drop(metadata);
+    Ok(())
+}
+#[cfg(unix)]
 fn same_user(stream: &UnixStream) -> Result<(), Error> {
     if stream.peer_cred().map_err(|_| Error::AccessDenied)?.uid() != store::uid() { Err(Error::AccessDenied) } else { Ok(()) }
+}
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn same_user_server(stream: &NamedPipeServer) -> Result<(), Error> {
+    if ntfs_private::verify_named_pipe_client_same_user(stream.as_raw_handle() as isize)
+        .map_err(|_| Error::AccessDenied)?
+    {
+        Ok(())
+    } else {
+        Err(Error::AccessDenied)
+    }
 }
 // Only a peer that presented the exact launch capability receives these
 // bounded admission reasons. Every non-A byte still denies older clients.
@@ -276,8 +434,16 @@ const ADMISSION_FAILURES: &[(Error, u8)] = &[
     (Error::Expired, b'E'), (Error::StateUnknown, b'S'), (Error::Conflict, b'C'),
     (Error::RecoveryRequired, b'R'), (Error::Busy, b'B'), (Error::Unavailable, b'U'),
 ];
-async fn serve_exchange<'a>(stream: &mut UnixStream, service: &ApplicationService, endpoint: &'a Endpoint, metadata: &mut Option<MetadataExchange<'a>>) -> Result<(), Error> {
+#[cfg(unix)]
+type ServerStream = UnixStream;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+type ServerStream = NamedPipeServer;
+
+async fn serve_exchange<'a>(stream: &mut ServerStream, service: &ApplicationService, endpoint: &'a Endpoint, metadata: &mut Option<MetadataExchange<'a>>) -> Result<(), Error> {
+    #[cfg(unix)]
     same_user(stream)?;
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    same_user_server(stream)?;
     endpoint.check(service)?;
     let mut handshake = Zeroizing::new([0u8; HANDSHAKE]);
     stream.read_exact(handshake.as_mut()).await.map_err(|_| Error::Unavailable)?;
@@ -298,9 +464,20 @@ async fn serve_exchange<'a>(stream: &mut UnixStream, service: &ApplicationServic
     stream.write_all(service.instance().as_str().as_bytes()).await.map_err(|_| Error::Unavailable)?;
     let bytes = read_request_frame(stream, endpoint, metadata).await?;
     // One frame/connection; extra bytes are rejected rather than ignored as a
-    // possible second action. The client half-closes after its exact request.
-    let mut extra = [0u8; 1];
-    if stream.read(&mut extra).await.map_err(|_| Error::Unavailable)? != 0 { return Err(Error::InvalidRequest); }
+    // possible second action.
+    #[cfg(unix)]
+    {
+        let mut extra = [0u8; 1];
+        if stream.read(&mut extra).await.map_err(|_| Error::Unavailable)? != 0 { return Err(Error::InvalidRequest); }
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    {
+        if ntfs_private::pipe_has_unread_bytes(stream.as_raw_handle() as isize)
+            .map_err(|_| Error::Unavailable)?
+        {
+            return Err(Error::InvalidRequest);
+        }
+    }
     let request = p::decode_request(&bytes)?;
     drop(bytes); // Parser-only input never overlaps response encoding. Original owners remain retained.
     // All short Metadata methods, especially Status/Cancel returning public
@@ -345,7 +522,7 @@ async fn serve_exchange<'a>(stream: &mut UnixStream, service: &ApplicationServic
     }
     write_frame(stream, &bytes).await
 }
-async fn read_request_frame<'a>(stream: &mut UnixStream, endpoint: &'a Endpoint, metadata: &mut Option<MetadataExchange<'a>>) -> Result<Vec<u8>, Error> {
+async fn read_request_frame<'a, S: AsyncReadExt + Unpin>(stream: &mut S, endpoint: &'a Endpoint, metadata: &mut Option<MetadataExchange<'a>>) -> Result<Vec<u8>, Error> {
     let mut header = [0u8; 4];
     stream.read_exact(&mut header).await.map_err(|_| Error::Unavailable)?;
     let size = u32::from_be_bytes(header) as usize;
@@ -356,7 +533,7 @@ async fn read_request_frame<'a>(stream: &mut UnixStream, endpoint: &'a Endpoint,
     stream.read_exact(&mut bytes).await.map_err(|_| Error::Unavailable)?;
     Ok(bytes)
 }
-async fn read_frame(stream: &mut UnixStream, limit: usize) -> Result<Vec<u8>, Error> {
+async fn read_frame<S: AsyncReadExt + Unpin>(stream: &mut S, limit: usize) -> Result<Vec<u8>, Error> {
     let mut header = [0u8; 4];
     stream.read_exact(&mut header).await.map_err(|_| Error::Unavailable)?;
     let size = u32::from_be_bytes(header) as usize;
@@ -365,7 +542,7 @@ async fn read_frame(stream: &mut UnixStream, limit: usize) -> Result<Vec<u8>, Er
     stream.read_exact(&mut bytes).await.map_err(|_| Error::Unavailable)?;
     Ok(bytes)
 }
-async fn write_frame(stream: &mut UnixStream, bytes: &[u8]) -> Result<(), Error> {
+async fn write_frame<S: AsyncWriteExt + Unpin>(stream: &mut S, bytes: &[u8]) -> Result<(), Error> {
     stream.write_all(&(bytes.len() as u32).to_be_bytes()).await.map_err(|_| Error::Unavailable)?;
     stream.write_all(bytes).await.map_err(|_| Error::Unavailable)
 }
@@ -381,6 +558,7 @@ async fn request_until(app_data: &Path, request: &p::Request, deadline: Instant)
     directory.close().map_err(|e| e.code)?;
     result
 }
+#[cfg(unix)]
 async fn client_exchange(directory: &store::Directory, request: &p::Request, deadline: Instant) -> Result<p::Response, Error> {
     directory.check().map_err(|e| e.code)?;
     let fd = directory.file().map_err(|e| e.code)?;
@@ -437,7 +615,77 @@ async fn client_exchange(directory: &store::Directory, request: &p::Request, dea
     result
 }
 
-#[cfg(test)]
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+async fn connect_windows_pipe(pipe_name: &str, deadline: Instant) -> Result<NamedPipeClient, Error> {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    loop {
+        match ClientOptions::new()
+            .security_qos_flags(ntfs_private::PIPE_CLIENT_SECURITY_QOS_FLAGS)
+            .open(pipe_name)
+        {
+            Ok(client) => return Ok(client),
+            Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                if Instant::now() >= deadline {
+                    return Err(Error::Unavailable);
+                }
+                let wait = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(5));
+                tokio::time::sleep(wait).await;
+            }
+            Err(_) => return Err(Error::StateUnknown),
+        }
+    }
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+async fn client_exchange(directory: &store::Directory, request: &p::Request, deadline: Instant) -> Result<p::Response, Error> {
+    directory.check().map_err(|e| e.code)?;
+    let fd = directory.file().map_err(|e| e.code)?;
+    let descriptor_key = match store::named(fd, DESCRIPTOR).map_err(|e| e.code)? {
+        None => return Err(Error::Unavailable),
+        Some(descriptor) => descriptor,
+    };
+    let (_, raw) = store::read_private(fd, DESCRIPTOR, HANDSHAKE, Some(descriptor_key)).map_err(|e| e.code)?;
+    let raw = Zeroizing::new(raw);
+    let capability = ConnectionCapability::parse(&raw)?;
+    let pipe_name = pipe_name_for(&capability.instance);
+    let mut stream = connect_windows_pipe(&pipe_name, deadline).await?;
+    let result = timeout_at(deadline, async {
+        directory.check().map_err(|e| e.code)?;
+        if store::named(fd, DESCRIPTOR).map_err(|e| e.code)? != Some(descriptor_key) {
+            return Err(Error::Conflict);
+        }
+        stream.write_all(&raw).await.map_err(|_| Error::Unavailable)?;
+        let mut accepted = [0u8; 1];
+        stream.read_exact(&mut accepted).await.map_err(|_| Error::Unavailable)?;
+        if accepted != *b"A" {
+            return Err(ADMISSION_FAILURES.iter().find(|(_, code)| *code == accepted[0])
+                .map_or(Error::AccessDenied, |(reason, _)| *reason));
+        }
+        let mut instance = [0u8; 32];
+        stream.read_exact(&mut instance).await.map_err(|_| Error::Unavailable)?;
+        if instance != capability.instance.as_str().as_bytes() {
+            return Err(Error::Conflict);
+        }
+        write_frame(&mut stream, &p::encode_request(request)?).await?;
+        stream.flush().await.map_err(|_| Error::Unavailable)?;
+        let response = read_frame(&mut stream, p::RESPONSE_BYTES).await?;
+        let mut extra = [0u8; 1];
+        if stream.read(&mut extra).await.map_err(|_| Error::Unavailable)? != 0 {
+            return Err(Error::InvalidRequest);
+        }
+        directory.check().map_err(|e| e.code)?;
+        if store::named(fd, DESCRIPTOR).map_err(|e| e.code)? != Some(descriptor_key) {
+            return Err(Error::Conflict);
+        }
+        p::decode_response(&response, &request.request_id, &capability.instance)
+    }).await.unwrap_or(Err(Error::Unavailable));
+    drop(stream);
+    result
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::{application_service::tests::{passive, poison_fixture, register_fixture}, application_state_store::{Fixture, PrivateStateDirectory, DIRECTORY}};
@@ -823,6 +1071,77 @@ mod tests {
             close_stream(client).unwrap();
             assert!(!f.app.join(DIRECTORY).join(SOCKET).exists());
             assert!(!f.app.join(DIRECTORY).join(DESCRIPTOR).exists());
+            store.close().unwrap();
+        });
+    }
+}
+
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod windows_tests {
+    use super::*;
+    use crate::{
+        application_service::tests::{passive, register_fixture},
+        application_state_store::{Fixture, PrivateStateDirectory, DIRECTORY},
+    };
+
+    fn list() -> p::Request {
+        p::Request {
+            version: 1,
+            request_id: Id::random().unwrap(),
+            request: p::RequestBody::Projects(p::Empty {}),
+        }
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn windows_named_pipe_concurrent_clients_capability_and_shutdown() {
+        runtime().block_on(async {
+            let f = Fixture::short();
+            let store = Arc::new(PrivateStateDirectory::open(&f.app).unwrap());
+            let service = Arc::new(ApplicationService::open(store.clone()).unwrap());
+            let (id, root) = register_fixture(&service, &f.app, "project", "win-project-1");
+            service
+                .publish_passive_snapshot("win-project-1", &passive(&root, &"1".repeat(64)))
+                .unwrap();
+            service
+                .allow_agent_read(vec![id.clone()], Duration::from_secs(30))
+                .unwrap();
+
+            let mut host = start(service.clone()).await.unwrap();
+            let req1 = list();
+            let req2 = list();
+            let (one, two) = tokio::join!(request(&f.app, &req1), request(&f.app, &req2));
+            assert_eq!(one.unwrap().response, two.unwrap().response);
+
+            // Corrupt capability handshake must be rejected with 'D'
+            let raw = Zeroizing::new(std::fs::read(f.app.join(DIRECTORY).join(DESCRIPTOR)).unwrap());
+            let mut bad = Zeroizing::new(raw.to_vec());
+            bad[40] ^= 1;
+            let pipe_name = pipe_name_for(service.instance());
+            let mut raw_client = connect_windows_pipe(&pipe_name, Instant::now() + CLIENT_DEADLINE)
+                .await
+                .unwrap();
+            raw_client.write_all(&bad).await.unwrap();
+            let mut answer = [0u8; 1];
+            raw_client.read_exact(&mut answer).await.unwrap();
+            assert_eq!(answer, *b"D");
+            drop(raw_client);
+
+            // Revoked grant is denied
+            service.revoke_agent_read().unwrap();
+            assert_eq!(request(&f.app, &list()).await.err(), Some(Error::AccessDenied));
+
+            let outcome = host.shutdown().await.unwrap();
+            assert!(outcome.workers_joined >= 3);
+            assert!(!f.app.join(DIRECTORY).join(DESCRIPTOR).exists());
+            service.stop().unwrap();
             store.close().unwrap();
         });
     }
