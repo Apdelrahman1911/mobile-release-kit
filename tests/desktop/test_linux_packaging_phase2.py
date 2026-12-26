@@ -193,11 +193,11 @@ class LinuxPackaging(unittest.TestCase):
             self.assertFalse((prefix / "bin/mrk").exists())
             self.assertFalse((prefix / "share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg").exists())
 
-            # Verify prefixes containing whitespace produce quoted Exec/TryExec entries.
+            # Verify prefixes containing whitespace quote Exec= per Desktop Entry Spec while keeping TryExec= unquoted.
             spaced_prefix = root / "my prefix"
             subprocess.run(["bash", str(bundle_dir / "install.sh"), str(spaced_prefix)], check=True, capture_output=True, text=True)
             spaced_desktop = (spaced_prefix / "share/applications/mobile-release-kit.desktop").read_text()
             self.assertIn(f'Exec="{spaced_prefix}/bin/mobile-release-kit-desktop"\n', spaced_desktop)
-            self.assertIn(f'TryExec="{spaced_prefix}/bin/mobile-release-kit-desktop"\n', spaced_desktop)
+            self.assertIn(f'TryExec={spaced_prefix}/bin/mobile-release-kit-desktop\n', spaced_desktop)
             subprocess.run(["bash", str(bundle_dir / "uninstall.sh"), str(spaced_prefix)], check=True, capture_output=True, text=True)
             self.assertFalse((spaced_prefix / "bin/mrk").exists())

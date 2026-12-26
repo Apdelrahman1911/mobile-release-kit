@@ -19,7 +19,7 @@ import linux_package_metadata as metadata
 
 ROOT = Path(__file__).resolve().parents[2]
 
-INSTALL_SH = """#!/usr/bin/env bash
+INSTALL_SH = r"""#!/usr/bin/env bash
 set -euo pipefail
 PREFIX="${1:-${HOME}/.local}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,11 +35,12 @@ if [[ -f "$HERE/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg
     "$PREFIX/share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg"
 fi
 EXEC_BIN="$PREFIX/bin/mobile-release-kit-desktop"
+DESKTOP_TRY_EXEC="${EXEC_BIN//\\/\\\\}"
 case "$PREFIX" in
   *[[:space:]]*)
-    ESCAPED_BIN="${EXEC_BIN//\\\\/\\\\\\\\}"
-    ESCAPED_BIN="${ESCAPED_BIN//\\"/\\\\\\"}"
-    DESKTOP_EXEC="\\"$ESCAPED_BIN\\""
+    ESCAPED_BIN="${EXEC_BIN//\\/\\\\}"
+    ESCAPED_BIN="${ESCAPED_BIN//\"/\\\"}"
+    DESKTOP_EXEC="\"$ESCAPED_BIN\""
     ;;
   *)
     DESKTOP_EXEC="$EXEC_BIN"
@@ -49,7 +50,7 @@ esac
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       Exec=*) printf 'Exec=%s\n' "$DESKTOP_EXEC" ;;
-      TryExec=*) printf 'TryExec=%s\n' "$DESKTOP_EXEC" ;;
+      TryExec=*) printf 'TryExec=%s\n' "$DESKTOP_TRY_EXEC" ;;
       *) printf '%s\n' "$line" ;;
     esac
   done

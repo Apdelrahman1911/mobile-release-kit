@@ -28,18 +28,20 @@ class CleanupTests(unittest.TestCase):
     def test_platform_directory_rosters(self):
         self.assertEqual(
             clean.locations("win32", self.home, {}, self.local),
-            [self.local / clean.APP, self.local / clean.REPLAY_FILE],
+            [self.local / clean.APP, self.local / clean.REPLAY_FILE, self.local / clean.REPLAY_LOCK_FILE],
         )
         paths = clean.locations("darwin", self.home, {})
-        self.assertEqual(len(paths), 25)
+        self.assertEqual(len(paths), 26)
         for domain in (clean.APP, clean.APP+".entry", clean.APP+".launcher"):
             for filename in ("Preferences/"+domain+".plist", "Saved Application State/"+domain+".savedState",
                              "HTTPStorages/"+domain+".binarycookies"):
                 self.assertIn(self.home / "Library" / filename, paths)
         self.assertIn(self.home / ".local/state" / clean.REPLAY_FILE, paths)
+        self.assertIn(self.home / ".local/state" / clean.REPLAY_LOCK_FILE, paths)
         paths = clean.locations("linux", self.home, {"XDG_DATA_HOME": str(self.home / "storage")})
         self.assertEqual(paths, [self.home/"storage"/clean.APP, self.home/".cache"/clean.APP,
-                                 self.home/".config"/clean.APP, self.home/".local/state"/clean.REPLAY_FILE])
+                                 self.home/".config"/clean.APP, self.home/".local/state"/clean.REPLAY_FILE,
+                                 self.home/".local/state"/clean.REPLAY_LOCK_FILE])
 
     def test_refuses_relative_external_nested_or_traversal_roots(self):
         for var in ("XDG_DATA_HOME", "XDG_STATE_HOME"):
@@ -176,18 +178,21 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(all(c.kwargs.get("timeout") == clean.SUBPROCESS_TIMEOUT_SECONDS for c in run.call_args_list))
 
     def test_replay_file_is_removed_and_directory_type_is_refused(self):
-        for platform, replay in (
-            ("linux", self.home / ".local/state" / clean.REPLAY_FILE),
-            ("darwin", self.home / ".local/state" / clean.REPLAY_FILE),
-            ("win32", self.local / clean.REPLAY_FILE),
+        for platform, replay, lock_file in (
+            ("linux", self.home / ".local/state" / clean.REPLAY_FILE, self.home / ".local/state" / clean.REPLAY_LOCK_FILE),
+            ("darwin", self.home / ".local/state" / clean.REPLAY_FILE, self.home / ".local/state" / clean.REPLAY_LOCK_FILE),
+            ("win32", self.local / clean.REPLAY_FILE, self.local / clean.REPLAY_LOCK_FILE),
         ):
             with self.subTest(platform=platform):
                 replay.parent.mkdir(parents=True, exist_ok=True)
                 replay.write_text('{"entries":[]}')
+                lock_file.write_text("")
                 rc, report = self.invoke(platform, "--confirm", clean.TOKEN)
                 self.assertEqual(rc, 0, report)
                 self.assertIn(str(replay.relative_to(self.home)), report["removed"])
+                self.assertIn(str(lock_file.relative_to(self.home)), report["removed"])
                 self.assertFalse(replay.exists())
+                self.assertFalse(lock_file.exists())
 
         wrong_type = self.home / ".local/state" / clean.REPLAY_FILE
         wrong_type.mkdir(parents=True, exist_ok=True)

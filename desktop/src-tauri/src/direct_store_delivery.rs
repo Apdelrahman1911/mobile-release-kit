@@ -791,7 +791,275 @@ fn is_ipa_info_plist(entry_name: &str) -> bool {
     !app_name.is_empty() && !app_name.contains('/')
 }
 
-fn extract_stored_ipa_cf_bundle_version(
+struct DeflateBitReader<'a> {
+    data: &'a [u8],
+    byte_pos: usize,
+    bit_buf: u32,
+    bit_count: u8,
+}
+
+impl<'a> DeflateBitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, byte_pos: 0, bit_buf: 0, bit_count: 0 }
+    }
+
+    fn read_bits(&mut self, n: u8) -> Option<u32> {
+        while self.bit_count < n {
+            let b = *self.data.get(self.byte_pos)?;
+            self.byte_pos += 1;
+            self.bit_buf |= u32::from(b) << self.bit_count;
+            self.bit_count += 8;
+        }
+        let mask = if n == 32 { u32::MAX } else { (1u32 << n) - 1 };
+        let val = self.bit_buf & mask;
+        self.bit_buf >>= n;
+        self.bit_count -= n;
+        Some(val)
+    }
+
+    fn align_byte(&mut self) {
+        let discard = self.bit_count % 8;
+        self.bit_buf >>= discard;
+        self.bit_count -= discard;
+    }
+
+    fn read_aligned_bytes(&mut self, n: usize) -> Option<Vec<u8>> {
+        self.align_byte();
+        let mut out = Vec::with_capacity(n);
+        while self.bit_count >= 8 && out.len() < n {
+            out.push((self.bit_buf & 0xFF) as u8);
+            self.bit_buf >>= 8;
+            self.bit_count -= 8;
+        }
+        let rem = n - out.len();
+        if rem > 0 {
+            let end = self.byte_pos.checked_add(rem)?;
+            out.extend_from_slice(self.data.get(self.byte_pos..end)?);
+            self.byte_pos = end;
+        }
+        Some(out)
+    }
+}
+
+struct HuffmanTree {
+    counts: [u16; 16],
+    symbols: Vec<u16>,
+    max_len: usize,
+}
+
+impl HuffmanTree {
+    fn from_lengths(lengths: &[u8]) -> Option<Self> {
+        let mut counts = [0u16; 16];
+        let mut max_len = 0usize;
+        for &len in lengths {
+            let l = usize::from(len);
+            if l > 15 {
+                return None;
+            }
+            if l > 0 {
+                counts[l] = counts[l].checked_add(1)?;
+                if l > max_len {
+                    max_len = l;
+                }
+            }
+        }
+        if max_len == 0 {
+            return Some(Self { counts, symbols: Vec::new(), max_len: 0 });
+        }
+        // Reject oversubscribed Huffman trees.
+        let mut left: i32 = 1;
+        for &c in &counts[1..=max_len] {
+            left = left.checked_mul(2)?.checked_sub(i32::from(c))?;
+            if left < 0 {
+                return None;
+            }
+        }
+        let mut offsets = [0usize; 16];
+        let mut total = 0usize;
+        for len in 1..=max_len {
+            offsets[len] = total;
+            total += usize::from(counts[len]);
+        }
+        let mut symbols = vec![0u16; total];
+        for (sym, &len) in lengths.iter().enumerate() {
+            let l = usize::from(len);
+            if l > 0 {
+                symbols[offsets[l]] = u16::try_from(sym).ok()?;
+                offsets[l] += 1;
+            }
+        }
+        Some(Self { counts, symbols, max_len })
+    }
+
+    fn decode(&self, reader: &mut DeflateBitReader<'_>) -> Option<u16> {
+        if self.max_len == 0 {
+            return None;
+        }
+        let mut code: i32 = 0;
+        let mut first: i32 = 0;
+        let mut index: usize = 0;
+        for len in 1..=self.max_len {
+            code |= i32::try_from(reader.read_bits(1)?).ok()?;
+            let count = i32::from(self.counts[len]);
+            if code - count < first {
+                let sym_idx = index.checked_add(usize::try_from(code - first).ok()?)?;
+                return self.symbols.get(sym_idx).copied();
+            }
+            index += usize::from(self.counts[len]);
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        None
+    }
+}
+
+fn inflate_raw_deflate_bounded(compressed: &[u8], max_out: usize) -> Option<Vec<u8>> {
+    const CL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    const LEN_BASE: [usize; 29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+    ];
+    const LEN_EXTRA: [u8; 29] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    ];
+    const DIST_BASE: [usize; 30] = [
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    ];
+    const DIST_EXTRA: [u8; 30] = [
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+    ];
+
+    let mut reader = DeflateBitReader::new(compressed);
+    let mut out = Vec::new();
+    loop {
+        let bfinal = reader.read_bits(1)?;
+        let btype = reader.read_bits(2)?;
+        match btype {
+            0 => {
+                let hdr = reader.read_aligned_bytes(4)?;
+                let len = u16::from_le_bytes([hdr[0], hdr[1]]);
+                let nlen = u16::from_le_bytes([hdr[2], hdr[3]]);
+                if len != !nlen {
+                    return None;
+                }
+                let block_len = usize::from(len);
+                if out.len().checked_add(block_len)? > max_out {
+                    return None;
+                }
+                out.extend_from_slice(&reader.read_aligned_bytes(block_len)?);
+            }
+            1 | 2 => {
+                let (lit_tree, dist_tree) = if btype == 1 {
+                    let mut lit_lens = [0u8; 288];
+                    for slot in &mut lit_lens[0..144] { *slot = 8; }
+                    for slot in &mut lit_lens[144..256] { *slot = 9; }
+                    for slot in &mut lit_lens[256..280] { *slot = 7; }
+                    for slot in &mut lit_lens[280..288] { *slot = 8; }
+                    let dist_lens = [5u8; 32];
+                    (HuffmanTree::from_lengths(&lit_lens)?, HuffmanTree::from_lengths(&dist_lens)?)
+                } else {
+                    let hlit = usize::try_from(reader.read_bits(5)?).ok()? + 257;
+                    let hdist = usize::try_from(reader.read_bits(5)?).ok()? + 1;
+                    let hclen = usize::try_from(reader.read_bits(4)?).ok()? + 4;
+                    if hlit > 286 || hdist > 32 {
+                        return None;
+                    }
+                    let mut cl_lens = [0u8; 19];
+                    for &idx in &CL_ORDER[..hclen] {
+                        cl_lens[idx] = u8::try_from(reader.read_bits(3)?).ok()?;
+                    }
+                    let cl_tree = HuffmanTree::from_lengths(&cl_lens)?;
+                    let total = hlit + hdist;
+                    let mut lengths = Vec::with_capacity(total);
+                    while lengths.len() < total {
+                        let sym = cl_tree.decode(&mut reader)?;
+                        match sym {
+                            0..=15 => lengths.push(sym as u8),
+                            16 => {
+                                let prev = *lengths.last()?;
+                                let repeat = usize::try_from(reader.read_bits(2)?).ok()? + 3;
+                                if lengths.len() + repeat > total {
+                                    return None;
+                                }
+                                lengths.resize(lengths.len() + repeat, prev);
+                            }
+                            17 => {
+                                let repeat = usize::try_from(reader.read_bits(3)?).ok()? + 3;
+                                if lengths.len() + repeat > total {
+                                    return None;
+                                }
+                                lengths.resize(lengths.len() + repeat, 0);
+                            }
+                            18 => {
+                                let repeat = usize::try_from(reader.read_bits(7)?).ok()? + 11;
+                                if lengths.len() + repeat > total {
+                                    return None;
+                                }
+                                lengths.resize(lengths.len() + repeat, 0);
+                            }
+                            _ => return None,
+                        }
+                    }
+                    (
+                        HuffmanTree::from_lengths(&lengths[..hlit])?,
+                        HuffmanTree::from_lengths(&lengths[hlit..total])?,
+                    )
+                };
+                loop {
+                    let sym = lit_tree.decode(&mut reader)?;
+                    match sym {
+                        0..=255 => {
+                            if out.len() >= max_out {
+                                return None;
+                            }
+                            out.push(sym as u8);
+                        }
+                        256 => break,
+                        257..=285 => {
+                            let len_idx = usize::from(sym - 257);
+                            let extra_bits = LEN_EXTRA[len_idx];
+                            let extra = if extra_bits > 0 {
+                                usize::try_from(reader.read_bits(extra_bits)?).ok()?
+                            } else {
+                                0
+                            };
+                            let copy_len = LEN_BASE[len_idx].checked_add(extra)?;
+                            let dist_sym = usize::from(dist_tree.decode(&mut reader)?);
+                            if dist_sym >= DIST_BASE.len() {
+                                return None;
+                            }
+                            let dist_extra_bits = DIST_EXTRA[dist_sym];
+                            let dist_extra = if dist_extra_bits > 0 {
+                                usize::try_from(reader.read_bits(dist_extra_bits)?).ok()?
+                            } else {
+                                0
+                            };
+                            let dist = DIST_BASE[dist_sym].checked_add(dist_extra)?;
+                            if dist == 0 || dist > out.len() || out.len().checked_add(copy_len)? > max_out {
+                                return None;
+                            }
+                            for _ in 0..copy_len {
+                                let b = out[out.len() - dist];
+                                out.push(b);
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
+        if bfinal != 0 {
+            break;
+        }
+    }
+    Some(out)
+}
+
+fn extract_ipa_cf_bundle_version(
     file: &mut std::fs::File,
     size: u64,
     method: u16,
@@ -799,10 +1067,12 @@ fn extract_stored_ipa_cf_bundle_version(
     uncomp_size: u32,
     local_offset: u32,
 ) -> Option<String> {
-    if method != 0
+    if !matches!(method, 0 | 8)
         || uncomp_size == 0
         || u64::from(uncomp_size) > MAX_IPA_INFO_PLIST_BYTES
-        || comp_size != uncomp_size
+        || comp_size == 0
+        || u64::from(comp_size) > MAX_IPA_INFO_PLIST_BYTES.saturating_mul(2)
+        || (method == 0 && comp_size != uncomp_size)
         || local_offset == 0xFFFF_FFFF
     {
         return None;
@@ -823,16 +1093,25 @@ fn extract_stored_ipa_cf_bundle_version(
         .checked_add(30)?
         .checked_add(l_name_len)?
         .checked_add(l_extra_len)?;
-    let plist_len = usize::try_from(uncomp_size).ok()?;
+    let read_len = usize::try_from(comp_size).ok()?;
     if data_start
-        .checked_add(u64::from(uncomp_size))
+        .checked_add(u64::from(comp_size))
         .is_none_or(|end| end > size)
     {
         return None;
     }
     file.seek(SeekFrom::Start(data_start)).ok()?;
-    let mut raw = vec![0u8; plist_len];
-    file.read_exact(&mut raw).ok()?;
+    let mut payload = vec![0u8; read_len];
+    file.read_exact(&mut payload).ok()?;
+    let raw = if method == 0 {
+        payload
+    } else {
+        let inflated = inflate_raw_deflate_bounded(&payload, usize::try_from(uncomp_size).ok()?)?;
+        if inflated.len() != usize::try_from(uncomp_size).ok()? {
+            return None;
+        }
+        inflated
+    };
     let dict = plist::Value::from_reader(Cursor::new(raw))
         .ok()?
         .into_dictionary()?;
@@ -997,7 +1276,7 @@ fn validate_zip_artifact_entries(
         return Err(BridgeError::new("direct_delivery_invalid_artifact", msg));
     }
     let cf_bundle_version = info_plist_entry.and_then(|(method, comp_size, uncomp_size, local_offset)| {
-        extract_stored_ipa_cf_bundle_version(file, size, method, comp_size, uncomp_size, local_offset)
+        extract_ipa_cf_bundle_version(file, size, method, comp_size, uncomp_size, local_offset)
     });
     Ok(cf_bundle_version)
 }
@@ -3356,5 +3635,80 @@ mod tests {
             "allowUnverifiedBuildUploadsApi": true
         }), true, Some(&ctx_s5)).unwrap_err();
         assert_eq!(err_s5.code, "invalid_build_upload_response");
+    }
+
+    #[test]
+    fn deflated_ipa_info_plist_extracts_cf_bundle_version() {
+        // Real RFC 1951 dynamic-Huffman (btype=2) deflated XML Info.plist with CFBundleVersion=4209.
+        let deflated: &[u8] = &[
+            237, 146, 81, 79, 131, 48, 20, 133, 223, 253, 21, 181, 239, 244, 206, 101, 15, 106,
+            58, 22, 7, 44, 33, 162, 146, 193, 76, 124, 68, 122, 231, 26, 11, 37, 165, 10, 251,
+            247, 150, 177, 196, 16, 253, 5, 198, 215, 158, 115, 190, 115, 211, 28, 190, 234, 43,
+            69, 62, 209, 180, 82, 215, 75, 122, 197, 102, 148, 96, 93, 106, 33, 235, 183, 37, 221,
+            229, 27, 239, 154, 174, 252, 11, 126, 25, 62, 5, 249, 75, 26, 145, 70, 201, 214, 146,
+            116, 183, 78, 226, 128, 80, 15, 224, 174, 105, 20, 2, 132, 121, 72, 210, 36, 206, 114,
+            226, 24, 0, 209, 35, 37, 244, 96, 109, 115, 11, 208, 117, 29, 43, 6, 23, 43, 117, 53,
+            24, 91, 72, 141, 110, 208, 216, 99, 226, 96, 158, 11, 48, 97, 5, 117, 53, 35, 125,
+            114, 142, 207, 133, 44, 173, 207, 223, 241, 232, 7, 155, 245, 71, 45, 20, 198, 2, 107,
+            43, 247, 18, 13, 135, 225, 157, 183, 214, 184, 131, 125, 199, 103, 216, 23, 213, 208,
+            37, 176, 210, 28, 206, 194, 36, 157, 29, 180, 177, 207, 99, 71, 118, 210, 167, 148,
+            57, 91, 176, 217, 239, 209, 115, 106, 234, 95, 204, 103, 55, 83, 123, 212, 91, 83,
+            164, 133, 16, 63, 216, 15, 250, 85, 42, 220, 162, 194, 162, 197, 123, 105, 67, 220,
+            171, 194, 98, 142, 238, 31, 254, 181, 191, 171, 125, 239, 3, 198, 57, 195, 105, 234,
+            254, 23,
+        ];
+        let inflated = inflate_raw_deflate_bounded(deflated, 896).expect("deflate decode");
+        assert_eq!(inflated.len(), 896);
+        assert!(inflate_raw_deflate_bounded(deflated, 100).is_none());
+
+        // Build a minimal valid ZIP containing the deflated Payload/Demo.app/Info.plist.
+        let name = b"Payload/Demo.app/Info.plist";
+        let mut zip = Vec::new();
+        zip.extend_from_slice(b"PK\x03\x04");
+        zip.extend_from_slice(&20u16.to_le_bytes()); // version
+        zip.extend_from_slice(&0u16.to_le_bytes()); // flags
+        zip.extend_from_slice(&8u16.to_le_bytes()); // DEFLATE
+        zip.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
+        zip.extend_from_slice(&0u32.to_le_bytes()); // crc
+        zip.extend_from_slice(&(deflated.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&896u32.to_le_bytes());
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(deflated);
+        let cd_offset = zip.len() as u32;
+        zip.extend_from_slice(b"PK\x01\x02");
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&8u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&(deflated.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&896u32.to_le_bytes());
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(name);
+        let cd_size = (zip.len() as u32) - cd_offset;
+        zip.extend_from_slice(b"PK\x05\x06");
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&cd_size.to_le_bytes());
+        zip.extend_from_slice(&cd_offset.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+
+        let tmp = std::env::temp_dir().join(format!("mrk-deflated-ipa-{}.ipa", std::process::id()));
+        std::fs::write(&tmp, &zip).unwrap();
+        let mut f = std::fs::File::open(&tmp).unwrap();
+        let extracted = validate_zip_artifact_entries(&mut f, zip.len() as u64, "ipa").unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(extracted.as_deref(), Some("4209"));
     }
 }

@@ -14,6 +14,7 @@ import sys
 APP = "dev.mobile-release-kit.desktop"
 TOKEN = "DELETE-MY-MOBILE-RELEASE-KIT-DATA"
 REPLAY_FILE = Path("mobile-release-kit") / "direct-delivery-replay.json"
+REPLAY_LOCK_FILE = Path("mobile-release-kit") / "direct-delivery-replay.json.lock"
 SUBPROCESS_TIMEOUT_SECONDS = 30
 MAX_KEYCHAIN_DELETIONS = 128
 MAC_GATE = Path(__file__).resolve().parents[1] / "macos-installed-inputs/uninstaller/removal-data-v1.sh"
@@ -48,14 +49,16 @@ def locations(platform, home, env, local=None):
                 paths.append(home / "Library" / directory / (domain + suffix))
                 if directory == "HTTPStorages":
                     paths.append(home / "Library" / directory / (domain + ".binarycookies"))
-        paths.append(Path(env.get("XDG_STATE_HOME") or home / ".local/state") / REPLAY_FILE)
+        state_base = Path(env.get("XDG_STATE_HOME") or home / ".local/state")
+        paths.extend((state_base / REPLAY_FILE, state_base / REPLAY_LOCK_FILE))
     elif platform == "linux":
         paths = [Path(env.get(var) or home / default) / APP for var, default in (
             ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache"),
             ("XDG_CONFIG_HOME", ".config"))]
-        paths.append(Path(env.get("XDG_STATE_HOME") or home / ".local/state") / REPLAY_FILE)
+        state_base = Path(env.get("XDG_STATE_HOME") or home / ".local/state")
+        paths.extend((state_base / REPLAY_FILE, state_base / REPLAY_LOCK_FILE))
     elif platform == "win32" and local:
-        paths = [local / APP, local / REPLAY_FILE]
+        paths = [local / APP, local / REPLAY_FILE, local / REPLAY_LOCK_FILE]
     else:
         raise ValueError("Unsupported platform")
     roots = list(dict.fromkeys(paths))
@@ -169,7 +172,10 @@ def windows_entry(path, apply):
 def visit(path, apply, home, expected=None):
     def admit(st):
         check_entry(st)
-        regular = path.suffix in (".plist", ".binarycookies") or path.name == "direct-delivery-replay.json"
+        regular = path.suffix in (".plist", ".binarycookies") or path.name in (
+            "direct-delivery-replay.json",
+            "direct-delivery-replay.json.lock",
+        )
         require(stat.S_ISREG(st.st_mode) if regular else stat.S_ISDIR(st.st_mode), "Unexpected target type")
         require(expected is None or os.path.samestat(st, expected), "Previewed target changed")
         return st

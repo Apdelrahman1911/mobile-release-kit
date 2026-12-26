@@ -14,6 +14,8 @@ pub(crate) const CONFIRM_TOKEN: &str = "DELETE-MY-MOBILE-RELEASE-KIT-DATA";
 const REPLAY_DIR: &str = "mobile-release-kit";
 #[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 const REPLAY_FILE: &str = "direct-delivery-replay.json";
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+const REPLAY_LOCK_FILE: &str = "direct-delivery-replay.json.lock";
 #[cfg(any(test, target_os = "windows"))]
 const MSIX_PACKAGE_FAMILY: &str = "Abdelrahmanfahmyawad.MobileReleaseKit_vgwanhnc69znr";
 #[cfg(any(test, all(target_os = "linux", any(feature = "desktop-shell", feature = "installed-cli"))))]
@@ -151,6 +153,7 @@ fn windows_candidate_paths(home: &Path, local: &Path) -> Result<Vec<PathBuf>, St
     Ok(vec![
         host_local.join(APP_ID),
         host_local.join(REPLAY_DIR).join(REPLAY_FILE),
+        host_local.join(REPLAY_DIR).join(REPLAY_LOCK_FILE),
         msix_root.join("LocalState").join(APP_ID),
         msix_root.join("LocalCache").join("Local").join(APP_ID),
         msix_root
@@ -158,6 +161,11 @@ fn windows_candidate_paths(home: &Path, local: &Path) -> Result<Vec<PathBuf>, St
             .join("Local")
             .join(REPLAY_DIR)
             .join(REPLAY_FILE),
+        msix_root
+            .join("LocalCache")
+            .join("Local")
+            .join(REPLAY_DIR)
+            .join(REPLAY_LOCK_FILE),
     ])
 }
 
@@ -184,6 +192,7 @@ fn candidate_locations() -> Result<(PathBuf, Vec<PathBuf>), String> {
         }
         let state_base = resolve_confined_env_base(&home, "XDG_STATE_HOME", ".local/state")?;
         paths.push(state_base.join(REPLAY_DIR).join(REPLAY_FILE));
+        paths.push(state_base.join(REPLAY_DIR).join(REPLAY_LOCK_FILE));
         return Ok((home, paths));
     }
     #[cfg(target_os = "linux")]
@@ -192,13 +201,13 @@ fn candidate_locations() -> Result<(PathBuf, Vec<PathBuf>), String> {
         if !home.is_absolute() || has_parent_dir_component(&home) {
             return Err("HOME must be an absolute path without parent traversal".into());
         }
+        let state_base = resolve_confined_env_base(&home, "XDG_STATE_HOME", ".local/state")?;
         let paths = vec![
             resolve_confined_env_base(&home, "XDG_DATA_HOME", ".local/share")?.join(APP_ID),
             resolve_confined_env_base(&home, "XDG_CACHE_HOME", ".cache")?.join(APP_ID),
             resolve_confined_env_base(&home, "XDG_CONFIG_HOME", ".config")?.join(APP_ID),
-            resolve_confined_env_base(&home, "XDG_STATE_HOME", ".local/state")?
-                .join(REPLAY_DIR)
-                .join(REPLAY_FILE),
+            state_base.join(REPLAY_DIR).join(REPLAY_FILE),
+            state_base.join(REPLAY_DIR).join(REPLAY_LOCK_FILE),
         ];
         return Ok((home, paths));
     }
@@ -721,9 +730,11 @@ mod tests {
             vec![
                 local.join(APP_ID),
                 local.join(REPLAY_DIR).join(REPLAY_FILE),
+                local.join(REPLAY_DIR).join(REPLAY_LOCK_FILE),
                 msix.join("LocalState").join(APP_ID),
                 msix.join("LocalCache").join("Local").join(APP_ID),
                 msix.join("LocalCache").join("Local").join(REPLAY_DIR).join(REPLAY_FILE),
+                msix.join("LocalCache").join("Local").join(REPLAY_DIR).join(REPLAY_LOCK_FILE),
             ]
         );
 

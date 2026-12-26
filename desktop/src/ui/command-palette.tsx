@@ -92,9 +92,11 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
   const active = matches[index];
   const optionId = (command: Command) => list + '-' + command.id;
   const activeId = active && optionId(active);
-  const closeForCommand = () => {
-    restoreFocusRef.current = false;
-    close();
+  const runPaletteCommand = (command: Command) => {
+    selectPaletteCommand(command, () => {
+      restoreFocusRef.current = command.group !== 'Pages';
+      close();
+    });
   };
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
@@ -115,7 +117,7 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
             setIndex(moveCommandIndex(index, event.key === 'ArrowDown' ? 1 : -1, matches.length));
           } else if (event.key === 'Enter') {
             event.preventDefault();
-            if (active && !event.repeat) selectPaletteCommand(active, closeForCommand);
+            if (active && !event.repeat) runPaletteCommand(active);
           }
         }} />
       <button type="button" className="command-dismiss" aria-label="Esc, close quick jump" onClick={close}><kbd>Esc</kbd></button>
@@ -126,7 +128,7 @@ export function CommandResults({ commands, modifier, close }: { commands: Comman
           <div className="command-group-title" aria-hidden="true">{group}</div>
           {items.map(command => <div key={command.id} id={optionId(command)} role="option"
             aria-selected={command === active} onMouseDown={event => event.preventDefault()}
-            onClick={() => selectPaletteCommand(command, closeForCommand)} className="command-option">
+            onClick={() => runPaletteCommand(command)} className="command-option">
             <Icon name={command.icon} size={16} /><span>{command.label}</span>
             {command.shortcut && <kbd>{command.shortcut}</kbd>}
           </div>)}

@@ -286,10 +286,17 @@ menubar > menuitem:hover > label, menubar > menuitem:selected > label, menu > me
             false
         }
         None => {
-            window.theme().ok() == Some(tauri::Theme::Dark)
-                || settings
+            let system_dark = match window.theme() {
+                Ok(tauri::Theme::Dark) => true,
+                Ok(_) => false,
+                Err(_) => settings
                     .as_ref()
-                    .is_some_and(|settings| settings.is_gtk_application_prefer_dark_theme())
+                    .is_some_and(|settings| settings.is_gtk_application_prefer_dark_theme()),
+            };
+            if let Some(settings) = &settings {
+                settings.set_gtk_application_prefer_dark_theme(system_dark);
+            }
+            system_dark
         }
         Some(_) => false,
     };

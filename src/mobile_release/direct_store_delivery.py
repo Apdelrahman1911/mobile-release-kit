@@ -617,6 +617,14 @@ class ReplayFence:
             pass
 
         lock_path = parent / f"{self._path.name}.lock"
+        _check_not_symlink_or_reparse(lock_path, provider=provider, code="unsafe-replay-store")
+        lock_lstat: os.stat_result | None = None
+        try:
+            lock_lstat = os.lstat(lock_path)
+        except FileNotFoundError:
+            lock_lstat = None
+        except OSError:
+            raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path could not be inspected", provider=provider) from None
         lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         try:
             lock_fd = os.open(str(lock_path), lock_flags, 0o600)
@@ -627,6 +635,8 @@ class ReplayFence:
             lock_st = os.fstat(lock_fd)
             if not stat.S_ISREG(lock_st.st_mode):
                 raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path must be a regular file", provider=provider)
+            if lock_lstat is not None and not os.path.samestat(lock_lstat, lock_st):
+                raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path changed while opening", provider=provider)
             if hasattr(os, "fchmod"):
                 try:
                     os.fchmod(lock_fd, 0o600)
@@ -636,13 +646,19 @@ class ReplayFence:
                 fcntl.flock(lock_fd, fcntl.LOCK_EX)
                 locked = True
             elif msvcrt is not None:  # pragma: no cover - Windows
-                if lock_st.st_size == 0:
-                    os.write(lock_fd, b"\x00")
                 os.lseek(lock_fd, 0, os.SEEK_SET)
                 msvcrt.locking(lock_fd, msvcrt.LK_LOCK, 1)
                 locked = True
 
             digests: list[str] = []
+            _check_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
+            path_lstat: os.stat_result | None = None
+            try:
+                path_lstat = os.lstat(self._path)
+            except FileNotFoundError:
+                path_lstat = None
+            except OSError:
+                raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
             read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
             read_fd: int | None = None
             try:
@@ -661,6 +677,10 @@ class ReplayFence:
                         os.close(read_fd)
                         read_fd = None
                         raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must be a regular file", provider=provider)
+                    if path_lstat is not None and not os.path.samestat(path_lstat, st):
+                        os.close(read_fd)
+                        read_fd = None
+                        raise DirectDeliveryError("unsafe-replay-store", "Replay fence path changed while opening", provider=provider)
                     if st.st_size > MAX_RESPONSE_BYTES:
                         os.close(read_fd)
                         read_fd = None
@@ -799,6 +819,21 @@ def _is_checked_darwin_root_alias(cur: Path, st: os.stat_result) -> Path | None:
     return Path("/private") / name
 
 
+def _is_symlink_or_reparse(st: os.stat_result) -> bool:
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def _check_not_symlink_or_reparse(path: Path, *, provider: str, code: str) -> None:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise DirectDeliveryError(code, "Path could not be inspected safely", provider=provider) from None
+    if _is_symlink_or_reparse(st):
+        raise DirectDeliveryError(code, "Path must not be a symbolic link or reparse point", provider=provider)
+
+
 def _reject_ancestor_symlinks_path(
     path: Path,
     *,
@@ -819,9 +854,9 @@ def _reject_ancestor_symlinks_path(
             st = os.lstat(cur)
         except OSError:
             raise DirectDeliveryError(missing_code, "Artifact file path could not be inspected", provider=provider) from None
-        if stat.S_ISLNK(st.st_mode):
+        if _is_symlink_or_reparse(st):
             is_ancestor = idx < len(rel_parts) - 1
-            alias_dest = _is_checked_darwin_root_alias(cur, st) if is_ancestor else None
+            alias_dest = _is_checked_darwin_root_alias(cur, st) if (is_ancestor and stat.S_ISLNK(st.st_mode)) else None
             if alias_dest is not None:
                 cur = alias_dest
                 continue

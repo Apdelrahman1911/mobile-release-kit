@@ -351,7 +351,7 @@ export function DirectDeliveryPanel({
       operation: ascOperation,
       appId: appId.trim(),
       releaseType: 'MANUAL',
-      versionString: versionString.trim() || '1.0.0',
+      versionString: versionString.trim(),
       platformName: 'IOS',
       betaLocalizationId: betaLocalizationId.trim() || null,
       betaGroupId: betaGroupId.trim() || null,

@@ -195,13 +195,21 @@ def dispatch(
                 track=track,
                 release_status=release_status,
                 user_fraction=envelope.get("userFraction"),
-                allow_replace_production_draft=bool(envelope.get("allowReplaceProductionDraft", False)),
+                allow_replace_production_draft=(
+                    False
+                    if envelope.get("allowReplaceProductionDraft") is None
+                    else envelope.get("allowReplaceProductionDraft")
+                ),
                 release_name=envelope.get("releaseName"),
                 release_notes=envelope.get("releaseNotes"),
                 mapping_bytes=mapping,
                 deobfuscation_type=str(envelope.get("deobfuscationType") or "proguard"),
                 changes_in_review_behavior=review_behavior,
-                changes_not_sent_for_review=bool(envelope.get("changesNotSentForReview", False)),
+                changes_not_sent_for_review=(
+                    False
+                    if envelope.get("changesNotSentForReview") is None
+                    else envelope.get("changesNotSentForReview")
+                ),
             )
             if phase == "prepare":
                 return {"ok": True, "phase": "prepare", "data": plan.summary()}
