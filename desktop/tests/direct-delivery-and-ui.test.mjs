@@ -5,7 +5,14 @@ import { renderToStaticMarkup as render } from 'react-dom/server';
 import { Dialog, DialogContent, DialogTitle } from '../src/ui/dialog.tsx';
 import { orderGroupedCommands } from '../src/ui/command-palette.tsx';
 import { GITHUB_ACCOUNT_MESSAGES } from '../src/githubAccount.tsx';
-import { DirectDeliveryPanel, exampleArtifactPath, sanitizeDirectDeliveryError } from '../src/components/store-console/DirectDeliveryPanel.tsx';
+import {
+  BLOCKER_LABELS,
+  DirectDeliveryPanel,
+  evaluatePreviewDelivery,
+  exampleArtifactPath,
+  humanizeDeliveryCode,
+  sanitizeDirectDeliveryError,
+} from '../src/components/store-console/DirectDeliveryPanel.tsx';
 import { appMonogram } from '../src/components/store-console/appleStoreDashboardHelpers.ts';
 import { readFileSync } from 'node:fs';
 
@@ -26,7 +33,21 @@ test('DirectDeliveryPanel does not fabricate 1234567890 app ID and sanitizes err
     sanitizeDirectDeliveryError('-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----'),
     '[REDACTED]',
   );
+  assert.equal(
+    sanitizeDirectDeliveryError('Key leak: -----BEGIN EC PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49'),
+    'Key leak: [REDACTED]',
+  );
+  assert.equal(
+    sanitizeDirectDeliveryError('Authorization: Basic dXNlcjpwYXNz failed'),
+    'Authorization: Basic [REDACTED] failed',
+  );
+  assert.equal(
+    sanitizeDirectDeliveryError('Token eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiIxMjM0NTY3OCJ9.c2lnbmF0dXJlMTIz rejected'),
+    'Token [REDACTED] rejected',
+  );
   assert.ok(sanitizeDirectDeliveryError('x'.repeat(500)).length <= 300);
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /aria-pressed="false"/);
 });
 
 test('GitHubAccount allowlist includes all native messages and removes dead client-ID error', () => {
@@ -96,4 +117,112 @@ test('DirectDeliveryPanel path placeholder adapts to Windows vs POSIX and appMon
   assert.equal(appMonogram(null), 'A');
   assert.equal(appMonogram(undefined), 'A');
   assert.equal(appMonogram({ id: '1', name: 'Demo App' }), 'D');
+});
+
+test('DirectDeliveryPanel maps all Rust/Python blocker and warning codes, uses ref-tracked prop sync, and enforces preview parity (#194)', () => {
+  const realCodes = [
+    'capability-disabled:storeUploads',
+    'invalid-package-name',
+    'invalid-track',
+    'invalid-release-status',
+    'invalid-user-fraction',
+    'production-requires-draft-only',
+    'forbidden-changes-in-review-behavior',
+    'invalid-artifact-kind',
+    'production-track-draft-only:requires-separate-production-confirmation',
+    'invalid-operation',
+    'invalid-app-id',
+    'asc-numeric-app-id-required',
+    'automatic-release-refused:manual-only',
+    'unverified-build-uploads-api-opt-in-required',
+    'asc-build-uploads-api-4.1-unverified-until-live-64:use-macos-transporter-or-github-workflow-for-production',
+    'invalid-platform',
+    'invalid-version-string',
+    'invalid-build-version',
+    'invalid-beta-localization-id',
+    'invalid-beta-group-id',
+  ];
+  for (const code of realCodes) {
+    assert.ok(Object.hasOwn(BLOCKER_LABELS, code), `missing BLOCKER_LABELS entry for ${code}`);
+    const label = humanizeDeliveryCode(code);
+    assert.doesNotMatch(label, /unverified until live 64/i);
+    assert.match(label, /^[A-Z]/, `label for ${code} should be a humanized sentence`);
+  }
+
+  // Preview preflight validates packageName and preview prepare refuses when blockers exist
+  const badPkg = evaluatePreviewDelivery({
+    provider: 'google-play',
+    packageName: 'not-a-package',
+    track: 'internal',
+    releaseStatus: 'draft',
+    userFraction: '0.1',
+    appId: '',
+    ascOperation: 'testflight-beta-notes',
+    versionString: '1.0.0',
+    betaLocalizationId: '',
+    betaGroupId: '',
+    allowUnverifiedIpa: false,
+  }, 'prepare');
+  assert.equal(badPkg.preflight.ready, false);
+  assert.ok(badPkg.preflight.blockers.includes('invalid-package-name'));
+  assert.equal(badPkg.prepared, null);
+
+  // Uppercase PRODUCTION is treated as production track
+  const upperProd = evaluatePreviewDelivery({
+    provider: 'google-play',
+    packageName: 'com.example.app',
+    track: 'PRODUCTION',
+    releaseStatus: 'completed',
+    userFraction: '0.1',
+    appId: '',
+    ascOperation: 'testflight-beta-notes',
+    versionString: '1.0.0',
+    betaLocalizationId: '',
+    betaGroupId: '',
+    allowUnverifiedIpa: false,
+  }, 'prepare');
+  assert.equal(upperProd.preflight.ready, false);
+  assert.ok(upperProd.preflight.blockers.includes('production-requires-draft-only'));
+  assert.equal(upperProd.prepared, null);
+
+  // Preview prepare emits TestFlight targets matching Rust
+  const tfNotesPending = evaluatePreviewDelivery({
+    provider: 'app-store-connect',
+    packageName: '',
+    track: 'internal',
+    releaseStatus: 'draft',
+    userFraction: '0.1',
+    appId: '1234567890',
+    ascOperation: 'testflight-beta-notes',
+    versionString: '1.0.0',
+    betaLocalizationId: '',
+    betaGroupId: '',
+    allowUnverifiedIpa: false,
+  }, 'prepare');
+  assert.equal(tfNotesPending.prepared?.target, 'testflight-localization:pending');
+
+  const tfGroup = evaluatePreviewDelivery({
+    provider: 'app-store-connect',
+    packageName: '',
+    track: 'internal',
+    releaseStatus: 'draft',
+    userFraction: '0.1',
+    appId: '1234567890',
+    ascOperation: 'testflight-group-assign',
+    versionString: '1.0.0',
+    betaLocalizationId: '',
+    betaGroupId: 'grp-42',
+    allowUnverifiedIpa: false,
+  }, 'prepare');
+  assert.equal(tfGroup.prepared?.target, 'testflight-group:grp-42');
+
+  const tsx = readFileSync(new URL('../src/components/store-console/DirectDeliveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(tsx, /prevAndroidIdRef/);
+  assert.match(tsx, /prevIosAppIdRef/);
+  assert.doesNotMatch(tsx, /\[androidApplicationId,\s*packageName\]/);
+  assert.doesNotMatch(tsx, /\[iosAppStoreAppId,\s*appId\]/);
+  assert.match(tsx, /function resetReview\(\)\s*\{\s*setPreflight\(null\);/);
+  assert.match(tsx, /\{!isProductionTrack && <option value="halted">halted<\/option>\}/);
+  assert.match(tsx, /playArtifactPath/);
+  assert.match(tsx, /ascArtifactPath/);
 });
