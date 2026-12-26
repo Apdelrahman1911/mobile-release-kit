@@ -51,6 +51,17 @@ def signed_request_data(*, firebase=False):
     return value
 
 
+def linux_signed_request_data(*, firebase=False):
+    value = request_data()
+    value["context"].update(operation="android-build-sign", signing={
+        "mode": "local-upload-key", "assignments": [
+            {"kind": kind, "recordId": letter * 32, "recordRevision": 1, "contextRevision": 2}
+            for kind, letter in (("android-keystore", "a"),) + ((("android-firebase", "b"),) if firebase else ())]})
+    value["context"]["artifactValidation"] = {"mode": "upload-signature", "uploadCertificateSha256": "ab" * 32}
+    value["native"]["signingContext"] = copy.deepcopy(value["context"]["savedConfig"])
+    return value
+
+
 def selection():
     return {"module": ":app", "variant": "release", "applicationId": "org.example.app", "task": ":app:bundleRelease"}
 
@@ -140,10 +151,11 @@ class AndroidBuildProtocolTests(unittest.TestCase):
         with self.assertRaises(wire.ProtocolError):
             wire.parse_request(encoded({**request_data(), "protocol": "mrk-android-build/2"}))
 
-    def test_signed_request_is_closed_mac_only_and_not_an_unsigned_context_extension(self):
-        for firebase in (False, True):
-            data = signed_request_data(firebase=firebase)
-            self.assertTrue(wire.is_signed(wire.parse_request(encoded(data)).context))
+    def test_signed_request_is_closed_across_supported_profiles_and_not_an_unsigned_context_extension(self):
+        for builder in (signed_request_data, linux_signed_request_data):
+            for firebase in (False, True):
+                data = builder(firebase=firebase)
+                self.assertTrue(wire.is_signed(wire.parse_request(encoded(data)).context))
         for change in (lambda v: v["context"].update(operation="android-build-inspect"),
                        lambda v: v["context"].update(signing=None),
                        lambda v: v["context"]["signing"].update(mode="ambient"),
@@ -156,6 +168,42 @@ class AndroidBuildProtocolTests(unittest.TestCase):
             data = signed_request_data(); change(data)
             with self.subTest(change=change), self.assertRaises(wire.ProtocolError):
                 wire.parse_request(encoded(data))
+
+    def test_linux_signed_terminal_uses_linux_toolchain_profile_and_rejects_candidate_history(self):
+        request = wire.parse_request(encoded(linux_signed_request_data()))
+        self.assertEqual(request.native["profile"], "linux-gnu-x86_64")
+        self.assertEqual(request.native["toolchain"]["profile"], wire.TOOLCHAIN_PROFILE)
+        rows = [("android.aab.structure", Status.PASS), ("android.aab.manifest", Status.PASS),
+                ("android.aab.signature", Status.PASS), ("android.aab.signer", Status.PASS)]
+        terminal = complete(request, report(rows))
+        terminal["lifetime"].update(commands=6, buildInputsClosed=True, materialRetired=True)
+        self.assertEqual(terminal["result"]["schemaVersion"], 1)
+        self.assertEqual(terminal["result"]["toolchainProfile"], wire.TOOLCHAIN_PROFILE)
+        self.assertNotIn("toolchainSelection", terminal["result"])
+        self.assertEqual(terminal["result"]["signing"], "local-upload-key")
+        wire.validate_terminal(terminal, request)
+        self.assertEqual(terminal["result"]["assurances"]["toolkitSigning"], "local-upload-key-verified")
+        stream = wire.AndroidBuildFrames(request)
+        stream.response("accepted", {"schemaVersion": 1, "context": request.context})
+        for stage in wire.SIGNED_STAGES:
+            stream.response("progress", {"schemaVersion": 1, "stage": stage})
+        stream.response("terminal", terminal)
+        self.assertEqual(stream._frames, 10)
+        # Linux signed requests cannot import macOS toolchainSelection or candidateHistory.
+        mac_result = copy.deepcopy(terminal)
+        mac_result["result"]["toolchainProfile"] = wire.MAC_TOOLCHAIN_PROFILE
+        with self.assertRaises(wire.ProtocolError):
+            wire.validate_terminal(mac_result, request)
+        candidate = linux_signed_request_data()
+        candidate["protocol"] = wire.CANDIDATE_PROTOCOL
+        candidate["operationId"] = "a" * 12 + "4" + "a" * 3 + "8" + "a" * 15
+        candidate["context"].update(operation="android-candidate-inputs", action="create")
+        candidate["native"]["candidateHistory"] = {
+            "home": "/PRIVATE_HOME", "leaseFd": 3, "nonce": "c" * 32,
+            "clock": {"workEndNs": "1000", "hardEndNs": "2000"},
+        }
+        with self.assertRaises(wire.ProtocolError):
+            wire.parse_request(encoded(candidate))
 
     def test_signed_success_needs_six_commands_both_material_closes_and_every_final_check(self):
         request = wire.parse_request(encoded(signed_request_data()))

@@ -93,7 +93,7 @@ async function run() {
       throw Error('Incorrect iOS archive visibility');
     if (Boolean(document.getElementById('release-android-build')) !== (globalThis.fixturePlatform !== 'windows'))
       throw Error('Incorrect Android build visibility');
-    if (document.body.textContent.includes('Sign locally with my upload key') !== mac)
+    if (document.body.textContent.includes('Sign locally with my upload key') !== (globalThis.fixturePlatform !== 'windows'))
       throw Error('Incorrect Android signing visibility');
     await click('Store Release');
     if (!document.getElementById('release-store-operations')) throw Error('Store operations missing');

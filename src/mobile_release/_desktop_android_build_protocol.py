@@ -296,7 +296,7 @@ def _native(value: object, *, signed: bool = False, candidate: bool = False) -> 
         require(signed); history=native_history(value["candidateHistory"])
     require(_enum(value["profile"], PROFILES))
     mac = value["profile"] in MAC_TOOLCHAIN_PROFILES
-    require(not signed or mac)
+    require(not candidate or mac)
     toolchain = _keys(value["toolchain"], {"schemaVersion", "profile", "root", "rootIdentity", "inventorySha256",
                                          *({"selection"} if mac else set())})
     require(type(toolchain["schemaVersion"]) is int and toolchain["schemaVersion"] == (2 if mac else 1)
@@ -531,7 +531,7 @@ def validate_result(value: object) -> None:
     require(type(value) is dict)
     mac = value.get("toolchainProfile") in MAC_TOOLCHAIN_PROFILES.values()
     signed = "signing" in value
-    require(not signed or mac and value["signing"] == "local-upload-key")
+    require(not signed or value["signing"] == "local-upload-key")
     value = _keys(value, {"schemaVersion", "scope", "usedConfig", "usedVersion", "selection", "toolchainProfile",
                           "command", "findings", "summary", "artifacts", "assurances", "limitations", "artifactValidation",
                           *({"toolchainSelection"} if mac else set()), *({"signing"} if signed else set())})

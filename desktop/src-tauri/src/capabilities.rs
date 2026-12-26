@@ -24,7 +24,7 @@ impl LocalBuildPlatforms {
             ));
         Self {
             android,
-            android_signing: ios,
+            android_signing: android,
             ios,
         }
     }
@@ -44,13 +44,7 @@ mod tests {
         assert_eq!(host.ios, ios_archive_protocol::Profile::current().is_some());
         assert_eq!(
             host.android_signing,
-            matches!(
-                android_build_protocol::Profile::current(),
-                Some(
-                    android_build_protocol::Profile::MacArm64
-                        | android_build_protocol::Profile::MacX64
-                )
-            )
+            android_build_protocol::Profile::current().is_some()
         );
         assert_eq!(
             host.android,

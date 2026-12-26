@@ -148,7 +148,7 @@ jobs:
             test_github_setup test_github_setup_variables test_github_workflow_edit \
             test_metadata_text test_metadata_text_protocol test_metadata_text_edit \
             test_metadata_images test_metadata_images_protocol test_release_version test_release_version_edit \
-            test_saved_text_recovery_engine test_android_build_operation test_ios_archive \
+            test_saved_text_recovery_engine test_android_build_operation test_android_build_protocol test_android_signed test_ios_archive \
             test_workflow_edit_protocol test_workflow_recovery_engine \
             test_offline_preflight test_project_recovery test_macos_workflow_admission \
             test_local_release_intent test_local_store_intent test_local_ios_store_data test_local_ios_prepared_intent_data test_local_store_receipt test_local_release_source test_local_release_candidate \
