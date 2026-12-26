@@ -13,6 +13,7 @@ Enforces fail-closed static checks across .github/workflows/*.yml:
 
 from __future__ import annotations
 
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -80,6 +81,140 @@ def _checkout_blocks_missing_persist_false(text: str) -> list[int]:
     return missing_lines
 
 
+def _extract_step_if(step_rows: list[tuple[int, str]]) -> str | None:
+    lines = [line for _, line in step_rows]
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*(?:-\s+)?)if\s*:\s*(.*)$", line)
+        if not m:
+            continue
+        if_indent = len(m.group(1))
+        val = m.group(2).strip()
+        if val in {"|", "|-", "|+", ">", ">-", ">+"}:
+            parts: list[str] = []
+            j = i + 1
+            while j < len(lines):
+                sub = lines[j]
+                if not sub.strip():
+                    j += 1
+                    continue
+                if len(sub) - len(sub.lstrip()) <= if_indent:
+                    break
+                parts.append(sub.strip())
+                j += 1
+            return " ".join(parts)
+        return val
+    return None
+
+
+def _extract_step_with_paths(step_rows: list[tuple[int, str]]) -> list[str]:
+    lines = [line for _, line in step_rows]
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*(?:-\s+)?)with\s*:\s*$", line)
+        if not m:
+            continue
+        with_indent = len(m.group(1))
+        j = i + 1
+        while j < len(lines):
+            sub = lines[j]
+            if not sub.strip():
+                j += 1
+                continue
+            sub_indent = len(sub) - len(sub.lstrip())
+            if sub_indent <= with_indent:
+                break
+            pm = re.match(r"^(\s*)path\s*:\s*(.*)$", sub)
+            if pm:
+                path_indent = len(pm.group(1))
+                val = pm.group(2).strip()
+                if val in {"|", "|-", "|+", ">", ">-", ">+"}:
+                    paths: list[str] = []
+                    k = j + 1
+                    while k < len(lines):
+                        pline = lines[k]
+                        if not pline.strip():
+                            k += 1
+                            continue
+                        if len(pline) - len(pline.lstrip()) <= path_indent:
+                            break
+                        item = pline.strip()
+                        if item and not item.startswith("!"):
+                            paths.append(item)
+                        k += 1
+                    return paths
+                if val:
+                    if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+                        val = val[1:-1]
+                    return [val] if val else []
+                return []
+            j += 1
+    return []
+
+
+def _normalize_workflow_path(raw: str) -> str:
+    cleaned = re.sub(r"\$\{\{\s*(.*?)\s*\}\}", r"${{ \1 }}", raw.strip())
+    cleaned = cleaned.replace("\\", "/")
+    return posixpath.normpath(cleaned)
+
+
+def _path_is_guarded(upload_path: str, guarded_paths: list[str]) -> bool:
+    u = _normalize_workflow_path(upload_path)
+    if u in {".", "..", "/"} or u.startswith("../") or "/../" in u:
+        return False
+    for gp in guarded_paths:
+        g = _normalize_workflow_path(gp)
+        if g in {".", "..", "/"} or g.startswith("../") or "/../" in g:
+            continue
+        if u == g or u.startswith(g.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def _bypass_condition_label(cond: str) -> str | None:
+    if re.search(r"\balways\s*\(\s*\)", cond):
+        return "always()"
+    if re.search(r"!\s*cancelled\s*\(\s*\)", cond):
+        return "!cancelled()"
+    if re.search(r"\bfailure\s*\(\s*\)", cond):
+        return "failure()"
+    if re.search(r"\bcancelled\s*\(\s*\)", cond):
+        return "cancelled()"
+    return None
+
+
+def _top_level_and_conjuncts(cond: str) -> list[str] | None:
+    expr = cond.strip()
+    if expr.startswith("${{") and expr.endswith("}}"):
+        expr = expr[3:-2].strip()
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_single = False
+    i = 0
+    while i < len(expr):
+        ch = expr[i]
+        if ch == "'":
+            in_single = not in_single
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_single:
+            if ch == "(":
+                depth += 1
+            elif ch == ")" and depth > 0:
+                depth -= 1
+            elif depth == 0 and expr[i:i + 2] == "||":
+                return None
+            elif depth == 0 and expr[i:i + 2] == "&&":
+                parts.append("".join(buf).strip())
+                buf = []
+                i += 2
+                continue
+        buf.append(ch)
+        i += 1
+    parts.append("".join(buf).strip())
+    return parts
+
+
 def _macos_signing_upload_guard_errors(name: str, text: str) -> list[str]:
     """Ensure every upload-artifact inside a macos-developer-id job is gated on wipe+guard."""
     errors: list[str] = []
@@ -96,6 +231,7 @@ def _macos_signing_upload_guard_errors(name: str, text: str) -> list[str]:
         seen_guard = False
         wipe_id: str | None = None
         guard_id: str | None = None
+        guarded_paths: list[str] = []
         i = 0
         while i < len(rows):
             line_no, line = rows[i]
@@ -105,8 +241,12 @@ def _macos_signing_upload_guard_errors(name: str, text: str) -> list[str]:
                 j = i + 1
                 while j < len(rows):
                     _, nxt = rows[j]
-                    if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= step_indent and nxt.lstrip().startswith("-"):
-                        break
+                    if nxt.strip():
+                        nxt_indent = len(nxt) - len(nxt.lstrip())
+                        if nxt_indent < step_indent or (
+                            nxt_indent == step_indent and nxt.lstrip().startswith("-")
+                        ):
+                            break
                     step_rows.append(rows[j])
                     j += 1
                 step_text = "\n".join(r for _, r in step_rows)
@@ -114,9 +254,25 @@ def _macos_signing_upload_guard_errors(name: str, text: str) -> list[str]:
                 if "macos-linux-wipe-keys" in step_text:
                     seen_wipe = True
                     wipe_id = id_match.group(1) if id_match else None
+                    wipe_if = _extract_step_if(step_rows)
+                    if not wipe_if or not re.fullmatch(
+                        r"(?:\$\{\{\s*)?always\(\s*\)(?:\s*\}\})?", wipe_if.strip()
+                    ):
+                        errors.append(
+                            f"{name}:{line_no} (job {job_name}): macos-linux-wipe-keys in "
+                            "macos-developer-id job must declare `if: always()`"
+                        )
                 if "macos-linux-artifact-guard" in step_text:
                     seen_guard = True
                     guard_id = id_match.group(1) if id_match else None
+                    guard_paths = _extract_step_with_paths(step_rows)
+                    if not guard_paths:
+                        errors.append(
+                            f"{name}:{line_no} (job {job_name}): macos-linux-artifact-guard "
+                            "must declare a non-empty `with.path`"
+                        )
+                    else:
+                        guarded_paths.extend(guard_paths)
                 if "actions/upload-artifact@" in step_text:
                     if not seen_wipe or not seen_guard:
                         errors.append(
@@ -124,16 +280,47 @@ def _macos_signing_upload_guard_errors(name: str, text: str) -> list[str]:
                             "macos-developer-id job must follow macos-linux-wipe-keys and "
                             "macos-linux-artifact-guard"
                         )
-                    if_match = re.search(r"(?m)^\s*if\s*:\s*(.+)$", step_text)
-                    if if_match and "always()" in if_match.group(1):
-                        cond = if_match.group(1)
-                        need_wipe = f"steps.{wipe_id}.outcome == 'success'" if wipe_id else "wipe_keys.outcome == 'success'"
-                        need_guard = f"steps.{guard_id}.outcome == 'success'" if guard_id else "artifact_guard.outcome == 'success'"
-                        if need_wipe not in cond or need_guard not in cond:
+                    upload_paths = _extract_step_with_paths(step_rows)
+                    if not upload_paths:
+                        errors.append(
+                            f"{name}:{line_no} (job {job_name}): actions/upload-artifact in "
+                            "macos-developer-id job must declare `with.path` matching a "
+                            "preceding macos-linux-artifact-guard path"
+                        )
+                    elif guarded_paths:
+                        uncovered = [p for p in upload_paths if not _path_is_guarded(p, guarded_paths)]
+                        if uncovered:
                             errors.append(
-                                f"{name}:{line_no} (job {job_name}): always()-gated upload-artifact "
-                                f"must require both `{need_wipe}` and `{need_guard}`"
+                                f"{name}:{line_no} (job {job_name}): actions/upload-artifact "
+                                f"with.path {uncovered!r} is not covered by preceding "
+                                f"macos-linux-artifact-guard with.path {guarded_paths!r}"
                             )
+                    step_if = _extract_step_if(step_rows)
+                    if step_if:
+                        bypass_label = _bypass_condition_label(step_if)
+                        if bypass_label is not None:
+                            need_wipe = (
+                                f"steps.{wipe_id}.outcome == 'success'"
+                                if wipe_id
+                                else "steps.wipe_keys.outcome == 'success'"
+                            )
+                            need_guard = (
+                                f"steps.{guard_id}.outcome == 'success'"
+                                if guard_id
+                                else "steps.artifact_guard.outcome == 'success'"
+                            )
+                            conjuncts = _top_level_and_conjuncts(step_if)
+                            if (
+                                not wipe_id
+                                or not guard_id
+                                or conjuncts is None
+                                or need_wipe not in conjuncts
+                                or need_guard not in conjuncts
+                            ):
+                                errors.append(
+                                    f"{name}:{line_no} (job {job_name}): {bypass_label}-gated "
+                                    f"upload-artifact must require both `{need_wipe}` and `{need_guard}`"
+                                )
                 i = j
             else:
                 i += 1

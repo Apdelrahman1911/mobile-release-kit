@@ -9,6 +9,7 @@ on:
       - 'desktop/tools/check_workflow_secret_custody.py'
       - 'tests/desktop/test_workflow_secret_custody.py'
       - '.github/workflows/**'
+      - '.github/actions/**'
   push:
     branches: [main]
     paths:
@@ -18,6 +19,7 @@ on:
       - 'desktop/tools/check_workflow_secret_custody.py'
       - 'tests/desktop/test_workflow_secret_custody.py'
       - '.github/workflows/**'
+      - '.github/actions/**'
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:

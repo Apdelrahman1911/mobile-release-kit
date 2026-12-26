@@ -3365,7 +3365,7 @@ jobs:
           head -c 512 /dev/urandom > "$RUNNER_TEMP/notarize-macos.selftest/key.json"
           ln "$RUNNER_TEMP/keys/app.p12" "$RUNNER_TEMP/app-p12-hardlink"
           sha256sum "$RUNNER_TEMP/app-p12-hardlink" | cut -d' ' -f1 > "$RUNNER_TEMP/before"
-          mkdir -p "$RUNNER_TEMP/clean" "$RUNNER_TEMP/planted-pem" "$RUNNER_TEMP/planted-json" "$RUNNER_TEMP/planted-name" "$RUNNER_TEMP/planted-link"
+          mkdir -p "$RUNNER_TEMP/clean" "$RUNNER_TEMP/planted-pem" "$RUNNER_TEMP/planted-json" "$RUNNER_TEMP/planted-notary" "$RUNNER_TEMP/planted-name" "$RUNNER_TEMP/planted-link"
           echo ok > "$RUNNER_TEMP/clean/receipt.json"
           # The app's own key validator compiles in the bare header literal; that alone is not key material.
           printf -- 'starts_with("-----BEGIN PRIVATE KEY-----\n") -----END PRIVATE KEY-----\n' > "$RUNNER_TEMP/clean/app-literal.bin"
@@ -3373,6 +3373,9 @@ jobs:
           { head -c 256 /dev/urandom; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256; head -c 256 /dev/urandom; } \
             > "$RUNNER_TEMP/planted-pem/receipt.json"
           printf '{"type":"service_account","private_key":"-----BEGIN PRIVATE KEY-----\\nMIG\\n"}\n' > "$RUNNER_TEMP/planted-json/key.json"
+          # A throwaway rcodesign-format bare-base64 PKCS#8 DER private_key JSON file, renamed so filename checks alone do not catch it.
+          b64=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER | base64 -w0)
+          printf '{"issuer_id":"00000000-0000-0000-0000-000000000000","key_id":"DUMMYKEYID","private_key":"%s"}\n' "$b64" > "$RUNNER_TEMP/planted-notary/receipt.json"
           echo x > "$RUNNER_TEMP/planted-name/app.p12"
           ln -s /etc/hostname "$RUNNER_TEMP/planted-link/receipt.json"
       - uses: ./.github/actions/macos-linux-wipe-keys
@@ -3397,6 +3400,11 @@ jobs:
         uses: ./.github/actions/macos-linux-artifact-guard
         with:
           path: ${{ runner.temp }}/planted-json
+      - id: notary
+        continue-on-error: true
+        uses: ./.github/actions/macos-linux-artifact-guard
+        with:
+          path: ${{ runner.temp }}/planted-notary
       - id: name
         continue-on-error: true
         uses: ./.github/actions/macos-linux-artifact-guard
@@ -3407,12 +3415,13 @@ jobs:
         uses: ./.github/actions/macos-linux-artifact-guard
         with:
           path: ${{ runner.temp }}/planted-link
-      - name: The guard refused all four planted artifacts
+      - name: The guard refused all five planted artifacts
         shell: bash
         run: |
           set -euo pipefail
-          echo "pem=${{ steps.pem.outcome }} json=${{ steps.json.outcome }} name=${{ steps.name.outcome }} link=${{ steps.link.outcome }}"
+          echo "pem=${{ steps.pem.outcome }} json=${{ steps.json.outcome }} notary=${{ steps.notary.outcome }} name=${{ steps.name.outcome }} link=${{ steps.link.outcome }}"
           [ "${{ steps.pem.outcome }}" = failure ] && [ "${{ steps.json.outcome }}" = failure ]
+          [ "${{ steps.notary.outcome }}" = failure ]
           [ "${{ steps.name.outcome }}" = failure ] && [ "${{ steps.link.outcome }}" = failure ]
 
   preserve:
