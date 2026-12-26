@@ -72,6 +72,12 @@ function cleanConfigId(value: string): string {
   return !trimmed || trimmed.toLowerCase() === 'not configured' ? '' : trimmed;
 }
 
+export function exampleArtifactPath(filename: string, platformHint?: string): string {
+  const platform = platformHint
+    ?? (typeof navigator !== 'undefined' ? `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}` : '');
+  return /\bWin/i.test(platform) ? `C:\\path\\to\\${filename}` : `/absolute/path/to/${filename}`;
+}
+
 function verificationBadgeLabel(status: string): string {
   if (status === 'unverified_until_live_64') return 'Unverified API 4.1';
   if (status === 'cross-platform-rest-ready-awaiting-live-64') return 'Cross-platform REST';
@@ -304,88 +310,92 @@ export function DirectDeliveryPanel({
       </div>
 
       {provider === 'google-play' ? (
-        <div className="form-grid direct-delivery-grid">
+        <div className="direct-delivery-form">
+          <div className="form-grid direct-delivery-grid">
+            <label className="direct-delivery-field">
+              <span>Package name</span>
+              <input type="text" value={packageName} placeholder="com.example.app"
+                onChange={(e) => { setPackageName(e.target.value); resetReview(); }} />
+            </label>
+            <label className="direct-delivery-field">
+              <span>Track (defaults to internal)</span>
+              <select value={track} onChange={(e) => { setTrack(e.target.value); if (e.target.value === 'production') setReleaseStatus('draft'); resetReview(); }}>
+                <option value="internal">internal (recommended)</option>
+                <option value="alpha">alpha (closed testing)</option>
+                <option value="beta">beta (open testing)</option>
+                <option value="production">production (draft only)</option>
+              </select>
+            </label>
+            <label className="direct-delivery-field">
+              <span>Release status</span>
+              <select value={releaseStatus} onChange={(e) => { setReleaseStatus(e.target.value); resetReview(); }}>
+                <option value="draft">draft (safe default)</option>
+                {track !== 'production' && <option value="completed">completed (testing track only)</option>}
+                {track !== 'production' && <option value="inProgress">inProgress</option>}
+                <option value="halted">halted</option>
+              </select>
+            </label>
+            <label className="direct-delivery-field">
+              <span>Artifact kind</span>
+              <select value={artifactKind} onChange={(e) => { setArtifactKind(e.target.value as 'aab' | 'apk'); resetReview(); }}>
+                <option value="aab">Android App Bundle (.aab)</option>
+                <option value="apk">APK (.apk)</option>
+              </select>
+            </label>
+          </div>
           <label className="direct-delivery-field">
-            <span>Package name</span>
-            <input type="text" value={packageName} placeholder="com.example.app"
-              onChange={(e) => { setPackageName(e.target.value); resetReview(); }} />
-          </label>
-          <label className="direct-delivery-field">
-            <span>Track (defaults to internal)</span>
-            <select value={track} onChange={(e) => { setTrack(e.target.value); if (e.target.value === 'production') setReleaseStatus('draft'); resetReview(); }}>
-              <option value="internal">internal (recommended)</option>
-              <option value="alpha">alpha (closed testing)</option>
-              <option value="beta">beta (open testing)</option>
-              <option value="production">production (draft only)</option>
-            </select>
-          </label>
-          <label className="direct-delivery-field">
-            <span>Release status</span>
-            <select value={releaseStatus} onChange={(e) => { setReleaseStatus(e.target.value); resetReview(); }}>
-              <option value="draft">draft (safe default)</option>
-              {track !== 'production' && <option value="completed">completed (testing track only)</option>}
-              {track !== 'production' && <option value="inProgress">inProgress</option>}
-              <option value="halted">halted</option>
-            </select>
-          </label>
-          <label className="direct-delivery-field">
-            <span>Artifact kind</span>
-            <select value={artifactKind} onChange={(e) => { setArtifactKind(e.target.value as 'aab' | 'apk'); resetReview(); }}>
-              <option value="aab">Android App Bundle (.aab)</option>
-              <option value="apk">APK (.apk)</option>
-            </select>
-          </label>
-          <label className="direct-delivery-field direct-delivery-field--full">
             <span>Local artifact path (.{artifactKind})</span>
-            <input type="text" value={artifactPath} placeholder={`/absolute/path/to/app-release.${artifactKind}`}
+            <input type="text" value={artifactPath} placeholder={exampleArtifactPath(`app-release.${artifactKind}`)}
               onChange={(e) => { setArtifactPath(e.target.value); resetReview(); }} />
           </label>
         </div>
       ) : (
-        <div className="form-grid direct-delivery-grid">
-          <label className="direct-delivery-field">
-            <span>App Store Connect App ID</span>
-            <input type="text" value={appId} placeholder="e.g. 1234567890"
-              onChange={(e) => { setAppId(e.target.value); resetReview(); }} />
-          </label>
-          <label className="direct-delivery-field">
-            <span>Operation (manual release only)</span>
-            <select value={ascOperation} onChange={(e) => { setAscOperation(e.target.value as AscOperation); resetReview(); }}>
-              <option value="testflight-beta-notes">TestFlight beta notes</option>
-              <option value="testflight-group-assign">TestFlight beta group assignment</option>
-              <option value="app-store-version-manual-draft">App Store manual draft version</option>
-              <option value="ipa-build-upload">IPA build upload (API 4.1 · unverified)</option>
-            </select>
-          </label>
-          {(ascOperation === 'app-store-version-manual-draft' || ascOperation === 'ipa-build-upload') && (
+        <div className="direct-delivery-form">
+          <div className="form-grid direct-delivery-grid direct-delivery-grid--asc">
             <label className="direct-delivery-field">
-              <span>Version string</span>
-              <input type="text" value={versionString} placeholder="1.0.0"
-                onChange={(e) => { setVersionString(e.target.value); resetReview(); }} />
+              <span>App Store Connect App ID</span>
+              <input type="text" value={appId} placeholder="e.g. 1234567890"
+                onChange={(e) => { setAppId(e.target.value); resetReview(); }} />
             </label>
-          )}
-          {ascOperation === 'testflight-beta-notes' && (
             <label className="direct-delivery-field">
-              <span>Beta localization ID</span>
-              <input type="text" value={betaLocalizationId} placeholder="beta-localization-id"
-                onChange={(e) => { setBetaLocalizationId(e.target.value); resetReview(); }} />
+              <span>Operation (manual release only)</span>
+              <select value={ascOperation} onChange={(e) => { setAscOperation(e.target.value as AscOperation); resetReview(); }}>
+                <option value="testflight-beta-notes">TestFlight beta notes</option>
+                <option value="testflight-group-assign">TestFlight beta group assignment</option>
+                <option value="app-store-version-manual-draft">App Store manual draft version</option>
+                <option value="ipa-build-upload">IPA upload (API 4.1 · unverified)</option>
+              </select>
             </label>
-          )}
-          {ascOperation === 'testflight-group-assign' && (
-            <label className="direct-delivery-field">
-              <span>Beta group ID</span>
-              <input type="text" value={betaGroupId} placeholder="beta-group-id"
-                onChange={(e) => { setBetaGroupId(e.target.value); resetReview(); }} />
-            </label>
-          )}
+            {(ascOperation === 'app-store-version-manual-draft' || ascOperation === 'ipa-build-upload') && (
+              <label className="direct-delivery-field">
+                <span>Version string</span>
+                <input type="text" value={versionString} placeholder="1.0.0"
+                  onChange={(e) => { setVersionString(e.target.value); resetReview(); }} />
+              </label>
+            )}
+            {ascOperation === 'testflight-beta-notes' && (
+              <label className="direct-delivery-field">
+                <span>Beta localization ID</span>
+                <input type="text" value={betaLocalizationId} placeholder="beta-localization-id"
+                  onChange={(e) => { setBetaLocalizationId(e.target.value); resetReview(); }} />
+              </label>
+            )}
+            {ascOperation === 'testflight-group-assign' && (
+              <label className="direct-delivery-field">
+                <span>Beta group ID</span>
+                <input type="text" value={betaGroupId} placeholder="beta-group-id"
+                  onChange={(e) => { setBetaGroupId(e.target.value); resetReview(); }} />
+              </label>
+            )}
+          </div>
           {ascOperation === 'ipa-build-upload' && (
             <>
-              <label className="direct-delivery-field direct-delivery-field--full">
+              <label className="direct-delivery-field">
                 <span>Local IPA path (.ipa)</span>
-                <input type="text" value={artifactPath} placeholder="/absolute/path/to/App.ipa"
+                <input type="text" value={artifactPath} placeholder={exampleArtifactPath('App.ipa')}
                   onChange={(e) => { setArtifactPath(e.target.value); resetReview(); }} />
               </label>
-              <label className="direct-delivery-check direct-delivery-field--full">
+              <label className="direct-delivery-check">
                 <input type="checkbox" checked={allowUnverifiedIpa}
                   onChange={(e) => { setAllowUnverifiedIpa(e.target.checked); resetReview(); }} />
                 <span>

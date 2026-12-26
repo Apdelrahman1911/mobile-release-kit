@@ -256,7 +256,20 @@ fn parse_window_theme(theme: &str) -> Result<Option<tauri::Theme>, BridgeError> 
 fn set_window_theme(webview: Webview, theme: String) -> Result<(), BridgeError> {
     edit_window(&webview)?;
     let next = parse_window_theme(&theme)?;
-    let _ = webview.window().set_theme(next);
+    let window = webview.window();
+    let _ = window.set_theme(next);
+    #[cfg(target_os = "linux")]
+    {
+        let prefer_dark = matches!(next, Some(tauri::Theme::Dark));
+        let _ = window.run_on_main_thread(move || {
+            use gtk::prelude::*;
+            if gtk::is_initialized_main_thread() {
+                if let Some(settings) = gtk::Settings::default() {
+                    settings.set_gtk_application_prefer_dark_theme(prefer_dark);
+                }
+            }
+        });
+    }
     Ok(())
 }
 

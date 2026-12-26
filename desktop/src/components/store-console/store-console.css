@@ -292,10 +292,17 @@
 
 /* Direct Store Delivery (#79) — strict-CSP compliant layout (zero inline styles). */
 .direct-delivery-provider-row { margin-bottom: 14px; }
+.direct-delivery-form {
+  display: grid;
+  gap: 12px;
+}
 .direct-delivery-grid {
   display: grid;
   gap: 12px 14px;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.direct-delivery-grid--asc {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
 }
 .direct-delivery-field {
   display: grid;
@@ -311,17 +318,16 @@
   min-width: 0;
   font-weight: 400;
 }
-.direct-delivery-field--full { grid-column: 1 / -1; }
 .direct-delivery-check {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 2px;
   font-size: 13px;
   line-height: 1.45;
   cursor: pointer;
 }
-.direct-delivery-check > input[type="checkbox"] { margin-top: 2px; flex-shrink: 0; }
+.direct-delivery-check > input[type="checkbox"] { margin: 2px 0 0; flex-shrink: 0; }
 .direct-delivery-actions { margin-top: 14px; }
 .direct-delivery-status { margin-top: 14px; display: grid; gap: 8px; }
 .direct-delivery-prod-box { display: grid; gap: 10px; margin-top: 6px; }
