@@ -90,9 +90,13 @@ class ChangesTests(unittest.TestCase):
         self.run_selection(error=subprocess.CalledProcessError(128, ["git", "diff"]))
 
     def test_desktop_skips_only_known_non_product_inputs(self):
-        for path in (b"docs/desktop-ci.md", b"tests/desktop/test_api.py",
+        for path in (b"docs/desktop-ci.md", b"docs/guides/RELEASE-NOTES-TEMPLATE.md",
+                     b"tests/desktop/test_api.py",
                      b"tests/workflow/test_ci_changes.py", b"desktop/tests/ios-archive.test.mjs",
                      b"desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift",
+                     b".github/workflows/desktop-draft-release.yml",
+                     b".github/workflows/desktop-github-connection-tls.yml",
+                     b"packaging/microsoft-store/AppxManifest.xml",
                      b"README.md"):
             self.assertFalse(changes.affects_desktop_native(path), path)
         for path in (b"desktop/src/App.tsx", b"desktop/src-tauri/src/lib.rs",

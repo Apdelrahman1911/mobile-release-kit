@@ -86,10 +86,12 @@ def affects_desktop_native(path: bytes) -> bool:
     if path.startswith(b"desktop/tests/") and path.endswith(b".test.mjs"):
         return False
     if path.startswith((b"docs/", b"tests/desktop/", b"tests/unit/", b"tests/workflow/",
-                        b"desktop/native/macos-normal-ui/")):
+                        b"desktop/native/macos-normal-ui/", b"packaging/microsoft-store/")):
         return False
     if path in {b"README.md", b"CONTRIBUTING.md", b"SECURITY.md", b"AGENTS.md",
-                b"CHANGELOG.md", b"ARCHITECTURE.md", b"DEVELOPMENT-RUNBOOK.md", b"SUPPORT.md"}:
+                b"CHANGELOG.md", b"ARCHITECTURE.md", b"DEVELOPMENT-RUNBOOK.md", b"SUPPORT.md",
+                b".github/workflows/desktop-draft-release.yml",
+                b".github/workflows/desktop-github-connection-tls.yml"}:
         return False
     return True
 

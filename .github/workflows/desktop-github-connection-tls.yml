@@ -1,8 +1,20 @@
 name: Desktop GitHub TLS T1-T3 and T6 with T4-T5 native verification
 
 on:
+  pull_request:
+    paths:
+      - desktop/**
+      - src/mobile_release/**
+      - templates/workflows/**
+      - tests/desktop/test_ci_foundation_contract.py
+      - tests/desktop/test_github_tls_peer_compile.py
+      - tests/desktop/test_github_tls_resolver_policy.py
+      - tests/desktop/test_github_tls_deadline_peer_contract.py
+      - pyproject.toml
+      - .github/workflows/desktop-github-workflow-apply-native.yml
+      - .github/workflows/desktop-github-connection-tls.yml
   push:
-    branches: [verify/desktop-github-connection-tls]
+    branches: [main, verify/desktop-github-connection-tls]
     paths:
       - desktop/**
       - src/mobile_release/**
@@ -31,12 +43,14 @@ concurrency:
 jobs:
   github-readonly-tls-native:
     name: Fixed headless GitHub TLS T1-T3 and T6 with T4-T5 / linux
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       MRK_DESKTOP_PLATFORM: linux
       MRK_DESKTOP_HOSTED_CHECKS: github-readonly-tls-native-v1
       MRK_EXPECTED_SHA: ${{ inputs.expected_sha }}
+      MRK_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
     steps:
       - name: Require exact disposable non-root Linux verification source
         shell: bash
@@ -46,13 +60,18 @@ jobs:
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
           [[ "$ImageOS" == ubuntu24 && "$EUID" -ne 0 ]]
-          [[ "$GITHUB_REF" == refs/heads/verify/desktop-github-connection-tls ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
           [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/desktop-github-connection-tls.yml@$GITHUB_REF" ]]
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             [[ "$MRK_EXPECTED_SHA" == "$GITHUB_SHA" ]]
+            [[ "$GITHUB_REF" =~ ^refs/heads/[A-Za-z0-9._/-]+$ && "$GITHUB_REF" != *..* && "$GITHUB_REF" != *//* && "$GITHUB_REF" != */ ]]
+            [[ "$GITHUB_REF" == refs/heads/verify/desktop-github-connection-tls || "$GITHUB_REF" != refs/heads/verify/* ]]
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/pull/[1-9][0-9]*/merge$ ]]
+            [[ "$MRK_PR_HEAD_REPO" == "$GITHUB_REPOSITORY" ]]
           else
             [[ "$GITHUB_EVENT_NAME" == push ]]
+            [[ "$GITHUB_REF" == refs/heads/verify/desktop-github-connection-tls || "$GITHUB_REF" == refs/heads/main ]]
           fi
       - name: Check out exact candidate without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

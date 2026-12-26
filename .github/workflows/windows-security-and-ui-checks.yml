@@ -7,7 +7,9 @@ on:
       - desktop/native/windows-installed-native/**
       - desktop/packaging/windows/**
       - desktop/src-tauri/src/shell_windows.rs
+      - desktop/tools/retained_data_cleanup.py
       - desktop/tools/windows_security_ui_check.py
+      - tests/desktop/test_retained_data_cleanup.py
       - docs/security/**
   workflow_dispatch:
 
@@ -66,6 +68,11 @@ jobs:
       - name: Run Windows desktop UI native invariant tests
         shell: bash
         run: cargo test --manifest-path desktop/native/windows-installed-native/Cargo.toml --features desktop-ui --lib -- --nocapture
+      - name: Run Windows NTFS junction retained-data cleanup contract tests
+        shell: bash
+        env:
+          PYTHONPATH: src:tests:tests/desktop
+        run: python -B -Werror::SyntaxWarning -m unittest tests/desktop/test_retained_data_cleanup.py
 
   windows-ui-test-actions-smoke:
     name: Windows UI automation and elevated-refusal smoke
