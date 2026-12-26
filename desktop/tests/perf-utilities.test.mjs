@@ -222,6 +222,9 @@ test('manual chunks separate vendors, feature layers and the lazy configuration 
   assert.equal(manualChunkFor('/repo/node_modules/@tauri-apps/api/core.js'), 'vendor-tauri');
   assert.equal(manualChunkFor('/repo/node_modules/other/index.js'), undefined);
   assert.equal(manualChunkFor('/repo/desktop/src/App.tsx'), undefined);
+  assert.equal(manualChunkFor('/repo/desktop/src/app/preferences.ts'), undefined);
+  assert.equal(manualChunkFor('/repo/desktop/src/app/AppShellChrome.tsx'), undefined);
+  assert.equal(manualChunkFor('C:\\repo\\desktop\\src\\app\\useDesktopControllers.ts'), undefined);
   assert.equal(manualChunkFor('/repo/desktop/src/main.tsx'), undefined);
   assert.equal(manualChunkFor('/repo/desktop/src/components/DraftEditor.tsx'), 'feature-components');
   assert.equal(manualChunkFor('/repo/desktop/src/pages/Dashboard.tsx'), 'feature-pages');
