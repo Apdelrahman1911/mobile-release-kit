@@ -42,7 +42,7 @@ pub(crate) use gh_auth::{GitHubAuthAdmission, GitHubAuthReceipt, GitHubAuthTicke
 pub(crate) use gh_auth::SourcePost as GitHubAuthSourcePost;
 #[path="supervisor_github_device.rs"]
 mod github_device;
-pub(crate) use github_device::{GitHubDeviceAdmission,GitHubDeviceReceipt,GitHubDeviceTicket,GitHubDeviceWait};
+pub(crate) use github_device::{GitHubDeviceAdmission,GitHubDeviceTicket,GitHubDeviceWait};
 pub(crate) use github_device::SourcePost as GitHubDeviceSourcePost;
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 use crate::installed_runtime::GitHubDeviceRuntimeSlots;

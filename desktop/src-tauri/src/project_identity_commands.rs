@@ -8,7 +8,7 @@ use crate::{
     project_identity_edit_protocol::{self as wire, Apply, Open, Prepare, Submission},
     protocol::{check_value, strict_json},
 };
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 fn raw(bytes: &[u8]) -> Result<Value, BridgeError> {

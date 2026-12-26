@@ -79,6 +79,7 @@ macro_rules! fixture_result {
         if let Some(observed) = $observed { observed.$method($result); }
     };
 }
+#[cfg(target_os = "linux")]
 macro_rules! gtk_fixture {
     ($call:expr, $kind:ident, $detail:expr) => {
         #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -240,6 +241,77 @@ fn set_capability(webview: Webview, capability: String, enabled: bool) -> Result
         .ok_or_else(BridgeError::invalid)?;
     cap.set(&root, enabled).map_err(|_| preferences_error())?;
     capability_settings(webview)
+}
+
+fn parse_window_theme(theme: &str) -> Result<Option<tauri::Theme>, BridgeError> {
+    match theme {
+        "light" => Ok(Some(tauri::Theme::Light)),
+        "dark" => Ok(Some(tauri::Theme::Dark)),
+        "system" => Ok(None),
+        _ => Err(BridgeError::new("invalid_request", "Unsupported window theme.")),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_linux_window_theme(window: &tauri::Window, prefer_dark: bool) {
+    use std::cell::RefCell;
+    use gtk::prelude::*;
+
+    thread_local! {
+        static DARK_MENU_CSS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    }
+    const DARK_MENU_STYLESHEET: &[u8] = b"\
+menubar, menu { background-color: #141414; background-image: none; color: #fafafa; }\
+menubar { box-shadow: inset 0 -1px #262626; border-bottom: 1px solid #262626; }\
+menubar > menuitem, menubar > menuitem > label, menu > menuitem, menu > menuitem > label { background-color: transparent; color: #fafafa; }\
+menubar > menuitem:hover, menubar > menuitem:selected, menu > menuitem:hover, menu > menuitem:selected { background-color: #262626; color: #ffffff; }\
+menubar > menuitem:hover > label, menubar > menuitem:selected > label, menu > menuitem:hover > label, menu > menuitem:selected > label { color: #ffffff; }\
+";
+
+    if !gtk::is_initialized_main_thread() {
+        return;
+    }
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(prefer_dark);
+    }
+    let Some(screen) = window.gtk_window().ok().and_then(|w| gtk::prelude::GtkWindowExt::screen(&w)) else {
+        return;
+    };
+    DARK_MENU_CSS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if prefer_dark {
+            if slot.is_none() {
+                let provider = gtk::CssProvider::new();
+                if provider.load_from_data(DARK_MENU_STYLESHEET).is_ok() {
+                    gtk::StyleContext::add_provider_for_screen(
+                        &screen,
+                        &provider,
+                        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                    );
+                    *slot = Some(provider);
+                }
+            }
+        } else if let Some(provider) = slot.take() {
+            gtk::StyleContext::remove_provider_for_screen(&screen, &provider);
+        }
+    });
+}
+
+#[tauri::command]
+fn set_window_theme(webview: Webview, theme: String) -> Result<(), BridgeError> {
+    edit_window(&webview)?;
+    let next = parse_window_theme(&theme)?;
+    let window = webview.window();
+    let _ = window.set_theme(next);
+    #[cfg(target_os = "linux")]
+    {
+        let prefer_dark = matches!(next, Some(tauri::Theme::Dark));
+        let window_for_main = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            apply_linux_window_theme(&window_for_main, prefer_dark);
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1316,6 +1388,67 @@ mod tool_acquisition_shell_tests {
         assert!(tool_acquisition_request_body(&InvokeBody::Raw(boundary)).is_err());
     }
 }
+
+#[cfg(test)]
+mod relay_dedup_shell_tests {
+    use super::{parse_window_theme, serialized_status_changed};
+    use crate::edit_protocol::{Capability, ConfigEditStatus, EditAvailability};
+    use crate::error::BridgeError;
+    use crate::github_workflow_edit_protocol::{WorkflowEditStatus, DOMAIN};
+
+    #[test]
+    fn window_theme_parser_is_closed_to_light_dark_and_system() {
+        assert_eq!(parse_window_theme("light"), Ok(Some(tauri::Theme::Light)));
+        assert_eq!(parse_window_theme("dark"), Ok(Some(tauri::Theme::Dark)));
+        assert_eq!(parse_window_theme("system"), Ok(None));
+        for rejected in ["", "auto", "Dark", "Light", " high-contrast"] {
+            assert_eq!(
+                parse_window_theme(rejected),
+                Err(BridgeError::new("invalid_request", "Unsupported window theme.")),
+            );
+        }
+    }
+
+    #[test]
+    fn edit_and_workflow_status_relay_suppresses_idle_duplicates_and_emits_changes() {
+        let capability = Capability { available: true, reason: EditAvailability::Available };
+        let mut config_sent = None;
+        let mut config = ConfigEditStatus {
+            schema_version: 1,
+            window_generation: "00000000000000000000000000000001".into(),
+            status_revision: 0,
+            capability: capability.clone(),
+            active: None,
+            last_terminal: None,
+        };
+        assert!(serialized_status_changed(&mut config_sent, &config));
+        assert!(!serialized_status_changed(&mut config_sent, &config));
+        config.status_revision = 1;
+        assert!(serialized_status_changed(&mut config_sent, &config));
+        assert!(!serialized_status_changed(&mut config_sent, &config));
+
+        let mut workflow_sent = None;
+        let mut workflow = WorkflowEditStatus {
+            schema_version: 1,
+            domain: DOMAIN,
+            window_generation: "00000000000000000000000000000001".into(),
+            status_revision: 0,
+            capability,
+            active: None,
+            last_terminal: None,
+        };
+        assert!(serialized_status_changed(&mut workflow_sent, &workflow));
+        assert!(!serialized_status_changed(&mut workflow_sent, &workflow));
+        workflow.status_revision = 2;
+        assert!(serialized_status_changed(&mut workflow_sent, &workflow));
+        assert!(!serialized_status_changed(&mut workflow_sent, &workflow));
+
+        let mut countdown_sent = None;
+        assert!(serialized_status_changed(&mut countdown_sent, &serde_json::json!({ "reviewRemainingMs": 5000 })));
+        assert!(serialized_status_changed(&mut countdown_sent, &serde_json::json!({ "reviewRemainingMs": 4900 })));
+        assert!(!serialized_status_changed(&mut countdown_sent, &serde_json::json!({ "reviewRemainingMs": 4900 })));
+    }
+}
 fn not_closing(state: &ShellState) -> Result<(), BridgeError> {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     { return state.document.not_quitting(); }
@@ -1590,11 +1723,11 @@ async fn release_version_observe(webview: Webview, request: tauri::ipc::Request<
 #[tauri::command]
 async fn metadata_text_observe(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<metadata_text_wire::Observation, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    let _window=edit_window(&webview)?;
     let body = request_body(&request)?;
     if request_body(&request)?.get("intent").and_then(Value::as_str)==Some("agent-metadata-text"){
         #[cfg(any(target_os="linux",target_os="macos"))]
-        {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_read(window,args.origin).await;}
+        {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_read(_window,args.origin).await;}
         #[cfg(not(any(target_os="linux",target_os="macos")))]
         return Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."));
     }
@@ -1891,7 +2024,7 @@ async fn revoke_agent_upload_key(webview:Webview,request:tauri::ipc::Request<'_>
 #[tauri::command]
 async fn agent_version_edit_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {
         let body=version_edit_agent_request_body(request.body())?;
@@ -1900,7 +2033,7 @@ async fn agent_version_edit_status(webview:Webview,request:tauri::ipc::Request<'
         let args=crate::asset_session::agent_version_edit::status_request(body)?;serde_json::to_value(state.document.agent_version_edit_status(args.as_ref())?).map_err(|_|BridgeError::protocol())
     }
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Version delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Version delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_version_edit_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -1929,11 +2062,11 @@ async fn revoke_agent_version_edit(webview:Webview,request:tauri::ipc::Request<'
 #[tauri::command]
 async fn agent_initialization_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Initialization delegation has no fixture admission."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=edit_commands::agent_initialization_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_initialization_status(q.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Initialization delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Initialization delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_initialization(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -1957,11 +2090,11 @@ async fn revoke_agent_initialization(webview:Webview,request:tauri::ipc::Request
 #[tauri::command]
 async fn agent_workflow_edit_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("WorkflowEdit delegation has no fixture admission."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=edit_commands::agent_workflow_edit_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_workflow_edit_status(q.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("WorkflowEdit delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("WorkflowEdit delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_workflow_edit(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -1985,11 +2118,11 @@ async fn revoke_agent_workflow_edit(webview:Webview,request:tauri::ipc::Request<
 #[tauri::command]
 async fn agent_configuration_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let origin=edit_commands::agent_configuration_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_configuration_status(origin.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_configuration_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2104,11 +2237,11 @@ async fn revoke_agent_metadata_images(webview:Webview,request:tauri::ipc::Reques
 #[tauri::command]
 async fn agent_metadata_text_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
-    let window=edit_window(&webview)?;
+    edit_window(&webview)?;
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let origin=metadata_text_commands::agent_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_metadata_text_status(origin.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,request,state);Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."))}
+    {let _=(request,state);Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_metadata_text_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2149,7 +2282,7 @@ async fn agent_version_reserve_review_status(webview:Webview,request:tauri::ipc:
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=crate::asset_session::decode_agent_version_reserve_review_status(raw)?;serde_json::to_value(state.document.agent_version_reserve_review_status(window,q.as_ref())?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,raw);Err(BridgeError::invalid())}
+    {let _=(window,raw,state);Err(BridgeError::invalid())}
 }
 #[tauri::command]
 async fn cancel_agent_version_reserve_review(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
@@ -2158,7 +2291,7 @@ async fn cancel_agent_version_reserve_review(webview:Webview,request:tauri::ipc:
     #[cfg(any(target_os="linux",target_os="macos"))]
     {let q=crate::asset_session::decode_agent_version_reserve_review_status(raw)?.ok_or_else(BridgeError::invalid)?;serde_json::to_value(state.document.cancel_agent_version_reserve_review(window,&q)?).map_err(|_|BridgeError::protocol())}
     #[cfg(not(any(target_os="linux",target_os="macos")))]
-    {let _=(window,raw);Err(BridgeError::invalid())}
+    {let _=(window,raw,state);Err(BridgeError::invalid())}
 }
 #[tauri::command]
 async fn allow_agent_version_reserve(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
@@ -2336,6 +2469,7 @@ async fn revoke_agent_git_remote(webview: Webview, request: tauri::ipc::Request<
 }
 // The largest action is the original bounded copied Doctor draft. RAW only;
 // Tauri JSON has already lost duplicate-field evidence and is not accepted.
+#[cfg(any(target_os="linux",target_os="macos"))]
 fn tool_setup_request_bytes<'a>(request:&'a tauri::ipc::Request<'_>)->Result<&'a [u8],BridgeError>{
     match request.body(){tauri::ipc::InvokeBody::Raw(bytes) if bytes.len()<=crate::environment_diagnostics_protocol::REQUEST_LIMIT=>Ok(bytes),_=>Err(BridgeError::invalid())}
 }
@@ -3076,7 +3210,7 @@ async fn version_reserve_status(webview: Webview, request: tauri::ipc::Request<'
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { Ok(state.document.version_reserve_status()) }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { Err(crate::version_reserve_protocol::unavailable()) }
+    { let _ = state; Err(crate::version_reserve_protocol::unavailable()) }
 }
 #[tauri::command]
 async fn version_reserve_review(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
@@ -3090,7 +3224,7 @@ async fn version_reserve_review(webview: Webview, request: tauri::ipc::Request<'
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { state.document.review_version_reservation(input).await }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = input; Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
+    { let _ = (input, state); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
 }
 #[tauri::command]
 async fn version_reserve_start(app: tauri::AppHandle, webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
@@ -3104,7 +3238,7 @@ async fn version_reserve_start(app: tauri::AppHandle, webview: Webview, request:
         state.document.reserve_version(&project_id, &review_id, &location).await
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = (app, project_id, review_id); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
+    { let _ = (app, project_id, review_id, state); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
 }
 #[tauri::command]
 async fn version_reserve_cancel(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
@@ -3114,7 +3248,7 @@ async fn version_reserve_cancel(webview: Webview, request: tauri::ipc::Request<'
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { state.document.cancel_version_reserve(&id) }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = id; Err(crate::version_reserve_protocol::unavailable()) }
+    { let _ = (id, state); Err(crate::version_reserve_protocol::unavailable()) }
 }
 #[tauri::command]
 async fn version_reserve_edit(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<ReleaseVersionEditStatus, BridgeError> {
@@ -3124,7 +3258,7 @@ async fn version_reserve_edit(webview: Webview, request: tauri::ipc::Request<'_>
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     { state.document.edit_reserved_version(&project_id, &reservation_id) }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { let _ = (project_id, reservation_id); Err(crate::version_reserve_protocol::unavailable()) }
+    { let _ = (project_id, reservation_id, state); Err(crate::version_reserve_protocol::unavailable()) }
 }
 
 fn git_read_command(name: &str, webview: &Webview, request: &tauri::ipc::Request<'_>) -> Result<crate::git_read_protocol::Command, BridgeError> {
@@ -3905,7 +4039,7 @@ async fn upload_key_status(webview: Webview, request: tauri::ipc::Request<'_>, s
         serde_json::to_value(state.document.upload_key_status(args)?).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
-    { let _ = request; Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
 async fn upload_key_prepare(webview: Webview, app: tauri::AppHandle, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, AssetError> {
@@ -3920,7 +4054,7 @@ async fn upload_key_prepare(webview: Webview, app: tauri::AppHandle, request: ta
         serde_json::to_value(result).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
-    { let _ = (app, request); Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (app, request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
 async fn upload_key_create(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, AssetError> {
@@ -3932,7 +4066,7 @@ async fn upload_key_create(webview: Webview, request: tauri::ipc::Request<'_>, s
         serde_json::to_value(state.document.create_upload_key(args)?).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
-    { let _ = request; Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 
 #[tauri::command]
@@ -3945,7 +4079,7 @@ async fn upload_key_recover(webview: Webview, request: tauri::ipc::Request<'_>, 
         serde_json::to_value(state.document.recover_upload_key(args)?).map_err(|_| AssetError::invalid())
     }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
-    { let _ = request; Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (request, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 
 #[tauri::command]
@@ -3956,7 +4090,7 @@ async fn vault_backup_export(webview: Webview, app: tauri::AppHandle, request: t
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     { state.document.choose_credential_backup_export(app, args.context_revision, args.record) }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-    { let _ = (app, args); Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (app, args, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
 async fn vault_backup_import(webview: Webview, app: tauri::AppHandle, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<AssetStatus, AssetError> {
@@ -3966,7 +4100,7 @@ async fn vault_backup_import(webview: Webview, app: tauri::AppHandle, request: t
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     { state.document.choose_credential_backup_import(app, args.context_revision) }
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-    { let _ = (app, args); Err(AssetError::new(Reason::UnsupportedPlatform)) }
+    { let _ = (app, args, state); Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 
 #[tauri::command]
@@ -4202,6 +4336,17 @@ struct ConfigurationAgentRelayGuard(crate::asset_session::DocumentBinding);
 #[cfg(any(target_os="linux",target_os="macos"))]
 impl Drop for ConfigurationAgentRelayGuard{fn drop(&mut self){self.0.agent_configuration_relay_lost();self.0.agent_initialization_relay_lost();self.0.agent_workflow_edit_relay_lost();self.0.agent_metadata_text_relay_lost();self.0.agent_metadata_images_relay_lost();}}
 
+fn serialized_status_changed<T: serde::Serialize>(sent: &mut Option<Vec<u8>>, status: &T) -> bool {
+    match serde_json::to_vec(status) {
+        Ok(bytes) if sent.as_deref() == Some(bytes.as_slice()) => false,
+        Ok(bytes) => {
+            *sent = Some(bytes);
+            true
+        }
+        Err(_) => true,
+    }
+}
+
 fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBinding, mut stop: watch::Receiver<bool>,
     #[cfg(any(target_os="linux",target_os="macos"))] reserve:Arc<crate::asset_session::ReserveRelay>,
     #[cfg(any(target_os="linux",target_os="macos"))] upload_key:Arc<crate::asset_session::UploadKeyRelay>) -> (tauri::async_runtime::JoinHandle<()>, oneshot::Sender<()>) {
@@ -4335,9 +4480,12 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
         let mut project_identity_revision = None;
         let mut diagnostics_revision = None;
         let mut github_preflight_revision = None;
-        // #66: these two statuses have no relay revision key; emit only when
-        // the serialized payload changes (subscribers read Status explicitly
-        // after subscribing, so suppressed duplicates carry no information).
+        // #66 / #186: these statuses have no relay revision key (or carry live
+        // review countdowns); emit only when the serialized payload changes
+        // (subscribers read Status explicitly after subscribing, so suppressed
+        // idle duplicates carry no information).
+        let mut edit_status_sent: Option<Vec<u8>> = None;
+        let mut workflow_edit_status_sent: Option<Vec<u8>> = None;
         let mut asset_status_sent: Option<Vec<u8>> = None;
         let mut github_connection_sent: Option<Vec<u8>> = None;
         let mut github_release_revision = None;
@@ -4494,7 +4642,9 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
             if let Ok(status) = edits.status() {
                 #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "macos-installed-observation", not(feature = "macos-installed-installer")))))]
                 if let Some(q) = app.try_state::<Arc<installed_observation::Observation>>() { q.edit_status(&status, &edits); }
-                let _ = app.emit_to(MAIN_WINDOW, EDIT_EVENT, &status);
+                if serialized_status_changed(&mut edit_status_sent, &status) {
+                    let _ = app.emit_to(MAIN_WINDOW, EDIT_EVENT, &status);
+                }
             }
             #[cfg(any(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "macos-installed-observation", not(feature = "macos-installed-installer")))), all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", feature = "windows-installed-observation", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer"), target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             if let Some(q) = app.try_state::<Arc<installed_observation::Observation>>() {
@@ -4504,7 +4654,9 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
             if let Ok(status) = edits.workflow_status() {
                 #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "macos-installed-observation", not(feature = "macos-installed-installer")))))]
                 if let Some(q) = app.try_state::<Arc<installed_observation::Observation>>() { q.workflow_status(&status, &edits); }
-                let _ = app.emit_to(MAIN_WINDOW, WORKFLOW_EDIT_EVENT, &status);
+                if serialized_status_changed(&mut workflow_edit_status_sent, &status) {
+                    let _ = app.emit_to(MAIN_WINDOW, WORKFLOW_EDIT_EVENT, &status);
+                }
             }
             // Public before/after text can be large. Emit metadata only when
             // original owner state changes, not on each 100ms observer tick.
@@ -6132,30 +6284,74 @@ fn builder() -> tauri::Builder<tauri::Wry> {
     });
     builder
         .menu(|app| {
-            use tauri::menu::{Menu, MenuItem, Submenu};
-            // A custom action, never the predefined Quit item: the existing
-            // main-window CloseRequested path alone owns confirmation/cleanup.
-            let quit = MenuItem::with_id(app, QUIT_MENU_ID, "Quit", true, Some("CmdOrCtrl+Q"))?;
-            let file = Submenu::with_items(app, "File", true, &[&quit])?;
-            let menu = Menu::with_items(app, &[&file])?;
             #[cfg(target_os = "macos")]
             {
-                use tauri::menu::PredefinedMenuItem;
-                // The custom File menu replaces Tauri's default menu. Retain
-                // standard AppKit responder-chain editing for native panels
-                // and web inputs; no renderer shortcut or clipboard access.
+                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
+                // Standard macOS Application menu as the first submenu, with a
+                // custom Quit action (never the predefined Quit item) so the
+                // existing main-window CloseRequested path alone owns
+                // confirmation/cleanup.
+                let about = PredefinedMenuItem::about(app, None, None)?;
+                let app_sep_1 = PredefinedMenuItem::separator(app)?;
+                let hide = PredefinedMenuItem::hide(app, None)?;
+                let hide_others = PredefinedMenuItem::hide_others(app, None)?;
+                let show_all = PredefinedMenuItem::show_all(app, None)?;
+                let app_sep_2 = PredefinedMenuItem::separator(app)?;
+                let quit = MenuItem::with_id(
+                    app,
+                    QUIT_MENU_ID,
+                    "Quit Mobile Release Kit",
+                    true,
+                    Some("CmdOrCtrl+Q"),
+                )?;
+                let app_menu = Submenu::with_items(
+                    app,
+                    "Mobile Release Kit",
+                    true,
+                    &[&about, &app_sep_1, &hide, &hide_others, &show_all, &app_sep_2, &quit],
+                )?;
+
+                // Retain standard AppKit responder-chain editing for native
+                // panels and web inputs; no renderer shortcut or clipboard access.
                 let undo = PredefinedMenuItem::undo(app, None)?;
                 let redo = PredefinedMenuItem::redo(app, None)?;
-                let separator = PredefinedMenuItem::separator(app)?;
+                let edit_sep = PredefinedMenuItem::separator(app)?;
                 let cut = PredefinedMenuItem::cut(app, None)?;
                 let copy = PredefinedMenuItem::copy(app, None)?;
                 let paste = PredefinedMenuItem::paste(app, None)?;
                 let select_all = PredefinedMenuItem::select_all(app, None)?;
-                let edit = Submenu::with_items(app, "Edit", true,
-                    &[&undo, &redo, &separator, &cut, &copy, &paste, &select_all])?;
-                menu.append(&edit)?;
+                let edit_menu = Submenu::with_items(
+                    app,
+                    "Edit",
+                    true,
+                    &[&undo, &redo, &edit_sep, &cut, &copy, &paste, &select_all],
+                )?;
+
+                let minimize = PredefinedMenuItem::minimize(app, None)?;
+                let maximize = PredefinedMenuItem::maximize(app, None)?;
+                let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
+                let window_sep = PredefinedMenuItem::separator(app)?;
+                let close_window = PredefinedMenuItem::close_window(app, None)?;
+                let window_menu = Submenu::with_id_and_items(
+                    app,
+                    WINDOW_SUBMENU_ID,
+                    "Window",
+                    true,
+                    &[&minimize, &maximize, &fullscreen, &window_sep, &close_window],
+                )?;
+                window_menu.set_as_windows_menu_for_nsapp()?;
+
+                Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])
             }
-            Ok(menu)
+            #[cfg(not(target_os = "macos"))]
+            {
+                use tauri::menu::{Menu, MenuItem, Submenu};
+                // A custom action, never the predefined Quit item: the existing
+                // main-window CloseRequested path alone owns confirmation/cleanup.
+                let quit = MenuItem::with_id(app, QUIT_MENU_ID, "Quit", true, Some("CmdOrCtrl+Q"))?;
+                let file = Submenu::with_items(app, "File", true, &[&quit])?;
+                Menu::with_items(app, &[&file])
+            }
         })
         .on_menu_event(|app, event| {
             if event.id().as_ref() != QUIT_MENU_ID { return; }
@@ -6453,7 +6649,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             }
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
                 tauri::generate_handler![
-            github_account_action, github_account_connect, capability_settings, set_capability,
+            github_account_action, github_account_connect, capability_settings, set_capability, set_window_theme,
             retained_data_preview, retained_data_remove, direct_store_delivery,
             app_info, application_read_status, allow_application_read, revoke_application_read,
             allow_agent_identity_action, agent_identity_action_status, revoke_agent_identity_action,

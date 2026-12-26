@@ -70,6 +70,7 @@ const MAX_ITEM_FIELDS: usize = 200;
 const MAX_STRING_CHARS: usize = 16_384;
 const MAX_WIRE_NODES: usize = 4096;
 const MAX_WIRE_DEPTH: usize = 16;
+#[cfg(feature = "desktop-shell")]
 const MAIN_WINDOW: &str = "main";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +136,7 @@ impl SealedRuntime {
         Ok(Self { python, bootstrap, core, cwd })
     }
 
+    #[cfg(test)]
     pub(crate) fn cwd(&self) -> &Path { &self.cwd }
 }
 

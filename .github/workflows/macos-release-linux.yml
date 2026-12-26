@@ -9,7 +9,7 @@ name: macOS release on Linux
 # a job runs when the commit message or `stages` names it):
 #   [compile]        cross-compile every shipping native component (aarch64), unsigned, check each Mach-O.
 #   [compile-x86_64] cross-compile every shipping native component (x86_64 Intel + universal uninstaller),
-#                    unsigned, on ubuntu-24.04 via darwinkit@v1.2.3 and validate every Mach-O.
+#                    unsigned, on ubuntu-24.04 via darwinkit@v1.2.4 and validate every Mach-O.
 #   [suppliers]      produce the signed supplier inputs (Android support today) with rcodesign
 #               and the Developer ID Application identity (environment macos-developer-id).
 #   [cpython]   cross-build the static CPython supplier on ubuntu; a macos-26 job only executes
@@ -93,7 +93,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IOL_SHA: 8eff66f98f3f122127773d86699d004a95bf9f54 # v1.2.3
+  IOL_SHA: 7b48994b85c49e68575f9309c232e8ae1ef37455 # v1.2.4
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'

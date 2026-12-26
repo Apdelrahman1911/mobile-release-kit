@@ -225,7 +225,7 @@ html { scroll-padding-top: 68px; }
 .shell-theme { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 2px; border: 1px solid var(--shell-border); border-radius: 8px; background: var(--shell-surface); }
 .shell-theme button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 26px; padding: 0 3px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--shell-subtle); font-size: 11px; font-weight: 620; }
 .shell-theme button:hover { background: var(--shell-hover); color: var(--shell-text); }
-.shell-theme button[aria-pressed="true"] { border-color: var(--shell-accent-line); background: var(--shell-accent-soft); color: var(--shell-accent-strong); }
+.shell-theme button[aria-checked="true"] { border-color: var(--shell-accent-line); background: var(--shell-accent-soft); color: var(--shell-accent-strong); }
 .shell-theme button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .shell-footer-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; color: var(--shell-subtle); font-size: 11px; line-height: 1.4; }

@@ -190,11 +190,6 @@ pub(crate) struct RecordSections<'a> {
 }
 #[derive(Clone, Copy)]
 pub(crate) enum RecordRole { Wrap, Descriptor, Payload }
-impl RecordRole {
-    pub(crate) fn aad_role(self) -> &'static [u8] {
-        match self { Self::Wrap => b"wrap\0", Self::Descriptor => b"descriptor\0", Self::Payload => b"payload\0" }
-    }
-}
 
 /// Descriptor DATA is decoded only by the authenticated crypto path. Keeping
 /// this decoder private to the crate does not by itself authenticate its input.

@@ -627,24 +627,6 @@ impl ConnectionState {
             binding: binding.into(),
         })
     }
-    pub(crate) fn dispatch_capture_current(
-        &self,
-        capture: &Capture,
-        edit: &SavedEditGuard<'_>,
-        stamp: &SavedEditStamp,
-        now: Instant,
-    ) -> bool {
-        edit.matches(stamp)
-            && self
-                .dispatch_capture(
-                    capture.input.clone(),
-                    capture.generation,
-                    &capture.root,
-                    &capture.binding,
-                    now,
-                )
-                .is_ok_and(|c| c == *capture)
-    }
 }
 #[path = "github_remote_setup_delegation.rs"]
 pub(crate) mod remote_setup;

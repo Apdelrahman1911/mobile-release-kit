@@ -160,6 +160,7 @@ export function appIconUrl(app: AscItem | null | undefined): string | null {
 }
 
 export function appMonogram(app: AscItem | null | undefined): string {
+  if (!app) return 'A';
   const name = appName(app).trim();
   const first = [...name][0];
   return first ? first.toUpperCase() : 'A';

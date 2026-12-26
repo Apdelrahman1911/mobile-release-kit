@@ -172,7 +172,7 @@ pub(crate) use git_read::GitReadGate;
 #[cfg_attr(not(any(target_os="linux",target_os="macos")),path="asset_session_git_local_unavailable.rs")]
 mod git_local;
 pub(crate) use git_local::GitLocalGate;
-pub(crate) use gh_auth::{GitHubDeviceGoGate, GitHubAuthGoGate, GitHubAuthRequest, GitHubAuthStatus, GitHubAuthConnectionHold, GitHubAuthCustody};
+pub(crate) use gh_auth::{GitHubDeviceGoGate, GitHubAuthGoGate, GitHubAuthConnectionHold, GitHubAuthCustody};
 #[path = "asset_session_github_publication.rs"]
 mod github_publication;
 pub(crate) use github_publication::GitHubPublicationGoGate;
@@ -3066,7 +3066,7 @@ fn allocation_conflict_gate(lookup_held:bool,secret_original_pending:bool)->Resu
     Ok(())
 }
 fn passive_document_gate(state: &DocumentState) -> Result<(), BridgeError> {
-    if (version_allocation::pending(state) || version_enrollment::pending(state)) { return Err(BridgeError::new("busy", "Finish the original saved-source inspection first.")); }
+    if version_allocation::pending(state) || version_enrollment::pending(state) { return Err(BridgeError::new("busy", "Finish the original saved-source inspection first.")); }
     if state.maintenance.closed() { return Err(macos_maintenance::unavailable()); }
     passive_document_state_gate(state)
 }
@@ -4446,11 +4446,11 @@ impl DocumentBinding {
                 }
             }
             if self.inner.bridge.diagnostics.disabled() { return Err(AssetError::new(Reason::CleanupUnknown)); }
-            if (self.inner.bridge.preflight.disabled() || (((self.inner.bridge.local_store.disabled() || self.inner.bridge.apple_provisioning.disabled()) || ((self.inner.bridge.local_store_prepare.disabled() || self.inner.bridge.local_store_reconcile.disabled()) || self.inner.bridge.local_store_execute.disabled())) || self.inner.bridge.local_history.disabled())) { return Err(AssetError::new(Reason::CleanupUnknown)); }
-            if (self.inner.bridge.android_build.disabled() || (self.inner.bridge.project_recovery.disabled() || (self.inner.bridge.ios_archive.disabled() || (self.inner.bridge.artifact_inspection.disabled() || (self.inner.bridge.tool_acquisition.disabled() || self.inner.bridge.upload_key.disabled()))))) { return Err(AssetError::new(Reason::CleanupUnknown)); }
+            if self.inner.bridge.preflight.disabled() || (((self.inner.bridge.local_store.disabled() || self.inner.bridge.apple_provisioning.disabled()) || ((self.inner.bridge.local_store_prepare.disabled() || self.inner.bridge.local_store_reconcile.disabled()) || self.inner.bridge.local_store_execute.disabled())) || self.inner.bridge.local_history.disabled()) { return Err(AssetError::new(Reason::CleanupUnknown)); }
+            if self.inner.bridge.android_build.disabled() || (self.inner.bridge.project_recovery.disabled() || (self.inner.bridge.ios_archive.disabled() || (self.inner.bridge.artifact_inspection.disabled() || (self.inner.bridge.tool_acquisition.disabled() || self.inner.bridge.upload_key.disabled())))) { return Err(AssetError::new(Reason::CleanupUnknown)); }
             if self.inner.bridge.diagnostics.stopping() { return Err(AssetError::new(Reason::Shutdown)); }
-            if (self.inner.bridge.preflight.stopping() || (((self.inner.bridge.local_store.stopping() || self.inner.bridge.apple_provisioning.stopping()) || ((self.inner.bridge.local_store_prepare.stopping() || self.inner.bridge.local_store_reconcile.stopping()) || self.inner.bridge.local_store_execute.stopping())) || self.inner.bridge.local_history.stopping())) { return Err(AssetError::new(Reason::Shutdown)); }
-            if (self.inner.bridge.android_build.stopping() || (self.inner.bridge.project_recovery.stopping() || (self.inner.bridge.ios_archive.stopping() || (self.inner.bridge.artifact_inspection.stopping() || (self.inner.bridge.tool_acquisition.stopping() || self.inner.bridge.upload_key.stopping()))))) { return Err(AssetError::new(Reason::Shutdown)); }
+            if self.inner.bridge.preflight.stopping() || (((self.inner.bridge.local_store.stopping() || self.inner.bridge.apple_provisioning.stopping()) || ((self.inner.bridge.local_store_prepare.stopping() || self.inner.bridge.local_store_reconcile.stopping()) || self.inner.bridge.local_store_execute.stopping())) || self.inner.bridge.local_history.stopping()) { return Err(AssetError::new(Reason::Shutdown)); }
+            if self.inner.bridge.android_build.stopping() || (self.inner.bridge.project_recovery.stopping() || (self.inner.bridge.ios_archive.stopping() || (self.inner.bridge.artifact_inspection.stopping() || (self.inner.bridge.tool_acquisition.stopping() || self.inner.bridge.upload_key.stopping())))) { return Err(AssetError::new(Reason::Shutdown)); }
             if self.inner.bridge.diagnostics.busy() || (self.inner.bridge.preflight.busy() || (((self.inner.bridge.local_store.busy() || self.inner.bridge.apple_provisioning.busy()) || ((self.inner.bridge.local_store_prepare.busy() || self.inner.bridge.local_store_reconcile.busy()) || self.inner.bridge.local_store_execute.busy())) || self.inner.bridge.local_history.busy())) || (self.inner.bridge.android_build.busy() || (self.inner.bridge.project_recovery.busy() || (self.inner.bridge.ios_archive.busy() || (self.inner.bridge.artifact_inspection.busy() || (self.inner.bridge.tool_acquisition.busy() || preparation.is_none() && self.inner.bridge.upload_key.busy()))))) {
                 return Err(AssetError::new(Reason::Busy));
             }
@@ -4555,7 +4555,7 @@ impl DocumentBinding {
     // Only the retained gh-auth original uses this companion to avoid treating
     // its OWN pending capture as unrelated new-work admission.
     fn github_base_gate(&self, state: &DocumentState) -> GitHubReason {
-        if (version_allocation::pending(state) || version_enrollment::pending(state)) { return GitHubReason::Busy; }
+        if version_allocation::pending(state) || version_enrollment::pending(state) { return GitHubReason::Busy; }
         if state.maintenance.closed() { return GitHubReason::Busy; }
         if state.unknown || state.exhausted || self.inner.bridge.supervisor.disabled() || self.inner.bridge.edits.disabled()
             || self.inner.bridge.diagnostics.disabled() || (self.inner.bridge.preflight.disabled() || (((self.inner.bridge.local_store.disabled() || self.inner.bridge.apple_provisioning.disabled()) || ((self.inner.bridge.local_store_prepare.disabled() || self.inner.bridge.local_store_reconcile.disabled()) || self.inner.bridge.local_store_execute.disabled())) || self.inner.bridge.local_history.disabled()))
@@ -5211,9 +5211,9 @@ impl DocumentBinding {
         if changed { self.bump(state); }
     }
     fn snapshot(&self, state: &DocumentState) -> AssetStatus {
-        let mut status = Self::status_data_modes(state, self.native_qualified(), self.persistence_qualified());
+        let status = Self::status_data_modes(state, self.native_qualified(), self.persistence_qualified());
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-        vault::backup_desktop::project(self, state, &mut status);
+        let status = { let mut status = status; vault::backup_desktop::project(self, state, &mut status); status };
         status
     }
     // A projection of retained DATA only. This Boolean is never native
@@ -5602,11 +5602,13 @@ async fn child(owner: &Arc<OriginalWork>, job: ChildJob) -> Result<ChildEnd, Rea
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     let fixture_kind = match &job { ChildJob::Probe { .. } => 1, ChildJob::Tokens => 2, ChildJob::Capture { .. } => 3, ChildJob::ProjectPath { .. } => 4, ChildJob::Vault(_) => 5, ChildJob::KeyringProvider { .. } => 6, ChildJob::Images { .. } => 7, ChildJob::Installation => 8 };
     let mut book = owner.child.lock().await;
-    let mut failed_cleanup = false;
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-    if book.handle.is_none() && book.receipt == JoinReceipt::Failed && matches!(&job, ChildJob::Vault(vault::Child::Release)) {
-        failed_cleanup = vault::retain_failed_child_for_release(owner);
-    }
+    let failed_cleanup = book.handle.is_none()
+        && book.receipt == JoinReceipt::Failed
+        && matches!(&job, ChildJob::Vault(vault::Child::Release))
+        && vault::retain_failed_child_for_release(owner);
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    let failed_cleanup = false;
     if book.handle.is_some() || !matches!(book.receipt, JoinReceipt::New | JoinReceipt::Returned) && !failed_cleanup { return Err(Reason::CleanupUnknown); }
     if owner.interrupted() && !cleanup_child(&job) && !key_preservation_child(owner, &job) { return Err(Reason::UserCancelled); }
     // Reciprocal to lookup_memory::enter: retain this exact child mutex while
@@ -5951,9 +5953,10 @@ impl DocumentBinding {
         self.reconcile_checked_published(evidence_family,installation_id,publisher.as_mut());
         if let Some(publisher)=publisher{finish_registration_publisher(publisher);}
         if evidence_family.is_none() && installation_id.is_none(){
-            let mut state=self.lock();self.reconcile_android_registration_locked(&state);
             #[cfg(all(target_os="macos",target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"),not(feature="macos-android-registration-helper")))]
-            {self.reconcile_macos_removal_locked(&mut state);self.reconcile_macos_maintenance_locked(&mut state);}
+            { let mut state=self.lock();self.reconcile_android_registration_locked(&state); self.reconcile_macos_removal_locked(&mut state);self.reconcile_macos_maintenance_locked(&mut state); }
+            #[cfg(not(all(target_os="macos",target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"),not(feature="macos-android-registration-helper"))))]
+            { let state=self.lock();self.reconcile_android_registration_locked(&state); }
         }
     }
     fn reconcile_checked_published(&self,evidence_family:Option<bool>,installation_id:Option<u32>,
@@ -6561,7 +6564,7 @@ fn restore_failed_install_retirement(state: &mut DocumentState, _owner: &Arc<Ori
 
 #[cfg(feature = "desktop-shell")]
 impl DocumentBinding {
-    fn install(&self, state: &mut DocumentState, mut slot: Slot, job: Job) -> Result<oneshot::Sender<()>, AssetError> {
+    fn install(&self, state: &mut DocumentState, slot: Slot, job: Job) -> Result<oneshot::Sender<()>, AssetError> {
         // Every caller also has its real reciprocal admission check. Keep the
         // path original nonreplaceable here even if a future caller omits one;
         // an absent path slot in its invoke waiter then implies known settlement.
@@ -6585,7 +6588,7 @@ impl DocumentBinding {
         // session/lease. Their raw allowance already charges retained vault
         // DATA without attaching or consuming the vault's use authority.
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-        if !slot.operation.images() && !slot.operation.installation() { vault::attach_asset_slot(state, &mut slot)?; }
+        let slot = { let mut slot = slot; if !slot.operation.images() && !slot.operation.installation() { vault::attach_asset_slot(state, &mut slot)?; } slot };
         settle_evidence_status(state);
         installation::remember(state);
         let owner = slot.owner.clone();
@@ -6637,10 +6640,10 @@ impl DocumentBinding {
         let context = self.current_context(&mut state, args.context_revision)?;
         session_kind_gate(&context, args.kind)?;
         let target = target(&state, args.replacement, args.kind)?;
-        let mut roster = self.registry_result(&mut state, self.inner.bridge.native_roster(), None)?;
+        let roster = self.registry_result(&mut state, self.inner.bridge.native_roster(), None)?;
         if roster.generation != context.registry_generation { return Err(AssetError::new(Reason::ContextStale)); }
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-        if let Some(vault) = vault::physical_root(&state) { roster.roots.push(vault); }
+        let roster = { let mut roster = roster; if let Some(vault) = vault::physical_root(&state) { roster.roots.push(vault); } roster };
         let id = self.next_operation(&mut state)?;
         let owner = OriginalWork::new(id, true, Arc::downgrade(&self.inner));
         let mut slot = Slot::new(owner, Operation::ChooseFile, Some(context), target.clone(), None);
@@ -10416,17 +10419,17 @@ pub(crate) use vault::installed_backup_observation::Trace as InstalledUploadBack
 
 fn windows_compatible_profile_current_slot(slot:&Slot,sources:&Arc<vault::profile_sources::AppleProfileSources>)->bool {
 #[cfg(any(target_os="linux",target_os="macos"))] {apple_profile::current_slot(slot,sources)}
-#[cfg(not(any(target_os="linux",target_os="macos")))] {match **sources {}}
+#[cfg(not(any(target_os="linux",target_os="macos")))] {let _ = slot; match **sources {}}
 }
 fn windows_compatible_key_current_slot(slot:&Slot,sources:&Arc<vault::key_sources::AppleKeySources>)->bool {
 #[cfg(any(target_os="linux",target_os="macos"))] {apple_key::current_slot(slot,sources)}
-#[cfg(not(any(target_os="linux",target_os="macos")))] {match **sources {}}
+#[cfg(not(any(target_os="linux",target_os="macos")))] {let _ = slot; match **sources {}}
 }
 #[cfg(not(any(target_os="linux",target_os="macos")))]
 impl OriginalWork {
  pub(crate) fn request_apple_profile_stop(&self) { self.stop(); }
- pub(crate) fn apple_profile_source_checked(&self,parent:&crate::saved_command_owner::AppleProfileSession)->bool {false}
- pub(crate) fn apple_key_source_checked(&self,parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
- pub(crate) fn apple_key_before_pending_checked(&self,parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
- pub(crate) fn apple_p12_before_pending_checked(&self,parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
+ pub(crate) fn apple_profile_source_checked(&self,_parent:&crate::saved_command_owner::AppleProfileSession)->bool {false}
+ pub(crate) fn apple_key_source_checked(&self,_parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
+ pub(crate) fn apple_key_before_pending_checked(&self,_parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
+ pub(crate) fn apple_p12_before_pending_checked(&self,_parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
 }

@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     apple_provisioning_journal::{
-        P12Assembly, P12Disposition, P12JournalAck, P12OriginalReservation, P12OutputMetadata,
+        P12Assembly, P12JournalAck, P12OriginalReservation, P12OutputMetadata,
         P12SaveIntent,
     },
     asset_commands::AppleP12Password,

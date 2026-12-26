@@ -956,7 +956,7 @@ main button:not([class]) { display: inline-flex; align-items: center; gap: 6px; 
 main button:not([class]):hover:not(:disabled) { background: var(--c-f7faf9); border-color: var(--c-c7d7d2); }
 main button:not([class]):disabled { background: var(--c-f5f7f8); color: var(--c-9aa5aa); border-color: var(--c-e5eaed); box-shadow: none; }
 main select:not([class]) { min-height: 36px; margin: 0; padding: 7px 10px; border: 1px solid var(--mrk-input); border-radius: 8px; background: var(--mrk-card); color: var(--mrk-foreground); font-size: 13px; line-height: 1.45; max-width: 100%; box-shadow: 0 1px 1px rgb(0 0 0 / .03); }
-main input[type="checkbox"]:not([class]) { width: 16px; height: 16px; margin: 0 8px 0 0; accent-color: var(--mrk-primary); vertical-align: -3px; }
+:where(main input[type="checkbox"]:not([class])) { width: 16px; height: 16px; margin: 0 8px 0 0; accent-color: var(--mrk-primary); vertical-align: -3px; }
 main details.card > summary { cursor: pointer; font-size: 16px; font-weight: 600; color: var(--ink); }
 main details.card[open] > summary { margin-bottom: 12px; }
 .tech-details { margin: 12px 0; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; background: var(--subtle); }

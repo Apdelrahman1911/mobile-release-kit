@@ -25,7 +25,7 @@ mod google;
 // not change inspect/FileObservation/SafeAssessment or establish Apple trust.
 pub(crate) use apple::provisioning_certificate::{
     inspect_certificate_candidate, inspect_distribution_certificate_candidate,
-    CertificateCandidateFailure, UntrustedCertificateCandidate,
+    CertificateCandidateFailure,
 };
 
 const JKS_LIMIT: usize = 32 * 1024 * 1024;

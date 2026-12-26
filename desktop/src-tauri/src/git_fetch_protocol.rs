@@ -6,7 +6,6 @@ use crate::{git_read_protocol as read, github_connection_protocol as github, pro
 use serde::{Deserialize, Serialize};
 
 pub(crate) const FILE_LIMIT: u64 = 32 * 1024 * 1024;
-pub(crate) const STAGING_RESERVE: usize = 80 * 1024 * 1024;
 pub(crate) const ACTION_KEYS: &[&str] = &[
     "kind",
     "expectedRevision",

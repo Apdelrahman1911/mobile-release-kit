@@ -262,14 +262,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up darwinkit toolchain (rcodesign and LLVM cross tools)
-        uses: ios-linux/darwinkit/actions/setup-toolchain@8eff66f98f3f122127773d86699d004a95bf9f54 # v1.2.3
+        uses: ios-linux/darwinkit/actions/setup-toolchain@7b48994b85c49e68575f9309c232e8ae1ef37455 # v1.2.4
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
           install_rcodesign: 'true'
           install_packaging_tools: 'false'
       - name: Set up Apple CLT MacOSX.sdk on Linux
-        uses: ios-linux/darwinkit/actions/setup-apple-sdk@8eff66f98f3f122127773d86699d004a95bf9f54 # v1.2.3
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@7b48994b85c49e68575f9309c232e8ae1ef37455 # v1.2.4
         with:
           platform: macos
           sdk_mode: apple-clt

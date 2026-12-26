@@ -468,6 +468,10 @@ export function createNativeApi(mode: Exclude<BridgeMode, 'preview'>, invoke: Na
       revoke: () => call<unknown>('revoke_application_read', {}),
     }) : undefined,
     appInfo: () => call<AppInfo>('app_info'),
+    setWindowTheme: async (theme) => {
+      if (mode !== 'native' || (theme !== 'light' && theme !== 'dark' && theme !== 'system')) return;
+      try { await invoke<void>('set_window_theme', { theme }); } catch { /* best-effort OS chrome sync */ }
+    },
     revealInstallation: async () => {
       try {
         if (mode !== 'native') throw { code: 'installation_reveal_unavailable' };

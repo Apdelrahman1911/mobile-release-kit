@@ -28,7 +28,7 @@ impl AppleProfileNativeJoined {
 
 use super::*;
 use crate::{
-    apple_provisioning_journal::{ProfileJournalAck, ProfileSaveState, ProfileUpdate},
+    apple_provisioning_journal::{ProfileJournalAck, ProfileSaveState},
     apple_provisioning_protocol as wire,
     asset_commands::Reason as AssetReason,
     asset_session::{AppleProfileDestination, OriginalWork},
@@ -603,7 +603,7 @@ pub(super) fn bind_request(owner: &Session, bytes: &[u8]) -> Result<(), BridgeEr
 }
 
 pub(super) async fn wait_source(
-    inner: &Arc<Inner>,
+    _inner: &Arc<Inner>,
     owner: &Arc<Session>,
 ) -> Result<(), BridgeError> {
     let Some(profile) = owner.apple_profile.get() else {

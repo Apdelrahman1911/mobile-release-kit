@@ -4,7 +4,7 @@ Since Desktop 0.2.14, every macOS release artifact is built, signed, notarized a
 
 ## Toolchain
 
-- [`ios-linux/darwinkit`](https://github.com/ios-linux/darwinkit) (`v1.2.3`), pinned by commit (`IOL_SHA`):
+- [`ios-linux/darwinkit`](https://github.com/ios-linux/darwinkit) (`v1.2.4`), pinned by commit (`IOL_SHA`):
   - `setup-toolchain` (cargo-zigbuild, rcodesign, packaging tools);
   - `setup-apple-sdk` with `sdk_mode: apple-clt` (Apple CLT `MacOSX.sdk`; the license is accepted in the workflow).
 - `rcodesign` handles Developer ID code signing (hardened runtime), Installer signing of flat packages, signing of UDIF images, notary submission and stapling.

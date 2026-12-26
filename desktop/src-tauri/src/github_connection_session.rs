@@ -3,9 +3,11 @@
 //! mailbox receipt releases an active read; a reply or Unknown never does.
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::asset_session::{GitHubAuthConnectionHold, GitHubAuthCustody};
-use crate::{error::BridgeError, github_connection_protocol::{self as wire, Account, Automation,
+#[cfg(test)]
+use crate::github_connection_protocol::{self as wire, Account, Automation, Repository};
+use crate::{error::BridgeError, github_connection_protocol::{
     Capability, ConnectTokenArgs, DeviceLogin, Fact, FactState, GitHubReadControl, GitHubReadFacts,
-    GitHubReadOutcome, Operation, OperationKind, Phase, Reason, Repository, Session, SessionState,
+    GitHubReadOutcome, Operation, OperationKind, Phase, Reason, Session, SessionState,
     Status, UnobservedFacts}, supervisor::{GitHubReadReceipt, GitHubReadTicket, Supervisor}};
 
 // Historical development entry stays closed. The separate normal installed

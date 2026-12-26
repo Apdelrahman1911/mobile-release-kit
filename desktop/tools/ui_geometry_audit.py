@@ -276,6 +276,20 @@ def run_audit(ui, out_dir: Path) -> dict:
             ui.click('[role="tabpanel"] button', "1. Run preflight")
             time.sleep(0.15)
             capture(ui, out_dir, f"{slug}--direct-delivery-asc", findings, screenshot=True)
+            selected_ipa = ui.read("""
+                const sel = [...document.querySelectorAll('[role="tabpanel"] select')]
+                  .find(s => [...s.options].some(o => o.value === 'ipa-build-upload'));
+                if (!sel) return false;
+                const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+                setter.call(sel, 'ipa-build-upload');
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                return sel.value === 'ipa-build-upload';
+            """)
+            if selected_ipa:
+                time.sleep(0.15)
+                ui.click('[role="tabpanel"] button', "1. Run preflight")
+                time.sleep(0.15)
+                capture(ui, out_dir, f"{slug}--direct-delivery-asc-ipa", findings, screenshot=True)
 
         # Exercise ProgressiveDisclosure expansion on Build tools & Project settings
         if page in ("Build tools", "Project settings"):

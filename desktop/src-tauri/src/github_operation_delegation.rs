@@ -1,7 +1,7 @@
 //! Private inputs for the three ORIGINAL owners, not another executor. The
 //! captured PR text is one immutable Arc; service/CLI rows contain only hashes.
 use super::*;
-use crate::{asset_source::RegisteredRoot, edit_owner::SavedEditGuard,
+use crate::{asset_source::RegisteredRoot,
     github_repository_create_protocol as repository, github_pull_request_protocol as pr,
     github_actions_retry_protocol as retry};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
