@@ -996,18 +996,33 @@ impl Prerequisites {
                 metadata_profile: MetadataObservationProfile::Ordinary }); self.paths.len() - 1
         };
         self.admit_path(index, runtime_depth.map(|root| managed_runtime_scope(0, root)))?;
-        for (position, name) in components.iter().enumerate() {
+        let mut position = 0;
+        while position < components.len() {
             let parent = index; let parent_slot = self.paths[parent].original.index;
-            let child_kind = if position + 1 == components.len() { kind } else { FileKind::Directory };
-            let metadata_profile = if position + 1 == components.len() { final_profile } else { MetadataObservationProfile::Ordinary };
+            let msix_local_packages = !protected && self.package_sid.is_some()
+                && position + 1 < components.len()
+                && components[position].eq_ignore_ascii_case("Local")
+                && components[position + 1].eq_ignore_ascii_case("Packages");
+            let step = if msix_local_packages { 2 } else { 1 };
+            let open_name = if msix_local_packages {
+                format!("{}\\{}", components[position], components[position + 1])
+            } else {
+                components[position].clone()
+            };
+            let child_kind = if position + step == components.len() { kind } else { FileKind::Directory };
+            let metadata_profile = if position + step == components.len() { final_profile } else { MetadataObservationProfile::Ordinary };
             index = if let Some(index) = self.paths.iter().position(|entry| self.native.slot(entry.original.index)
-                .is_ok_and(|slot| slot.parent == Some(parent_slot) && slot.name == wide(name))) {
+                .is_ok_and(|slot| slot.parent == Some(parent_slot) && slot.name == wide(&open_name))) {
                 self.probe.at(ProbeStage::ChildMetadata, None, protected, &self.native);
                 self.probe.mapped(self.paths[index].matches_profile(child_kind, metadata_profile), &self.native, refusal)?;
                 index
             } else {
                 self.probe.at(ProbeStage::ChildOpen, None, protected, &self.native);
-                let result = self.native.open_child(&self.paths[parent].original, name, child_kind);
+                let result = if msix_local_packages {
+                    self.native.open_msix_local_packages(&self.paths[parent].original, &components[position], &components[position + 1])
+                } else {
+                    self.native.open_child(&self.paths[parent].original, &components[position], child_kind)
+                };
                 let original = self.probe.mapped(result, &self.native, refusal)?;
                 self.probe.at(ProbeStage::ChildMetadata, None, protected, &self.native);
                 let result = observe_path_metadata(&mut self.native, &original, metadata_profile);
@@ -1018,7 +1033,8 @@ impl Prerequisites {
                 }
                 self.paths.push(PathOriginal { original, metadata, runtime_scope: None, metadata_profile }); self.paths.len() - 1
             };
-            self.admit_path(index, runtime_depth.map(|root| managed_runtime_scope(position + 1, root)))?;
+            self.admit_path(index, runtime_depth.map(|root| managed_runtime_scope(position + step, root)))?;
+            position += step;
         }
         self.probe.at(ProbeStage::MappingAfter, None, protected, &self.native);
         let result = self.native.mapping(&drive);

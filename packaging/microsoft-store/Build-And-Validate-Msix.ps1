@@ -336,14 +336,30 @@ public static class MrkMsixQuitDialog {
             $capsOk = $logNow -match 'MRK_DESKTOP_CAPABILITIES=available'
             $catOk = $logNow -match 'MRK_DESKTOP_CATALOGUE=returned'
             if ($hookOk -and $capsOk -and $catOk) { break }
+            if ($logNow -match 'could not be admitted|could not initialize safely|requires an ordinary|requires the current interactive|WebView2.*not supported') { break }
             Start-Sleep -Milliseconds 500
             $guiProc.Refresh()
         }
         $guiErr = (Read-SharedText $guiLog).Trim()
-        if ($guiProc.HasExited) { throw "MSIX desktop shell exited during IPC bootstrap (exit=$($guiProc.ExitCode)): $guiErr" }
-        if (!($hookOk -and $capsOk -and $catOk)) {
-            $guiProc.Kill()
-            throw "MSIX desktop shell IPC bootstrap incomplete (hook=$hookOk caps=$capsOk cat=$catOk): $guiErr"
+        if ($guiProc.HasExited -or !($hookOk -and $capsOk -and $catOk)) {
+            if (!$guiProc.HasExited) { $guiProc.Kill() }
+            $aclDiag = @()
+            foreach ($p in @(
+                (Join-Path $stdProfile 'AppData\Local'),
+                (Join-Path $stdProfile 'AppData\Local\Packages'),
+                (Join-Path $stdProfile "AppData\Local\Packages\$pfn"),
+                $stdLocalState
+            )) {
+                if (Test-Path -LiteralPath $p) {
+                    $aclOut = (& icacls.exe $p 2>&1) -join '; '
+                    $aclDiag += "$p => $aclOut"
+                } else {
+                    $aclDiag += "$p => MISSING"
+                }
+            }
+            $aclSummary = $aclDiag -join ' | '
+            if ($guiProc.HasExited) { throw "MSIX desktop shell exited during IPC bootstrap (exit=$($guiProc.ExitCode)): $guiErr [ACL: $aclSummary]" }
+            throw "MSIX desktop shell IPC bootstrap incomplete (hook=$hookOk caps=$capsOk cat=$catOk): $guiErr [ACL: $aclSummary]"
         }
 
         # Request normal close and confirm the shipped Quit dialog.

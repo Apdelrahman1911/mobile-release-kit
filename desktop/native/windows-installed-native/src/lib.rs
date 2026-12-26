@@ -1160,6 +1160,28 @@ impl NativeBook {
         self.call(Call::Open(original.index), null_mut(), Vec::new())?;
         self.noninherited(original.index)?; Ok(original)
     }
+    /// Traverses `Local\Packages` directly from the verified `AppData` handle
+    /// via `OBJ_DONT_REPARSE` inside MSIX. Windows's `bindflt.sys` virtualizes
+    /// standalone opens of `AppData\Local` to `LocalCache\Local` for packaged
+    /// processes, whereas `AppData\Local\Packages` is excluded from container
+    /// virtualization and resolves to its real canonical NTFS path.
+    pub(crate) fn open_msix_local_packages(&mut self, app_data: &Original, local_name: &str, packages_name: &str) -> Result<Original> {
+        self.clear()?;
+        if current_msix_package_family()?.is_none() { return Err(Error::State); }
+        let parent_index = self.index(app_data)?;
+        let parent_slot = self.slot(parent_index)?;
+        if parent_slot.kind != Kind::Directory { return Err(self.admission.at(AdmissionOp::Directory).unsafe_at(C::ChildParent)); }
+        if !decode::component(local_name) || !local_name.eq_ignore_ascii_case("Local")
+            || !decode::component(packages_name) || !packages_name.eq_ignore_ascii_case("Packages") {
+            return Err(self.admission.at(AdmissionOp::Directory).unsafe_at(C::ChildName));
+        }
+        let rel_name = format!("{local_name}\\{packages_name}");
+        let canonical = format!("{}{}{}", parent_slot.canonical, if parent_slot.canonical.ends_with('\\') { "" } else { "\\" }, rel_name);
+        if canonical.encode_utf16().count() >= NAME_UNITS { return Err(Error::Bounds); }
+        let original = self.reserve(Kind::Directory, Some(parent_index), &rel_name, canonical)?;
+        self.call(Call::Open(original.index), null_mut(), Vec::new())?;
+        self.noninherited(original.index)?; Ok(original)
+    }
     pub fn recheck_location(&mut self, location: &KnownLocation) -> Result<()> {
         self.clear()?;
         if !Arc::ptr_eq(&self.identity, &location.book) { return Err(Error::State); }
