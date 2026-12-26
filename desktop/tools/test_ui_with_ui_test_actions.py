@@ -274,10 +274,11 @@ def palette_arrows(ui):
 
 
 def theme(ui):
+    ui.element('[role="radiogroup"][aria-label="Appearance"]')
     for value, label in (("light", "Use light appearance"), ("dark", "Use dark appearance"),
                          ("system", "Follow system appearance")):
-        ui.click("button", label)
-        ui.element('button[aria-pressed="true"]', label)
+        ui.click('button[role="radio"]', label)
+        ui.element('button[role="radio"][aria-checked="true"]', label)
         actual = ui.read("""
             return [document.documentElement.dataset.theme ?? 'system',
                 getComputedStyle(document.documentElement).colorScheme,

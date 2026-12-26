@@ -184,11 +184,20 @@ test('shell startup honors valid preferences and falls back to viewport width an
   let stored = '__proto__';
   const storage = { getItem: () => stored };
   replaceGlobal(t, 'localStorage', storage);
-  const { App } = await import('../src/App.tsx');
+  const { App, nextThemeForKey } = await import('../src/App.tsx');
   function check(collapsed, appearance) {
     const html = renderToStaticMarkup(h(App));
     assert.equal(html.includes('class="app-shell shell-frame is-collapsed"'), collapsed);
-    assert.ok(html.includes('aria-pressed="true" aria-label="' + appearance + '"'));
+    assert.ok(html.includes('role="radiogroup" aria-label="Appearance"'));
+    assert.ok(html.includes('role="radio" aria-checked="true" aria-label="' + appearance + '"'));
+    const radios = Array.from(html.matchAll(/<button\b[^>]*role="radio"[^>]*>/g), ([tag]) => ({
+      checked: tag.includes('aria-checked="true"'),
+      tabIndex: tag.match(/tabindex="([^"]+)"/)?.[1],
+      label: tag.match(/aria-label="([^"]+)"/)?.[1],
+    }));
+    assert.equal(radios.length, 3);
+    assert.deepEqual(radios.filter(radio => radio.checked).map(radio => [radio.label, radio.tabIndex]), [[appearance, '0']]);
+    assert.ok(radios.filter(radio => !radio.checked).every(radio => radio.tabIndex === '-1'));
   }
   for (stored of ['__proto__', 'invalid', '', 'x'.repeat(65_536), null]) {
     check(true, 'Follow system appearance');
@@ -207,4 +216,39 @@ test('shell startup honors valid preferences and falls back to viewport width an
     storage.getItem = key => ({ 'mrk.theme': theme, 'mrk.sidebar.collapsed': sidebar })[key] ?? null;
     check(sidebar === '1', label);
   }
+  assert.equal(nextThemeForKey('light', 'ArrowRight'), 'dark');
+  assert.equal(nextThemeForKey('dark', 'ArrowDown'), 'system');
+  assert.equal(nextThemeForKey('system', 'ArrowRight'), 'light');
+  assert.equal(nextThemeForKey('light', 'ArrowLeft'), 'system');
+  assert.equal(nextThemeForKey('dark', 'ArrowUp'), 'light');
+  assert.equal(nextThemeForKey('system', 'Home'), 'light');
+  assert.equal(nextThemeForKey('light', 'End'), 'system');
+  assert.equal(nextThemeForKey('dark', 'Tab'), null);
+});
+
+test('setWindowTheme invokes native set_window_theme best-effort and stays absent in preview', async () => {
+  const { createNativeApi } = await import('../src/bridge.ts');
+  const { previewApi } = await import('../src/preview.ts');
+  assert.equal(previewApi.setWindowTheme, undefined);
+  const calls = [];
+  const nativeApi = createNativeApi('native', async (command, args) => {
+    calls.push([command, args]);
+    if (args?.theme === 'dark') throw new Error('platform unsupported');
+    return undefined;
+  });
+  await nativeApi.setWindowTheme?.('light');
+  await nativeApi.setWindowTheme?.('dark');
+  await nativeApi.setWindowTheme?.('system');
+  assert.deepEqual(calls, [
+    ['set_window_theme', { theme: 'light' }],
+    ['set_window_theme', { theme: 'dark' }],
+    ['set_window_theme', { theme: 'system' }],
+  ]);
+  const unavailableCalls = [];
+  const unavailableApi = createNativeApi('unavailable', async (command, args) => {
+    unavailableCalls.push([command, args]);
+    return undefined;
+  });
+  await unavailableApi.setWindowTheme?.('dark');
+  assert.deepEqual(unavailableCalls, []);
 });

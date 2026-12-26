@@ -213,7 +213,27 @@ interface IdentityPermissionWork { promise: Promise<unknown> | null; superseded:
 const emptyIdentitySubscribe = () => () => {};
 const emptyIdentitySnapshot = () => null;
 
-type ThemePreference = 'light' | 'dark' | 'system';
+export type ThemePreference = 'light' | 'dark' | 'system';
+export const THEME_OPTIONS = [
+  { value: 'light', label: 'Light', ariaLabel: 'Use light appearance', icon: 'sun' },
+  { value: 'dark', label: 'Dark', ariaLabel: 'Use dark appearance', icon: 'moon' },
+  { value: 'system', label: 'System', ariaLabel: 'Follow system appearance', icon: 'monitor' },
+] as const;
+
+export function nextThemeForKey(current: ThemePreference, key: string): ThemePreference | null {
+  const index = THEME_OPTIONS.findIndex((option) => option.value === current);
+  const safeIndex = index >= 0 ? index : 0;
+  if (key === 'ArrowRight' || key === 'ArrowDown') {
+    return THEME_OPTIONS[(safeIndex + 1) % THEME_OPTIONS.length]?.value ?? null;
+  }
+  if (key === 'ArrowLeft' || key === 'ArrowUp') {
+    return THEME_OPTIONS[(safeIndex - 1 + THEME_OPTIONS.length) % THEME_OPTIONS.length]?.value ?? null;
+  }
+  if (key === 'Home') return 'light';
+  if (key === 'End') return 'system';
+  return null;
+}
+
 const THEME_KEY = 'mrk.theme';
 const SIDEBAR_KEY = 'mrk.sidebar.collapsed';
 function collapsedOnLoad(): boolean {
@@ -282,6 +302,8 @@ export function App() {
   const [page, setPage] = useState<Page>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsedOnLoad);
   const [theme, setTheme] = useState<ThemePreference>(themeOnLoad);
+  const initialThemeSyncRef = useRef(true);
+  const themeButtonRefs = useRef<Record<ThemePreference, HTMLButtonElement | null>>({ light: null, dark: null, system: null });
   const [cliAccessReveal, setCliAccessReveal] = useState(0);
   const [identityReveal, setIdentityReveal] = useState(0);
   const [releaseCheckFocus, setReleaseCheckFocus] = useState<'offline' | 'android-signing' | 'store-access' | null>(null);
@@ -2044,6 +2066,15 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    if (!api?.setWindowTheme) return;
+    if (initialThemeSyncRef.current) {
+      initialThemeSyncRef.current = false;
+      if (theme === 'system') return;
+    }
+    void api.setWindowTheme(theme);
+  }, [api, theme]);
+
+  useEffect(() => {
     try { globalThis.localStorage?.setItem(SIDEBAR_KEY, sidebarCollapsed ? '1' : '0'); } catch { /* preference stays for this session */ }
   }, [sidebarCollapsed]);
 
@@ -2467,7 +2498,7 @@ export function App() {
     <aside className="app-sidebar" aria-label="Application sidebar">
       <div className="shell-sidebar-head">
         <button type="button" className="shell-brand" onClick={() => navigate('dashboard')} title="Open Overview">
-          <span className="brand-mark"><Icon name="rocket" size={20} /></span>
+          <span className="brand-mark"><Icon name="box" size={20} /></span>
           <span className="shell-brand-copy"><strong>Mobile Release Kit</strong></span>
         </button>
       </div>
@@ -2486,10 +2517,32 @@ export function App() {
       </div>
       <WorkspaceNavigation page={page} onNavigate={navigate} attention={{ automation: !!automationAttention }} collapsed={sidebarCollapsed} />
       <div className="shell-sidebar-footer">
-        <div className="shell-theme" role="group" aria-label="Appearance">
-          <button type="button" aria-pressed={theme === 'light'} aria-label="Use light appearance" title="Use light appearance" onClick={() => setTheme('light')}><Icon name="sun" size={14} /><span>Light</span></button>
-          <button type="button" aria-pressed={theme === 'dark'} aria-label="Use dark appearance" title="Use dark appearance" onClick={() => setTheme('dark')}><Icon name="moon" size={14} /><span>Dark</span></button>
-          <button type="button" aria-pressed={theme === 'system'} aria-label="Follow system appearance" title="Follow system appearance" onClick={() => setTheme('system')}><Icon name="monitor" size={14} /><span>System</span></button>
+        <div className="shell-theme" role="radiogroup" aria-label="Appearance">
+          {THEME_OPTIONS.map((option) => {
+            const checked = theme === option.value;
+            return (
+              <button
+                key={option.value}
+                ref={(element) => { themeButtonRefs.current[option.value] = element; }}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                aria-label={option.ariaLabel}
+                title={option.ariaLabel}
+                tabIndex={checked ? 0 : -1}
+                onClick={() => setTheme(option.value)}
+                onKeyDown={(event) => {
+                  const next = nextThemeForKey(option.value, event.key);
+                  if (!next) return;
+                  event.preventDefault();
+                  setTheme(next);
+                  themeButtonRefs.current[next]?.focus();
+                }}
+              >
+                <Icon name={option.icon} size={14} /><span>{option.label}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="shell-footer-meta technical-only">
           <span className="shell-footer-mode" title={localEditingLabel}>{localEditingLabel}</span>

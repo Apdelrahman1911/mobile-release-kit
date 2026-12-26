@@ -465,6 +465,7 @@ export interface DesktopApi extends LocalStoreReconcileApi, LocalStoreExecuteApi
   readonly toolAcquisition?: import('./toolAcquisitionNative.ts').ToolAcquisitionApi | null;
   readonly appleProvisioning?: import('./appleProvisioningNative.ts').AppleProvisioningApi | null;
   appInfo(): Promise<AppInfo>;
+  setWindowTheme?: (theme: 'light' | 'dark' | 'system') => Promise<void>;
   revealInstallation(): Promise<InstallationRevealResult>;
   installationStatus(): Promise<InstallationStatus>;
   inspectInstallation(): Promise<InstallationStatus>;
