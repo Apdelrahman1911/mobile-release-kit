@@ -41,9 +41,7 @@ cp -a "%{mrk_stage_root}/LICENSE" "%{buildroot}%{_licensedir}/%{name}/LICENSE"
 
 %post
 set -eu
-if [ -x /usr/lib/mobile-release-kit/mrk-runtime-publish ]; then
-  /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/lib/mobile-release-kit/mrk-runtime-publish
-fi
+/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/lib/mobile-release-kit/mrk-runtime-publish
 
 %postun
 # Never delete per-user retained application data on upgrade or removal (OD-05c, #83).

@@ -1,14 +1,15 @@
-# Store Console capability matrix · Desktop 0.2.13
+# Store Console capability matrix · Desktop 0.2.15
 
-Store Console reads app, release and customer-review data. Its only public-content writes are developer responses to individual reviews. Use **Portfolio** to find an app, then **App Store Connect** or **Google Play** to inspect its records and approve a reply. Builds, listing updates, promotion and release submission belong to separate workflows.
+Store Console reads app, release and customer-review data, supports developer responses to individual reviews, and integrates **Direct Store Delivery (`#79`)** for preflighted Google Play and App Store Connect artifact uploads under manual-public-release guardrails. Use **Portfolio** to find an app, **App Store Connect** or **Google Play** to inspect its records and approve a reply, and **Direct Delivery** to validate and submit signed release artifacts.
 
 ## Access and consent
 
 | Surface | What grants access | What crosses the boundary |
 | --- | --- | --- |
-| App Store Connect | The qualified installed macOS runtime resolves the current iOS Store assignment for the P8, key ID and issuer ID. Persistent custody uses the Desktop vault and its macOS Keychain integration. | A private stdin frame supplies the worker with signing material. It signs a short-lived ES256 JWT (10 minutes by default) and sends it to Apple over HTTPS. |
-| Google Play | Choose **Vault** for the assigned service-account credential or **ADC** for Application Default Credentials. The live worker supports qualified installed macOS and explicitly configured macOS/Linux development runtimes. | The native owner passes credential material over stdin. A service account uses an RS256 assertion, an authorized-user ADC document uses a refresh token, and external-account ADC uses Workload Identity Federation with a file-sourced subject token, Google STS and optional IAM service-account impersonation. Publisher and Reporting requests use their respective OAuth scopes. |
-| Browser preview | Synthetic fixtures supply the example apps, metrics and reviews. | Preview invokes fixture handlers. It has no native credential access or live reply submission. |
+| App Store Connect | The qualified installed runtime resolves the current iOS Store assignment for the P8, key ID and issuer ID. Persistent custody uses the Desktop OS-backed vault (macOS Keychain, Windows DPAPI, or Linux Secret Service). | A private stdin frame supplies the worker with signing material. It signs a short-lived ES256 JWT (10 minutes by default) and sends it to Apple over HTTPS. |
+| Google Play | Choose **Vault** for the assigned service-account credential or **ADC** for Application Default Credentials. Supported across qualified installed macOS, Windows, and Linux runtimes (and explicitly configured development runtimes). | The native owner passes credential material over stdin. A service account uses an RS256 assertion, an authorized-user ADC document uses a refresh token, and external-account ADC uses Workload Identity Federation with a file-sourced subject token, Google STS and optional IAM service-account impersonation. Publisher and Reporting requests use their respective OAuth scopes. |
+| Direct Store Delivery (`#79`) | Gated by `Capability::StoreUploads` (`#82`) and explicit two-step preflight + single-use SHA-256 confirmation token bound to the exact artifact digest. | Pure stdlib HTTPS to `androidpublisher.googleapis.com` and `api.appstoreconnect.apple.com` with 3xx redirect refusal, durable `0600` confirmation digest replay fence, and zero credential material in argv, environment, or renderer DTOs. |
+| Browser preview | Synthetic fixtures supply the example apps, metrics and reviews. | Preview invokes fixture handlers. It has no native credential access, direct upload execution, or live reply submission. |
 
 The renderer supplies operation names, identifiers, options and approval flags. Private keys, assertions, refresh tokens and access tokens stay out of worker argv, environment values, logs and renderer results. For ADC, the native owner can use an absolute **path** from `GOOGLE_APPLICATION_CREDENTIALS` or the standard gcloud ADC location. Account roles, app assignments, enabled Google APIs and provider data availability determine which reads succeed. A live read is required to establish access for a particular account.
 
@@ -54,6 +55,16 @@ Publisher paths below are relative to `https://androidpublisher.googleapis.com/a
 Refresh combines Apple app, version, build, TestFlight and review reads with consented snapshots for configured Play packages. Filter by provider, platform, status, text or actual update date. App totals, reviews and attention items retain their provider identity. A completed internal Play release does not establish a live production version. A partial refresh can show the healthy provider alongside a failure, or retain the last successful records marked stale. Distinguish an empty provider result from a filter with zero matches.
 
 The shipped Portfolio wires **Details**, **Build**, **Listing** and **Accounts** to navigation. Its reusable review component accepts an optional submit callback. The shipped page supplies none. Open the corresponding provider tab for reply approval.
+
+## Direct Store Delivery (`#79`)
+
+Desktop `0.2.15` exposes a guarded direct-delivery flow across the Python core (`mobile-release deliver` in [direct_store_delivery.py](../src/mobile_release/direct_store_delivery.py)), native Rust IPC ([direct_store_delivery.rs](../desktop/src-tauri/src/direct_store_delivery.rs)), and Desktop UI ([DirectDeliveryPanel.tsx](../desktop/src/components/store-console/DirectDeliveryPanel.tsx)):
+
+| Operation | Safety boundary and behavior |
+| --- | --- |
+| Google Play upload (`android-aab` / `android-apk`) | Defaults to the `internal` track; production track writes are `draft`-only (`ERROR_IF_IN_REVIEW`), preserve unrelated track releases, reject duplicate `versionCode`, verify upload SHA-256 readback, and never auto-delete an ambiguous edit. |
+| App Store Connect operations (`asc-testflight-assign`, `asc-review-submit`, `ipa-build-upload`) | Enforces `autoNotifyEnabled: false` before TestFlight beta group assignment and `MANUAL` release type for App Store review submission; unimplemented `ipa-build-upload` fails closed unless explicitly opted in for live qualification (`#64`). |
+| Authorization and replay protection | Enforces `Capability::StoreUploads` (`#82`) in the Rust backend, binds a single-use confirmation token to the exact artifact SHA-256 with a durable `0600` replay fence, and requires explicit operator approval before execution. |
 
 ## Unsupported or restricted work
 

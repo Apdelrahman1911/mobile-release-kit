@@ -31,10 +31,10 @@ roadmap keeps them separate:
 The authoritative current scope is explicit: “Supported release currently
 **Apple Silicon only, macOS 26.0+**. Linux, Windows and Intel CI prove
 source/build suite for their selected jobs. Installed Intel/macOS 15 support and
-other binary publication are separately open.” [TEST-MATRIX.md](../TEST-MATRIX.md#L39)
+other binary publication are separately open.” [TEST-MATRIX.md](archive/0.2.13/TEST-MATRIX.md#L39)
 The backlog already keeps these efforts independent of the Apple Silicon draft.
-[REMAINING-WORK.md](../REMAINING-WORK.md#L175) macOS-specific defects and
-exclusions remain in [KNOWN-ISSUES.md](../KNOWN-ISSUES.md) and are not
+[REMAINING-WORK.md](archive/0.2.13/REMAINING-WORK.md#L175) macOS-specific defects and
+exclusions remain in [KNOWN-ISSUES.md](archive/0.2.13/KNOWN-ISSUES.md) and are not
 reclassified by this roadmap.
 
 ### Branch verification on `qualification/0213-continuation`
@@ -108,13 +108,12 @@ it does not build or install the Windows MSI or Linux DEB. [desktop-ci.yml](../.
 - CI enforces the same deployment target: Desktop CI exports
   `MACOSX_DEPLOYMENT_TARGET=26.0`
   ([desktop-ci.yml](../.github/workflows/desktop-ci.yml#L201)), and the packaged
-  macOS workflow sets it at job and script level, for example
-  [desktop-macos-installed.yml](../.github/workflows/desktop-macos-installed.yml#L295).
+  macOS workflow set it at job and script level (historically `desktop-macos-installed.yml`, now retired and superseded by [macos-release-linux.yml](../.github/workflows/macos-release-linux.yml)).
 - The current release guide scopes 0.2.13 to Apple Silicon/macOS 26 and explicitly
   places Intel, earlier macOS and Windows/Linux outside the release’s
   qualification ([macos-install-update-remove.md](../desktop/packaging/macos-install-update-remove.md#L3)).
   The signed candidate is `aarch64-apple-darwin` only
-  ([RELEASE-0213-STATUS.md](../RELEASE-0213-STATUS.md#L5)).
+  ([RELEASE-0213-STATUS.md](archive/0.2.13/RELEASE-0213-STATUS.md#L5)).
 
 **Remaining gaps**
 
@@ -163,11 +162,11 @@ For #72, change the staged CPython minimum and final plist verifier alongside th
 - Desktop CI has a `macos-26-intel` matrix job and a separate
   `macos-intel` selection
   ([desktop-ci.yml](../.github/workflows/desktop-ci.yml#L168)).
-- The component workflow has an Intel “resident release build without signing”
-  job ([desktop-macos-components.yml](../.github/workflows/desktop-macos-components.yml#L138)).
-- The installed candidate workflow accepts both `aarch64-apple-darwin` and
+- The component workflow previously had an Intel “resident release build without signing”
+  job (`desktop-macos-components.yml`, retired and superseded by [macos-release-linux.yml](../.github/workflows/macos-release-linux.yml)).
+- The installed candidate workflow accepted both `aarch64-apple-darwin` and
   `x86_64-apple-darwin` as a target input
-  ([desktop-macos-installed.yml](../.github/workflows/desktop-macos-installed.yml#L49)),
+  (`desktop-macos-installed.yml`, retired and superseded by [macos-release-linux.yml](../.github/workflows/macos-release-linux.yml)),
   and the preview guide describes separate Apple Silicon and Intel packages
   ([macos-preview.md](../desktop/packaging/macos-preview.md#L10)).
 - Local source tests read both 0.2.13 release inputs, reject cross-target release
@@ -175,19 +174,15 @@ For #72, change the staged CPython minimum and final plist verifier alongside th
   `asc_dashboard_bootstrap.py` and `play_dashboard_bootstrap.py`. The scripts
   are shared Python inputs. The target map selects separate release files, runner
   architectures and Mach-O CPU types. [Platform map](../desktop/macos-installed-inputs/platforms-v1.json)
-- Intel-specific source-slot workflow exists, but its own job name states
+- An Intel-specific source-slot workflow existed, whose job name stated
   “Fixed Intel DATA selection (not installed or supplier qualification)”
-  ([desktop-macos-intel-source-slots.yml](../.github/workflows/desktop-macos-intel-source-slots.yml#L33)).
+  (`desktop-macos-intel-source-slots.yml`, retired).
 
 **Remaining gaps**
 
 - The protected production path is still ARM-only: main-release preflight/build,
-  local desktop carrier, attestation and update-parts main-release gates require
-  `aarch64-apple-darwin`
-  ([desktop-macos-installed.yml](../.github/workflows/desktop-macos-installed.yml#L3649),
-  [local carrier](../.github/workflows/desktop-macos-installed.yml#L3662),
-  [attestation](../.github/workflows/desktop-macos-installed.yml#L3673),
-  [update parts](../.github/workflows/desktop-macos-installed.yml#L3700)).
+  local desktop carrier, attestation and update-parts main-release gates required
+  `aarch64-apple-darwin` (historically in retired `desktop-macos-installed.yml`, now tracked in [macos-release-linux.yml](../.github/workflows/macos-release-linux.yml)).
 - 0.2.13’s signed distributable and release notes are Apple Silicon only. Intel
   preview/compile artifacts do not establish a production Intel package.
 - No tracked installed Intel acceptance exists for the production 0.2.13

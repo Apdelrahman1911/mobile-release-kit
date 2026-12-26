@@ -9,7 +9,7 @@ name: macOS release on Linux
 # a job runs when the commit message or `stages` names it):
 #   [compile]        cross-compile every shipping native component (aarch64), unsigned, check each Mach-O.
 #   [compile-x86_64] cross-compile every shipping native component (x86_64 Intel + universal uninstaller),
-#                    unsigned, on ubuntu-24.04 via darwinkit@v1.2.4 and validate every Mach-O.
+#                    unsigned, on ubuntu-24.04 via darwinkit@v1.2.5 and validate every Mach-O.
 #   [suppliers]      produce the signed supplier inputs (Android support today) with rcodesign
 #               and the Developer ID Application identity (environment macos-developer-id).
 #   [cpython]   cross-build the static CPython supplier on ubuntu; a macos-26 job only executes
@@ -93,7 +93,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IOL_SHA: 7b48994b85c49e68575f9309c232e8ae1ef37455 # v1.2.4
+  IOL_SHA: d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
   TARGET: aarch64-apple-darwin
   RUSTUP_TOOLCHAIN: 1.98.1
   CARGO_INCREMENTAL: '0'
@@ -244,7 +244,7 @@ jobs:
       - name: The stager's own validators on every Linux-compiled component
         if: ${{ !cancelled() }}
         shell: bash
-        run: python3 -I desktop/tools/macos_linux_release.py probe --work "$W" --package-version "$MRK_VERSION"
+        run: python3 -I desktop/tools/macos_linux_release.py probe --work "$W" --package-version "$MRK_VERSION" --require-uninstaller
 
       - name: Collect the unsigned components and cargo records
         if: ${{ !cancelled() }}
@@ -267,7 +267,7 @@ jobs:
           name: macos-components-unsigned
           path: ${{ runner.temp }}/collect
           retention-days: 7
-          if-no-files-found: warn
+          if-no-files-found: error
 
   compile-x86_64:
     name: Cross-compile all shipping macOS components (x86_64 Intel, unsigned) on ubuntu-24.04
@@ -276,7 +276,6 @@ jobs:
     timeout-minutes: 120
     env:
       TARGET: x86_64-apple-darwin
-      RUSTUP_TOOLCHAIN: 1.98.0
       MACOS_MIN: ${{ inputs.macos_min || '26.0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -410,7 +409,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I desktop/tools/macos_linux_release.py probe --work "$W" --package-version "$MRK_VERSION" \
-            --target "$TARGET" --macos-min "$MACOS_MIN"
+            --target "$TARGET" --macos-min "$MACOS_MIN" --require-uninstaller
 
       - name: Collect the unsigned x86_64 components and cargo records
         if: ${{ !cancelled() }}
@@ -433,7 +432,7 @@ jobs:
           name: macos-components-x86_64-unsigned
           path: ${{ runner.temp }}/collect-x86_64
           retention-days: 7
-          if-no-files-found: warn
+          if-no-files-found: error
 
   cpython:
     name: Static CPython 3.14.10 supplier cross-built on ubuntu-24.04 (zlib, OpenSSL static; Mach-O arm64)
@@ -950,7 +949,7 @@ jobs:
   tools-probe:
     name: Live runtime only - codesign strict verify and probes for GitHub tools on macos-26
     needs: tools-sign
-    runs-on: macos-26
+    runs-on: ${{ inputs.target == 'x86_64-apple-darwin' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1132,7 +1131,7 @@ jobs:
   store-probe:
     name: Live runtime only - codesign strict verify and Store runtime probes on macos-26
     needs: store-sign
-    runs-on: macos-26
+    runs-on: ${{ inputs.target == 'x86_64-apple-darwin' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3683,11 +3682,11 @@ jobs:
             echo "# Mobile Release Kit Desktop $MRK_RELEASE_VERSION — macOS Apple Silicon (ARM64)"
             echo
             echo "Signed, Apple-notarized and attested desktop release for **Apple Silicon (\`arm64\`) Macs running macOS 26 or later**."
-            echo "The first release built, signed, notarized and stapled entirely on \`ubuntu-24.04\`; macOS runners only verified it and ran the live install tests."
+            echo "Built, signed, notarized and stapled entirely on \`ubuntu-24.04\`; hosted macOS runners only verified the output and ran the live install tests."
             echo
             echo "## Highlights"
-            echo "- In-place upgrade from \`0.2.13\` that preserves user data, preferences and credential vault state."
-            echo "- Guided uninstaller rebuilt in Swift as a universal (\`arm64\` + \`x86_64\`) hardened-runtime app inside the Remove image."
+            echo "- In-place upgrade from accepted predecessor releases that preserves user data, preferences and credential vault state."
+            echo "- Universal (\`arm64\` + \`x86_64\`) hardened-runtime Swift guided uninstaller inside the Remove image."
             echo
             echo "## Frozen source and provenance"
             echo "- **Source commit:** \`$GITHUB_SHA\`"
@@ -3713,7 +3712,7 @@ jobs:
             echo
             echo "## Installation and upgrade notes"
             echo "1. Double-click \`$install\` (so macOS mounts it under \`/Volumes/MobileReleaseKit\`) and open \`Install.pkg\`."
-            echo "2. Existing \`0.2.13\` installations upgrade in place and keep user data and preferences in \`~/Library/Application Support/dev.mobile-release-kit.desktop/\`."
+            echo "2. Existing installations from accepted predecessor releases upgrade in place and keep user data and preferences in \`~/Library/Application Support/dev.mobile-release-kit.desktop/\`."
             echo "3. To remove the app, mount \`$remove\` and open **Uninstall Mobile Release Kit**, or run \`Remove.pkg\`."
           } > "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \

@@ -26,7 +26,7 @@ def require(ok, message):
 
 
 def gh(*args):
-    return subprocess.check_output(["gh", *args], text=True)
+    return subprocess.check_output(["gh", *args], text=True, timeout=120)
 
 
 def api(path, *options):
@@ -125,7 +125,7 @@ def packages(platform, root, version, sha, tree, run_id, attempt):
 
 def collect(work):
     sha, version = source()
-    tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+    tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True, timeout=120).strip()
     out = work / "assets"
     out.mkdir(parents=True)
     runs = {}

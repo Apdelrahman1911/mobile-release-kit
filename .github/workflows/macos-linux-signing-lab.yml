@@ -33,7 +33,7 @@ jobs:
     environment: macos-developer-id
     timeout-minutes: 75
     env:
-      IOL_SHA: 7b48994b85c49e68575f9309c232e8ae1ef37455 # v1.2.4
+      IOL_SHA: d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
       LAB_NAME: MRK Linux Signing Lab
       LAB_ID: dev.mobile-release-kit.desktop.signinglab
       LAB_VERSION: 0.2.15

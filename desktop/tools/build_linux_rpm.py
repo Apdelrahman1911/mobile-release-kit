@@ -26,7 +26,7 @@ def sha256_file(path: Path) -> str:
 
 def stage_from_deb(deb_path: Path, stage_root: Path) -> None:
     stage_root.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["dpkg-deb", "-x", str(deb_path), str(stage_root)], check=True)
+    subprocess.run(["dpkg-deb", "-x", str(deb_path), str(stage_root)], check=True, timeout=120)
     license_src = ROOT / "LICENSE"
     if not license_src.is_file():
         raise FileNotFoundError(f"Repository LICENSE not found at {license_src}")
@@ -71,6 +71,7 @@ def build_rpm(deb_path: Path, output_dir: Path, *, source_commit: str = "", sour
                 str(spec_file),
             ],
             check=True,
+            timeout=120,
         )
         rpms = list((topdir / "RPMS").rglob("*.rpm"))
         if len(rpms) != 1:
@@ -80,8 +81,8 @@ def build_rpm(deb_path: Path, output_dir: Path, *, source_commit: str = "", sour
         dest = output_dir / dest_name
         shutil.copy2(built, dest)
 
-    info = subprocess.check_output(["rpm", "-qp", "--info", str(dest)], text=True)
-    files = subprocess.check_output(["rpm", "-qpl", str(dest)], text=True).splitlines()
+    info = subprocess.check_output(["rpm", "-qp", "--info", str(dest)], text=True, timeout=120)
+    files = subprocess.check_output(["rpm", "-qpl", str(dest)], text=True, timeout=120).splitlines()
     for expected in ("/usr/bin/mobile-release-kit-desktop", "/usr/bin/mrk"):
         if expected not in files:
             raise RuntimeError(f"Built RPM missing {expected}")

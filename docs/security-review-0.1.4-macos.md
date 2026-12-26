@@ -137,8 +137,9 @@ security verdict is inferred from static review, data fixtures or compilation.
 
 ## Application vault-client continuation (2026-11-17)
 
-[The focused boundary report](verification/macos-issue30-vault-client-2026-11-17.md)
-traces document admission, private key input, helper request, response and
+The historical 2026-11-17 focused vault-client boundary report (superseded by
+[docs/security/security-review-0.2.15.md](security/security-review-0.2.15.md))
+traced document admission, private key input, helper request, response and
 retirement. Seven new tests exercise the whole production Rust client with real
 anonymous pipes; all 19 client tests pass. Four deliberate private mutations are
 detected. No new application defect is confirmed in this path, and no production

@@ -163,7 +163,10 @@ class LinuxPackaging(unittest.TestCase):
             tar_path = out / receipt["artifact"]
             self.assertTrue(tar_path.is_file())
             with tarfile.open(tar_path, "r:gz") as tf:
-                names = set(tf.getnames())
+                members = tf.getmembers()
+                names = {m.name for m in members}
+                for m in members:
+                    self.assertEqual((m.uid, m.gid, m.uname, m.gname, m.mtime), (0, 0, "root", "root", 0))
                 install_script = tf.extractfile("mobile-release-kit-desktop-0.2.14-linux-x86_64/install.sh").read().decode()
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/install.sh", names)
             self.assertIn("mobile-release-kit-desktop-0.2.14-linux-x86_64/uninstall.sh", names)
@@ -189,3 +192,12 @@ class LinuxPackaging(unittest.TestCase):
             subprocess.run(["bash", str(bundle_dir / "uninstall.sh"), str(prefix)], check=True, capture_output=True, text=True)
             self.assertFalse((prefix / "bin/mrk").exists())
             self.assertFalse((prefix / "share/icons/hicolor/scalable/apps/mobile-release-kit-desktop.svg").exists())
+
+            # Verify prefixes containing whitespace produce quoted Exec/TryExec entries.
+            spaced_prefix = root / "my prefix"
+            subprocess.run(["bash", str(bundle_dir / "install.sh"), str(spaced_prefix)], check=True, capture_output=True, text=True)
+            spaced_desktop = (spaced_prefix / "share/applications/mobile-release-kit.desktop").read_text()
+            self.assertIn(f'Exec="{spaced_prefix}/bin/mobile-release-kit-desktop"\n', spaced_desktop)
+            self.assertIn(f'TryExec="{spaced_prefix}/bin/mobile-release-kit-desktop"\n', spaced_desktop)
+            subprocess.run(["bash", str(bundle_dir / "uninstall.sh"), str(spaced_prefix)], check=True, capture_output=True, text=True)
+            self.assertFalse((spaced_prefix / "bin/mrk").exists())

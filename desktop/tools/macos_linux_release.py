@@ -81,7 +81,14 @@ def _macho_min_version_check(stager, body: bytes, *, system_only: bool, target: 
     stager.need(complete and minimum == [(1, major_min << 16)], f"macho-minimum-macos{major_min}")
 
 
-def probe(work: Path, package_version: str, *, target: str = TARGET, macos_min: str = "26.0") -> int:
+def probe(
+    work: Path,
+    package_version: str,
+    *,
+    target: str = TARGET,
+    macos_min: str = "26.0",
+    require_uninstaller: bool = False,
+) -> int:
     need(target in TARGETS, "probe-target")
     need(macos_min in ("26.0", "15.0"), "probe-macos-min")
     stager = load_stager()
@@ -151,7 +158,7 @@ def probe(work: Path, package_version: str, *, target: str = TARGET, macos_min: 
         check("launcher", out / "MobileReleaseKitLauncher.app/Contents/MacOS/mrk-macos-launcher",
               lambda b: _macho_min_version_check(stager, b, system_only=True, target=target, allowed_kinds=(2,), major_min=major_min))
     uninstaller = out / "mrk-macos-uninstaller"
-    if uninstaller.is_file():
+    if uninstaller.is_file() or require_uninstaller:
         def check_universal(body: bytes):
             slices = parse_fat_slices(body)
             _macho_min_version_check(stager, slices["arm64"], system_only=True, target="aarch64-apple-darwin", allowed_kinds=(2,), major_min=major_min)
@@ -432,6 +439,8 @@ def main(argv=None) -> int:
     p.add_argument("--package-version", required=True)
     p.add_argument("--target", choices=TARGETS, default=TARGET)
     p.add_argument("--macos-min", choices=("26.0", "15.0"), default="26.0")
+    p.add_argument("--require-uninstaller", action="store_true",
+                   help="fail if components/mrk-macos-uninstaller is absent")
     p = sub.add_parser("sign-file")
     p.add_argument("--path", required=True, type=Path)
     p.add_argument("--identifier", required=True)
@@ -463,7 +472,13 @@ def main(argv=None) -> int:
     if args.command == "sign-bundle":
         return sign_bundle(args.path.absolute(), args.role, target=args.target)
     if args.command == "probe":
-        return probe(args.work.absolute(), args.package_version, target=args.target, macos_min=args.macos_min)
+        return probe(
+            args.work.absolute(),
+            args.package_version,
+            target=args.target,
+            macos_min=args.macos_min,
+            require_uninstaller=args.require_uninstaller,
+        )
     return 2
 
 

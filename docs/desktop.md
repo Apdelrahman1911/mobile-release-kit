@@ -2,16 +2,24 @@
 
 ## Status and scope
 
-The desktop application is **under development, not production-ready**. macOS
-has packaged Apple Silicon and Intel test builds and broader implemented native
-flows, but installed feature, recovery and update verification remains incomplete.
-Start with the [macOS first-use/test-build guide](../desktop/packaging/macos-preview.md) and
-[current Mac verification status](desktop-macos-completion.md). A signed package,
-visible screen or source implementation is not proof that an operation works.
+Mobile Release Kit Desktop `0.2.15` ships a unified 3-platform desktop candidate
+across **macOS** (Apple Silicon `arm64`, built/signed/notarized on `ubuntu-24.04`
+and live-verified on `macos-26`, with macOS 15.0 & Intel `x86_64` compatibility
+cross-builds), **Windows x64** (`.msi` + unsigned `.msix`, DPAPI vault,
+`mrk` CLI, N-1 upgrade, Android local build/sign, and elevated maintenance
+allowlist), and **Linux x86_64** (`.deb`, `.rpm`, and portable `.tar.gz`
+targeting `glibc >= 2.39`, Btrfs root support, and D-Bus Secret Service vault).
+See the platform guides ([macOS](guides/macos.md), [Windows](guides/windows.md),
+[Linux](guides/linux.md)), [verification](guides/verification.md), and
+[CHANGELOG.md](../CHANGELOG.md) for current install and release details.
 
-The foundation notes and table below retain older, partly Linux-specific scope;
-they are not the current macOS installation guide or a complete Mac feature list.
-Unavailable operations remain gated; the CLI remains supported.
+The detailed design sections and foundation table below preserve the original
+protocol, trust-boundary, and native-custody specifications authored during
+incremental desktop development. They document the underlying architectural
+contracts (strict IPC framing, explicit Review/Apply confirmations, capability
+restrictions `#82`, Direct Store Delivery `#79`, and OS-backed credential vaults)
+rather than serving as a current user installation guide. Unavailable operations
+remain gated; the CLI remains supported.
 
 The intended application uses **Tauri 2 / Rust → application services → the
 existing Mobile Release Kit core → platform and Store integrations**, with a
@@ -776,20 +784,19 @@ and record concise source-bound results. Close only owned finished workers and
 delete only known disposable task outputs after each run. Do not remove shared
 caches, required dependencies, other worktrees, credentials, or release evidence.
 
-## Remaining product milestones
+## Remaining release gates
 
-1. Safe Windows filesystem/process ownership; secure OS-keyring-backed vault,
-   native asset selection/import and validation; transactional file preview/apply.
-2. Local preflight, native builds/signing/artifact validation, metadata editing,
-   progress/cancellation, authentic history and session-bound recovery.
-3. GitHub App device login (advanced token fallback), repository/environment/
-   secret/workflow plans and safe reconciliation, hosted non-publishing checks,
-   guarded release dispatch, build-once promotion and authenticated evidence.
-4. Bundled runtimes/helpers, signed cross-platform installers/updates, supported
-   native and clean-machine verification, independent acceptance, protected
-   delivery and actual-main CI.
+Core cross-platform desktop implementation (OS-backed vaults on macOS/Windows/Linux,
+configuration/version/metadata transactional saving, local Android build/sign,
+GitHub sign-in, Direct Store Delivery `#79`, capability restrictions `#82`,
+retained-data removal `#83`, installed `mrk` CLI `#80`, and 3-OS packaging with
+GitHub build-provenance attestations) is complete in Desktop `0.2.15`. Remaining
+owner-gated items before public release publication are:
 
-All Store mutations remain protected GitHub operations with explicit preview and
-confirmation. GitHub App registration, signing identities and private consumer/
-Store qualification are genuine external inputs, not reasons to fake a successful
-flow. No automatic public release is in scope.
+1. Owner GitHub App permission trimming (`#70`/`#71`) and Windows PFX
+   Authenticode certificate provisioning (`#22`/`#32`).
+2. Real-hardware / owner acceptance sign-off across target platforms (`#58`–`#66`,
+   `#84`) and explicit owner authorization for tag/release publication (`#69`).
+
+All Store mutations remain explicit preview-and-confirm operations with
+manual-public-release guardrails (no automatic public release is in scope).
