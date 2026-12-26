@@ -17,7 +17,7 @@ for arch in arm64 x86_64; do
   echo "swiftc $arch ($flags_var)"
   status=0
   # shellcheck disable=SC2086
-  "$SWIFTC" ${!flags_var} -swift-version 6 -O -whole-module-optimization -module-cache-path "$scratch/mc-$arch" \
+  "$SWIFTC" ${!flags_var} -swift-version 6 -O -whole-module-optimization -no-stdlib-rpath -no-toolchain-stdlib-rpath -module-cache-path "$scratch/mc-$arch" \
     -framework AppKit -framework Foundation "$src" -o "$scratch/$arch/applet" || status=$?
   [ "$status" -eq 0 ] || { echo "::error::swiftc $arch exited $status"; exit 1; }
   [ -s "$scratch/$arch/applet" ] || { echo "::error::swiftc $arch wrote no binary"; exit 1; }
@@ -33,4 +33,7 @@ for arch in arm64 x86_64; do
   echo "$arch:"; echo "$libs" | sed 's/^/  /'
   if echo "$libs" | grep -v -E '^(/usr/lib/|/System/Library/)' | grep -q .; then
     echo "::error::$arch slice links outside /usr/lib and /System/Library"; exit 1; fi
+  hdrs="$(llvm-objdump-18 --macho --private-headers --arch "$arch" "$out")"
+  if grep -Eq '^[[:space:]]+cmd[[:space:]]+LC_RPATH[[:space:]]*$' <<< "$hdrs"; then
+    echo "::error::$arch slice carries LC_RPATH"; exit 1; fi
 done
