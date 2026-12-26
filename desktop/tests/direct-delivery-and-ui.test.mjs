@@ -84,6 +84,8 @@ test('DirectDeliveryPanel gates unverified_until_live_64 behind technical-only a
   const css = readFileSync(new URL('../src/components/store-console/store-console.css', import.meta.url), 'utf8');
   assert.match(css, /\.direct-delivery-field > input,\s*\.direct-delivery-field > select\s*\{[^}]*font-weight:\s*400;/);
   assert.match(css, /\.direct-delivery-check > input\[type="checkbox"\]\s*\{\s*margin:\s*2px 0 0;\s*flex-shrink:\s*0;\s*\}/);
+  const styles = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.match(styles, /:where\(main input\[type="checkbox"\]:not\(\[class\]\)\)/);
 });
 
 test('DirectDeliveryPanel path placeholder adapts to Windows vs POSIX and appMonogram guards null app (#192)', () => {

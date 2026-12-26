@@ -252,6 +252,51 @@ fn parse_window_theme(theme: &str) -> Result<Option<tauri::Theme>, BridgeError> 
     }
 }
 
+#[cfg(target_os = "linux")]
+fn apply_linux_window_theme(window: &tauri::Window, prefer_dark: bool) {
+    use std::cell::RefCell;
+    use gtk::prelude::*;
+
+    thread_local! {
+        static DARK_MENU_CSS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    }
+    const DARK_MENU_STYLESHEET: &[u8] = b"\
+menubar, menu { background-color: #141414; background-image: none; color: #fafafa; }\
+menubar { box-shadow: inset 0 -1px #262626; border-bottom: 1px solid #262626; }\
+menubar > menuitem, menubar > menuitem > label, menu > menuitem, menu > menuitem > label { background-color: transparent; color: #fafafa; }\
+menubar > menuitem:hover, menubar > menuitem:selected, menu > menuitem:hover, menu > menuitem:selected { background-color: #262626; color: #ffffff; }\
+menubar > menuitem:hover > label, menubar > menuitem:selected > label, menu > menuitem:hover > label, menu > menuitem:selected > label { color: #ffffff; }\
+";
+
+    if !gtk::is_initialized_main_thread() {
+        return;
+    }
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(prefer_dark);
+    }
+    let Some(screen) = window.gtk_window().ok().and_then(|w| w.screen()) else {
+        return;
+    };
+    DARK_MENU_CSS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if prefer_dark {
+            if slot.is_none() {
+                let provider = gtk::CssProvider::new();
+                if provider.load_from_data(DARK_MENU_STYLESHEET).is_ok() {
+                    gtk::StyleContext::add_provider_for_screen(
+                        &screen,
+                        &provider,
+                        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                    );
+                    *slot = Some(provider);
+                }
+            }
+        } else if let Some(provider) = slot.take() {
+            gtk::StyleContext::remove_provider_for_screen(&screen, &provider);
+        }
+    });
+}
+
 #[tauri::command]
 fn set_window_theme(webview: Webview, theme: String) -> Result<(), BridgeError> {
     edit_window(&webview)?;
@@ -261,13 +306,9 @@ fn set_window_theme(webview: Webview, theme: String) -> Result<(), BridgeError> 
     #[cfg(target_os = "linux")]
     {
         let prefer_dark = matches!(next, Some(tauri::Theme::Dark));
+        let window_for_main = window.clone();
         let _ = window.run_on_main_thread(move || {
-            use gtk::prelude::*;
-            if gtk::is_initialized_main_thread() {
-                if let Some(settings) = gtk::Settings::default() {
-                    settings.set_gtk_application_prefer_dark_theme(prefer_dark);
-                }
-            }
+            apply_linux_window_theme(&window_for_main, prefer_dark);
         });
     }
     Ok(())
