@@ -33,6 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import errno
 import hashlib
 import http.client
 import io
@@ -617,14 +618,7 @@ class ReplayFence:
             pass
 
         lock_path = parent / f"{self._path.name}.lock"
-        _check_not_symlink_or_reparse(lock_path, provider=provider, code="unsafe-replay-store")
-        lock_lstat: os.stat_result | None = None
-        try:
-            lock_lstat = os.lstat(lock_path)
-        except FileNotFoundError:
-            lock_lstat = None
-        except OSError:
-            raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path could not be inspected", provider=provider) from None
+        lock_lstat = _lstat_not_symlink_or_reparse(lock_path, provider=provider, code="unsafe-replay-store")
         lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         try:
             lock_fd = os.open(str(lock_path), lock_flags, 0o600)
@@ -636,6 +630,9 @@ class ReplayFence:
             if not stat.S_ISREG(lock_st.st_mode):
                 raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path must be a regular file", provider=provider)
             if lock_lstat is not None and not os.path.samestat(lock_lstat, lock_st):
+                raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path changed while opening", provider=provider)
+            post_lock_lstat = _lstat_not_symlink_or_reparse(lock_path, provider=provider, code="unsafe-replay-store")
+            if post_lock_lstat is None or not os.path.samestat(post_lock_lstat, lock_st):
                 raise DirectDeliveryError("unsafe-replay-store", "Replay fence lock path changed while opening", provider=provider)
             if hasattr(os, "fchmod"):
                 try:
@@ -651,14 +648,7 @@ class ReplayFence:
                 locked = True
 
             digests: list[str] = []
-            _check_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
-            path_lstat: os.stat_result | None = None
-            try:
-                path_lstat = os.lstat(self._path)
-            except FileNotFoundError:
-                path_lstat = None
-            except OSError:
-                raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
+            path_lstat = _lstat_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
             read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
             read_fd: int | None = None
             try:
@@ -666,7 +656,7 @@ class ReplayFence:
             except FileNotFoundError:
                 read_fd = None
             except OSError as exc:
-                if self._path.is_symlink() or exc.errno == getattr(os, "ELOOP", None):
+                if self._path.is_symlink() or exc.errno == errno.ELOOP:
                     raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must not be a symlink", provider=provider) from None
                 raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
 
@@ -678,6 +668,11 @@ class ReplayFence:
                         read_fd = None
                         raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must be a regular file", provider=provider)
                     if path_lstat is not None and not os.path.samestat(path_lstat, st):
+                        os.close(read_fd)
+                        read_fd = None
+                        raise DirectDeliveryError("unsafe-replay-store", "Replay fence path changed while opening", provider=provider)
+                    post_lstat = _lstat_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
+                    if post_lstat is None or not os.path.samestat(post_lstat, st):
                         os.close(read_fd)
                         read_fd = None
                         raise DirectDeliveryError("unsafe-replay-store", "Replay fence path changed while opening", provider=provider)
@@ -823,15 +818,16 @@ def _is_symlink_or_reparse(st: os.stat_result) -> bool:
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
 
 
-def _check_not_symlink_or_reparse(path: Path, *, provider: str, code: str) -> None:
+def _lstat_not_symlink_or_reparse(path: Path, *, provider: str, code: str) -> os.stat_result | None:
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        return
+        return None
     except OSError:
         raise DirectDeliveryError(code, "Path could not be inspected safely", provider=provider) from None
     if _is_symlink_or_reparse(st):
         raise DirectDeliveryError(code, "Path must not be a symbolic link or reparse point", provider=provider)
+    return st
 
 
 def _reject_ancestor_symlinks_path(
@@ -1627,7 +1623,7 @@ class AscDirectDelivery:
             warnings.append(
                 "asc-build-uploads-api-4.1-unverified-until-live-64:use-macos-transporter-or-github-workflow-for-production"
             )
-            if not allow_unverified_build_uploads_api:
+            if allow_unverified_build_uploads_api is not True:
                 blockers.append("unverified-build-uploads-api-opt-in-required")
         return PreflightReport(
             provider=self.PROVIDER,

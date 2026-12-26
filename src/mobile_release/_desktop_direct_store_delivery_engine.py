@@ -118,7 +118,7 @@ def dispatch(
     else:
         host_allowed = os.environ.get("MRK_ALLOW_STORE_UPLOADS") == "1"
         capability = CapabilityContext(
-            store_uploads_enabled=host_allowed and bool(envelope.get("storeUploadsEnabled", False)),
+            store_uploads_enabled=host_allowed and (envelope.get("storeUploadsEnabled") is True),
             platform_os=sys.platform,
         )
     effective_replay_store = replay_store if replay_store is not None else (_default_replay_store() if phase == "execute" else None)
@@ -217,8 +217,12 @@ def dispatch(
             confirm_delivery(
                 plan,
                 expected_digest=str(envelope.get("confirmationDigest") or ""),
-                explicit_confirm=bool(envelope.get("explicitConfirm", False)),
-                production_confirm=bool(envelope.get("productionConfirm", False)),
+                explicit_confirm=(
+                    False if envelope.get("explicitConfirm") is None else envelope.get("explicitConfirm")
+                ),
+                production_confirm=(
+                    False if envelope.get("productionConfirm") is None else envelope.get("productionConfirm")
+                ),
                 production_target_echo=envelope.get("productionTargetEcho"),
             )
             receipt = client.execute(plan)
@@ -233,7 +237,11 @@ def dispatch(
         operation = str(envelope.get("operation") or "")
         app_id = envelope.get("appId", "")
         release_type = str(envelope.get("releaseType") or "MANUAL")
-        allow_unverified = bool(envelope.get("allowUnverifiedBuildUploadsApi", False))
+        allow_unverified = (
+            False
+            if envelope.get("allowUnverifiedBuildUploadsApi") is None
+            else envelope.get("allowUnverifiedBuildUploadsApi")
+        )
 
         if phase == "preflight":
             report = client.preflight(
@@ -291,8 +299,12 @@ def dispatch(
         confirm_delivery(
             plan,
             expected_digest=str(envelope.get("confirmationDigest") or ""),
-            explicit_confirm=bool(envelope.get("explicitConfirm", False)),
-            production_confirm=bool(envelope.get("productionConfirm", False)),
+            explicit_confirm=(
+                False if envelope.get("explicitConfirm") is None else envelope.get("explicitConfirm")
+            ),
+            production_confirm=(
+                False if envelope.get("productionConfirm") is None else envelope.get("productionConfirm")
+            ),
             production_target_echo=envelope.get("productionTargetEcho"),
         )
         receipt = client.execute(plan)

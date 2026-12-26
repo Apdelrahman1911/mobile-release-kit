@@ -1610,6 +1610,134 @@ class DirectStoreDeliveryEngineAndCliTests(unittest.TestCase):
                 ReplayFence(sym_fence_path).claim(digest_b, provider="google-play")
             self.assertEqual(ctx_sym.exception.code, "unsafe-replay-store")
 
+    def test_engine_dispatch_refuses_truthy_string_boolean_gates(self):
+        from mobile_release._desktop_direct_store_delivery_engine import dispatch
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"MRK_ALLOW_STORE_UPLOADS": "1"}):
+            # Truthy string "false" must NOT enable storeUploadsEnabled
+            out_cap = dispatch({
+                "provider": "google-play",
+                "phase": "preflight",
+                "storeUploadsEnabled": "false",
+                "packageName": "com.example.demo",
+                "track": "internal",
+                "releaseStatus": "draft",
+            })
+            self.assertTrue(out_cap["ok"])
+            self.assertFalse(out_cap["data"]["ready"])
+            self.assertIn("capability-disabled:storeUploads", out_cap["data"]["blockers"])
+
+            # Truthy string "false" must NOT opt into unverified ASC Build Uploads API 4.1
+            out_asc_pre = dispatch({
+                "provider": "app-store-connect",
+                "phase": "preflight",
+                "storeUploadsEnabled": True,
+                "operation": "ipa-build-upload",
+                "appId": "123456789",
+                "allowUnverifiedBuildUploadsApi": "false",
+            })
+            self.assertTrue(out_asc_pre["ok"])
+            self.assertFalse(out_asc_pre["data"]["ready"])
+            self.assertIn("unverified-build-uploads-api-opt-in-required", out_asc_pre["data"]["blockers"])
+
+        cap = CapabilityContext(store_uploads_enabled=True, platform_os="linux")
+        with tempfile.TemporaryDirectory() as tmp:
+            aab = Path(tmp) / "app.aab"
+            aab.write_bytes(VALID_AAB)
+            fence = Path(tmp) / "replay.json"
+            prep_play = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "prepare",
+                    "packageName": "com.example.demo",
+                    "track": "production",
+                    "releaseStatus": "draft",
+                    "artifactKind": "aab",
+                    "artifactPath": str(aab),
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertTrue(prep_play["ok"])
+            digest_play = prep_play["data"]["confirmationDigest"]
+
+            # Truthy string "false" must NOT satisfy explicitConfirm
+            bad_explicit = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "execute",
+                    "packageName": "com.example.demo",
+                    "track": "production",
+                    "releaseStatus": "draft",
+                    "artifactKind": "aab",
+                    "artifactPath": str(aab),
+                    "confirmationDigest": digest_play,
+                    "explicitConfirm": "false",
+                    "productionConfirm": True,
+                    "productionTargetEcho": "track:production",
+                    "accessToken": SECRET_PLAY_TOKEN,
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertFalse(bad_explicit["ok"])
+            self.assertEqual(bad_explicit["error"]["code"], "confirmation-required")
+
+            # Truthy string "false" must NOT satisfy productionConfirm
+            bad_prod = dispatch(
+                {
+                    "provider": "google-play",
+                    "phase": "execute",
+                    "packageName": "com.example.demo",
+                    "track": "production",
+                    "releaseStatus": "draft",
+                    "artifactKind": "aab",
+                    "artifactPath": str(aab),
+                    "confirmationDigest": digest_play,
+                    "explicitConfirm": True,
+                    "productionConfirm": "false",
+                    "productionTargetEcho": "track:production",
+                    "accessToken": SECRET_PLAY_TOKEN,
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertFalse(bad_prod["ok"])
+            self.assertEqual(bad_prod["error"]["code"], "production-confirmation-required")
+
+            # ASC execute with truthy string explicitConfirm must fail closed
+            prep_asc = dispatch(
+                {
+                    "provider": "app-store-connect",
+                    "phase": "prepare",
+                    "operation": "testflight-beta-notes",
+                    "appId": "app123",
+                    "betaLocalizationId": "loc-1",
+                    "whatsNew": "Notes",
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertTrue(prep_asc["ok"])
+            bad_asc_explicit = dispatch(
+                {
+                    "provider": "app-store-connect",
+                    "phase": "execute",
+                    "operation": "testflight-beta-notes",
+                    "appId": "app123",
+                    "betaLocalizationId": "loc-1",
+                    "whatsNew": "Notes",
+                    "confirmationDigest": prep_asc["data"]["confirmationDigest"],
+                    "explicitConfirm": "0",
+                    "accessToken": SECRET_ASC_JWT,
+                },
+                trusted_capability=cap,
+                replay_store=fence,
+            )
+            self.assertFalse(bad_asc_explicit["ok"])
+            self.assertEqual(bad_asc_explicit["error"]["code"], "confirmation-required")
+
 
 if __name__ == "__main__":
     unittest.main()

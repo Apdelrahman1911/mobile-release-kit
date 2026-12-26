@@ -804,13 +804,16 @@ impl<'a> DeflateBitReader<'a> {
     }
 
     fn read_bits(&mut self, n: u8) -> Option<u32> {
+        if n > 16 {
+            return None;
+        }
         while self.bit_count < n {
             let b = *self.data.get(self.byte_pos)?;
             self.byte_pos += 1;
             self.bit_buf |= u32::from(b) << self.bit_count;
             self.bit_count += 8;
         }
-        let mask = if n == 32 { u32::MAX } else { (1u32 << n) - 1 };
+        let mask = (1u32 << n) - 1;
         let val = self.bit_buf & mask;
         self.bit_buf >>= n;
         self.bit_count -= n;
@@ -3708,6 +3711,7 @@ mod tests {
         std::fs::write(&tmp, &zip).unwrap();
         let mut f = std::fs::File::open(&tmp).unwrap();
         let extracted = validate_zip_artifact_entries(&mut f, zip.len() as u64, "ipa").unwrap();
+        drop(f);
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(extracted.as_deref(), Some("4209"));
     }
