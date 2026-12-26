@@ -140,12 +140,113 @@ def _valid_request(value: dict) -> None:
 
 
 
+class _WindowsJobObject:
+    """Win32 Job Object with KILL_ON_JOB_CLOSE for full descendant tree containment."""
+
+    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        class _IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", _IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.TerminateJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        self._ctypes = ctypes
+        self._wintypes = wintypes
+        self._kernel32 = kernel32
+        self._handle: int | None = None
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
+        self._handle = int(job)
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = self.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = kernel32.SetInformationJobObject(
+            wintypes.HANDLE(self._handle),
+            self.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if not ok:
+            err = ctypes.get_last_error()
+            self.close()
+            raise OSError(err, "SetInformationJobObject failed")
+
+    def assign(self, process_handle: int) -> bool:
+        if self._handle is None:
+            return False
+        return bool(self._kernel32.AssignProcessToJobObject(
+            self._wintypes.HANDLE(self._handle),
+            self._wintypes.HANDLE(process_handle),
+        ))
+
+    def terminate(self, exit_code: int = 1) -> bool:
+        if self._handle is None:
+            return False
+        return bool(self._kernel32.TerminateJobObject(
+            self._wintypes.HANDLE(self._handle), exit_code,
+        ))
+
+    def close(self) -> None:
+        if self._handle is not None:
+            handle = self._handle
+            self._handle = None
+            self._kernel32.CloseHandle(self._wintypes.HANDLE(handle))
+
+
 def _run_owned_windows(
     argv: Sequence[str], *, environ: Mapping[str, str] | None, cwd: Path | None,
     timeout: int, capture: bool, text: bool, output_limit: int,
     cancellation: DefaultCancellation | None, on_start: Callable[[int], None] | None,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
-    """Bounded Windows subprocess runner: zero shell=True, zero cmd.exe."""
+    """Bounded Windows subprocess runner with Win32 Job Object tree containment; zero shell=True/cmd.exe."""
     args = list(argv)
     if type(timeout) is not int or not 1 <= timeout <= 86400 or type(text) is not bool:
         raise ProcessError("invalid command timeout or text mode")
@@ -181,8 +282,35 @@ def _run_owned_windows(
                 pass
 
     proc: subprocess.Popen[bytes] | None = None
+    job: _WindowsJobObject | None = None
+    job_assigned = False
     dispatched = False
+    threads: list[threading.Thread] = []
+
+    def _terminate_tree() -> bool:
+        nonlocal proc, job, job_assigned
+        if proc is None:
+            return True
+        if proc.poll() is not None and not job_assigned:
+            return True
+        contained_ok = True
+        try:
+            if job is not None and job_assigned:
+                if not job.terminate(1):
+                    contained_ok = False
+            else:
+                proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            contained_ok = False
+        return contained_ok
+
     try:
+        job = _WindowsJobObject()
         proc = subprocess.Popen(
             args,
             shell=False,
@@ -197,6 +325,18 @@ def _run_owned_windows(
         if cancellation is not None:
             cancellation.lifetime_ledger._commands += 1
             cancellation.lifetime_ledger._command_dispatched = True
+        raw_handle = getattr(proc, "_handle", None)
+        if raw_handle is not None and job.assign(int(raw_handle)):
+            job_assigned = True
+        elif proc.poll() is None:
+            # Fail closed if a live child could not be bound to the Job Object.
+            contained = _terminate_tree()
+            if not contained and cancellation is not None:
+                cancellation.lifetime_ledger._command_contained = False
+            raise ProcessError(
+                "owned command could not be contained in a Windows job object",
+                dispatched=True, contained=contained, cleanup_complete=contained,
+            )
         if on_start is not None:
             on_start(proc.pid)
         out_chunks: list[bytes] = []
@@ -204,7 +344,6 @@ def _run_owned_windows(
         budget = [0]
         exceeded = [False]
         lock = threading.Lock()
-        threads: list[threading.Thread] = []
         if capture and proc.stdout is not None:
             threads.append(threading.Thread(target=_drain, args=(proc.stdout, out_chunks, budget, lock, exceeded), daemon=True))
         if capture and proc.stderr is not None:
@@ -212,30 +351,33 @@ def _run_owned_windows(
         for thread in threads:
             thread.start()
         deadline = time.monotonic() + timeout
+        stopped_reason: str | None = None
         while proc.poll() is None:
-            if cancellation is not None and cancellation.cancelled:
+            if cancellation is not None:
+                try:
+                    cancellation.check()
+                except KeyboardInterrupt:
+                    stopped_reason = "cancelled"
+                    break
+                if cancellation.cancelled:
+                    stopped_reason = "cancelled"
+                    break
+            if exceeded[0]:
+                stopped_reason = "output-limit"
                 break
-            if exceeded[0] or time.monotonic() >= deadline:
+            if time.monotonic() >= deadline:
+                stopped_reason = "timeout"
                 break
             time.sleep(0.02)
-        stopped_reason: str | None = None
-        if proc.poll() is None:
-            if cancellation is not None and cancellation.cancelled:
-                stopped_reason = "cancelled"
-            elif exceeded[0]:
-                stopped_reason = "output-limit"
-            else:
-                stopped_reason = "timeout"
-            contained = True
-            try:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=3)
-            except (OSError, subprocess.TimeoutExpired):
-                contained = False
+        if stopped_reason is not None or proc.poll() is None:
+            if stopped_reason is None:
+                if cancellation is not None and cancellation.cancelled:
+                    stopped_reason = "cancelled"
+                elif exceeded[0]:
+                    stopped_reason = "output-limit"
+                else:
+                    stopped_reason = "timeout"
+            contained = _terminate_tree()
             for thread in threads:
                 thread.join(timeout=2)
             if not contained and cancellation is not None:
@@ -245,6 +387,9 @@ def _run_owned_windows(
             message = ("owned command exceeded output limit" if stopped_reason == "output-limit"
                        else "owned command exceeded its original deadline")
             raise ProcessError(message, dispatched=True, contained=contained, cleanup_complete=contained)
+        # Ensure any lingering descendants in the Job Object are terminated once the root exits.
+        if job_assigned:
+            job.terminate(0)
         for thread in threads:
             thread.join(timeout=5)
         if exceeded[0]:
@@ -260,10 +405,25 @@ def _run_owned_windows(
     except (ProcessError, ProcessInterrupted):
         raise
     except OSError as error:
+        if proc is not None and proc.poll() is None:
+            contained = _terminate_tree()
+            if not contained and cancellation is not None:
+                cancellation.lifetime_ledger._command_contained = False
+        else:
+            contained = True
         raise ProcessError(
             f"owned command failed to execute: {error.strerror or type(error).__name__}",
-            dispatched=dispatched, contained=True,
+            dispatched=dispatched, contained=contained,
         ) from None
+    except BaseException:
+        if proc is not None and proc.poll() is None:
+            contained = _terminate_tree()
+            if not contained and cancellation is not None:
+                cancellation.lifetime_ledger._command_contained = False
+        raise
+    finally:
+        if job is not None:
+            job.close()
 
 
 def run_owned(

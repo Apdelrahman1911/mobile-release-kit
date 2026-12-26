@@ -155,13 +155,7 @@ fn validate_absolute_local_path(path: &Path) -> io::Result<()> {
                 let text = part.to_str().ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "non-UTF-8 path component")
                 })?;
-                if text.is_empty()
-                    || text == "."
-                    || text == ".."
-                    || text.contains('\0')
-                    || text.contains('/')
-                    || text.contains('\\')
-                {
+                if !crate::decode::component(text) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "invalid path component",
@@ -186,14 +180,7 @@ fn validate_absolute_local_path(path: &Path) -> io::Result<()> {
 }
 
 fn validate_single_component(name: &str) -> io::Result<()> {
-    if name.is_empty()
-        || name.len() > 255
-        || name == "."
-        || name == ".."
-        || name
-            .bytes()
-            .any(|b| b == 0 || b == b'\\' || b == b'/' || b == b':')
-    {
+    if !crate::decode::component(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid single filename component",
@@ -227,13 +214,86 @@ fn filetime_pair(ft: F::FILETIME) -> (i64, i64) {
 #[repr(C, align(8))]
 struct AlignedTokenBuf {
     bytes: [u8; MAX_TOKEN_USER_BYTES],
+}
+
+/// 8-byte aligned, heap-owned copy of a validated Windows SID.
+/// Self-contained bytes with zero internal pointers, safe to move across frames.
+struct OwnedSid {
+    words: Vec<u64>,
     len: usize,
 }
 
-fn query_token_user_buffer(token: F::HANDLE) -> io::Result<AlignedTokenBuf> {
+impl OwnedSid {
+    /// Copy a validated SID from `sid` while the backing buffer is still live.
+    ///
+    /// # Safety
+    /// `sid` must point to a readable, valid Windows SID residing within `[buf_start, buf_end)`.
+    unsafe fn copy_from_bounded_psid(
+        sid: S::PSID,
+        buf_start: usize,
+        buf_end: usize,
+    ) -> io::Result<Self> {
+        if sid.is_null() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "null SID in token",
+            ));
+        }
+        let sid_addr = sid as usize;
+        if sid_addr < buf_start || buf_end.saturating_sub(sid_addr) < 8 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SID pointer outside token buffer",
+            ));
+        }
+        // SAFETY: `sid` is non-null and within the live GetTokenInformation buffer.
+        if unsafe { S::IsValidSid(sid) } == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid SID in token",
+            ));
+        }
+        // SAFETY: `sid` was validated by IsValidSid above.
+        let sid_len = unsafe { S::GetLengthSid(sid) } as usize;
+        let sid_end = sid_addr.checked_add(sid_len).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "SID pointer length overflow")
+        })?;
+        if sid_len < 8 || sid_end > buf_end {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid SID byte length",
+            ));
+        }
+        let word_len = sid_len.div_ceil(size_of::<u64>());
+        let mut words = vec![0u64; word_len];
+        // SAFETY: `sid` is valid for `sid_len` bytes within `[buf_start, buf_end)` and
+        // `words` is exclusively owned, 8-byte aligned, and at least `sid_len` bytes long.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                sid.cast::<u8>(),
+                words.as_mut_ptr().cast::<u8>(),
+                sid_len,
+            );
+        }
+        Ok(Self {
+            words,
+            len: sid_len,
+        })
+    }
+
+    fn as_psid(&self) -> S::PSID {
+        self.words.as_ptr() as S::PSID
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        // SAFETY: `words` is initialized for `self.words.len() * 8 >= self.len` bytes.
+        unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast::<u8>(), self.len) }
+    }
+}
+
+fn query_token_sid(token: F::HANDLE, class: S::TOKEN_INFORMATION_CLASS) -> io::Result<OwnedSid> {
     let mut buf = AlignedTokenBuf {
         bytes: [0u8; MAX_TOKEN_USER_BYTES],
-        len: 0,
     };
     let mut needed: u32 = 0;
     let buf_len = u32::try_from(buf.bytes.len())
@@ -242,7 +302,7 @@ fn query_token_user_buffer(token: F::HANDLE) -> io::Result<AlignedTokenBuf> {
     let ok = unsafe {
         S::GetTokenInformation(
             token,
-            S::TokenUser,
+            class,
             buf.bytes.as_mut_ptr().cast(),
             buf_len,
             &mut needed,
@@ -251,14 +311,46 @@ fn query_token_user_buffer(token: F::HANDLE) -> io::Result<AlignedTokenBuf> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    if (needed as usize) < size_of::<S::TOKEN_USER>() || (needed as usize) > buf.bytes.len() {
+    let needed_len = needed as usize;
+    if needed_len > buf.bytes.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "unexpected TokenUser buffer length",
+            "unexpected token information buffer length",
         ));
     }
-    buf.len = needed as usize;
-    Ok(buf)
+    let sid = match class {
+        S::TokenUser => {
+            if needed_len < size_of::<S::TOKEN_USER>() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "TokenUser buffer too small",
+                ));
+            }
+            // SAFETY: `buf.bytes` is live in this frame, 8-byte aligned, and populated with TOKEN_USER.
+            unsafe { (*buf.bytes.as_ptr().cast::<S::TOKEN_USER>()).User.Sid }
+        }
+        S::TokenOwner => {
+            if needed_len < size_of::<S::TOKEN_OWNER>() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "TokenOwner buffer too small",
+                ));
+            }
+            // SAFETY: `buf.bytes` is live in this frame, 8-byte aligned, and populated with TOKEN_OWNER.
+            unsafe { (*buf.bytes.as_ptr().cast::<S::TOKEN_OWNER>()).Owner }
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported token information class",
+            ));
+        }
+    };
+    let buf_start = buf.bytes.as_ptr() as usize;
+    let buf_end = buf_start + needed_len;
+    // Copy the SID bytes BEFORE `buf` leaves this stack frame so no internal pointer can dangle.
+    // SAFETY: `buf` is still live and `sid` was just returned by GetTokenInformation into `buf`.
+    unsafe { OwnedSid::copy_from_bounded_psid(sid, buf_start, buf_end) }
 }
 
 fn open_current_process_token() -> io::Result<OwnedHandle> {
@@ -271,56 +363,22 @@ fn open_current_process_token() -> io::Result<OwnedHandle> {
     Ok(OwnedHandle(token))
 }
 
-fn token_user_sid_ptr(buf: &AlignedTokenBuf) -> io::Result<S::PSID> {
-    if buf.len < size_of::<S::TOKEN_USER>() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "TokenUser buffer too small",
-        ));
-    }
-    // SAFETY: `buf.bytes` is 8-byte aligned and populated by GetTokenInformation(TokenUser).
-    let sid = unsafe {
-        let user_ptr = buf.bytes.as_ptr().cast::<S::TOKEN_USER>();
-        (*user_ptr).User.Sid
-    };
-    if sid.is_null() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "null user SID in token",
-        ));
-    }
-    // SAFETY: `sid` is non-null and resides inside `buf.bytes`.
-    if unsafe { S::IsValidSid(sid) } == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid user SID in token",
-        ));
-    }
-    Ok(sid)
+fn current_process_user_sid() -> io::Result<OwnedSid> {
+    let token = open_current_process_token()?;
+    query_token_sid(token.raw(), S::TokenUser)
 }
 
-fn current_process_user_sid_buf() -> io::Result<AlignedTokenBuf> {
+fn current_process_owner_sid() -> io::Result<OwnedSid> {
     let token = open_current_process_token()?;
-    query_token_user_buffer(token.raw())
+    query_token_sid(token.raw(), S::TokenOwner)
 }
 
 /// Deterministic non-zero `u32` user identifier derived from the current process user SID.
 /// Guaranteed `!= 0 && != u32::MAX`.
 pub fn current_user_uid() -> io::Result<u32> {
-    let buf = current_process_user_sid_buf()?;
-    let sid = token_user_sid_ptr(&buf)?;
-    // SAFETY: `sid` was validated by IsValidSid above.
-    let sid_len = unsafe { S::GetLengthSid(sid) } as usize;
-    if sid_len < 8 || sid_len > buf.len {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid SID byte length",
-        ));
-    }
-    // SAFETY: `sid` is a valid SID of `sid_len` bytes inside `buf.bytes`.
-    let sid_bytes = unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), sid_len) };
+    let sid = current_process_user_sid()?;
     let mut hash: u32 = 0x811c_9dc5;
-    for &byte in sid_bytes {
+    for &byte in sid.as_bytes() {
         hash ^= u32::from(byte);
         hash = hash.wrapping_mul(0x0100_0193);
     }
@@ -333,11 +391,10 @@ pub fn current_user_uid() -> io::Result<u32> {
 
 /// Current process user SID formatted as a canonical SDDL string (e.g. `S-1-5-21-...`).
 pub fn current_user_sid_string() -> io::Result<String> {
-    let buf = current_process_user_sid_buf()?;
-    let sid = token_user_sid_ptr(&buf)?;
+    let sid = current_process_user_sid()?;
     let mut raw_ptr: *mut u16 = null_mut();
-    // SAFETY: `sid` is validated; ConvertSidToStringSidW allocates a LocalAlloc UTF-16 string.
-    let ok = unsafe { SA::ConvertSidToStringSidW(sid, &mut raw_ptr) };
+    // SAFETY: `sid` is a live validated OwnedSid; ConvertSidToStringSidW allocates a LocalAlloc UTF-16 string.
+    let ok = unsafe { SA::ConvertSidToStringSidW(sid.as_psid(), &mut raw_ptr) };
     if ok == 0 || raw_ptr.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -426,6 +483,9 @@ pub fn create_private_dir(path: &Path) -> io::Result<()> {
 }
 
 /// Query immutable NTFS identity and metadata directly from an open handle.
+/// Uses `FileIdInfo` (`GetFileInformationByHandleEx`) so `volume` carries the full
+/// 64-bit `VolumeSerialNumber` and `file_id` carries the full 128-bit `FileId`,
+/// matching `ProjectBook` / `ProjectIdentity::Windows::service_identity()`.
 pub fn file_key(file: &File) -> io::Result<NtfsFileKey> {
     let handle = file.as_raw_handle() as F::HANDLE;
     // SAFETY: BY_HANDLE_FILE_INFORMATION is a plain C struct initialized by Win32.
@@ -435,10 +495,34 @@ pub fn file_key(file: &File) -> io::Result<NtfsFileKey> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    let volume = u64::from(info.dwVolumeSerialNumber);
-    let inode = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    let mut file_id = [0u8; 16];
-    file_id[..8].copy_from_slice(&inode.to_le_bytes());
+    // SAFETY: FILE_ID_INFO is a plain C struct initialized by Win32.
+    let mut id_info: FS::FILE_ID_INFO = unsafe { zeroed() };
+    // SAFETY: `handle` is borrowed from a live `File`; `id_info` is valid writable storage for FileIdInfo.
+    let id_ok = unsafe {
+        FS::GetFileInformationByHandleEx(
+            handle,
+            FS::FileIdInfo,
+            (&mut id_info as *mut FS::FILE_ID_INFO).cast(),
+            size_of::<FS::FILE_ID_INFO>() as u32,
+        )
+    };
+    if id_ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let file_id = id_info.FileId.Identifier;
+    if file_id == [0u8; 16] {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "zero NTFS 128-bit file identifier",
+        ));
+    }
+    let volume = id_info.VolumeSerialNumber;
+    let mut low = [0u8; 8];
+    low.copy_from_slice(&file_id[..8]);
+    let mut high = [0u8; 8];
+    high.copy_from_slice(&file_id[8..16]);
+    let mixed = u64::from_le_bytes(low) ^ u64::from_le_bytes(high).rotate_left(13);
+    let inode = if mixed == 0 { 1 } else { mixed };
     let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
     Ok(NtfsFileKey {
         volume,
@@ -565,15 +649,18 @@ pub fn open_file_nofollow(
     Ok(file)
 }
 
-fn verify_owner_only_dacl_raw(handle: F::HANDLE, object_type: SA::SE_OBJECT_TYPE) -> io::Result<bool> {
+fn verify_dacl_for_user(
+    handle: F::HANDLE,
+    object_type: SA::SE_OBJECT_TYPE,
+    user_sid: &OwnedSid,
+    alt_owner_sid: Option<&OwnedSid>,
+) -> io::Result<bool> {
     if handle.is_null() || handle == F::INVALID_HANDLE_VALUE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid handle",
         ));
     }
-    let user_buf = current_process_user_sid_buf()?;
-    let user_sid = token_user_sid_ptr(&user_buf)?;
     let system_sid = string_sid_to_owned_sid("S-1-5-18")?;
     let admins_sid = string_sid_to_owned_sid("S-1-5-32-544")?;
 
@@ -607,48 +694,14 @@ fn verify_owner_only_dacl_raw(handle: F::HANDLE, object_type: SA::SE_OBJECT_TYPE
     if owner_sid.is_null() || dacl.is_null() {
         return Ok(false);
     }
-    let owner_matches_token = unsafe { S::EqualSid(owner_sid, user_sid) != 0 } || {
-        // Also accept the process token's own TokenOwner SID (e.g. BUILTIN\Administrators
-        // on elevated CI runners when inspecting pre-existing system-created parent dirs).
-        match open_current_process_token() {
-            Err(_) => false,
-            Ok(token) => {
-                let mut needed: u32 = 0;
-                let _ = unsafe {
-                    S::GetTokenInformation(token.0, S::TokenOwner, null_mut(), 0, &mut needed)
-                };
-                if needed == 0 || (needed as usize) > MAX_TOKEN_USER_BYTES {
-                    false
-                } else {
-                    let mut owner_buf = AlignedTokenBuf {
-                        bytes: [0u8; MAX_TOKEN_USER_BYTES],
-                        len: 0,
-                    };
-                    let ok = unsafe {
-                        S::GetTokenInformation(
-                            token.0,
-                            S::TokenOwner,
-                            owner_buf.bytes.as_mut_ptr().cast(),
-                            needed,
-                            &mut needed,
-                        )
-                    };
-                    if ok == 0 {
-                        false
-                    } else {
-                        let tok_owner = unsafe {
-                            (*(owner_buf.bytes.as_ptr().cast::<S::TOKEN_OWNER>())).Owner
-                        };
-                        !tok_owner.is_null()
-                            && unsafe {
-                                S::IsValidSid(tok_owner) != 0
-                                    && S::EqualSid(owner_sid, tok_owner) != 0
-                            }
-                    }
-                }
-            }
-        }
-    };
+    // SAFETY: `owner_sid` points into live `sd` and `user_sid`/`alt_owner_sid` are live OwnedSids.
+    let owner_matches_token = unsafe { S::EqualSid(owner_sid, user_sid.as_psid()) != 0 }
+        || alt_owner_sid.is_some_and(|tok_owner| {
+            // Also accept the verified same-user token's TokenOwner SID (e.g. BUILTIN\Administrators
+            // on elevated CI runners when inspecting pre-existing parent dirs or elevated server pipes).
+            // SAFETY: Both `owner_sid` and `tok_owner` are live validated SIDs.
+            unsafe { S::EqualSid(owner_sid, tok_owner.as_psid()) != 0 }
+        });
     if !owner_matches_token {
         return Ok(false);
     }
@@ -688,7 +741,7 @@ fn verify_owner_only_dacl_raw(handle: F::HANDLE, object_type: SA::SE_OBJECT_TYPE
                 };
                 // SAFETY: `trustee_sid` points inside the validated ACE; comparison SIDs are live.
                 let allowed = unsafe {
-                    S::EqualSid(trustee_sid, user_sid) != 0
+                    S::EqualSid(trustee_sid, user_sid.as_psid()) != 0
                         || S::EqualSid(trustee_sid, system_sid.as_ptr()) != 0
                         || S::EqualSid(trustee_sid, admins_sid.as_ptr()) != 0
                 };
@@ -705,6 +758,12 @@ fn verify_owner_only_dacl_raw(handle: F::HANDLE, object_type: SA::SE_OBJECT_TYPE
     }
 
     Ok(true)
+}
+
+fn verify_owner_only_dacl_raw(handle: F::HANDLE, object_type: SA::SE_OBJECT_TYPE) -> io::Result<bool> {
+    let user_sid = current_process_user_sid()?;
+    let owner_sid = current_process_owner_sid().ok();
+    verify_dacl_for_user(handle, object_type, &user_sid, owner_sid.as_ref())
 }
 
 /// Verify that an open file/directory handle is owned by the current user and
@@ -832,28 +891,51 @@ pub fn atomic_publish_new(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Delete a regular file after verifying via `GetFileAttributesW` that it is
-/// neither a reparse point nor a directory.
+/// Delete a regular file via an open handle verified not to be a reparse point
+/// or directory (`FILE_FLAG_OPEN_REPARSE_POINT` + `FileDispositionInfo`),
+/// eliminating path-based check-then-delete TOCTOU windows.
 pub fn delete_file_exact(path: &Path) -> io::Result<()> {
     validate_absolute_local_path(path)?;
     let path_w = wide_nul(path.as_os_str())?;
-    // SAFETY: `path_w` is a NUL-terminated UTF-16 string.
-    let attrs = unsafe { FS::GetFileAttributesW(path_w.as_ptr()) };
-    if attrs == FS::INVALID_FILE_ATTRIBUTES {
+    let share = FS::FILE_SHARE_READ | FS::FILE_SHARE_WRITE | FS::FILE_SHARE_DELETE;
+    // SAFETY: `path_w` is a NUL-terminated UTF-16 string; handle is immediately wrapped in `File`.
+    let handle = unsafe {
+        FS::CreateFileW(
+            path_w.as_ptr(),
+            FS::DELETE | FS::FILE_READ_ATTRIBUTES | FS::READ_CONTROL,
+            share,
+            null(),
+            FS::OPEN_EXISTING,
+            FS::FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if handle.is_null() || handle == F::INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
-    if attrs & (FS::FILE_ATTRIBUTE_REPARSE_POINT | FS::FILE_ATTRIBUTE_DIRECTORY) != 0 {
+    // SAFETY: `handle` is a newly opened, valid, exclusively owned Win32 file handle.
+    let file = unsafe { File::from_raw_handle(handle.cast()) };
+    let key = file_key(&file)?;
+    if key.is_reparse() || !key.is_regular() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "refused deleting reparse point or directory",
         ));
     }
-    // SAFETY: `path_w` is a NUL-terminated UTF-16 string verified not to be a reparse point.
-    let ok = unsafe { FS::DeleteFileW(path_w.as_ptr()) };
+    let disposition = FS::FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: `file` holds a valid handle opened with DELETE; `disposition` lives across the call.
+    let ok = unsafe {
+        FS::SetFileInformationByHandle(
+            file.as_raw_handle() as F::HANDLE,
+            FS::FileDispositionInfo,
+            (&disposition as *const FS::FILE_DISPOSITION_INFO).cast(),
+            size_of::<FS::FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(())
+    close_file(file)
 }
 
 /// Explicitly consume and close a `File`, returning the actual `CloseHandle` outcome.
@@ -892,59 +974,9 @@ pub fn sync_dir(file: &File) -> io::Result<()> {
     Err(err)
 }
 
-/// RAII owner of a protected owner-only `SECURITY_DESCRIPTOR` and `SECURITY_ATTRIBUTES`
-/// (`D:P(A;;GA;;;<current-user-sid>)`) for Windows Named Pipes.
-pub struct PrivatePipeSecurity {
-    sd: S::PSECURITY_DESCRIPTOR,
-    attrs: S::SECURITY_ATTRIBUTES,
-}
-
-impl PrivatePipeSecurity {
-    pub fn new() -> io::Result<Self> {
-        let sid = current_user_sid_string()?;
-        let sddl = format!("D:P(A;;GA;;;{sid})");
-        let sddl_w = wide_nul(OsStr::new(&sddl))?;
-        let mut sd: S::PSECURITY_DESCRIPTOR = null_mut();
-        // SAFETY: `sddl_w` is NUL-terminated UTF-16; `sd` is owned and freed in Drop.
-        let ok = unsafe {
-            SA::ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl_w.as_ptr(),
-                SA::SDDL_REVISION_1,
-                &mut sd,
-                null_mut(),
-            )
-        };
-        if ok == 0 || sd.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let attrs = S::SECURITY_ATTRIBUTES {
-            nLength: size_of::<S::SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: sd,
-            bInheritHandle: 0,
-        };
-        Ok(Self { sd, attrs })
-    }
-
-    /// Raw pointer to `SECURITY_ATTRIBUTES` valid for the lifetime of `&mut self`,
-    /// suitable for `tokio::net::windows::named_pipe::ServerOptions::create_with_security_attributes_raw`.
-    pub fn security_attributes_ptr(&mut self) -> *mut c_void {
-        self.attrs.lpSecurityDescriptor = self.sd;
-        (&mut self.attrs as *mut S::SECURITY_ATTRIBUTES).cast()
-    }
-}
-
-impl Drop for PrivatePipeSecurity {
-    fn drop(&mut self) {
-        if !self.sd.is_null() {
-            // SAFETY: `self.sd` was allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
-            let _ = unsafe { F::LocalFree(self.sd as F::HLOCAL) };
-            self.sd = null_mut();
-        }
-    }
-}
-
-/// Apply a protected owner-only DACL (`D:P(A;;GA;;;<current-user-sid>)`) directly
-/// to a Named Pipe server handle opened with `WRITE_DAC`, and verify it back.
+/// Apply an explicit current-user owner and protected owner-only DACL
+/// (`O:<sid>D:P(A;;GA;;;<sid>)`) directly to a Named Pipe server handle opened
+/// with `WRITE_DAC | WRITE_OWNER`, and verify it back.
 /// Safe wrapper for callers in crates that forbid `unsafe_code`.
 pub fn apply_owner_only_pipe_dacl(pipe_handle: isize) -> io::Result<()> {
     if pipe_handle == 0 || pipe_handle == F::INVALID_HANDLE_VALUE as isize {
@@ -954,24 +986,29 @@ pub fn apply_owner_only_pipe_dacl(pipe_handle: isize) -> io::Result<()> {
         ));
     }
     let handle = pipe_handle as F::HANDLE;
-    let sec = PrivatePipeSecurity::new()?;
+    let user_sid = current_process_user_sid()?;
+    let sid_str = current_user_sid_string()?;
+    let sddl = format!("O:{sid_str}D:P(A;;GA;;;{sid_str})");
+    let sd = sddl_to_security_descriptor(&sddl)?;
     let mut present: i32 = 0;
     let mut dacl: *mut S::ACL = null_mut();
     let mut defaulted: i32 = 0;
-    // SAFETY: `sec.sd` is a valid security descriptor owned by `sec`.
+    // SAFETY: `sd` is a valid security descriptor owned by `sd`.
     let got = unsafe {
-        S::GetSecurityDescriptorDacl(sec.sd, &mut present, &mut dacl, &mut defaulted)
+        S::GetSecurityDescriptorDacl(sd.as_ptr(), &mut present, &mut dacl, &mut defaulted)
     };
     if got == 0 || present == 0 || dacl.is_null() {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `handle` is a valid pipe handle and `dacl` points inside live `sec.sd`.
+    // SAFETY: `handle` is a valid pipe handle, `user_sid` is a live OwnedSid, and `dacl` points inside live `sd`.
     let status = unsafe {
         SA::SetSecurityInfo(
             handle,
             SA::SE_KERNEL_OBJECT,
-            S::DACL_SECURITY_INFORMATION | S::PROTECTED_DACL_SECURITY_INFORMATION,
-            null_mut(),
+            S::OWNER_SECURITY_INFORMATION
+                | S::DACL_SECURITY_INFORMATION
+                | S::PROTECTED_DACL_SECURITY_INFORMATION,
+            user_sid.as_psid(),
             null_mut(),
             dacl,
             null_mut(),
@@ -987,6 +1024,62 @@ pub fn apply_owner_only_pipe_dacl(pipe_handle: isize) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Verify on the client side that a connected Named Pipe server belongs to the
+/// exact same Windows user SID as the current process AND that the pipe kernel
+/// object carries a protected owner-only DACL (defending against multi-user
+/// pipe squatting before any capability bytes are written).
+pub fn verify_pipe_server_same_user(pipe_handle: isize) -> io::Result<bool> {
+    if pipe_handle == 0 || pipe_handle == F::INVALID_HANDLE_VALUE as isize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid named pipe handle",
+        ));
+    }
+    let handle = pipe_handle as F::HANDLE;
+    let mut server_pid: u32 = 0;
+    // SAFETY: `handle` is a validated client named pipe handle.
+    if unsafe { SP::GetNamedPipeServerProcessId(handle, &mut server_pid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if server_pid == 0 {
+        return Ok(false);
+    }
+    // SAFETY: Requesting only PROCESS_QUERY_LIMITED_INFORMATION for server token user comparison.
+    let raw_proc = unsafe { T::OpenProcess(T::PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
+    if raw_proc.is_null() || raw_proc == F::INVALID_HANDLE_VALUE {
+        let err = io::Error::last_os_error();
+        if err.raw_os_error().map(|v| v as u32) == Some(F::ERROR_ACCESS_DENIED) {
+            return Ok(false);
+        }
+        return Err(err);
+    }
+    let proc_handle = OwnedHandle(raw_proc);
+    let mut raw_token: F::HANDLE = null_mut();
+    // SAFETY: `proc_handle` is a valid PROCESS_QUERY_LIMITED_INFORMATION handle.
+    let ok = unsafe { T::OpenProcessToken(proc_handle.raw(), S::TOKEN_QUERY, &mut raw_token) };
+    if ok == 0 || raw_token.is_null() || raw_token == F::INVALID_HANDLE_VALUE {
+        let err = io::Error::last_os_error();
+        if err.raw_os_error().map(|v| v as u32) == Some(F::ERROR_ACCESS_DENIED) {
+            return Ok(false);
+        }
+        return Err(err);
+    }
+    let server_token = OwnedHandle(raw_token);
+    let server_user_sid = query_token_sid(server_token.raw(), S::TokenUser)?;
+    let server_owner_sid = query_token_sid(server_token.raw(), S::TokenOwner).ok();
+    let current_user_sid = current_process_user_sid()?;
+    // SAFETY: Both OwnedSid instances hold live validated SIDs.
+    if unsafe { S::EqualSid(server_user_sid.as_psid(), current_user_sid.as_psid()) == 0 } {
+        return Ok(false);
+    }
+    verify_dacl_for_user(
+        handle,
+        SA::SE_KERNEL_OBJECT,
+        &current_user_sid,
+        server_owner_sid.as_ref(),
+    )
 }
 
 /// Non-blocking check for unexpected trailing bytes queued on a Named Pipe handle.
@@ -1024,8 +1117,7 @@ pub fn verify_named_pipe_client_same_user(pipe_handle: isize) -> io::Result<bool
             "invalid named pipe handle",
         ));
     }
-    let process_user_buf = current_process_user_sid_buf()?;
-    let process_user_sid = token_user_sid_ptr(&process_user_buf)?;
+    let process_user_sid = current_process_user_sid()?;
 
     let client_token = {
         let guard = ImpersonationGuard::impersonate(pipe_handle as F::HANDLE)?;
@@ -1039,30 +1131,30 @@ pub fn verify_named_pipe_client_same_user(pipe_handle: isize) -> io::Result<bool
         } else {
             None
         };
+        // Wrap any returned handle immediately so an error on RevertToSelf never leaks it.
+        let token_guard = if !raw_token.is_null() && raw_token != F::INVALID_HANDLE_VALUE {
+            Some(OwnedHandle(raw_token))
+        } else {
+            None
+        };
         // Revert immediately before inspecting token data or returning errors.
         let revert_res = guard.revert();
         if let Some(err) = open_err {
-            if !raw_token.is_null() && raw_token != F::INVALID_HANDLE_VALUE {
-                // SAFETY: Clean up any unexpected handle returned on error.
-                let _ = unsafe { F::CloseHandle(raw_token) };
-            }
             let _ = revert_res;
             return Err(err);
         }
         revert_res?;
-        if raw_token.is_null() || raw_token == F::INVALID_HANDLE_VALUE {
-            return Err(io::Error::new(
+        token_guard.ok_or_else(|| {
+            io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "invalid impersonated thread token",
-            ));
-        }
-        OwnedHandle(raw_token)
+            )
+        })?
     };
 
-    let client_user_buf = query_token_user_buffer(client_token.raw())?;
-    let client_user_sid = token_user_sid_ptr(&client_user_buf)?;
-    // SAFETY: Both SID pointers reside in live validated buffers.
-    Ok(unsafe { S::EqualSid(client_user_sid, process_user_sid) != 0 })
+    let client_user_sid = query_token_sid(client_token.raw(), S::TokenUser)?;
+    // SAFETY: Both OwnedSid instances hold live validated SIDs.
+    Ok(unsafe { S::EqualSid(client_user_sid.as_psid(), process_user_sid.as_psid()) != 0 })
 }
 
 #[cfg(test)]
@@ -1104,11 +1196,11 @@ mod tests {
         assert!(sid.starts_with("S-1-"));
         assert_eq!(
             owner_only_dacl_sddl(true).unwrap(),
-            format!("D:P(A;OICI;FA;;;{sid})")
+            format!("O:{sid}D:P(A;OICI;FA;;;{sid})")
         );
         assert_eq!(
             owner_only_dacl_sddl(false).unwrap(),
-            format!("D:P(A;;FA;;;{sid})")
+            format!("O:{sid}D:P(A;;FA;;;{sid})")
         );
     }
 
@@ -1197,10 +1289,24 @@ mod tests {
     }
 
     #[test]
-    fn private_pipe_security_creates_valid_pointer_and_drops_cleanly() {
-        let mut sec = PrivatePipeSecurity::new().unwrap();
-        let ptr = sec.security_attributes_ptr();
-        assert!(!ptr.is_null());
-        drop(sec);
+    fn path_validation_rejects_ads_reserved_names_and_trailing_dots_and_file_key_uses_full_ids() {
+        let scratch = Scratch::new();
+        for bad in [
+            scratch.0.join("file:stream"),
+            scratch.0.join("CON"),
+            scratch.0.join("CONIN$"),
+            scratch.0.join("COM1.txt"),
+            scratch.0.join("trailing."),
+            scratch.0.join("trailing "),
+        ] {
+            assert!(create_private_dir(&bad).is_err(), "{bad:?}");
+        }
+        let priv_dir = scratch.0.join("full-id");
+        create_private_dir(&priv_dir).unwrap();
+        let dir_file = open_dir_nofollow(&priv_dir).unwrap();
+        let key = file_key(&dir_file).unwrap();
+        assert_ne!(key.file_id, [0u8; 16]);
+        assert_ne!(key.inode, 0);
+        close_file(dir_file).unwrap();
     }
 }

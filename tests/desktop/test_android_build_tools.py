@@ -1974,6 +1974,43 @@ class WindowsAndroidToolsDataTests(unittest.TestCase):
         with self.assertRaises(subject.AndroidToolError):
             subject._selection_data(bad_sel, tools.profile, root_module=False)
 
+    def test_windows_exe_cross_source_identity_masks_synthesized_exec_bits_and_ctime_skew(self):
+        from mobile_release import android_build_tools_windows as win
+        from mobile_release import _desktop_android_build_protocol as wire
+
+        # Windows CPython os.lstat synthesizes 0o111 on .exe and can lag st_ctime_ns by ~1ms vs os.fstat.
+        named = win.win_identity(
+            types.SimpleNamespace(
+                st_dev=42, st_ino=99, st_mode=stat.S_IFREG | 0o777,
+                st_uid=0, st_gid=0, st_nlink=1, st_size=1234,
+                st_mtime_ns=5000, st_ctime_ns=4999, st_file_attributes=0x20,
+            ),
+            directory=False,
+        )
+        opened = win.win_identity(
+            types.SimpleNamespace(
+                st_dev=42, st_ino=99, st_mode=stat.S_IFREG | 0o666,
+                st_uid=0, st_gid=0, st_nlink=1, st_size=1234,
+                st_mtime_ns=5000, st_ctime_ns=6000, st_file_attributes=0x20,
+            ),
+            directory=False,
+        )
+        self.assertTrue(win.same_open_file_identity(opened, named))
+        # Any change in dev, ino, non-exec mode bits, size, or mtime must still fail closed.
+        for bad in (
+            (43, *opened[1:]),
+            (opened[0], 100, *opened[2:]),
+            (*opened[:2], stat.S_IFREG | 0o444, *opened[3:]),
+            (*opened[:6], 1235, *opened[7:]),
+            (*opened[:7], 5001, *opened[8:]),
+        ):
+            self.assertFalse(win.same_open_file_identity(bad, named), bad)
+
+        # Reserved DOS device names match windows-installed-native decode::component.
+        for reserved in ("CONIN$", "CONOUT$", "CLOCK$", "COM\u00b9", "COM\u00b2", "LPT\u00b3"):
+            with self.assertRaises(wire.ProtocolError, msg=reserved):
+                wire._windows_path(f"C:\\tools\\{reserved}\\jdk")
+
 
 if __name__ == "__main__":
     unittest.main()

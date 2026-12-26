@@ -59,7 +59,7 @@ impl CredentialOrigin {
                 write: 0,
                 change: 0,
             },
-            security: SecurityFacts { owner: Sid { bytes: Vec::new() }, control: 0, revision: 1, aces: Vec::new() },
+            security: SecurityFacts { owner: crate::Sid { bytes: Vec::new() }, control: 0, revision: 1, aces: Vec::new() },
         }
     }
 }

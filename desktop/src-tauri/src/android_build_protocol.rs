@@ -442,9 +442,11 @@ pub(crate) fn windows_native_path(path: &Path) -> Option<&str> {
         }
         let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
         if matches!(stem.to_ascii_uppercase().as_str(),
-            "CON" | "PRN" | "AUX" | "NUL"
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
             | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9") {
+            | "COM\u{00B9}" | "COM\u{00B2}" | "COM\u{00B3}"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+            | "LPT\u{00B9}" | "LPT\u{00B2}" | "LPT\u{00B3}") {
             return None;
         }
     }
@@ -563,7 +565,7 @@ fn request_selected(operation: &str, generation: &str, context: &Context, profil
             let identity = RootIdentity {
                 device: device.to_string(),
                 inode: inode.to_string(),
-                mode: 0o040700,
+                mode: 0o040777,
                 uid: 0,
                 gid: 0,
             };
@@ -2438,7 +2440,7 @@ pub(crate) mod tests {
         decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":context}))).unwrap();
         for (index, stage) in [Stage::InputsBound, Stage::ValidatingSigning, Stage::Building, Stage::Capturing,
             Stage::Signing, Stage::RestoringInputs, Stage::Inspecting, Stage::DisposingWork].into_iter().enumerate() {
-            decoder.push(&frame(index as u32 + 1, "progress", json!({"schemaVersion":1,"stage":stage}))).unwrap();
+            decoder.push(&frame(index + 1, "progress", json!({"schemaVersion":1,"stage":stage}))).unwrap();
         }
         decoder.push(&frame(9, "terminal", complete.clone())).unwrap();
         decoder.finish().unwrap();
@@ -2586,6 +2588,9 @@ mod mac_toolchain_contract_tests {
             r"\\.\C:\android",
             r"C:\android\foo:stream",
             r"C:\android\CON\tools",
+            r"C:\android\CONIN$\tools",
+            r"C:\android\CLOCK$\tools",
+            "C:\\android\\COM\u{00B9}\\tools",
             r"C:\android\..\escape",
             "/opt/mobile-release-kit/android",
             r"C:relative\android",
@@ -2630,7 +2635,7 @@ mod mac_toolchain_contract_tests {
         decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":signed_ctx}))).unwrap();
         for (index, stage) in [Stage::InputsBound, Stage::ValidatingSigning, Stage::Building, Stage::Capturing,
             Stage::Signing, Stage::RestoringInputs, Stage::Inspecting, Stage::DisposingWork].into_iter().enumerate() {
-            decoder.push(&frame(index as u32 + 1, "progress", json!({"schemaVersion":1,"stage":stage}))).unwrap();
+            decoder.push(&frame(index + 1, "progress", json!({"schemaVersion":1,"stage":stage}))).unwrap();
         }
         decoder.push(&frame(9, "terminal", win_complete.clone())).unwrap();
         decoder.finish().unwrap();

@@ -225,12 +225,13 @@ fn create_pipe_instance(pipe_name: &str, first: bool) -> Result<NamedPipeServer,
     opts.first_pipe_instance(first)
         .reject_remote_clients(true)
         .write_dac(first)
+        .write_owner(first)
         .in_buffer_size(64 * 1024)
         .out_buffer_size(64 * 1024);
     let server = opts.create(pipe_name).map_err(|_| Error::Unavailable)?;
     if first {
-        // Lock the pipe kernel object's DACL to protected owner-only access
-        // (D:P(A;;GA;;;<current-user-sid>)) before publishing agent.connection.
+        // Lock the pipe kernel object's owner and DACL to protected owner-only access
+        // (O:<sid>D:P(A;;GA;;;<sid>)) before publishing agent.connection.
         // Subsequent instances of the same pipe inherit this FCB security descriptor.
         ntfs_private::apply_owner_only_pipe_dacl(server.as_raw_handle() as isize)
             .map_err(|_| Error::AccessDenied)?;
@@ -442,11 +443,15 @@ type ServerStream = NamedPipeServer;
 async fn serve_exchange<'a>(stream: &mut ServerStream, service: &ApplicationService, endpoint: &'a Endpoint, metadata: &mut Option<MetadataExchange<'a>>) -> Result<(), Error> {
     #[cfg(unix)]
     same_user(stream)?;
-    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    same_user_server(stream)?;
     endpoint.check(service)?;
     let mut handshake = Zeroizing::new([0u8; HANDSHAKE]);
     stream.read_exact(handshake.as_mut()).await.map_err(|_| Error::Unavailable)?;
+    // On Windows NPFS, ImpersonateNamedPipeClient requires at least one completed
+    // ReadFile on the pipe before the client's security context is attached. Verify
+    // the peer user SID immediately after reading the handshake and BEFORE checking
+    // or responding to the capability token.
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    same_user_server(stream)?;
     if !endpoint.capability.accepts(&handshake) {
         let _ = stream.write_all(b"D").await;
         return Err(Error::AccessDenied);
@@ -652,6 +657,13 @@ async fn client_exchange(directory: &store::Directory, request: &p::Request, dea
     let pipe_name = pipe_name_for(&capability.instance);
     let mut stream = connect_windows_pipe(&pipe_name, deadline).await?;
     let result = timeout_at(deadline, async {
+        // Verify BOTH server process TokenUser SID and pipe kernel object DACL
+        // before transmitting the 72-byte capability token (defends against multi-user squatting).
+        if !ntfs_private::verify_pipe_server_same_user(stream.as_raw_handle() as isize)
+            .map_err(|_| Error::AccessDenied)?
+        {
+            return Err(Error::AccessDenied);
+        }
         directory.check().map_err(|e| e.code)?;
         if store::named(fd, DESCRIPTOR).map_err(|e| e.code)? != Some(descriptor_key) {
             return Err(Error::Conflict);

@@ -32,9 +32,11 @@ MAC_TOOLCHAIN_PREFIX = "/Library/Application Support/MobileReleaseKit/android"
 PROFILES = {"linux-gnu-x86_64": ("linux", "x86_64"), "macos-arm64": ("macos", "arm64"),
             "macos-x86_64": ("macos", "x86_64"), WINDOWS_PROFILE: ("windows", "x86_64")}
 _PATH_LIMIT = 4096
-_WINDOWS_RESERVED_NAMES = frozenset(("CON", "PRN", "AUX", "NUL",
+_WINDOWS_RESERVED_NAMES = frozenset(("CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$",
                                      *(f"COM{index}" for index in range(1, 10)),
-                                     *(f"LPT{index}" for index in range(1, 10))))
+                                     "COM\u00b9", "COM\u00b2", "COM\u00b3",
+                                     *(f"LPT{index}" for index in range(1, 10)),
+                                     "LPT\u00b9", "LPT\u00b2", "LPT\u00b3"))
 RENDERER_REQUEST_LIMIT, REQUEST_LIMIT, RESPONSE_LIMIT = 8 * 1024, 32 * 1024, 64 * 1024
 INTENT_SECONDS, WORK_SECONDS, FINALITY_SECONDS = 300, 3000, 3010
 MAX_FRAMES, MAX_FINDINGS, MAX_ARTIFACTS = 8, 128, 1

@@ -11,11 +11,7 @@
 //! * Symlink / reparse-point refusal on durable vault record files.
 #![cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 
-use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,15 +20,12 @@ use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-};
+
+use crate::ntfs_private;
 
 const ENTROPY_DOMAIN: &[u8] = b"dev.mobile-release-kit.desktop/vault/dpapi/v1\0";
 const MAX_SECRET_BYTES: usize = 64 * 1024;
 const MAX_CIPHERTEXT_BYTES: usize = 256 * 1024;
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -218,109 +211,140 @@ pub struct WindowsDpapiVault {
     vault_id: String,
 }
 
+fn map_open_err(err: &std::io::Error) -> VaultError {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => VaultError::NotFound,
+        std::io::ErrorKind::PermissionDenied => VaultError::UnsafePath,
+        std::io::ErrorKind::InvalidInput => VaultError::InvalidInput,
+        _ => VaultError::IoFailed,
+    }
+}
+
+fn ensure_private_root(root: &Path) -> Result<(), VaultError> {
+    let mut missing = Vec::new();
+    let mut cursor = root.to_path_buf();
+    loop {
+        match ntfs_private::open_dir_nofollow(&cursor) {
+            Ok(dir) => {
+                ntfs_private::close_file(dir).map_err(|_| VaultError::IoFailed)?;
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(cursor.clone());
+                match cursor.parent() {
+                    Some(parent) if parent != cursor => cursor = parent.to_path_buf(),
+                    _ => return Err(VaultError::UnsafePath),
+                }
+            }
+            Err(err) => return Err(map_open_err(&err)),
+        }
+    }
+    for dir_path in missing.into_iter().rev() {
+        match ntfs_private::create_private_dir(&dir_path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(map_open_err(&err)),
+        }
+    }
+    let dir = ntfs_private::open_dir_nofollow(root).map_err(|e| map_open_err(&e))?;
+    let key = ntfs_private::file_key(&dir).map_err(|_| VaultError::IoFailed)?;
+    ntfs_private::close_file(dir).map_err(|_| VaultError::IoFailed)?;
+    if !key.is_dir() || key.is_reparse() {
+        return Err(VaultError::UnsafePath);
+    }
+    Ok(())
+}
+
 impl WindowsDpapiVault {
     pub fn open(root: PathBuf, vault_id: &str) -> Result<Self, VaultError> {
         if !valid_id(vault_id) || !root.is_absolute() {
             return Err(VaultError::InvalidInput);
         }
-        if !root.exists() {
-            fs::create_dir_all(&root).map_err(|_| VaultError::IoFailed)?;
-        }
-        let meta = fs::symlink_metadata(&root).map_err(|_| VaultError::IoFailed)?;
-        if !meta.is_dir() || meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0) {
-            return Err(VaultError::UnsafePath);
-        }
+        ensure_private_root(&root)?;
         Ok(Self {
             root,
             vault_id: vault_id.to_owned(),
         })
     }
 
-    fn record_path(&self, record_id: &str) -> Result<PathBuf, VaultError> {
+    fn record_name(record_id: &str) -> Result<String, VaultError> {
         if !valid_id(record_id) {
             return Err(VaultError::InvalidInput);
         }
-        Ok(self.root.join(format!("{record_id}.dpapi")))
+        Ok(format!("{record_id}.dpapi"))
     }
 
-    fn verify_not_reparse(path: &Path) -> Result<(), VaultError> {
-        match fs::symlink_metadata(path) {
-            Ok(meta) => {
-                if !meta.is_file() || meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0) {
-                    return Err(VaultError::UnsafePath);
-                }
-                Ok(())
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(VaultError::IoFailed),
-        }
-    }
-
-    fn wide_nul(path: &Path) -> Vec<u16> {
-        OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect()
+    fn record_path(&self, record_id: &str) -> Result<(String, PathBuf), VaultError> {
+        let name = Self::record_name(record_id)?;
+        let path = self.root.join(&name);
+        Ok((name, path))
     }
 
     pub fn store(&self, record_id: &str, secret: &SecretBytes) -> Result<(), VaultError> {
-        let path = self.record_path(record_id)?;
-        Self::verify_not_reparse(&path)?;
+        let (name, path) = self.record_path(record_id)?;
+        if let Some(existing) = ntfs_private::named_key(&self.root, &name).map_err(|e| map_open_err(&e))? {
+            if !existing.is_regular() || existing.is_reparse() {
+                return Err(VaultError::UnsafePath);
+            }
+        }
         let ciphertext = dpapi_protect(&self.vault_id, record_id, secret)?;
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = self.root.join(format!("{record_id}.{}.{seq}.dpapi.tmp", std::process::id()));
-        Self::verify_not_reparse(&tmp)?;
-        let mut f = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&tmp)
-            .map_err(|_| VaultError::IoFailed)?;
-        let write_result = f.write_all(&ciphertext).and_then(|()| f.sync_all());
-        drop(f);
-        if write_result.is_err() {
-            let _ = fs::remove_file(&tmp);
+        let tmp_name = format!("{record_id}.{}.{seq}.dpapi.tmp", std::process::id());
+        let tmp = self.root.join(&tmp_name);
+        if let Some(existing) = ntfs_private::named_key(&self.root, &tmp_name).map_err(|e| map_open_err(&e))? {
+            if !existing.is_regular() || existing.is_reparse() {
+                return Err(VaultError::UnsafePath);
+            }
+        }
+        let mut f = ntfs_private::open_file_nofollow(&tmp, false, true, true)
+            .map_err(|e| map_open_err(&e))?;
+        let write_result = f.write_all(&ciphertext).and_then(|()| ntfs_private::sync_file(&f));
+        let close_result = ntfs_private::close_file(f);
+        if write_result.is_err() || close_result.is_err() {
+            let _ = ntfs_private::delete_file_exact(&tmp);
             return Err(VaultError::IoFailed);
         }
-        let src_w = Self::wide_nul(&tmp);
-        let dst_w = Self::wide_nul(&path);
-        // SAFETY: Both pointers are NUL-terminated UTF-16 paths valid for the synchronous FFI call.
-        let moved = unsafe {
-            MoveFileExW(
-                src_w.as_ptr(),
-                dst_w.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if moved == 0 {
-            let _ = fs::remove_file(&tmp);
+        if ntfs_private::atomic_replace(&tmp, &path).is_err() {
+            let _ = ntfs_private::delete_file_exact(&tmp);
             return Err(VaultError::IoFailed);
         }
         Ok(())
     }
 
     pub fn read(&self, record_id: &str) -> Result<SecretBytes, VaultError> {
-        let path = self.record_path(record_id)?;
-        let meta = fs::symlink_metadata(&path).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                VaultError::NotFound
-            } else {
-                VaultError::IoFailed
-            }
-        })?;
-        if !meta.is_file() || meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0) {
+        let (_, path) = self.record_path(record_id)?;
+        let mut file = ntfs_private::open_file_nofollow(&path, true, false, false)
+            .map_err(|e| map_open_err(&e))?;
+        let key = ntfs_private::file_key(&file).map_err(|_| VaultError::IoFailed)?;
+        if !key.is_regular() || key.is_reparse() {
+            let _ = ntfs_private::close_file(file);
             return Err(VaultError::UnsafePath);
         }
-        if meta.len() == 0 || meta.len() > MAX_CIPHERTEXT_BYTES as u64 {
+        if key.size == 0 || key.size > MAX_CIPHERTEXT_BYTES as u64 {
+            let _ = ntfs_private::close_file(file);
             return Err(VaultError::Bounds);
         }
-        let ciphertext = fs::read(&path).map_err(|_| VaultError::IoFailed)?;
+        let mut ciphertext = Vec::with_capacity(key.size as usize);
+        let read_res = file
+            .by_ref()
+            .take(MAX_CIPHERTEXT_BYTES as u64 + 1)
+            .read_to_end(&mut ciphertext);
+        let close_res = ntfs_private::close_file(file);
+        if read_res.is_err() || close_res.is_err() {
+            return Err(VaultError::IoFailed);
+        }
+        if ciphertext.is_empty() || ciphertext.len() > MAX_CIPHERTEXT_BYTES {
+            return Err(VaultError::Bounds);
+        }
         dpapi_unprotect(&self.vault_id, record_id, &ciphertext)
     }
 
     pub fn delete(&self, record_id: &str) -> Result<(), VaultError> {
-        let path = self.record_path(record_id)?;
-        Self::verify_not_reparse(&path)?;
-        match fs::remove_file(&path) {
+        let (_, path) = self.record_path(record_id)?;
+        match ntfs_private::delete_file_exact(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(VaultError::UnsafePath),
             Err(_) => Err(VaultError::IoFailed),
         }
     }
@@ -330,6 +354,7 @@ impl WindowsDpapiVault {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Scratch(PathBuf);

@@ -91,6 +91,26 @@ def win_identity(observed: os.stat_result, *, directory: bool = False, stable_co
                    if stable_contents else ()) + attrs
 
 
+def same_open_file_identity(opened: tuple[int, ...], named: tuple[int, ...]) -> bool:
+    """Compare an os.fstat() identity tuple against an os.lstat() identity tuple on Windows.
+
+    On Windows CPython, os.lstat() synthesizes execute bits (0o111) for .exe/.bat/.cmd/.com
+    filenames while os.fstat() on an open handle has no filename and returns 0o100666.
+    On Python 3.12+, GetFileInformationByName (os.lstat) can also return a directory-entry
+    cached st_ctime_ns ~1 ms older than the live handle value (cf. prepare_windows_msi.py).
+    Mask only 0o111 and omit st_ctime_ns for cross-source comparisons; lstat-vs-lstat checks
+    and SHA-256 verification remain exact.
+    """
+    return (
+        len(opened) >= 9
+        and len(named) >= 9
+        and opened[0] == named[0]
+        and opened[1] == named[1]
+        and (opened[2] & ~0o111) == (named[2] & ~0o111)
+        and opened[3:8] == named[3:8]
+    )
+
+
 def parts(value: object) -> tuple[str, ...]:
     _need(type(value) is str and 0 < len(value) <= common.MAX_PATH_BYTES and not value.startswith("/"))
     result = tuple(value.split("/"))
@@ -246,7 +266,7 @@ class WindowsAdmission:
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
         number = record.slot.open(full_path, flags)
         opened = win_identity(os.fstat(number), directory=False)
-        _need(opened[:9] == before[:9] and opened[0] == before[0])
+        _need(same_open_file_identity(opened, before))
         again = win_identity(os.lstat(full_path), directory=False, path=full_path)
         _need(again == before)
         record.identity = before
@@ -259,7 +279,7 @@ class WindowsAdmission:
               and record.slot.close_state == "NOT_ATTEMPTED" and record.identity is not None)
         opened = win_identity(os.fstat(record.slot.number), directory=False)
         named = win_identity(os.lstat(record.path), directory=False, path=record.path)
-        _need(named == record.identity and opened[:9] == record.identity[:9])
+        _need(named == record.identity and same_open_file_identity(opened, record.identity))
         if record.spec is not None:
             _need(named[6] == record.spec.size)
 
