@@ -100,15 +100,19 @@ def check_manifest(path):
     require_equal(declarations, [(f"{{{RESCAP}}}Capability", "runFullTrust")], "capabilities")
     ext_groups = manifest.findall(".//m:Extensions", ns)
     if ext_groups:
-        if len(ext_groups) != 1 or len(list(ext_groups[0])) != 1:
-            raise SystemExit("Microsoft Store desktop extensions must contain only the mrk.exe execution alias.")
-        ext = list(ext_groups[0])[0]
-        require_equal(ext.tag, f"{{{UAP5}}}Extension", "desktop extension tag")
-        require_equal(ext.get("Category"), "windows.appExecutionAlias", "desktop extension category")
-        require_equal(ext.get("Executable"), "mrk.exe", "CLI alias executable")
-        require_equal(ext.get("EntryPoint"), "Windows.FullTrustApplication", "CLI alias entry point")
-        aliases = ext.findall(f"{{{UAP5}}}AppExecutionAlias/{{{UAP5}}}ExecutionAlias")
-        require_equal([a.get("Alias") for a in aliases], ["mrk.exe"], "CLI execution alias")
+        expected_aliases = [("mrk.exe", "mrk.exe"), ("MobileReleaseKit.exe", "MobileReleaseKit.exe")]
+        if len(ext_groups) != 1 or len(list(ext_groups[0])) != len(expected_aliases):
+            raise SystemExit("Microsoft Store desktop extensions must contain only the mrk.exe and MobileReleaseKit.exe execution aliases.")
+        seen = []
+        for ext in list(ext_groups[0]):
+            require_equal(ext.tag, f"{{{UAP5}}}Extension", "desktop extension tag")
+            require_equal(ext.get("Category"), "windows.appExecutionAlias", "desktop extension category")
+            require_equal(ext.get("EntryPoint"), "Windows.FullTrustApplication", "execution alias entry point")
+            aliases = ext.findall(f"{{{UAP5}}}AppExecutionAlias/{{{UAP5}}}ExecutionAlias")
+            if len(aliases) != 1:
+                raise SystemExit("Each desktop execution alias extension must declare exactly one alias.")
+            seen.append((ext.get("Executable"), aliases[0].get("Alias")))
+        require_equal(seen, expected_aliases, "desktop execution aliases")
     print("Microsoft Store manifest identity verified.")
 
 

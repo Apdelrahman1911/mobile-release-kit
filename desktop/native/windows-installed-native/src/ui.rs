@@ -700,6 +700,7 @@ fn observe_path_metadata(native: &mut NativeBook, original: &Original, profile: 
     match profile {
         MetadataObservationProfile::Ordinary => native.metadata(original),
         MetadataObservationProfile::ManagedWebViewImage => native.managed_webview_image_metadata(original),
+        MetadataObservationProfile::MsixPackageFile => native.msix_package_file_metadata(original),
     }
 }
 fn path_metadata_mismatch(metadata: &Metadata, original: &Metadata) -> Option<ProbeDetail> {
@@ -830,6 +831,7 @@ pub struct Prerequisites {
     overrides: RegistryAudit,
     program_files: String,
     local_data: String,
+    package_sid: Option<Sid>,
     parent: Option<usize>,
     image: Option<usize>,
     image_dos: String,
@@ -844,7 +846,7 @@ impl Prerequisites {
         Self { native: NativeBook::new(), probe: ProbeTrace::default(), paths: Vec::new(), input_desktop: null_mut(),
             station: null_mut(), desktop: null_mut(), thread: 0, session: 0, logon: None,
             runtime_text: NativeText::new(), overrides: RegistryAudit::new(), program_files: String::new(), local_data: String::new(),
-            parent: None, image: None, image_dos: String::new(), facts: None,
+            package_sid: None, parent: None, image: None, image_dos: String::new(), facts: None,
             begun: false, final_attempted: false, unknown: false }
     }
     pub fn facts(&self) -> Option<&PrerequisiteFacts> { self.facts.as_ref() }
@@ -910,7 +912,13 @@ impl Prerequisites {
             self.probe.policy(Some(detail)); return Err(UiError::ManagedRuntimeUnavailable);
         }
         self.program_files = known_folder(SH::CSIDL_PROGRAM_FILESX86 as i32)?;
-        self.local_data = known_folder(SH::CSIDL_LOCAL_APPDATA as i32).map_err(|_| UiError::UserDataParent)?;
+        let local_app_data = known_folder(SH::CSIDL_LOCAL_APPDATA as i32).map_err(|_| UiError::UserDataParent)?;
+        if let Some((local_state, package_sid)) = msix_local_state_dir(&local_app_data)? {
+            self.local_data = local_state;
+            self.package_sid = Some(package_sid);
+        } else {
+            self.local_data = local_app_data;
+        }
         self.image_dos = format!("{}\\Microsoft\\EdgeWebView\\Application\\{}\\{}", self.program_files, version, MANAGED_WEBVIEW_IMAGE);
         let image_path = self.image_dos.clone();
         self.image = Some(self.path(&image_path, FileKind::File, true)?);
@@ -1042,15 +1050,28 @@ impl Prerequisites {
             let user = self.native.user.as_ref().ok_or(UiError::State)?.user.clone();
             let result = mapped(self.native.original_call(entry.original.index, Call::Security), UiError::UserDataParent)?;
             let count = mapped(result.count(), UiError::UserDataParent)?;
-            private_parent_descriptor(mapped(result.bytes(count), UiError::UserDataParent)?, &user)?;
+            private_parent_descriptor(mapped(result.bytes(count), UiError::UserDataParent)?, &user, self.package_sid.as_ref())?;
         }
         Ok(())
     }
     fn recheck_inner(&mut self) -> UiResult<()> {
         mapped(self.native.recheck_user(), UiError::OrdinaryContext)?;
         self.session_check()?; overrides_absent(&mut self.overrides)?;
-        if known_folder(SH::CSIDL_PROGRAM_FILESX86 as i32)? != self.program_files
-            || known_folder(SH::CSIDL_LOCAL_APPDATA as i32)? != self.local_data { return Err(UiError::UserDataParent); }
+        if known_folder(SH::CSIDL_PROGRAM_FILESX86 as i32)? != self.program_files {
+            return Err(UiError::UserDataParent);
+        }
+        let local_app_data = known_folder(SH::CSIDL_LOCAL_APPDATA as i32).map_err(|_| UiError::UserDataParent)?;
+        let expected_local = match msix_local_state_dir(&local_app_data)? {
+            Some((local_state, package_sid)) => {
+                if self.package_sid.as_ref() != Some(&package_sid) { return Err(UiError::UserDataParent); }
+                local_state
+            }
+            None => {
+                if self.package_sid.is_some() { return Err(UiError::UserDataParent); }
+                local_app_data
+            }
+        };
+        if expected_local != self.local_data { return Err(UiError::UserDataParent); }
         for (index, entry) in self.paths.iter().enumerate() {
             let managed = entry.runtime_scope.is_some();
             let refusal = if managed { UiError::ManagedRuntimeUnavailable } else { UiError::UserDataParent };
@@ -1207,11 +1228,35 @@ fn overrides_absent(audit: &mut RegistryAudit) -> UiResult<()> {
     Ok(())
 }
 
+// Inside MSIX, writes under %LOCALAPPDATA% are redirected by bindflt.sys, which
+// breaks canonical final-path verification. Use the un-redirected package
+// LocalState directory and derive our exact AppContainer package SID so its
+// inherited ACE on Packages\<PFN>\LocalState is verified without weakening MSI.
+fn msix_local_state_dir(local_app_data: &str) -> UiResult<Option<(String, Sid)>> {
+    let Some(family) = mapped(current_msix_package_family(), UiError::UserDataParent)? else { return Ok(None); };
+    let wide_family = wide(&family);
+    let mut psid: S::PSID = null_mut();
+    let hr = unsafe { SIso::DeriveAppContainerSidFromAppContainerName(wide_family.as_ptr(), &mut psid) };
+    if hr != F::S_OK || psid.is_null() { return Err(UiError::UserDataParent); }
+    let sid_result = (|| -> UiResult<Sid> {
+        let len = unsafe { S::GetLengthSid(psid) } as usize;
+        if !(8..=68).contains(&len) { return Err(UiError::UserDataParent); }
+        let bytes = unsafe { std::slice::from_raw_parts(psid.cast::<u8>(), len) };
+        mapped(security::sid_at(bytes, 0, bytes.len()), UiError::UserDataParent)
+    })();
+    unsafe { S::FreeSid(psid); }
+    let package_sid = sid_result?;
+    let local_state = format!("{local_app_data}\\Packages\\{family}\\LocalState");
+    mapped(decode::dos_location(&local_state), UiError::UserDataParent)?;
+    Ok(Some((local_state, package_sid)))
+}
+
 // Mutable-user-parent policy is intentionally separate from runtime authority.
 // Unknown ACE types/flags/rights refuse; only this user and protected system
-// trustees may mutate the selected ancestry. Everyone may retain ordinary read
-// rights. The newly created leaf gets an exact protected user+SYSTEM DACL.
-fn private_parent_descriptor(raw: &[u8], user: &Sid) -> UiResult<SecurityFacts> {
+// trustees (plus our exact MSIX package SID on package LocalState ancestry) may
+// mutate the selected ancestry. Everyone may retain ordinary read rights. The
+// newly created leaf gets an exact protected user+SYSTEM DACL (package_sid=None).
+fn private_parent_descriptor(raw: &[u8], user: &Sid, package_sid: Option<&Sid>) -> UiResult<SecurityFacts> {
     let parse = || -> Result<SecurityFacts> {
         let header = size_of::<S::SECURITY_DESCRIPTOR_RELATIVE>();
         if raw.len() < header || raw.len() > BUFFER || raw[0] != 1 || raw[1] != 0 { return Err(Error::Unsafe); }
@@ -1250,21 +1295,30 @@ fn private_parent_descriptor(raw: &[u8], user: &Sid) -> UiResult<SecurityFacts> 
         for _ in 0..count {
             let head = decode::span(acl, offset, 8)?;
             let extent = decode::u16_at(head, 2)? as usize;
-            if extent < 16 || extent % 4 != 0 || !matches!(head[0], 0 | 1)
+            let (allow, callback) = match head[0] {
+                0 => (true, false),
+                1 => (false, false),
+                9 if package_sid.is_some() => (true, true),
+                10 if package_sid.is_some() => (false, true),
+                _ => return Err(Error::Unsafe),
+            };
+            if extent < 16 || extent % 4 != 0
                 || head[1] as u32 & !(S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE | S::NO_PROPAGATE_INHERIT_ACE | S::INHERIT_ONLY_ACE | S::INHERITED_ACE) != 0 {
                 return Err(Error::Unsafe);
             }
             let ace = decode::span(acl, offset, extent)?;
             let sid = security::sid_at(ace, 8, extent)?;
-            if 8 + sid.bytes().len() != extent { return Err(Error::Unsafe); }
+            let sid_end = 8usize.checked_add(sid.bytes().len()).ok_or(Error::Bounds)?;
+            if (!callback && sid_end != extent) || (callback && sid_end > extent) { return Err(Error::Unsafe); }
             let flags = head[1] as u32;
             if flags & (S::NO_PROPAGATE_INHERIT_ACE | S::INHERIT_ONLY_ACE) != 0
                 && flags & (S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE) == 0 { return Err(Error::Unsafe); }
             let rights = decode::u32_at(ace, 4)?;
+            let trusted_mutator = sid == *user || system_trustee(&sid) || package_sid.is_some_and(|p| sid == *p);
             if rights & !(FS::FILE_ALL_ACCESS | F::GENERIC_READ | F::GENERIC_WRITE | F::GENERIC_EXECUTE | F::GENERIC_ALL) != 0
-                || head[0] == 0 && flags & S::INHERIT_ONLY_ACE == 0
-                && sid != *user && !system_trustee(&sid) && rights & mutation != 0 { return Err(Error::Unsafe); }
-            aces.push(AceFact { allow: head[0] == 0, flags: head[1], mask: rights, sid });
+                || allow && flags & S::INHERIT_ONLY_ACE == 0
+                && !trusted_mutator && rights & mutation != 0 { return Err(Error::Unsafe); }
+            aces.push(AceFact { allow, flags: head[1], mask: rights, sid });
             offset += extent;
         }
         if acl[offset..].iter().any(|byte| *byte != 0) { return Err(Error::Unsafe); }
@@ -1946,10 +2000,13 @@ mod tests {
         assert_eq!(path_metadata_profile(image, FileKind::File, None), Ok(P::Ordinary));
         assert_eq!(path_metadata_profile(image, FileKind::Directory, Some(image)), Err(UiError::ManagedRuntimeUnavailable));
         assert_eq!(path_metadata_profile(r"C:\other\msedgewebview2.exe", FileKind::File, Some(image)), Err(UiError::ManagedRuntimeUnavailable));
-        assert!(P::ManagedWebViewImage.admits(Kind::File, &wide(MANAGED_WEBVIEW_IMAGE), false));
+        assert!(P::ManagedWebViewImage.admits(Kind::File, &wide(MANAGED_WEBVIEW_IMAGE), "", false));
+        assert!(P::MsixPackageFile.admits(Kind::File, &wide("python.exe"),
+            r"\Device\HarddiskVolume3\Program Files\WindowsApps\Abdelrahmanfahmyawad.MobileReleaseKit_1.0.0.0_x64__vgwanhnc69znr\versions\x86_64-pc-windows-msvc\aaa\python\python.exe", false));
+        assert!(!P::MsixPackageFile.admits(Kind::File, &wide("python.exe"), r"\Device\HarddiskVolume3\Program Files\Other\python.exe", false));
         for (kind, name, os_image) in [(Kind::Directory, MANAGED_WEBVIEW_IMAGE, false),
             (Kind::File, "other.exe", false), (Kind::File, MANAGED_WEBVIEW_IMAGE, true)] {
-            assert!(!P::ManagedWebViewImage.admits(kind, &wide(name), os_image));
+            assert!(!P::ManagedWebViewImage.admits(kind, &wide(name), "", os_image));
             let mut native = NativeBook::new();
             let original = native.reserve(kind, None, name, name.to_owned())?;
             if os_image { native.slot_mut(original.index)?.system_image = Some(SystemImage::Kernel32); }

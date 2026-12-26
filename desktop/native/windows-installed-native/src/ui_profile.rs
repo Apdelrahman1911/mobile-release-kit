@@ -209,7 +209,7 @@ impl Profile {
     pub(super) fn settled(&self) -> bool { self.final_attempted && self.removed && !self.unknown }
 }
 fn root_descriptor(raw: &[u8], user: &Sid) -> UiResult<()> {
-    let facts = private_parent_descriptor(raw, user)?;
+    let facts = private_parent_descriptor(raw, user, None)?;
     let flags = (S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE) as u8;
     let system: &[u8] = &[1,1,0,0,0,0,0,5,18,0,0,0];
     if facts.owner != *user || facts.control & S::SE_DACL_PROTECTED == 0 || facts.aces.len() != 2
@@ -280,7 +280,7 @@ mod tests {
         let system_sid = acl + 8 + 8 + user.bytes().len() + 8;
         let mut foreign = raw.clone();
         foreign[system_sid..system_sid + 12].copy_from_slice(&[1,1,0,0,0,0,0,1,0,0,0,0]); // Everyone
-        assert_eq!(private_parent_descriptor(&foreign, &user), Err(UiError::UserDataParent));
+        assert_eq!(private_parent_descriptor(&foreign, &user, None), Err(UiError::UserDataParent));
         for offset in [0u32, 4, 21, raw.len() as u32] {
             let mut malformed = raw.clone(); malformed[16..20].copy_from_slice(&offset.to_le_bytes());
             assert_eq!(root_descriptor(&malformed, &user), Err(UiError::UserDataParent));

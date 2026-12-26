@@ -70,9 +70,12 @@ pub(crate) mod windows_version {
     }
     pub(crate) struct LaunchLayout { pub(crate) root: String, pub(crate) python: String }
     pub(crate) fn launch_layout(program_files: &str, spec: &VersionSpec) -> Result<LaunchLayout, BridgeError> {
-        if !python_path_fits(program_files) { return Err(unavailable()); }
-        let mut root = program_files.to_owned();
-        for component in spec.components() { root.push('\\'); root.push_str(component); }
+        launch_layout_at(program_files, &spec.components())
+    }
+    pub(crate) fn launch_layout_at(base: &str, components: &[&str]) -> Result<LaunchLayout, BridgeError> {
+        if !python_path_fits(base) { return Err(unavailable()); }
+        let mut root = base.to_owned();
+        for component in components { root.push('\\'); root.push_str(component); }
         let prefix = format!("{root}\\python");
         let python = format!("{prefix}\\python.exe");
         let paths = [&python, &format!("{prefix}\\python314.dll"), &format!("{prefix}\\python3.dll"),
@@ -200,6 +203,9 @@ pub(crate) mod windows_version {
         }
         pub(crate) fn components(&self) -> [&str; 4] {
             ["Mobile Release Kit", "versions", TARGET, &self.manifest_sha256]
+        }
+        pub(crate) fn msix_components(&self) -> [&str; 3] {
+            ["versions", TARGET, &self.manifest_sha256]
         }
         pub(crate) fn manifest_sha256(&self) -> &str { &self.manifest_sha256 }
         pub(crate) fn decode(&self, bytes: &[u8]) -> Result<Inventory, BridgeError> {

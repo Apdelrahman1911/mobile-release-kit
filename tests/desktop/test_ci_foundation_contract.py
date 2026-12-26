@@ -14114,7 +14114,7 @@ class WindowsNormalUiPrerequisiteTests(unittest.TestCase):
                         raw + b"extra\n", raw.replace(b"0 ignored", b"1 ignored")):
             with self.assertRaises(helper.CheckFailure): helper.windows_normal_ui_inert_output(changed)
         native = SOURCE / helper.WINDOWS_INSTALLED_CRATE
-        for leaf, expected_hash in (('Cargo.toml', '4b15cec0864795544fcca166c9c0537baf4ef26bdeaa39a5b10c10726a18ff53'), ('src/decode.rs', '40600d98709a0550e742701b2ede3378de8498ce561d32e3234c2c5b04db3eca'), ('src/security.rs', 'd28d42680c23ca389bfcc77d2d48457752f88919f6804f5f5e88966477e9acc6'), ('src/ui.rs', 'f4b747dcea9f28f87aed8f862b9c33aca9e51dea4d18adb45042036626923316')):
+        for leaf, expected_hash in (('Cargo.toml', '2f3ad793467ccc0f43036eedfeb1a143fd0b2c67a268324da24b6a26d9e03d89'), ('src/decode.rs', '8d3040120a09ea3b8e4dbf6826ef0c485dcaf2447b27fffa45df8ccad622afa2'), ('src/security.rs', '7c9649201a8d99efd88497f0d589e2e38e718cc12404a4067c91340750b17f44'), ('src/ui.rs', '96cc0defc5298cb6bb164b6fc26e43b7774a8989f9973a0a42430027790a13d8')):
             self.assertEqual(hashlib.sha256((native / leaf).read_bytes()).hexdigest(), expected_hash)
         text = (native / "src/ordinary_owner_ui.rs").read_text(encoding="utf-8")
         tests = text.split("mod contract_tests {", 1)[1]
