@@ -24,7 +24,6 @@ use std::sync::Arc;
 use windows_sys::Wdk::{Foundation::OBJECT_ATTRIBUTES, Storage::FileSystem as N};
 use windows_sys::Wdk::System::SystemServices as NS;
 use windows_sys::Win32::{Foundation as F, Security as S, Storage::FileSystem as FS};
-use windows_sys::Win32::Security::Isolation as SIso;
 use windows_sys::Win32::Storage::Packaging::Appx;
 use windows_sys::Win32::System::{IO, SystemInformation as SI, Threading as T, WindowsProgramming as WP};
 use windows_sys::Win32::UI::Shell as SH;

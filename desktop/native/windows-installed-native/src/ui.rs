@@ -1292,22 +1292,27 @@ fn overrides_absent(audit: &mut RegistryAudit) -> UiResult<()> {
 
 // Inside MSIX, writes under %LOCALAPPDATA% are redirected by bindflt.sys, which
 // breaks canonical final-path verification. Use the un-redirected package
-// LocalState directory and derive our exact AppContainer package SID so its
-// inherited ACE on Packages\<PFN>\LocalState is verified without weakening MSI.
+// LocalState directory and derive our exact package AppContainer SID via CNG
+// SHA-256 of the lowercase UTF-16LE PackageFamilyName (S-1-15-2-<7 RIDs>, whose
+// capability counterpart on LocalState is S-1-15-3-<same 7 RIDs>), avoiding
+// DeriveAppContainerSidFromAppContainerName which can fail inside full-trust
+// packaged processes. MSI (unpackaged) takes the None path unchanged.
 fn msix_local_state_dir(local_app_data: &str) -> UiResult<Option<(String, Sid)>> {
+    use windows_sys::Win32::Security::Cryptography as BC;
     let Some(family) = mapped(current_msix_package_family(), UiError::UserDataParent)? else { return Ok(None); };
-    let wide_family = wide(&family);
-    let mut psid: S::PSID = null_mut();
-    let hr = unsafe { SIso::DeriveAppContainerSidFromAppContainerName(wide_family.as_ptr(), &mut psid) };
-    if hr != F::S_OK || psid.is_null() { return Err(UiError::UserDataParent); }
-    let sid_result = (|| -> UiResult<Sid> {
-        let len = unsafe { S::GetLengthSid(psid) } as usize;
-        if !(8..=68).contains(&len) { return Err(UiError::UserDataParent); }
-        let bytes = unsafe { std::slice::from_raw_parts(psid.cast::<u8>(), len) };
-        mapped(security::sid_at(bytes, 0, bytes.len()), UiError::UserDataParent)
-    })();
-    unsafe { S::FreeSid(psid); }
-    let package_sid = sid_result?;
+    let utf16_le: Vec<u8> = family.to_ascii_lowercase().encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let utf16_len = u32::try_from(utf16_le.len()).map_err(|_| UiError::UserDataParent)?;
+    let mut digest = [0u8; 32];
+    // SAFETY: Documented CNG SHA-256 pseudo-handle; output buffer is 32 bytes.
+    let status = unsafe {
+        BC::BCryptHash(BC::BCRYPT_SHA256_ALG_HANDLE, null(), 0,
+            utf16_le.as_ptr(), utf16_len, digest.as_mut_ptr(), digest.len() as u32)
+    };
+    if status != F::STATUS_SUCCESS { return Err(UiError::UserDataParent); }
+    let mut sid_bytes = [0u8; 40];
+    sid_bytes[..12].copy_from_slice(&[1, 8, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0]);
+    sid_bytes[12..40].copy_from_slice(&digest[..28]);
+    let package_sid = mapped(security::sid_at(&sid_bytes, 0, sid_bytes.len()), UiError::UserDataParent)?;
     // Normalize if SHGetFolderPathW returned the MSIX LocalCache\Local redirect
     // rather than the host AppData\Local root.
     let redirect_suffix = format!("\\Packages\\{family}\\LocalCache\\Local");
