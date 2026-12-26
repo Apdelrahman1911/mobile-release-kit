@@ -1316,6 +1316,53 @@ mod tool_acquisition_shell_tests {
         assert!(tool_acquisition_request_body(&InvokeBody::Raw(boundary)).is_err());
     }
 }
+
+#[cfg(test)]
+mod relay_dedup_shell_tests {
+    use super::serialized_status_changed;
+    use crate::edit_protocol::{Capability, ConfigEditStatus, EditAvailability};
+    use crate::github_workflow_edit_protocol::{WorkflowEditStatus, DOMAIN};
+
+    #[test]
+    fn edit_and_workflow_status_relay_suppresses_idle_duplicates_and_emits_changes() {
+        let capability = Capability { available: true, reason: EditAvailability::Available };
+        let mut config_sent = None;
+        let mut config = ConfigEditStatus {
+            schema_version: 1,
+            window_generation: "00000000000000000000000000000001".into(),
+            status_revision: 0,
+            capability: capability.clone(),
+            active: None,
+            last_terminal: None,
+        };
+        assert!(serialized_status_changed(&mut config_sent, &config));
+        assert!(!serialized_status_changed(&mut config_sent, &config));
+        config.status_revision = 1;
+        assert!(serialized_status_changed(&mut config_sent, &config));
+        assert!(!serialized_status_changed(&mut config_sent, &config));
+
+        let mut workflow_sent = None;
+        let mut workflow = WorkflowEditStatus {
+            schema_version: 1,
+            domain: DOMAIN,
+            window_generation: "00000000000000000000000000000001".into(),
+            status_revision: 0,
+            capability,
+            active: None,
+            last_terminal: None,
+        };
+        assert!(serialized_status_changed(&mut workflow_sent, &workflow));
+        assert!(!serialized_status_changed(&mut workflow_sent, &workflow));
+        workflow.status_revision = 2;
+        assert!(serialized_status_changed(&mut workflow_sent, &workflow));
+        assert!(!serialized_status_changed(&mut workflow_sent, &workflow));
+
+        let mut countdown_sent = None;
+        assert!(serialized_status_changed(&mut countdown_sent, &serde_json::json!({ "reviewRemainingMs": 5000 })));
+        assert!(serialized_status_changed(&mut countdown_sent, &serde_json::json!({ "reviewRemainingMs": 4900 })));
+        assert!(!serialized_status_changed(&mut countdown_sent, &serde_json::json!({ "reviewRemainingMs": 4900 })));
+    }
+}
 fn not_closing(state: &ShellState) -> Result<(), BridgeError> {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     { return state.document.not_quitting(); }
@@ -4202,6 +4249,17 @@ struct ConfigurationAgentRelayGuard(crate::asset_session::DocumentBinding);
 #[cfg(any(target_os="linux",target_os="macos"))]
 impl Drop for ConfigurationAgentRelayGuard{fn drop(&mut self){self.0.agent_configuration_relay_lost();self.0.agent_initialization_relay_lost();self.0.agent_workflow_edit_relay_lost();self.0.agent_metadata_text_relay_lost();self.0.agent_metadata_images_relay_lost();}}
 
+fn serialized_status_changed<T: serde::Serialize>(sent: &mut Option<Vec<u8>>, status: &T) -> bool {
+    match serde_json::to_vec(status) {
+        Ok(bytes) if sent.as_deref() == Some(bytes.as_slice()) => false,
+        Ok(bytes) => {
+            *sent = Some(bytes);
+            true
+        }
+        Err(_) => true,
+    }
+}
+
 fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBinding, mut stop: watch::Receiver<bool>,
     #[cfg(any(target_os="linux",target_os="macos"))] reserve:Arc<crate::asset_session::ReserveRelay>,
     #[cfg(any(target_os="linux",target_os="macos"))] upload_key:Arc<crate::asset_session::UploadKeyRelay>) -> (tauri::async_runtime::JoinHandle<()>, oneshot::Sender<()>) {
@@ -4335,9 +4393,12 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
         let mut project_identity_revision = None;
         let mut diagnostics_revision = None;
         let mut github_preflight_revision = None;
-        // #66: these two statuses have no relay revision key; emit only when
-        // the serialized payload changes (subscribers read Status explicitly
-        // after subscribing, so suppressed duplicates carry no information).
+        // #66 / #186: these statuses have no relay revision key (or carry live
+        // review countdowns); emit only when the serialized payload changes
+        // (subscribers read Status explicitly after subscribing, so suppressed
+        // idle duplicates carry no information).
+        let mut edit_status_sent: Option<Vec<u8>> = None;
+        let mut workflow_edit_status_sent: Option<Vec<u8>> = None;
         let mut asset_status_sent: Option<Vec<u8>> = None;
         let mut github_connection_sent: Option<Vec<u8>> = None;
         let mut github_release_revision = None;
@@ -4494,7 +4555,9 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
             if let Ok(status) = edits.status() {
                 #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "macos-installed-observation", not(feature = "macos-installed-installer")))))]
                 if let Some(q) = app.try_state::<Arc<installed_observation::Observation>>() { q.edit_status(&status, &edits); }
-                let _ = app.emit_to(MAIN_WINDOW, EDIT_EVENT, &status);
+                if serialized_status_changed(&mut edit_status_sent, &status) {
+                    let _ = app.emit_to(MAIN_WINDOW, EDIT_EVENT, &status);
+                }
             }
             #[cfg(any(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "macos-installed-observation", not(feature = "macos-installed-installer")))), all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", feature = "windows-installed-observation", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer"), target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             if let Some(q) = app.try_state::<Arc<installed_observation::Observation>>() {
@@ -4504,7 +4567,9 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
             if let Ok(status) = edits.workflow_status() {
                 #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "macos-installed-observation", not(feature = "macos-installed-installer")))))]
                 if let Some(q) = app.try_state::<Arc<installed_observation::Observation>>() { q.workflow_status(&status, &edits); }
-                let _ = app.emit_to(MAIN_WINDOW, WORKFLOW_EDIT_EVENT, &status);
+                if serialized_status_changed(&mut workflow_edit_status_sent, &status) {
+                    let _ = app.emit_to(MAIN_WINDOW, WORKFLOW_EDIT_EVENT, &status);
+                }
             }
             // Public before/after text can be large. Emit metadata only when
             // original owner state changes, not on each 100ms observer tick.
