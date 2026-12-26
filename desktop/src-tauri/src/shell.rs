@@ -274,7 +274,7 @@ menubar > menuitem:hover > label, menubar > menuitem:selected > label, menu > me
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_application_prefer_dark_theme(prefer_dark);
     }
-    let Some(screen) = window.gtk_window().ok().and_then(|w| w.screen()) else {
+    let Some(screen) = window.gtk_window().ok().and_then(|w| gtk::prelude::GtkWindowExt::screen(&w)) else {
         return;
     };
     DARK_MENU_CSS.with(|slot| {
