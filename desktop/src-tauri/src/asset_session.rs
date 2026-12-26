@@ -5121,7 +5121,10 @@ impl DocumentBinding {
             crate::edit_protocol::EditDomain::GitHubWorkflows => self.inner.bridge.edits.workflow_fixture_registration_permitted(proof.path()),
             crate::edit_protocol::EditDomain::MetadataText => self.inner.bridge.edits.metadata_fixture_registration_permitted(proof.path()),
             crate::edit_protocol::EditDomain::ReleaseVersion => self.inner.bridge.edits.version_fixture_registration_permitted(proof.path()),
-            crate::edit_protocol::EditDomain::Configuration | crate::edit_protocol::EditDomain::MetadataImages => false,
+            crate::edit_protocol::EditDomain::Configuration
+            | crate::edit_protocol::EditDomain::MetadataImages
+            | crate::edit_protocol::EditDomain::ProjectInitialization
+            | crate::edit_protocol::EditDomain::ProjectIdentity => false,
         };
         if state.stopping || state.quit_pending || state.retiring || state.lock_pending || state.slot.is_some()
             || state.session || state.context.is_some() || !state.records.is_empty() || !state.assignments.is_empty()

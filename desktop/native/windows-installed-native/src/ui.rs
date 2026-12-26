@@ -1330,7 +1330,8 @@ fn private_parent_descriptor(raw: &[u8], user: &Sid, package_sid: Option<&Sid>) 
             if flags & (S::NO_PROPAGATE_INHERIT_ACE | S::INHERIT_ONLY_ACE) != 0
                 && flags & (S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE) == 0 { return Err(Error::Unsafe); }
             let rights = decode::u32_at(ace, 4)?;
-            let trusted_mutator = sid == *user || system_trustee(&sid) || package_sid.is_some_and(|p| sid == *p);
+            let trusted_mutator = sid == *user || system_trustee(&sid)
+                || package_sid.is_some_and(|p| is_package_or_capability_sid(&sid, p));
             if rights & !(FS::FILE_ALL_ACCESS | F::GENERIC_READ | F::GENERIC_WRITE | F::GENERIC_EXECUTE | F::GENERIC_ALL) != 0
                 || allow && flags & S::INHERIT_ONLY_ACE == 0
                 && !trusted_mutator && rights & mutation != 0 { return Err(Error::Unsafe); }
@@ -1341,6 +1342,17 @@ fn private_parent_descriptor(raw: &[u8], user: &Sid, package_sid: Option<&Sid>) 
         Ok(SecurityFacts { owner, control, revision: acl[0], aces })
     };
     mapped(parse(), UiError::UserDataParent)
+}
+fn is_package_or_capability_sid(sid: &Sid, package_sid: &Sid) -> bool {
+    if sid == package_sid { return true; }
+    // Windows AppModel grants LocalState full control to both the package's
+    // AppContainer SID (S-1-15-2-<7 RIDs>) and its exact package-scoped
+    // capability SID (S-1-15-3-<same 7 RIDs>).
+    let (a, b) = (sid.bytes(), package_sid.bytes());
+    a.len() == 40 && b.len() == 40
+        && b[..12] == [1, 8, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0]
+        && a[..12] == [1, 8, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0]
+        && a[12..] == b[12..]
 }
 fn system_trustee(sid: &Sid) -> bool {
     // Exact S-1-5-18, BUILTIN Administrators, TrustedInstaller.
