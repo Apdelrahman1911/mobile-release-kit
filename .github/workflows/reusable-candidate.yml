@@ -1164,7 +1164,7 @@ jobs:
         echo "$install_root/xcodegen/bin" >> "$GITHUB_PATH"
     - name: Set up darwinkit iOS toolchain on Linux (xtool, x86sim, rcodesign)
       if: inputs.ios_runner == 'linux-darwinkit'
-      uses: ios-linux/darwinkit/actions/setup-toolchain@d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
+      uses: ios-linux/darwinkit/actions/setup-toolchain@9456453101830392c7bc4e34aca87b1c9e09414c # v1.2.6
       with:
         install_xtool: 'true'
         install_x86sim: 'true'
@@ -1172,7 +1172,7 @@ jobs:
         install_packaging_tools: 'false'
     - name: Set up darwinkit Apple SDK on Linux
       if: inputs.ios_runner == 'linux-darwinkit'
-      uses: ios-linux/darwinkit/actions/setup-apple-sdk@d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
+      uses: ios-linux/darwinkit/actions/setup-apple-sdk@9456453101830392c7bc4e34aca87b1c9e09414c # v1.2.6
       with:
         platform: ios
         sdk_mode: auto
