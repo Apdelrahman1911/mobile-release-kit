@@ -72,3 +72,12 @@ test('App.tsx does not mount duplicate GitHubDeviceConnection UI', () => {
   assert.doesNotMatch(src, /<GitHubDeviceConnection\b/);
   assert.match(src, /iosAppStoreAppId=\{configuredIosAppStoreAppId\}/);
 });
+
+test('DirectDeliveryPanel gates unverified_until_live_64 behind technical-only and resets input font weight', () => {
+  const tsx = readFileSync(new URL('../src/components/store-console/DirectDeliveryPanel.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(tsx, /Acknowledge <code>unverified_until_live_64<\/code>/);
+  assert.match(tsx, /className="technical-only">\s*\(unverified_until_live_64/);
+  assert.match(tsx, /build-upload:IOS:\$\{versionString\}/);
+  const css = readFileSync(new URL('../src/components/store-console/store-console.css', import.meta.url), 'utf8');
+  assert.match(css, /\.direct-delivery-field > input,\s*\.direct-delivery-field > select\s*\{[^}]*font-weight:\s*400;/);
+});

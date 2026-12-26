@@ -217,18 +217,23 @@ export function DirectDeliveryPanel({
               : 'Preview preflight completed. No live Store request was sent.',
           );
         } else if (phase === 'prepare') {
+          const isAscIpa = provider === 'app-store-connect' && ascOperation === 'ipa-build-upload';
           setPrepared({
             provider,
             operation: provider === 'google-play' ? 'play-bundle-upload' : ascOperation,
             appIdentifier: provider === 'google-play' ? (packageName || 'com.example.app') : (appId.trim() || 'Not configured'),
-            target: provider === 'google-play' ? `track:${track}` : `app-store-version:IOS:${versionString}`,
+            target: provider === 'google-play'
+              ? `track:${track}`
+              : isAscIpa
+                ? `build-upload:IOS:${versionString}`
+                : `app-store-version:IOS:${versionString}`,
             releaseMode: provider === 'google-play' ? releaseStatus : 'MANUAL',
             artifactSha256: 'preview-digest-00000000000000000000000000000000000000000000000000',
             artifactBytes: 0,
             confirmationDigest: 'preview-confirmation-digest-000000000000000000000000000000000000',
             requiresProductionConfirm: (provider === 'google-play' && track === 'production')
               || (provider === 'app-store-connect' && ascOperation === 'app-store-version-manual-draft'),
-            verificationStatus: 'cross-platform-rest-ready-awaiting-live-64',
+            verificationStatus: isAscIpa ? 'unverified_until_live_64' : 'cross-platform-rest-ready-awaiting-live-64',
           });
           setStatusMessage('Preview delivery plan prepared. Live execution requires the installed desktop app.');
         } else {
@@ -383,7 +388,10 @@ export function DirectDeliveryPanel({
               <label className="direct-delivery-check direct-delivery-field--full">
                 <input type="checkbox" checked={allowUnverifiedIpa}
                   onChange={(e) => { setAllowUnverifiedIpa(e.target.checked); resetReview(); }} />
-                <span>Acknowledge <code>unverified_until_live_64</code>: App Store Connect Build Uploads API 4.1 awaits live-account verification (#64).</span>
+                <span>
+                  Acknowledge that App Store Connect Build Uploads API 4.1 has not yet been verified against a live account.
+                  <code className="technical-only"> (unverified_until_live_64 · #64)</code>
+                </span>
               </label>
             </>
           )}

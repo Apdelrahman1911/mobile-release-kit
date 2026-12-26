@@ -309,6 +309,7 @@
 .direct-delivery-field > select {
   width: 100%;
   min-width: 0;
+  font-weight: 400;
 }
 .direct-delivery-field--full { grid-column: 1 / -1; }
 .direct-delivery-check {
