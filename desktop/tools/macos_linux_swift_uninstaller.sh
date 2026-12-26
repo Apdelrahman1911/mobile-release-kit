@@ -33,6 +33,7 @@ for arch in arm64 x86_64; do
   echo "$arch:"; echo "$libs" | sed 's/^/  /'
   if echo "$libs" | grep -v -E '^(/usr/lib/|/System/Library/)' | grep -q .; then
     echo "::error::$arch slice links outside /usr/lib and /System/Library"; exit 1; fi
-  if llvm-objdump-18 --macho --private-headers --arch "$arch" "$out" | grep -q LC_RPATH; then
+  hdrs="$(llvm-objdump-18 --macho --private-headers --arch "$arch" "$out")"
+  if grep -Eq '^[[:space:]]+cmd[[:space:]]+LC_RPATH[[:space:]]*$' <<< "$hdrs"; then
     echo "::error::$arch slice carries LC_RPATH"; exit 1; fi
 done
