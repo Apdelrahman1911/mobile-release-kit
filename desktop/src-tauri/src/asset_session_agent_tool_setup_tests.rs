@@ -11,14 +11,7 @@ fn document_limit_is_checked_not_inferred_from_a_successful_census() {
 }
 
 #[test]
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(
-        target_os = "macos",
-        target_pointer_width = "64",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    )
-))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn actual_default_document_and_near_limit_copied_doctor_input_fit() {
     // Same inert default constructors as the existing configuration census
     // regression. Their path is DATA; no native registration/Host is called.

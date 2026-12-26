@@ -18,11 +18,8 @@ mod git_rename_protocol;
 mod git_init_protocol;
 mod git_fetch_protocol;
 mod git_push_protocol;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod git_push_state;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod git_fetch_state;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod git_local_state;
 mod service_protocol;
 mod service_upload_key_protocol;
@@ -88,17 +85,11 @@ mod agent_candidate_build;
 mod agent_android_build;
 mod agent_build_requests;
 mod agent_ios_archive;
-#[cfg_attr(not(any(target_os="linux",target_os="macos")),path="version_allocation_windows_data.rs")]
 mod version_allocation_state_native;
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), path="application_state_windows_closed.rs") ]
 mod application_state_store;
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), path="apple_provisioning_windows_closed.rs") ]
 mod apple_provisioning_journal;
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), path="application_service_windows_closed.rs") ]
 mod application_service;
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), path="application_service_host_windows_closed.rs") ]
 mod application_service_host;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod installed_cli_ipc;
 mod installed_cli;
 #[cfg(any(feature = "installed-cli", test))]
@@ -203,11 +194,13 @@ mod asset_session;
 mod vault_keyring_linux;
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 mod vault_keyring_macos;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+mod vault_keyring_windows;
 mod vault_format;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 mod vault_crypto;
 pub(crate) mod credential_setup;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 mod vault_store;
 pub mod edit_protocol;
 pub mod github_workflow_edit_protocol;

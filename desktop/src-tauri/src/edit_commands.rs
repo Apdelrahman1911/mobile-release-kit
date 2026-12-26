@@ -87,14 +87,14 @@ pub(crate) struct AgentConfigurationRequest {
     pub intent:AgentConfigurationIntent,
     pub origin:crate::service_configuration_protocol::Query,
 }
-#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn agent_configuration_allow(body:&Value)->Result<crate::service_configuration_protocol::Allow,BridgeError>{
     let a:crate::service_configuration_protocol::Allow=decode(body,4096)?;
     if a.consent_version!=crate::service_configuration_protocol::CONSENT{return Err(BridgeError::invalid());}Ok(a)
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn agent_configuration_query(body:&Value)->Result<crate::service_configuration_protocol::Query,BridgeError>{decode(body,4096)}
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn agent_configuration_status(body:&Value)->Result<Option<crate::service_configuration_protocol::Query>,BridgeError>{
     if body.as_object().is_some_and(|v|v.is_empty()){status(body)?;Ok(None)}
     else{agent_configuration_query(body).map(Some)}
@@ -307,32 +307,32 @@ pub(crate) fn initialization_apply(body: &Value) -> Result<crate::project_initia
 }
 
 // MAIN compact Initialization controls; original base native/CLI DTOs unchanged.
-#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn agent_initialization_status(body:&Value)->Result<Option<crate::service_initialization_protocol::Query>,BridgeError>{
     #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Status {origin:Option<crate::service_initialization_protocol::Query>}
     let args:Status=decode(body,crate::service_initialization_protocol::REQUEST_BYTES)?;Ok(args.origin)
 }
-#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn agent_initialization_query(body:&Value)->Result<crate::service_initialization_protocol::Query,BridgeError>{
     decode(body,crate::service_initialization_protocol::REQUEST_BYTES)
 }
-#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn agent_initialization_allow(body:&Value)->Result<crate::service_initialization_protocol::Allow,BridgeError>{
     let args:crate::service_initialization_protocol::Allow=decode(body,crate::service_initialization_protocol::REQUEST_BYTES)?;
     args.validate().map_err(|_|BridgeError::invalid())?;Ok(args)
 }
 
 // MAIN compact Workflow Edit controls; original base native/CLI DTOs unchanged.
-#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn agent_workflow_edit_status(body:&Value)->Result<Option<crate::service_workflow_edit_protocol::Query>,BridgeError>{
     #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Status {origin:Option<crate::service_workflow_edit_protocol::Query>}
     let args:Status=decode(body,crate::service_workflow_edit_protocol::REQUEST_BYTES)?;Ok(args.origin)
 }
-#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn agent_workflow_edit_query(body:&Value)->Result<crate::service_workflow_edit_protocol::Query,BridgeError>{
     decode(body,crate::service_workflow_edit_protocol::REQUEST_BYTES)
 }
-#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "desktop-shell", any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn agent_workflow_edit_allow(body:&Value)->Result<crate::service_workflow_edit_protocol::Allow,BridgeError>{
     let args:crate::service_workflow_edit_protocol::Allow=decode(body,crate::service_workflow_edit_protocol::REQUEST_BYTES)?;
     args.validate().map_err(|_|BridgeError::invalid())?;Ok(args)

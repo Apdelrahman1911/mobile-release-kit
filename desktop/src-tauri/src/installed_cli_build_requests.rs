@@ -205,7 +205,7 @@ pub(super) fn run(family: Family, args: Vec<OsString>) -> u8 {
     }
 }
 fn execute(family: Family, options: Parsed) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let path = application_data()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -284,7 +284,7 @@ fn execute(family: Family, options: Parsed) -> Result<(u8, Vec<u8>), Error> {
             .and_then(|r| output(&r, &query, family, options.json));
         Ok(result.unwrap_or_else(|e| (6, unconfirmed(family, &query, e, options.json))))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = options;
         Err(Error::UnsupportedPlatform)

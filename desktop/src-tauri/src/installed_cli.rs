@@ -302,7 +302,7 @@ fn capabilities(json: bool) -> Result<Vec<u8>, Error> {
             "runtimeChecked": false,
             "localBuildPlatforms": local_builds,
             "xcodeSetup": xcode_setup,
-            "serviceTransportImplemented": cfg!(any(target_os = "linux", target_os = "macos")),
+            "serviceTransportImplemented": cfg!(any(target_os = "linux", target_os = "macos", target_os = "windows")),
             "supportsDirectMutationCommands": false,
             "supportsExactDelegatedIdentityEdits": true,
             "supportsNamedProjectExecution": true,
@@ -456,7 +456,7 @@ fn capabilities(json: bool) -> Result<Vec<u8>, Error> {
             A named local check needs a separate one-use Desktop grant. Configured project code may have effects.\n\
             Identity proposals require a separate Desktop permission and explicit Desktop review/apply or exact one-use delegation.\n\
             Delegated edits reuse the same native source read and original session, never a headless writer.\n\n");
-        if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        if !cfg!(any(target_os = "linux", target_os = "macos", target_os = "windows")) {
             text.push_str("The local Desktop service transport is not implemented on this platform.\n\n");
         }
         text.push_str(&format!("Local build platform support: Android {}, iOS {}. Tool and project checks run in Desktop.\n",
@@ -508,7 +508,18 @@ fn application_data() -> Result<PathBuf, Error> {
         if !home.is_absolute() { return Err(Error::Unavailable); }
         Ok(home.join("Library/Application Support/dev.mobile-release-kit.desktop"))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(Error::Unavailable)?);
+        let text = base.to_str().ok_or(Error::Unavailable)?;
+        let bytes = text.as_bytes();
+        if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'\\'
+            || text.contains('/') || text.contains("\\\\") || text[2..].contains(':') {
+            return Err(Error::Unavailable);
+        }
+        Ok(base.join("dev.mobile-release-kit.desktop"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { Err(Error::UnsupportedPlatform) }
 }
 
@@ -683,7 +694,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
     code
 }
 fn execute(options: Options) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let path = application_data()?;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| Error::Unavailable)?;
@@ -693,7 +704,7 @@ fn execute(options: Options) -> Result<(u8, Vec<u8>), Error> {
         if options.json { bytes.push(b'\n'); }
         Ok((code, bytes))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = options; Err(Error::UnsupportedPlatform) }
 }
 

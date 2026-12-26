@@ -39,14 +39,14 @@ pub(super) struct Lane {
     pub(super) ticket: Mutex<Option<VersionAllocationSourceTicket>>,
     pub(super) result: Mutex<Option<VersionAllocationSourceReceipt>>,
     pub(super) reservation_bytes: usize,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) reserve: Option<Arc<version_reserve::Lane>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) review: Option<Arc<version_reserve::agent::review::Link>>,
 }
 impl Lane {
     pub(super) fn returned(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(reserve)=&self.reserve {
             return self.stage.load(Ordering::SeqCst)!=UNKNOWN && reserve.returned()
                 && lock(&self.ticket,&self.stage).is_ok_and(|ticket|ticket.is_none());
@@ -61,18 +61,18 @@ impl Lane {
         // is retained, even if its public result is much smaller. No shrinking
         // clone or early FIN releases native/code backing for another owner.
         let has_ticket = lock(&self.ticket, &self.stage).ok()?.is_some();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let reserve=self.reserve.as_ref();
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let reserving=false;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let reserving=reserve.is_some();
         let original = if has_ticket || reserving && !self.returned() {
             self.reservation_bytes
         } else if reserving {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             { self.input.retained_bytes()?.checked_add(reserve?.keep_bytes()?)? }
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             { return None; }
         } else if self.returned() {
             self.input.retained_bytes()?.checked_add(4096)?
@@ -86,9 +86,9 @@ impl Lane {
     }
     fn fail_unknown(&self, document: &DocumentBinding) {
         self.stage.store(UNKNOWN, Ordering::SeqCst);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(reserve)=&self.reserve {reserve.unknown();}
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(link)=&self.review {link.entry.unknown();}
         // Do not call ControlSlot.poisoned here: its read-host retirement may
         // perform IO, and some callers still hold Doc. This original lane
@@ -106,10 +106,10 @@ pub(super) fn retained_bytes(state: &DocumentState) -> Option<usize> {
     }
 }
 pub(super) fn stop(state: &DocumentState) {
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     version_reserve::agent::stop(state,Instant::now());
     if let Some(lane) = &state.version_allocation_source {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(reserve)=&lane.reserve {reserve.stop();}
         // This is STOP on the same actual ticket; no fabricated terminal or
         // lane removal. Unknown/late result keeps ordinary operations blocked.
@@ -128,7 +128,7 @@ pub(crate) struct VersionAllocationSourceGoGate {
     pub(super) lane: Weak<Lane>,
 }
 impl VersionAllocationSourceGoGate {
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn review_stop(&self,now:Instant)->Option<Result<Option<Instant>,crate::service_protocol::Error>>{
         self.lane.upgrade()?.review.as_ref().map(|l|l.entry.stop_at(now).map(|v|v.map(|s|s.1)))
     }
@@ -142,9 +142,9 @@ impl VersionAllocationSourceGoGate {
     }
     pub(crate) fn current_control(&self, input: &Arc<VersionAllocationSourceInput>) -> bool {
         self.original(input).is_ok_and(|(document, lane)| {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if lane.reserve.as_ref().is_some_and(|v|!v.current_control()) {return false;}
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if lane.review.as_ref().is_some_and(|v|!v.current(&lane)) {return false;}
             lane.saved.current_version_source(&document.inner, input)
         })
@@ -173,7 +173,7 @@ impl VersionAllocationSourceGoGate {
         *slot = Some((id.to_owned(), request));
         Ok(())
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn claim_reserve(&self,input:&Arc<VersionAllocationSourceInput>,id:&str,
         request:&Arc<VersionAllocationSourceRequest>,claim:impl FnOnce()->bool)
         ->Result<zeroize::Zeroizing<Vec<u8>>,BridgeError> {
@@ -188,7 +188,7 @@ impl VersionAllocationSourceGoGate {
         }
         document.reserve_source_go(&state,&lane,request,claim)
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn check_reserve(&self,input:&Arc<VersionAllocationSourceInput>,id:&str,
         request:&Arc<VersionAllocationSourceRequest>)->Result<(),BridgeError> {
         let(document,lane)=self.original(input)?;
@@ -314,7 +314,7 @@ impl DocumentBinding {
         if !input.matches_version_source(&self.inner, &lane.saved, &lane.input, edit) {
             return Err(changed());
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             if lane.review.as_ref().is_some_and(|v|!v.current(lane)){return Err(changed())}
             self.reserve_source_current(state,lane,edit)?;
@@ -325,22 +325,22 @@ impl DocumentBinding {
     /// projection and private filesystem data are never renderer arguments.
     /// This action does not select/mint a candidate or reserve/change a version.
     pub(super) fn start_version_allocation_source(&self, project_id: &str, reference: &str) -> Result<Arc<Lane>, BridgeError> {
-        self.start_version_allocation_source_impl(project_id,reference,#[cfg(any(target_os="linux",target_os="macos"))] None)
+        self.start_version_allocation_source_impl(project_id,reference,#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] None)
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn start_version_allocation_source_linked(&self,project_id:&str,reference:&str,review:Option<Arc<version_reserve::agent::review::Link>>)->Result<Arc<Lane>,BridgeError>{
         self.start_version_allocation_source_impl(project_id,reference,review)
     }
     fn start_version_allocation_source_impl(&self,project_id:&str,reference:&str,
-        #[cfg(any(target_os="linux",target_os="macos"))] review:Option<Arc<version_reserve::agent::review::Link>>)->Result<Arc<Lane>,BridgeError>{
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] review:Option<Arc<version_reserve::agent::review::Link>>)->Result<Arc<Lane>,BridgeError>{
         let started=Instant::now();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let started=review.as_ref().map_or(started,|l|l.entry.started);
         if !crate::protocol::valid_id(project_id) || !crate::supervisor::version_allocation_source_branch(reference) {
             return Err(BridgeError::invalid());
         }
         let mut state = self.lock();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(link)=&review {version_reserve::agent::review::admission(&state,link)?}else{version_reserve::agent::gui_current(&state)?}; // SAME admission lock.
         if pending(&state) {
             return Err(busy());
@@ -390,9 +390,9 @@ impl DocumentBinding {
                 ticket: Mutex::new(None),
                 result: Mutex::new(None),
                 reservation_bytes: quote,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 reserve: None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 review:review.clone(),
             });
             let gate =
@@ -403,7 +403,7 @@ impl DocumentBinding {
                 return Err(busy());
             }
             state.version_allocation_source = Some(lane.clone());
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Err(error)=version_reserve::agent::review::bind(&mut state,&lane){lane.fail_unknown(self);return Err(error)}
             // Keep Doc/Edit and the installed pending lane through original
             // roster insertion; worker IO begins only through Supervisor latch.
@@ -419,9 +419,9 @@ impl DocumentBinding {
                     Ok(lane)
                 }
                 Err(error) => {
-                    #[cfg(any(target_os="linux",target_os="macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     let delegated=lane.review.is_some();
-                    #[cfg(not(any(target_os="linux",target_os="macos")))]
+                    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                     let delegated=false;
                     if delegated {lane.fail_unknown(self)} else if lane.stage.load(Ordering::SeqCst) == RESERVED {
                         state.version_allocation_source = None;

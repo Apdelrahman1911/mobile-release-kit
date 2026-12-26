@@ -79,8 +79,6 @@ impl MetadataTextAgentGate {
                 })?;
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| BridgeError::invalid())?
             .service_identity();
         if generation != original.registration_generation
             || root.path != original.canonical_root
@@ -158,14 +156,7 @@ impl DocumentBinding {
                 "Finish the original native operation first.",
             ));
         }
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             let retained =
                 lookup_memory::retained_document_bytes(&self.inner, state).map_err(|_| {
@@ -203,8 +194,6 @@ impl DocumentBinding {
             })?;
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| BridgeError::invalid())?
             .service_identity();
         if generation != original.registration_generation
             || root.path != original.canonical_root
@@ -483,10 +472,7 @@ impl DocumentBinding {
     }
 }
 
-#[cfg(all(test, any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))
-)))]
+#[cfg(all(test, any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 mod metadata_storage_tests {
     use super::*;
     #[test]

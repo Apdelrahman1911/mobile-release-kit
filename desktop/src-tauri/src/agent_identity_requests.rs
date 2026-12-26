@@ -1135,7 +1135,7 @@ mod tests {
             Some(Error::Conflict)
         );
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     #[test]
     fn original_ipc_requires_separate_lease_and_reconnect_never_dispatches_an_edit() {
         use crate::{

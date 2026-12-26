@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn asc_descriptor_has_exact_two_presence_cells_and_no_persisted_approval() {
         for presence in [vec![false, false], vec![true, false], vec![false, true], vec![true, true]] {
             let descriptor = Descriptor::new(Kind::AscP8, None, presence.clone(), true).unwrap();
@@ -461,12 +461,13 @@ mod tests {
 
     #[test]
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    fn windows_backend_does_not_adopt_unsupported_apple_records() {
-        for kind in [Kind::AscP8, Kind::AppleP12, Kind::AppleProfile] {
-            assert!(!kind.enabled());
-            let raw = serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"kind":kind.name(),"label":null,
-                "fieldPresence":vec![false; commands::field_names(kind).len()],"filePresent":true})).unwrap();
-            assert!(Descriptor::decode(&raw).is_err());
+    fn windows_backend_adopts_apple_records_with_exact_presence_and_file_rules() {
+        for kind in [Kind::AscP8, Kind::AppleP12, Kind::AppleProfile, Kind::GoogleServiceAccount] {
+            assert!(kind.enabled());
+            let descriptor = Descriptor::new(kind, None, vec![false; commands::field_names(kind).len()], true).unwrap();
+            let encoded = descriptor.encode().unwrap();
+            let decoded = Descriptor::decode(&encoded).unwrap();
+            assert!(decoded.kind == kind && decoded.has_file());
         }
     }
 

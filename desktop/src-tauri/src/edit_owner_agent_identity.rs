@@ -100,8 +100,6 @@ impl EditOwner {
         let (device, inode) = registered
             .root
             .identity
-            .posix()
-            .map_err(|_| invalid_owner())?
             .service_identity();
         if !Arc::ptr_eq(&ticket.owner, &self.inner)
             || ticket.domain != EditDomain::ProjectIdentity

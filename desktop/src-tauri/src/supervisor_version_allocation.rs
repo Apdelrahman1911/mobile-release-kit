@@ -7,10 +7,10 @@ use crate::asset_source::RegisteredRoot;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="supervisor_version_reserve.rs"]
 pub(super) mod reserve;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use reserve::{VersionReserveControl,VersionReserveInvocation,VersionReserveJoined};
 
 pub(crate) const SOURCE_PROTOCOL: &str = "mrk-version-allocation-source/1";
@@ -202,7 +202,7 @@ pub(crate) struct VersionAllocationSourceRequest {
     digest: String,
     initial: Vec<u8>,
     hard_ns: u64,
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     allocation: Option<Arc<crate::version_allocation_state_native::dialogue::Request>>,
 }
 impl VersionAllocationSourceRequest {
@@ -239,7 +239,7 @@ impl VersionAllocationSourceRequest {
         frame(&initial, INITIAL_LIMIT, 256, 8)?;
         let digest = format!("{:x}", Sha256::digest(&initial));
         Ok(Self { input, id: id.into(), digest, initial, hard_ns,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             allocation:None })
     }
     pub(crate) fn same_input(&self, input: &Arc<VersionAllocationSourceInput>) -> bool {
@@ -251,10 +251,10 @@ impl VersionAllocationSourceRequest {
                 == json!({"protocol":SOURCE_PROTOCOL,"id":self.id,"ready":{"requestSha256":self.digest}}),
         )
     }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn allocation_request(&self)->Option<&Arc<crate::version_allocation_state_native::dialogue::Request>> {self.allocation.as_ref()}
     pub(crate) fn go(&self) -> Result<Vec<u8>, BridgeError> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         need(self.allocation.is_none())?;
         encoded(&json!({"protocol":SOURCE_PROTOCOL,"id":self.id,"go":{"requestSha256":self.digest}}), READY_LIMIT)
     }
@@ -377,14 +377,14 @@ impl Mailbox {
 /// Sample the old READ on the SAME source watchdog, including known cleanup.
 /// No Doc/Host/service IO and no new timer/management owner.
 pub(super) fn observe_review(owner:&Owner,now:Instant){
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let Some(result)=owner.version_allocation_source.as_ref().and_then(|s|s.gate.review_stop(now)){
         let failure=match result{Ok(Some(at))=>Some((BridgeError::new("cancelled","The original source-review read was stopped."),at)),Err(_)=>Some((BridgeError::cleanup_unknown(),now)),_=>None};
         if let Some((error,at))=failure{let mut state=lock(&owner.state);if state.terminal||state.unknown{return}state.fail_at(error,at);drop(state);owner.stop.send_replace(true);owner.changed.notify_waiters();}
     }
 }
 pub(super) fn review_deadline(owner:&Owner,now:Instant,end:Instant)->Instant{
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if owner.version_allocation_source.as_ref().is_some_and(|s|s.gate.review_stop(now).is_some()){
         let state=lock(&owner.state);if !state.terminal{return crate::service_version_reserve_review_requests::poll_end(now,end,state.unknown)}
     }
@@ -396,7 +396,7 @@ pub(super) struct Invocation {
     completion: Mutex<Option<crate::asset_session::VersionAllocationSourceCompletion>>,
     pub(super) mailbox: Arc<Mutex<Mailbox>>,
     request: Mutex<Option<Arc<VersionAllocationSourceRequest>>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     reserve: Option<Arc<VersionReserveInvocation>>,
 }
 impl Invocation {
@@ -408,7 +408,7 @@ impl Invocation {
             .ok_or_else(BridgeError::cleanup_unknown)
     }
     pub(super) fn arm(&self,owner:&Arc<Owner>) -> Result<(), BridgeError> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(reserve)=&self.reserve {reserve.control.arm(owner)?;}
         self.completion
             .lock()
@@ -418,7 +418,7 @@ impl Invocation {
             .arm()
     }
     pub(super) fn unknown(&self) {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(reserve)=&self.reserve {reserve.control.unknown();}
         lock(&self.mailbox).unknown();
         if let Some(completion) = lock(&self.completion).as_ref() {
@@ -428,7 +428,7 @@ impl Invocation {
     // Called by Owner.retire OUTSIDE Supervisor/Resources locks, after all real
     // driver/watchdog/IO/native joins. FIN reader never publishes completion.
     pub(super) fn retire(&self, result: Result<(), BridgeError>, settled_at: Instant, was_unknown: bool, cutoff:Option<Instant>) {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let (Some(reserve),Some(cutoff))=(&self.reserve,cutoff) {reserve.control.retain_cutoff(cutoff);}
         let retained_unknown = matches!(lock(&self.mailbox).receipt, VersionAllocationSourceReceipt::RetainedUnknown);
         let mut outcome = result.and_then(|_| {
@@ -539,7 +539,7 @@ impl VersionAllocationSourceAdmission {
                     completion: Mutex::new(Some(completion)),
                     mailbox: Arc::new(Mutex::new(Mailbox::new())),
                     request: Mutex::new(None),
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     reserve: None,
                 },
                 endpoints,
@@ -557,7 +557,7 @@ impl VersionAllocationSourceAdmission {
             Err(unavailable())
         }
     }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn with_reserve(mut self,reserve:Arc<VersionReserveInvocation>)->Result<Self,BridgeError> {
         need(reserve.control.current()&&reserve.control.work_end()==self.endpoints.work&&self.invocation.reserve.is_none())?;
         self.bytes=self.bytes.checked_add(VersionReserveInvocation::reservation_bytes().ok_or_else(unavailable)?).ok_or_else(unavailable)?;
@@ -570,22 +570,22 @@ impl VersionAllocationSourceAdmission {
 
 pub(super) enum Work {
     Post(Result<Result<(),BridgeError>,tokio::task::JoinError>),
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     State(Option<reserve::StateRequest>),
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     Joined(Result<crate::version_allocation_state_native::jobs::Joined,crate::version_allocation_state_native::jobs::Failure>),
 }
 impl SourceResources {
     pub(super) fn work_pending(&self)->bool {
         let pending=self.before_go_pending();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         { return pending||self.remote.as_ref().is_some_and(reserve::RemoteJobs::pending); }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         { pending }
     }
     pub(super) async fn next_work(&mut self)->Work {
         let post=&mut self.posts[0];let post_pending=post.handle.is_some()&&!post.failed;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(remote)=&mut self.remote {
             let join_pending=remote.jobs.join_pending();let receive=remote.requests.is_some()&&!join_pending;
             return tokio::select! {
@@ -599,15 +599,15 @@ impl SourceResources {
     pub(super) fn work_returned(&mut self,work:Work,owner:&Arc<Owner>,inner:&Inner)->bool {
         let result:Result<(),BridgeError>=match work {
             Work::Post(result)=>return self.before_go_returned(result,owner,inner),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             Work::State(request)=>self.remote.as_mut().ok_or_else(BridgeError::cleanup_unknown).and_then(|r|r.accept(request,owner)),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             Work::Joined(result)=>self.remote.as_mut().ok_or_else(BridgeError::cleanup_unknown).and_then(|r|r.returned(result,owner)),
         };
         if let Err(error)=result {owner.fail(error);}
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         { return !owner.version_allocation_source.as_ref().and_then(|s|s.reserve.as_ref()).is_some_and(|r|r.control.uncertain()); }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         { true }
     }
 }
@@ -895,7 +895,7 @@ impl Invocation {
         // The same inspection original retains native custody, but drops its
         // SourceBook mutex before Store/NativeUse IO or any final Doc gate.
         drop(original);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(reserve)=&self.reserve {reserve.prepare(&mut request,work_ns,hard_ns)?;}
         let request=Arc::new(request);
         {
@@ -1117,7 +1117,7 @@ pub(super) struct SourceResources {
     ))]
     pub(super) originals: Option<Arc<Mutex<Originals>>>,
     posts: [Post; 2],
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     remote: Option<reserve::RemoteJobs>,
 }
 impl SourceResources {
@@ -1143,9 +1143,9 @@ impl SourceResources {
             && self.remote_jobs_settled()
     }
     fn remote_jobs_settled(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         { return self.remote.as_ref().is_none_or(reserve::RemoteJobs::settled); }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         { true }
     }
     pub(super) fn before_go_pending(&self) -> bool {
@@ -1515,7 +1515,7 @@ pub(super) fn install_io(
     stderr: tokio::process::ChildStderr,
     faults: &mpsc::Sender<BridgeError>,
 ) -> Result<oneshot::Receiver<oneshot::Sender<Result<(), BridgeError>>>, BridgeError> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if owner.version_allocation_source.as_ref().is_some_and(|s|s.reserve.is_some()) {
         return reserve::install_io(resources,inner,owner,stdin,stdout,stderr,faults);
     }
@@ -1594,7 +1594,7 @@ mod tests {
             digest: "c".repeat(64),
             initial: Vec::new(),
             hard_ns: 70_000_000_000,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             allocation:None,
         }
     }

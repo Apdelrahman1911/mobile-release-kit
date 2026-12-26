@@ -180,7 +180,7 @@ fn execute(parsed: Parsed) -> Result<(u8, Vec<u8>), Error> {
     if !c::platform_supported() && matches!(&parsed.command,Command::Prepare(..)|Command::Apply(_)) {
         return Err(Error::UnsupportedPlatform); // Before application path, runtime, receipt or IPC.
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let path = application_data()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -237,7 +237,7 @@ fn execute(parsed: Parsed) -> Result<(u8, Vec<u8>), Error> {
             result
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = parsed;
         Err(Error::UnsupportedPlatform)

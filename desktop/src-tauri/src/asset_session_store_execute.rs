@@ -56,7 +56,7 @@ impl DocumentBinding {
     }
     pub(super) fn store_execute_budget<'a>(&self,state:&'a DocumentState,loan:&'a Arc<SelectedStoreMaterial>)->Result<ExecuteMemoryAdmission<'a>,BridgeError>{
         self.require_capability(crate::capability_preferences::Capability::StoreUploads)?;
-        #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             let future=crate::saved_command_owner::store_execute_document_backing_bytes().ok_or_else(crate::local_store_execute_owner::unavailable)?;
             let actual=lookup_memory::store_preflight_admission_bytes(&self.inner,state,loan,future)
@@ -65,7 +65,7 @@ impl DocumentBinding {
                 .ok_or_else(crate::local_store_execute_owner::unavailable)?;
             Ok(ExecuteMemoryAdmission{remaining,material:loan,_state:state})
         }
-        #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         {let _=(state,loan);Err(crate::local_store_execute_owner::unavailable())}
     }
 }

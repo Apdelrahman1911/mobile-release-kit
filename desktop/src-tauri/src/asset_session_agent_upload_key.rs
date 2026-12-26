@@ -14,21 +14,12 @@ use std::sync::atomic::AtomicU64;
 #[path = "asset_session_agent_upload_key_relay.rs"]
 mod relay;
 pub(crate) use relay::UploadKeyRelay;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[path = "asset_session_agent_upload_key_reuse.rs"]
 mod reuse;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(super) use reuse::{attach_prepared, prepare_completion, prepared_reply};
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(
-        target_os = "macos",
-        target_pointer_width = "64",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    )
-))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[path = "asset_session_agent_credential.rs"]
 mod proof;
 
@@ -83,14 +74,7 @@ struct Grant {
     scope: Arc<requests::NativeScope>,
     native: NativeProject,
     edit: SavedEditStamp,
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     proof: proof::Proof,
 }
 #[derive(Default)]
@@ -151,13 +135,12 @@ impl State {
         Ok(())
     }
 }
-#[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(in crate::asset_session) fn grant_allocation_bytes(proof_bytes: usize, runtime_bytes: usize, root_bytes: usize) -> Option<usize> {
     std::mem::size_of::<Grant>().checked_add(4 * std::mem::size_of::<usize>() + 32)?
         .checked_add(proof_bytes)?.checked_add(runtime_bytes)?.checked_add(root_bytes)
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(in crate::asset_session) fn allow_backing_bytes(document: &DocumentBinding, state: &DocumentState,
     grant: usize) -> Result<usize, Reason> {
     // SAME held Doc: the lookup census does not include the retained saved
@@ -184,14 +167,7 @@ pub(super) fn retained_bytes(state: &DocumentState) -> Option<usize> {
             )?
             .checked_add(g.native.runtime_id.capacity())?
             .checked_add(g.native.canonical_root.as_os_str().len())?;
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             n = n.checked_add(g.proof.retained_bytes())?;
         }
@@ -310,14 +286,7 @@ pub(super) fn consume(
         .ok_or_else(refused)?
         .native_history_current()
         .map_err(|_| refused())?;
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         grant.proof.current(document, state)?;
     }
@@ -388,8 +357,7 @@ impl UploadKeyAgentRetired {
             .then(|| (self.id, self.state, self.reason, self.key.clone()))
     }
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(super) fn credential_import_publication(document: &DocumentBinding, state: &DocumentState, slot: &Slot,
     stamp: vault::upload_key_controls::delegation::credential::ImportStamp)
     -> Result<vault::upload_key_controls::delegation::credential::ImportStamp, Reason> {
@@ -414,14 +382,7 @@ pub(super) fn retired(document: &DocumentBinding, state: &DocumentState) {
         link.entry().unknown();
         return;
     }
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let Some((outcome, reason, key)) = proof::completion(document, state, slot) {
         let witness = UploadKeyAgentRetired {
             entry: Arc::downgrade(link.entry()),
@@ -447,8 +408,7 @@ impl DocumentBinding {
         let value = s.map_or(Ok(p::Access::empty()), |s| {
             s.upload_key_requests().access(None).map_err(public)
         })?;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let value = reuse::access(self, value);
         Ok(value)
     }
@@ -659,25 +619,11 @@ impl DocumentBinding {
                 return Err(Error::Conflict);
             }
             link.current()?;
-            #[cfg(any(
-                all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-                all(
-                    target_os = "macos",
-                    target_pointer_width = "64",
-                    any(target_arch = "aarch64", target_arch = "x86_64")
-                )
-            ))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             {
                 grant.proof.run(self, link, #[cfg(feature = "desktop-shell")] app).map_err(|_| Error::Conflict)
             }
-            #[cfg(not(any(
-                all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-                all(
-                    target_os = "macos",
-                    target_pointer_width = "64",
-                    any(target_arch = "aarch64", target_arch = "x86_64")
-                )
-            )))]
+            #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
             {
                 Err(Error::Unavailable)
             }

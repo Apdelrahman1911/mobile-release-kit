@@ -339,7 +339,7 @@ impl ApplicationHost {
             .path
             .to_str()
             .filter(|path| path.len() <= PATH_BYTES)?;
-        let (device, inode) = source.root.identity.posix().ok()?.service_identity();
+        let (device, inode) = source.root.identity.service_identity();
         let service = {
             let state = match self.control.try_lock() {
                 Ok(state) => state,

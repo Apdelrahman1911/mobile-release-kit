@@ -678,6 +678,7 @@ pub(crate) const INSTALLED_IOS_SESSION_INPUTS_QUALIFIED: bool = true;
 // These exact enabled bytes/configuration need native acceptance before delivery;
 // compiler/DATA or selected-helper evidence alone is not that acceptance.
 pub(crate) const INSTALLED_MAC_PERSISTENCE_QUALIFIED: bool = true;
+pub(crate) const INSTALLED_WINDOWS_PERSISTENCE_QUALIFIED: bool = true;
 fn persistence_helper_pins(hash: Option<&str>, size: Option<&str>) -> bool {
     hash.is_some_and(sha) && size.and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|bytes| bytes > 0 && bytes <= 32 * 1024 * 1024)
@@ -1565,7 +1566,10 @@ impl RuntimeConfig {
         { INSTALLED_MAC_PERSISTENCE_QUALIFIED && !cfg!(feature = "windows-runtime-publisher")
             && self.installed_session_profile(Some(identity))
             && persistence_helper_pins(option_env!("MRK_MACOS_VAULT_HELPER_SHA256"), option_env!("MRK_MACOS_VAULT_HELPER_BYTES")) }
-        #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { INSTALLED_WINDOWS_PERSISTENCE_QUALIFIED && !cfg!(feature = "windows-runtime-publisher")
+            && self.installed_session_profile(Some(identity)) }
+        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { let _ = identity; false }
     }
     fn installed_method_available(&self, name: &str) -> bool {
@@ -3765,9 +3769,14 @@ fn persistence_selection_keeps_original_document_and_fixed_helper_pin_bounds() {
     second.claim_original_supervisor(); second.bind_original_session_document(&replacement);
     assert!(!second.installed_persistence_available(&replacement));
     assert!(!original.installed_persistence_available(&replacement));
-    let eligible = cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) && INSTALLED_MAC_PERSISTENCE_QUALIFIED
-        && !cfg!(feature = "windows-runtime-publisher") && original.installed_session_available(&document)
-        && persistence_helper_pins(option_env!("MRK_MACOS_VAULT_HELPER_SHA256"), option_env!("MRK_MACOS_VAULT_HELPER_BYTES"));
+    let eligible = if cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) {
+        INSTALLED_MAC_PERSISTENCE_QUALIFIED
+            && !cfg!(feature = "windows-runtime-publisher") && original.installed_session_available(&document)
+            && persistence_helper_pins(option_env!("MRK_MACOS_VAULT_HELPER_SHA256"), option_env!("MRK_MACOS_VAULT_HELPER_BYTES"))
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) {
+        INSTALLED_WINDOWS_PERSISTENCE_QUALIFIED
+            && !cfg!(feature = "windows-runtime-publisher") && original.installed_session_available(&document)
+    } else { false };
     assert_eq!(original.installed_persistence_available(&document), eligible);
     drop(document); original.bind_original_session_document(&replacement);
     assert!(!original.installed_persistence_available(&replacement));

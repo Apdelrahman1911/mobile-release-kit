@@ -158,7 +158,7 @@ fn unconfirmed(q: &c::Query, json: bool) -> (u8, Vec<u8>) {
     (6, bytes)
 }
 fn execute(parsed: Parsed) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let (project, origin, grant, changes, body) = match parsed.command {
             Command::Scope(id) => (
@@ -217,7 +217,7 @@ fn execute(parsed: Parsed) -> Result<(u8, Vec<u8>), Error> {
             result
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = parsed;
         Err(Error::UnsupportedPlatform)

@@ -76,8 +76,7 @@ impl DocumentBinding {
         self.service_document_gate(state)?;
         let (registration_generation, root) = self.inner.bridge.native_project(id)
             .map_err(|_| public_error(ServiceError::Conflict))?;
-        let (device, inode) = root.identity.posix().map_err(|_| public_error(ServiceError::UnsupportedPlatform))?
-            .service_identity();
+        let (device, inode) = root.identity.service_identity();
         Ok(NativeProject {
             runtime_id: id.to_owned(), canonical_root: root.path, device, inode,
             registration_generation, document_identity: self.inner.session_identity.clone(),

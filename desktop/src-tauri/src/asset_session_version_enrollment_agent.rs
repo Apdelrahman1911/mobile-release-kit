@@ -426,7 +426,7 @@ fn sample(document: &DocumentBinding, lane: &Lane) {
     if Instant::now() >= lane.end {
         lane.control.stop_at(lane.end);
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if !lane.control.current() {
         // The SAME original Host prepare can still be awaited before HTTP is
         // armed. Retire only its exact ticket OFF Doc; never drop its future
@@ -438,7 +438,7 @@ fn sample(document: &DocumentBinding, lane: &Lane) {
             }
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let _ = document;
     // Publish uncertainty at the SAME F+2 even when an original Host/native
     // future has not returned. Keep polling/holding that exact future; this

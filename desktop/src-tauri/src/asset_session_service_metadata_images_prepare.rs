@@ -43,24 +43,10 @@ pub(crate) fn prepare_request(v: Value) -> Result<p::Query, BridgeError> {
 impl DocumentBinding {
     pub(super) fn images_preparation_memory(&self, s: &DocumentState) -> Result<(), BridgeError> {
         let d = lookup_memory::retained_document_bytes(&self.inner, s).map_err(|_| refused())?;
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let extra =
             installation_memory::additional_document_bytes(self, s).map_err(|_| refused())?;
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        )))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let extra: usize = { return Err(refused()) };
         let edit = self.inner.bridge.edits.images_agent_prepare_backing()?;
         d.checked_add(extra)

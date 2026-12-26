@@ -79,7 +79,6 @@ mod agent_tool_setup;
 mod store_preparation;
 #[path="service_store_application.rs"]
 mod agent_store;
-#[cfg(any(target_os="linux",target_os="macos"))]
 #[path="service_local_history_application.rs"]
 mod local_history;
 #[path="service_apple_provisioning_application.rs"]
@@ -687,7 +686,7 @@ fn access_status(state: &State) -> ReadAccessStatus {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(crate) mod tests {
     use super::*;
     use crate::application_state_store::Fixture;

@@ -3,7 +3,7 @@
 //! starts the state service, grants CLI access or constructs a replacement
 //! account/credential/registration capability.
 use super::*;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os="linux",target_os="macos",target_os="windows"))]
 #[path="asset_session_agent_apple_provisioning.rs"]
 pub(crate) mod agent;
 #[path="asset_session_apple_p12_input.rs"]
@@ -129,8 +129,6 @@ impl AppleProvisioningDocumentInput {
         let (device, inode) = self
             .root
             .identity
-            .posix()
-            .map_err(|_| changed())?
             .service_identity();
         Ok(NativeProject {
             runtime_id: self.context.project_id.clone(),
@@ -344,19 +342,19 @@ impl DocumentBinding {
         input: wire::Prepare,
         app_data: &std::path::Path,
     ) -> Result<wire::Status, BridgeError> {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os="linux",target_os="macos",target_os="windows"))]
         {return self.prepare_apple_provisioning_origin(input,app_data,None).await;}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os="linux",target_os="macos",target_os="windows")))]
         {let _=(input,app_data);self.inner.bridge.apple_provisioning.status_apple_provisioning(wire::Availability::UnsupportedPlatform)}
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os="linux",target_os="macos",target_os="windows"))]
     pub(super) async fn prepare_apple_provisioning_origin(&self,input:wire::Prepare,app_data:&std::path::Path,
         origin:Option<Arc<crate::saved_command_owner::AgentApplePrepareLink>>)->Result<wire::Status,BridgeError>{
         let call=self.apple_prepare_original(origin.as_ref().map(|l|&l.entry))?;
         let result=self.prepare_apple_provisioning_call(input,app_data,origin,&call).await;
         call.returned();result
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os="linux",target_os="macos",target_os="windows"))]
     async fn prepare_apple_provisioning_call(&self,input:wire::Prepare,app_data:&std::path::Path,
         origin:Option<Arc<crate::saved_command_owner::AgentApplePrepareLink>>,call:&agent::prepare::Original)->Result<wire::Status,BridgeError>{
         if !input.context.valid() { return Err(wire::invalid()); }

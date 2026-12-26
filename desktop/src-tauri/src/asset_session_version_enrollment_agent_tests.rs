@@ -1,6 +1,6 @@
 //! Original in-memory gates/latches and real target-size census. None of these
 //! fixtures owns a Supervisor, native source, credential, Host job or receipt.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use super::*;
 use crate::service_protocol::{Id, Settlement};
 

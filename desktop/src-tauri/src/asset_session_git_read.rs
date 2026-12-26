@@ -18,7 +18,7 @@ struct Selection {
     document_revision: u32,
     connection: crate::github_connection_session::LocalGitReadSession,
     action: wire::Action,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_observation: Option<Arc<agent_git_index::Observation>>,
 }
 #[derive(Clone)]
@@ -93,7 +93,7 @@ pub(super) fn pending_display_fixture(document: &DocumentBinding, state: &Docume
                 identity: asset_source::ProjectIdentity::Posix(asset_source::DirectoryIdentity::synthetic_evidence_identity()) },
             context, document_revision: state.revision, connection,
             action: wire::Action { kind: wire::Kind::Observe, expected_revision: None, paths: vec![], staged: false },
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_observation: None,
         })),
     }
@@ -160,7 +160,7 @@ pub(super) fn reconcile(state: &mut DocumentState) {
         // This is only bounded history after all actual original/native and
         // management joins. Never demote Unknown or detach a pending ticket.
         let result = projection(state.git_read.as_ref().expect("original checked"));
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(Entry::Original {gate,..})=&state.git_read {
             if let Some(document)=gate.0.document.upgrade() {
                 agent_git_index::observe_returned(&document,gate.0.agent_observation.as_ref(),&result);
@@ -258,14 +258,7 @@ impl DocumentBinding {
             let connection = state.github.local_git_read_session(&args.project_id, generation, Instant::now())
                 .ok_or_else(|| BridgeError::new("busy", "Finish the original connection work or select its current project before reading local Git."))?;
             let future = GitReadAdmission::reservation_bytes().ok_or_else(BridgeError::invalid)?;
-            #[cfg(any(
-                all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-                all(
-                    target_os = "macos",
-                    target_pointer_width = "64",
-                    any(target_arch = "aarch64", target_arch = "x86_64")
-                )
-            ))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             lookup_memory::git_read_admission_bytes(&self.inner, &state, future)
                 .map_err(|_| BridgeError::new("busy", "The current native tasks leave insufficient bounded read storage."))?;
             let context = wire::Context {
@@ -273,7 +266,7 @@ impl DocumentBinding {
                 generation,
                 revision: format!("document-{}", state.revision),
             };
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let agent_observation=agent_git_index::observe_admission(&self.inner,&state,&args.project_id,generation,&root,&args.action);
             let gate = GitReadGate(Arc::new(Selection {
                 document: Arc::downgrade(&self.inner),
@@ -282,7 +275,7 @@ impl DocumentBinding {
                 document_revision: state.revision,
                 connection,
                 action: args.action.clone(),
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_observation,
             }));
             let reservation = GitReadAdmission::reserve(gate.clone(), args.action.clone(), admitted)?;
@@ -328,7 +321,7 @@ mod tests {
         };
         let gate = GitReadGate(Arc::new(Selection {
             document: Weak::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_observation: None,
             root,
             context: wire::Context {

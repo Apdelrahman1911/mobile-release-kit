@@ -20,6 +20,7 @@ pub(crate) const CANDIDATE_CONSENT: &str = "local-android-candidate-inputs-v1";
 pub(crate) const EVENT: &str = "android-build-state-changed";
 pub(crate) const SCOPE: &str = "local-post-build-artifact-observation";
 pub(crate) const TOOLCHAIN_PROFILE: &str = "android-local-linux-gnu-x86_64-v1";
+pub(crate) const WINDOWS_TOOLCHAIN_PROFILE: &str = "android-local-windows-msvc-x86_64-v1";
 pub(crate) const MAC_TOOLCHAIN_PREFIX: &str = "/Library/Application Support/MobileReleaseKit/android";
 pub(crate) const IPC_LIMIT: usize = 8 * 1024;
 pub(crate) const REQUEST_LIMIT: usize = 32 * 1024;
@@ -376,6 +377,7 @@ pub(crate) enum Profile {
     #[serde(rename = "linux-gnu-x86_64")] LinuxX64,
     #[serde(rename = "macos-arm64")] MacArm64,
     #[serde(rename = "macos-x86_64")] MacX64,
+    #[serde(rename = "windows-msvc-x86_64")] WindowsX64,
 }
 impl Profile {
     /// Host shape only; this is NEVER native/runtime/toolchain qualification.
@@ -383,12 +385,14 @@ impl Profile {
         if cfg!(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64")) { Some(Self::LinuxX64) }
         else if cfg!(all(target_os = "macos", target_arch = "aarch64")) { Some(Self::MacArm64) }
         else if cfg!(all(target_os = "macos", target_arch = "x86_64", target_pointer_width = "64")) { Some(Self::MacX64) }
+        else if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) { Some(Self::WindowsX64) }
         else { None }
     }
     fn toolchain_profile(self) -> &'static str { match self {
         Self::LinuxX64 => TOOLCHAIN_PROFILE,
         Self::MacArm64 => MAC_TOOLCHAIN_PROFILE,
         Self::MacX64 => MAC_X64_TOOLCHAIN_PROFILE,
+        Self::WindowsX64 => WINDOWS_TOOLCHAIN_PROFILE,
     } }
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -414,6 +418,34 @@ pub(crate) fn native_path(path: &Path) -> Option<&str> {
             count += 1;
             if count > 128 || part.is_empty() || matches!(part, "." | "..") || part.len() > 255
                 || part.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}' || c == '\\' || c == ':') { return None; }
+        }
+    }
+    Some(text)
+}
+pub(crate) fn windows_native_path(path: &Path) -> Option<&str> {
+    let text = path.to_str()?;
+    let bytes = text.as_bytes();
+    if text.len() > 4096 || bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'\\' {
+        return None;
+    }
+    if text.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}' || c == '/') { return None; }
+    let rest = &text[3..];
+    if rest.is_empty() { return Some(text); }
+    if rest.ends_with('\\') || rest.contains("\\\\") { return None; }
+    let mut count = 0;
+    for part in rest.split('\\') {
+        count += 1;
+        if count > 128 || part.is_empty() || matches!(part, "." | "..") || part.len() > 255
+            || part.ends_with('.') || part.ends_with(' ')
+            || part.chars().any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':')) {
+            return None;
+        }
+        let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
+        if matches!(stem.to_ascii_uppercase().as_str(),
+            "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9") {
+            return None;
         }
     }
     Some(text)
@@ -453,6 +485,12 @@ impl ToolchainBinding {
         Ok(Self { schema_version: 1, profile: TOOLCHAIN_PROFILE.into(), root: native_path(root).ok_or_else(invalid)?.into(),
             root_identity: identity, inventory_sha256: inventory_sha256.into(), selection: None })
     }
+    pub(crate) fn new_windows_data(root: &Path, identity: RootIdentity, inventory_sha256: &str) -> Result<Self, BridgeError> {
+        if !identity.valid() || !sha(inventory_sha256) { return Err(invalid()); }
+        Ok(Self { schema_version: 1, profile: WINDOWS_TOOLCHAIN_PROFILE.into(),
+            root: windows_native_path(root).ok_or_else(invalid)?.into(),
+            root_identity: identity, inventory_sha256: inventory_sha256.into(), selection: None })
+    }
     pub(crate) fn new_macos_data(profile: Profile, root: &Path, identity: RootIdentity, selected: &MacToolchainSelection) -> Result<Self, BridgeError> {
         if !matches!(profile, Profile::MacArm64 | Profile::MacX64) || !selected.valid()
             || root != selected.root_data() || !identity.valid() || identity.uid != 0
@@ -462,10 +500,12 @@ impl ToolchainBinding {
             inventory_sha256: selected.inventory_sha256.clone(), selection: Some(selected.clone()) })
     }
     fn valid(&self) -> bool {
-        if !self.root_identity.valid() || !sha(&self.inventory_sha256) || native_path(Path::new(&self.root)).is_none() { return false; }
+        if !self.root_identity.valid() || !sha(&self.inventory_sha256) { return false; }
         match self.profile.as_str() {
-            TOOLCHAIN_PROFILE => self.schema_version == 1 && self.selection.is_none(),
-            MAC_TOOLCHAIN_PROFILE | MAC_X64_TOOLCHAIN_PROFILE => self.schema_version == 2 && self.root_identity.uid == 0 && self.root_identity.gid == 0
+            TOOLCHAIN_PROFILE => self.schema_version == 1 && self.selection.is_none() && native_path(Path::new(&self.root)).is_some(),
+            WINDOWS_TOOLCHAIN_PROFILE => self.schema_version == 1 && self.selection.is_none() && windows_native_path(Path::new(&self.root)).is_some(),
+            MAC_TOOLCHAIN_PROFILE | MAC_X64_TOOLCHAIN_PROFILE => self.schema_version == 2 && native_path(Path::new(&self.root)).is_some()
+                && self.root_identity.uid == 0 && self.root_identity.gid == 0
                 && self.root_identity.mode & 0o7777 == 0o555 && self.selection.as_ref().is_some_and(|s|
                     s.valid() && s.inventory_sha256 == self.inventory_sha256 && s.root_data() == Path::new(&self.root)),
             _ => false,
@@ -516,13 +556,34 @@ fn request_selected(operation: &str, generation: &str, context: &Context, profil
         return Err(invalid());
     }
     // Existing native identity projection is DATA; no offline permit is reused.
-    let observed = project.identity.posix().map_err(|_| invalid())?.preflight_identity();
-    let identity = RootIdentity { device: observed.device, inode: observed.inode, mode: observed.mode,
-        uid: observed.uid, gid: observed.gid };
+    let (identity, project_root_str, cwd_str) = match profile {
+        Profile::WindowsX64 => {
+            let crate::asset_source::ProjectIdentity::Windows { .. } = project.identity else { return Err(invalid()); };
+            let (device, inode) = project.identity.service_identity();
+            let identity = RootIdentity {
+                device: device.to_string(),
+                inode: inode.to_string(),
+                mode: 0o040700,
+                uid: 0,
+                gid: 0,
+            };
+            let pr = windows_native_path(&project.path).ok_or_else(invalid)?;
+            let cw = windows_native_path(cwd).ok_or_else(invalid)?;
+            (identity, pr, cw)
+        }
+        Profile::LinuxX64 | Profile::MacArm64 | Profile::MacX64 => {
+            let observed = project.identity.posix().map_err(|_| invalid())?.preflight_identity();
+            let identity = RootIdentity { device: observed.device, inode: observed.inode, mode: observed.mode,
+                uid: observed.uid, gid: observed.gid };
+            let pr = native_path(&project.path).ok_or_else(invalid)?;
+            let cw = native_path(cwd).ok_or_else(invalid)?;
+            (identity, pr, cw)
+        }
+    };
     if !identity.valid() { return Err(invalid()); }
     let mut value = json!({"protocol":PROTOCOL,"operationId":operation,"ownerGeneration":generation,"context":context,
-        "native":{"profile":profile,"projectRoot":native_path(&project.path).ok_or_else(invalid)?,
-            "rootIdentity":identity,"cwd":native_path(cwd).ok_or_else(invalid)?,"toolchain":toolchain}});
+        "native":{"profile":profile,"projectRoot":project_root_str,
+            "rootIdentity":identity,"cwd":cwd_str,"toolchain":toolchain}});
     if let Some(signing) = signing { value["native"]["signingContext"] = json!(signing); }
     if let Some(candidate)=candidate{value["protocol"]=json!(CANDIDATE_PROTOCOL);value["native"]["candidateHistory"]=json!(candidate);}
     if !structure(&value) { return Err(invalid()); }
@@ -814,19 +875,21 @@ pub(crate) struct ResultData {
 }
 impl ResultData {
     fn toolchain_valid(&self) -> bool { match self.toolchain_profile.as_str() {
-        TOOLCHAIN_PROFILE => self.schema_version == 1 && self.toolchain_selection.is_none(),
+        TOOLCHAIN_PROFILE | WINDOWS_TOOLCHAIN_PROFILE => self.schema_version == 1 && self.toolchain_selection.is_none(),
         MAC_TOOLCHAIN_PROFILE | MAC_X64_TOOLCHAIN_PROFILE => self.schema_version == 2 && self.toolchain_selection.as_ref().is_some_and(MacToolchainSelection::valid),
         _ => false,
     } }
-    fn matches_toolchain(&self, expected: Option<&(Profile, MacToolchainSelection)>) -> bool {
+    fn matches_toolchain(&self, expected: Option<&(Profile, Option<MacToolchainSelection>)>) -> bool {
         self.toolchain_valid() && match expected {
-            Some((profile, selected)) => self.toolchain_profile == profile.toolchain_profile()
+            Some((profile, Some(selected))) => self.toolchain_profile == profile.toolchain_profile()
                 && self.toolchain_selection.as_ref() == Some(selected),
+            Some((profile, None)) => self.toolchain_profile == profile.toolchain_profile()
+                && self.toolchain_selection.is_none(),
             None => self.toolchain_profile == TOOLCHAIN_PROFILE && self.toolchain_selection.is_none(),
         }
     }
     fn valid(&self) -> bool {
-        self.toolchain_valid() && (self.signing.is_none() || matches!(self.toolchain_profile.as_str(), TOOLCHAIN_PROFILE | MAC_TOOLCHAIN_PROFILE | MAC_X64_TOOLCHAIN_PROFILE)
+        self.toolchain_valid() && (self.signing.is_none() || matches!(self.toolchain_profile.as_str(), TOOLCHAIN_PROFILE | WINDOWS_TOOLCHAIN_PROFILE | MAC_TOOLCHAIN_PROFILE | MAC_X64_TOOLCHAIN_PROFILE)
             && self.artifact_validation.mode == ValidationMode::UploadSignature
             && self.assurances.structure == InspectionAssurance::Passed && self.assurances.native_manifest == InspectionAssurance::Passed
             && self.assurances.signature == "passed" && self.assurances.signer == "matches-saved-upload-certificate"
@@ -1174,14 +1237,19 @@ struct CandidateDecode {nonce:String,digest:String,phases:u8,head:Option<Candida
 /// and preserve their actual EOF/close records even after this decoder fails.
 pub(crate) struct FrameDecoder {
     operation: String, generation: String, context: Context,
-    expected_macos: Option<(Profile, MacToolchainSelection)>,
+    expected_toolchain: Option<(Profile, Option<MacToolchainSelection>)>,
     frames: usize, bytes: usize, stage: Stage, terminal: bool, failed: bool,candidate:Option<CandidateDecode>,
 }
 impl FrameDecoder {
     pub(crate) fn new(operation: &str, generation: &str, context: &Context) -> Result<Self, BridgeError> {
         if !token(operation) || !token(generation) || !context.valid() || context.candidate() { return Err(protocol_error()); }
         Ok(Self { operation: operation.into(), generation: generation.into(), context: context.clone(),
-            expected_macos: None, frames: 0, bytes: 0, stage: Stage::Accepted, terminal: false, failed: false,candidate:None })
+            expected_toolchain: None, frames: 0, bytes: 0, stage: Stage::Accepted, terminal: false, failed: false,candidate:None })
+    }
+    pub(crate) fn new_windows(operation: &str, generation: &str, context: &Context) -> Result<Self, BridgeError> {
+        let mut decoder = Self::new(operation, generation, context)?;
+        decoder.expected_toolchain = Some((Profile::WindowsX64, None));
+        Ok(decoder)
     }
     /// Called from the original Session snapshot, before either reader starts.
     /// There is no setter: an inspected/failed stream cannot change its binding.
@@ -1189,13 +1257,13 @@ impl FrameDecoder {
         profile: Profile, selected: &MacToolchainSelection) -> Result<Self, BridgeError> {
         if !matches!(profile, Profile::MacArm64 | Profile::MacX64) || !selected.valid() { return Err(protocol_error()); }
         let mut decoder = Self::new(operation, generation, context)?;
-        decoder.expected_macos = Some((profile, selected.clone())); Ok(decoder)
+        decoder.expected_toolchain = Some((profile, Some(selected.clone()))); Ok(decoder)
     }
     pub(crate) fn new_candidate(operation:&str,generation:&str,context:&Context,profile:Profile,selected:&MacToolchainSelection,
         nonce:&str,digest:&str)->Result<Self,BridgeError>{
         if !context.candidate()||!context.valid()||!candidate_id(operation)||!token(generation)||!token(nonce)||!sha(digest)
             ||!matches!(profile,Profile::MacArm64|Profile::MacX64)||!selected.valid(){return Err(protocol_error());}
-        Ok(Self{operation:operation.into(),generation:generation.into(),context:context.clone(),expected_macos:Some((profile,selected.clone())),
+        Ok(Self{operation:operation.into(),generation:generation.into(),context:context.clone(),expected_toolchain:Some((profile,Some(selected.clone()))),
             frames:0,bytes:0,stage:Stage::Accepted,terminal:false,failed:false,
             candidate:Some(CandidateDecode{nonce:nonce.into(),digest:digest.into(),phases:0,head:None})})
     }
@@ -1244,7 +1312,7 @@ impl FrameDecoder {
             "terminal" if self.frames >= 1 => {
                 let terminal = terminal(&envelope.payload, &self.context)?;
                 if terminal.activity.stage < self.stage || terminal.result.as_ref().is_some_and(|r|
-                    !r.matches_toolchain(self.expected_macos.as_ref())||!r.matches_operation(&self.operation)) { return Err(protocol_error()); }
+                    !r.matches_toolchain(self.expected_toolchain.as_ref())||!r.matches_operation(&self.operation)) { return Err(protocol_error()); }
                 if terminal.outcome==Outcome::Complete && self.candidate.as_ref().is_some_and(|c|c.phases!=4
                     ||!matches!(terminal.result.as_ref(),Some(ResultValue::Candidate(result)) if c.head.as_ref().is_some_and(|head|result.head_sequence==head.sequence))) {return Err(protocol_error());}
                 Frame::Terminal(terminal)
@@ -2501,6 +2569,95 @@ mod mac_toolchain_contract_tests {
     #[test]
     fn native_request_binding_rejects_host_root_and_selected_identity_mismatch() { native_request_binding_rejects_host_root_and_selected_identity_mismatch_data(); }
 
+    #[test]
+    fn windows_x64_profile_request_signed_and_decoder_contract() {
+        let identity = RootIdentity { device: "42".into(), inode: "99".into(), mode: 0o040700, uid: 0, gid: 0 };
+        let win_root = Path::new(r"C:\Program Files\MobileReleaseKit\android");
+        let win_toolchain = ToolchainBinding::new_windows_data(win_root, identity.clone(), &"e".repeat(64)).unwrap();
+        assert!(win_toolchain.matches_profile(Profile::WindowsX64));
+        assert!(!win_toolchain.matches_profile(Profile::LinuxX64));
+        assert!(!win_toolchain.matches_profile(Profile::MacArm64));
+        assert!(!win_toolchain.matches_profile(Profile::MacX64));
+
+        // Reject unsafe Windows paths: UNC, device prefix, ADS, reserved DOS device names, relative/POSIX paths.
+        for bad in [
+            r"\\server\share\android",
+            r"\\?\C:\android",
+            r"\\.\C:\android",
+            r"C:\android\foo:stream",
+            r"C:\android\CON\tools",
+            r"C:\android\..\escape",
+            "/opt/mobile-release-kit/android",
+            r"C:relative\android",
+        ] {
+            assert!(ToolchainBinding::new_windows_data(Path::new(bad), identity.clone(), &"e".repeat(64)).is_err(), "{bad}");
+        }
+
+        let context = super::tests::context();
+        let win_project = crate::asset_source::RegisteredRoot {
+            path: std::path::PathBuf::from(r"C:\Users\dev\app"),
+            identity: crate::asset_source::ProjectIdentity::Windows { volume: 42, file_id: [1; 16] },
+        };
+        let encoded = request(&"a".repeat(32), &"b".repeat(32), &context, Profile::WindowsX64, &win_project, &win_project.path, &win_toolchain).unwrap();
+        let value: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(value["native"]["profile"], json!("windows-msvc-x86_64"));
+        assert_eq!(value["native"]["toolchain"]["profile"], json!(WINDOWS_TOOLCHAIN_PROFILE));
+        assert_eq!(value["native"]["toolchain"]["schemaVersion"], json!(1));
+        assert!(value["native"]["toolchain"].get("selection").is_none());
+
+        // Cross-profile mismatches must fail closed.
+        let posix_project = crate::asset_source::RegisteredRoot {
+            path: "/inert/project".into(),
+            identity: crate::asset_source::ProjectIdentity::Posix(crate::asset_source::DirectoryIdentity::synthetic_evidence_identity()),
+        };
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &context, Profile::WindowsX64, &posix_project, &win_project.path, &win_toolchain).is_err());
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &context, Profile::LinuxX64, &win_project, &win_project.path, &win_toolchain).is_err());
+
+        // Signed Android build request works on WindowsX64 too.
+        let mut signed_ctx = super::tests::context();
+        signed_ctx.operation = Operation::SignedAab;
+        signed_ctx.consent = SIGNED_CONSENT.into();
+        signed_ctx.signing = Some(SigningContext {
+            record_id: "1".repeat(32),
+            record_revision: 1,
+            context_revision: 1,
+            source: "session".into(),
+            mode: "android-local-upload-key-v1".into(),
+        });
+        let signing_content = Content { bytes: 16, sha256: "f".repeat(64) };
+        let signed_bytes = request_signed(&"a".repeat(32), &"b".repeat(32), &signed_ctx, Profile::WindowsX64, &win_project, &win_project.path, &win_toolchain, &signing_content).unwrap();
+        let signed_json: Value = serde_json::from_slice(&signed_bytes).unwrap();
+        assert_eq!(signed_json["native"]["profile"], json!("windows-msvc-x86_64"));
+        assert_eq!(signed_json["native"]["signingContext"]["sha256"], json!("f".repeat(64)));
+
+        // FrameDecoder::new_windows accepts Windows toolchain profile and rejects Linux/macOS profiles.
+        let mut decoder = FrameDecoder::new_windows(&"a".repeat(32), &"b".repeat(32), &context).unwrap();
+        decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":context}))).unwrap();
+        let mut win_result = super::tests::result_value(&context);
+        win_result["toolchainProfile"] = json!(WINDOWS_TOOLCHAIN_PROFILE);
+        let win_terminal = json!({
+            "schemaVersion": 1, "context": context, "outcome": "complete", "reason": "none",
+            "activity": { "stage": "disposing-work", "command": { "outcome": "exited", "exitCode": 0, "signal": null },
+                "selection": win_result["selection"], "findings": win_result["findings"] },
+            "lifetime": { "stopObserved": "none", "commandDispatched": true, "commands": 1, "activeProcess": false, "childrenSettled": true },
+            "disposition": { "work": "disposed", "outputs": "closed" },
+            "result": win_result
+        });
+        assert!(decoder.push(&frame(1, "terminal", win_terminal)).is_ok());
+
+        let mut bad_decoder = FrameDecoder::new_windows(&"a".repeat(32), &"b".repeat(32), &context).unwrap();
+        bad_decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":context}))).unwrap();
+        let linux_result = super::tests::result_value(&context);
+        let linux_terminal = json!({
+            "schemaVersion": 1, "context": context, "outcome": "complete", "reason": "none",
+            "activity": { "stage": "disposing-work", "command": { "outcome": "exited", "exitCode": 0, "signal": null },
+                "selection": linux_result["selection"], "findings": linux_result["findings"] },
+            "lifetime": { "stopObserved": "none", "commandDispatched": true, "commands": 1, "activeProcess": false, "childrenSettled": true },
+            "disposition": { "work": "disposed", "outputs": "closed" },
+            "result": linux_result
+        });
+        assert!(bad_decoder.push(&frame(1, "terminal", linux_terminal)).is_err());
+    }
 }
 
 // Explicit harness=false DATA bridge; ordinary libtest wrappers use these same

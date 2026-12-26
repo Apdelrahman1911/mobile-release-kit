@@ -92,7 +92,7 @@ impl StoreVersionObservation {
     pub(crate) fn matches_root(&self, registration: u32, project: &RegisteredRoot) -> bool {
         self.registration == registration && self.project == *project
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn current_for_reserved_edit(&self,handoff:&crate::edit_owner::NativeReservedVersionHandoff,now:Instant,wall:SystemTime,max_age:u64)->bool {
         // The original remains invalid globally; this exact consume-once
         // handoff proves only its own finite registration publication chain.

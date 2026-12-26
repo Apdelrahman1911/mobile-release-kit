@@ -33,7 +33,7 @@ pub(crate) mod enrollment;
 pub(crate) mod fetch;
 #[path="git_push_connection.rs"]
 pub(crate) mod push;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="github_version_reserve_session.rs"]
 pub(crate) mod reserve;
 #[path = "github_auth_provider.rs"]
@@ -563,7 +563,7 @@ pub(crate) struct ConnectionState {
     enrollment: Option<enrollment::Hold>,
     fetch:Option<fetch::Hold>,
     push:Option<push::Hold>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     reserve: Option<reserve::Hold>,
     history: crate::github_history_session::State,
 }
@@ -577,7 +577,7 @@ impl ConnectionState {
         Self { status: empty_status(1, Reason::Unqualified), private: None, next_session: 0,
             cooldown: None, cooldown_blocked: false, unknown: false, exhausted: false,
             preflight: crate::github_preflight_session::State::new(), release: crate::github_release_session::State::new(), setup: crate::github_setup_session::State::new(), publication:publication::State::new(), repository_create:repository_create::State::new(),activity:activity::State::new(),pull_request:pull_request::State::new(),actions_retry:actions_retry::State::new(),play_cleanup:play_cleanup::State::new(), enrollment:None,fetch:None,push:None,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             reserve:None, history: crate::github_history_session::State::new() }
     }
     pub(crate) fn snapshot(&self) -> Status { self.status.clone() }
@@ -656,8 +656,8 @@ impl ConnectionState {
         self.private.as_ref().is_none_or(|s| s.token.is_none() && s.ticket.is_none() && s.gh_hold.is_none()) && !self.preflight.native_work_pending() && !self.release.native_work_pending() && !self.setup.native_work_pending() && !self.history.native_work_pending() && !(self.publication.native_work_pending() || self.repository_create.native_work_pending() || self.activity.native_work_pending() || (self.pull_request.native_work_pending() || (self.actions_retry.native_work_pending() || self.play_cleanup.native_work_pending()))) && self.enrollment.is_none() && self.fetch.is_none() && self.push.is_none() && !self.version_reserve_pending()
     }
     fn version_reserve_pending(&self)->bool {
-        #[cfg(any(target_os="linux",target_os="macos"))] {self.reserve.is_some()}
-        #[cfg(not(any(target_os="linux",target_os="macos")))] {false}
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] {self.reserve.is_some()}
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] {false}
     }
     pub(crate) fn native_work_pending(&self) -> bool { self.private.as_ref().is_some_and(|s| s.ticket.is_some() || s.gh_hold.is_some()) || self.preflight.native_work_pending() || self.release.native_work_pending() || self.setup.native_work_pending() || self.history.native_work_pending() || (self.publication.native_work_pending() || self.repository_create.native_work_pending() || self.activity.native_work_pending() || (self.pull_request.native_work_pending() || (self.actions_retry.native_work_pending() || self.play_cleanup.native_work_pending()))) || self.enrollment.is_some() || self.fetch.is_some() || self.push.is_some() || self.version_reserve_pending() }
     fn fact_retirement(&mut self, reason: Reason) {
@@ -719,7 +719,7 @@ impl ConnectionState {
         self.preflight.stop(); self.release.stop();
         self.publication.retired(reason);
         self.repository_create.retired(reason);
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(hold)=&self.reserve {hold.stop(reason==Reason::CleanupUnknown);}
         self.activity.retired(reason);
         self.pull_request.retired(reason);

@@ -204,7 +204,7 @@ pub(super) fn run(args: Vec<OsString>) -> u8 {
     }
 }
 fn execute(options: Parsed) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let (origin, grant, project, body) = match options.command {
             Command::Scope(project) => (
@@ -280,7 +280,7 @@ fn execute(options: Parsed) -> Result<(u8, Vec<u8>), Error> {
             (Err(e), None) => Err(e),
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = options;
         Err(Error::UnsupportedPlatform)

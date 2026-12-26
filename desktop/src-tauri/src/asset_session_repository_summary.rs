@@ -80,11 +80,7 @@ impl DocumentBinding {
         if !same_observed_context(value, state.revision, generation) {
             return;
         }
-        let Ok(identity) = root.identity.posix() else {
-            host.repository_summary_relay_lost();
-            return;
-        };
-        let (device, inode) = identity.service_identity();
+        let (device, inode) = root.identity.service_identity();
         let Ok(input_revision) = self.inner.android_registration_control.epoch() else {
             host.repository_summary_relay_lost();
             return;

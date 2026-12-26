@@ -84,13 +84,7 @@ impl<'a> StartupRef<'a> {
     pub(super) fn identity(self) -> Result<(u64, u64), Error> {
         match self {
             Self::Document(v) => Ok((v.original.device, v.original.inode)),
-            Self::History(v) => v
-                .original
-                .root
-                .identity
-                .posix()
-                .map(|id| id.service_identity())
-                .map_err(source_error),
+            Self::History(v) => Ok(v.original.root.identity.service_identity()),
         }
     }
     pub(super) fn deadline(self) -> Instant {
@@ -331,8 +325,6 @@ impl ApplicationHost {
             .original
             .root
             .identity
-            .posix()
-            .map_err(source_error)?
             .service_identity();
         if binding.canonical_root
             != ticket

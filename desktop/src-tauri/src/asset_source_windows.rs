@@ -9,6 +9,7 @@ impl SourceBook {
     pub(crate) fn new() -> Self { Self { project: native::ProjectBook::new() } }
     pub(crate) fn settled(&self) -> bool { self.project.settled() }
     pub(crate) fn not_started(&self) -> bool { self.project.never_started() }
+    pub(crate) fn retained_bytes(&self) -> Option<usize> { Some(std::mem::size_of::<Self>()) }
 }
 fn reason(error: native::Error) -> Reason {
     match error {
@@ -49,17 +50,169 @@ pub(crate) fn probe_project(book: &mut SourceBook, path: PathBuf, origins: &[Arc
         let stopped = stop(); cancelled |= stopped; stopped
     });
     let identity = completed(result, cancelled)?;
-    Ok(ProjectProbe { path, identity: ProjectIdentity::Windows { volume: identity.volume_serial, file_id: identity.file_id } })
+    Ok(ProjectProbe {
+        path,
+        identity: ProjectIdentity::Windows { volume: identity.volume_serial, file_id: identity.file_id },
+        application_exclusion: None,
+    })
 }
 
-/// Only the three already-enabled Windows file kinds. This does not open the
-/// separate native dialog/session/profile gates or grant signing qualification.
+fn ntfs_dir_identity(key: native::ntfs_private::NtfsFileKey, uid: u32) -> DirectoryIdentity {
+    DirectoryIdentity::vault_original(key.volume, key.inode, key.attributes, uid, 0)
+}
+
+fn open_windows_dir_chain(path: &Path, stop: &mut dyn FnMut() -> bool) -> Result<Vec<DirectoryIdentity>, Reason> {
+    use std::path::Component;
+    if stop() { return Err(Reason::UserCancelled); }
+    path_hint(path)?;
+    let uid = native::ntfs_private::current_user_uid().map_err(|_| Reason::SourceRefused)?;
+    let mut built = PathBuf::new();
+    let mut chain = Vec::new();
+    for component in path.components() {
+        if stop() { return Err(Reason::UserCancelled); }
+        match component {
+            Component::Prefix(prefix) => { built.push(prefix.as_os_str()); }
+            Component::RootDir => {
+                built.push(component.as_os_str());
+                let file = native::ntfs_private::open_dir_nofollow(&built).map_err(|_| Reason::ExclusionUnconfirmed)?;
+                let key = native::ntfs_private::file_key(&file).map_err(|_| Reason::ExclusionUnconfirmed)?;
+                let _ = native::ntfs_private::close_file(file);
+                chain.push(ntfs_dir_identity(key, uid));
+            }
+            Component::Normal(name) => {
+                built.push(name);
+                let file = native::ntfs_private::open_dir_nofollow(&built).map_err(|_| Reason::ExclusionUnconfirmed)?;
+                let key = native::ntfs_private::file_key(&file).map_err(|_| Reason::ExclusionUnconfirmed)?;
+                let _ = native::ntfs_private::close_file(file);
+                chain.push(ntfs_dir_identity(key, uid));
+            }
+            Component::CurDir | Component::ParentDir => return Err(Reason::SourceRefused),
+        }
+    }
+    if chain.is_empty() { return Err(Reason::SourceRefused); }
+    Ok(chain)
+}
+
+fn matches_registered_windows(actual: DirectoryIdentity, registered: &RegisteredRoot) -> bool {
+    let (dev, ino) = registered.identity.service_identity();
+    actual.service_identity() == (dev, ino)
+}
+
+fn reject_windows_overlap(project_chain: &[DirectoryIdentity], other_chain: &[DirectoryIdentity]) -> Result<(), Reason> {
+    let project_root = *project_chain.last().ok_or(Reason::ExclusionUnconfirmed)?;
+    let other_root = *other_chain.last().ok_or(Reason::ExclusionUnconfirmed)?;
+    for ancestor in project_chain {
+        if ancestor.same_object(other_root) { return Err(Reason::ProjectOverlap); }
+    }
+    for ancestor in other_chain {
+        if ancestor.same_object(project_root) { return Err(Reason::ProjectOverlap); }
+    }
+    Ok(())
+}
+
+pub(crate) fn probe_project_excluding_vault(book: &mut SourceBook, path: PathBuf, origins: &[Arc<OriginWitness>],
+    vault: Option<&RegisteredRoot>, stop: &mut dyn FnMut() -> bool) -> Result<ProjectProbe, Reason> {
+    probe_project_excluding_private_roots(book, path, origins, vault, None, stop)
+}
+
+pub(crate) fn probe_project_excluding_private_roots(book: &mut SourceBook, path: PathBuf,
+    origins: &[Arc<OriginWitness>], vault: Option<&RegisteredRoot>, application: Option<&RegisteredRoot>,
+    stop: &mut dyn FnMut() -> bool) -> Result<ProjectProbe, Reason> {
+    let mut probe = probe_project(book, path.clone(), origins, stop)?;
+    let project_chain = open_windows_dir_chain(&path, stop)?;
+    if let Some(vault) = vault {
+        let vault_chain = open_windows_dir_chain(&vault.path, stop)?;
+        let actual = *vault_chain.last().ok_or(Reason::ExclusionUnconfirmed)?;
+        if !matches_registered_windows(actual, vault) { return Err(Reason::ExclusionUnconfirmed); }
+        reject_windows_overlap(&project_chain, &vault_chain)?;
+    }
+    if let Some(application) = application {
+        let app_chain = open_windows_dir_chain(&application.path, stop)?;
+        let actual = *app_chain.last().ok_or(Reason::ExclusionUnconfirmed)?;
+        if !matches_registered_windows(actual, application) { return Err(Reason::ExclusionUnconfirmed); }
+        reject_windows_overlap(&project_chain, &app_chain)?;
+    }
+    probe.application_exclusion = application.cloned();
+    Ok(probe)
+}
+
+pub(crate) fn probe_vault_exclusion(_book: &mut SourceBook, vault: Option<&RegisteredRoot>,
+    projects: &[RegisteredRoot], stop: &mut dyn FnMut() -> bool) -> Result<VaultAbsentExclusion, Reason> {
+    if projects.len() > 32 { return Err(Reason::Capacity); }
+    let vault_chain = if let Some(vault) = vault {
+        let chain = open_windows_dir_chain(&vault.path, stop)?;
+        let actual = *chain.last().ok_or(Reason::ExclusionUnconfirmed)?;
+        if !matches_registered_windows(actual, vault) { return Err(Reason::ExclusionUnconfirmed); }
+        Some(chain)
+    } else { None };
+    let mut project_roots = Vec::new();
+    project_roots.try_reserve_exact(projects.len()).map_err(|_| Reason::Capacity)?;
+    for project in projects {
+        let chain = open_windows_dir_chain(&project.path, stop)?;
+        let actual = *chain.last().ok_or(Reason::ExclusionUnconfirmed)?;
+        if !matches_registered_windows(actual, project) { return Err(Reason::ExclusionUnconfirmed); }
+        if let Some(vault_chain) = &vault_chain { reject_windows_overlap(&chain, vault_chain)?; }
+        project_roots.push(actual);
+    }
+    Ok(VaultAbsentExclusion { project_roots })
+}
+
+pub(crate) fn probe_application_directory_exclusion(_book: &mut SourceBook, app_data: &Path,
+    projects: &[RegisteredRoot], stop: &mut dyn FnMut() -> bool) -> Result<ApplicationDirectoryExclusion, Reason> {
+    if projects.len() > 64 || app_data.file_name().and_then(|v| v.to_str()) != Some("dev.mobile-release-kit.desktop") {
+        return Err(Reason::SourceRefused);
+    }
+    path_hint(app_data)?;
+    let parent_path = app_data.parent().ok_or(Reason::SourceRefused)?;
+    let mut app_chain = open_windows_dir_chain(parent_path, stop)?;
+    let parent = *app_chain.last().ok_or(Reason::SourceRefused)?;
+    let uid = native::ntfs_private::current_user_uid().map_err(|_| Reason::SourceRefused)?;
+    let leaf_name = app_data.file_name().and_then(|v| v.to_str()).ok_or(Reason::SourceRefused)?;
+    if stop() { return Err(Reason::UserCancelled); }
+    let existing = match native::ntfs_private::named_key(parent_path, leaf_name).map_err(|_| Reason::SourceRefused)? {
+        Some(key) => {
+            if !key.is_dir() || key.is_reparse() { return Err(Reason::SourceRefused); }
+            let leaf_file = native::ntfs_private::open_dir_nofollow(app_data).map_err(|_| Reason::SourceChanged)?;
+            let leaf_key = native::ntfs_private::file_key(&leaf_file).map_err(|_| Reason::SourceChanged)?;
+            let _ = native::ntfs_private::close_file(leaf_file);
+            if leaf_key.volume != key.volume || leaf_key.inode != key.inode { return Err(Reason::SourceChanged); }
+            let id = ntfs_dir_identity(leaf_key, uid);
+            app_chain.push(id);
+            Some(id)
+        }
+        None => None,
+    };
+    for project in projects {
+        let project_chain = open_windows_dir_chain(&project.path, stop)?;
+        let actual = *project_chain.last().ok_or(Reason::ExclusionUnconfirmed)?;
+        if !matches_registered_windows(actual, project) { return Err(Reason::ExclusionUnconfirmed); }
+        if existing.is_some() {
+            reject_windows_overlap(&project_chain, &app_chain)?;
+        } else {
+            for ancestor in &app_chain {
+                if ancestor.same_object(actual) { return Err(Reason::ProjectOverlap); }
+            }
+        }
+    }
+    if existing.is_none() {
+        if stop() { return Err(Reason::UserCancelled); }
+        if native::ntfs_private::named_key(parent_path, leaf_name).map_err(|_| Reason::SourceChanged)?.is_some() {
+            return Err(Reason::SourceChanged);
+        }
+    }
+    Ok(ApplicationDirectoryExclusion { path: app_data.to_owned(), projects: projects.to_vec(), parent, existing })
+}
+
+/// Full cross-platform credential file kinds on Windows.
 pub(crate) fn suffix(kind: FileKind, path: &Path) -> Result<(), Reason> {
     let allowed: &[&str] = match kind {
         FileKind::AndroidKeystore => &["jks", "keystore"],
         FileKind::AndroidFirebase => &["json"],
         FileKind::IosFirebase => &["plist"],
-        FileKind::AppleP12 | FileKind::AppleProfile | FileKind::AscP8 | FileKind::GoogleServiceAccount => return Err(Reason::UnsupportedPlatform),
+        FileKind::AppleP12 => &["p12"],
+        FileKind::AppleProfile => &["mobileprovision"],
+        FileKind::AscP8 => &["p8"],
+        FileKind::GoogleServiceAccount => &["json"],
     };
     let extension = path.extension().and_then(|extension| extension.to_str()).ok_or(Reason::UnsupportedFormat)?;
     if !allowed.iter().any(|allowed| extension.eq_ignore_ascii_case(allowed)) { return Err(Reason::UnsupportedFormat); }
@@ -106,7 +259,10 @@ mod tests {
             r"\\server\private\release.jks", r"C:\private\release.jks:stream", r"C:\private\\release.jks"] {
             assert!(suffix(FileKind::AndroidKeystore, Path::new(path)).is_err());
         }
-        assert_eq!(suffix(FileKind::AscP8, Path::new(r"C:\private\AuthKey.p8")), Err(Reason::UnsupportedPlatform));
+        assert!(suffix(FileKind::AscP8, Path::new(r"C:\private\AuthKey.p8")).is_ok());
+        assert!(suffix(FileKind::AppleP12, Path::new(r"C:\private\dist.p12")).is_ok());
+        assert!(suffix(FileKind::AppleProfile, Path::new(r"C:\private\app.mobileprovision")).is_ok());
+        assert!(suffix(FileKind::GoogleServiceAccount, Path::new(r"C:\private\play.json")).is_ok());
     }
     #[test]
     fn windows_source_refusals_preserve_no_acquisition_and_descendant_scope() {

@@ -127,7 +127,7 @@ impl GitLocalGate {
             &&matches!(&state.git_local,Some(Entry::Original {ticket,gate}) if ticket.operation_id()==id&&Arc::ptr_eq(&gate.0,&self.0))
     }
     fn project(&self,document:&Arc<Inner>,epoch:u64)->Result<NativeProject,BridgeError> {
-        let (device,inode)=self.0.root.identity.posix().map_err(|_|changed())?.service_identity();
+        let (device,inode)=self.0.root.identity.service_identity();
         Ok(NativeProject {runtime_id:self.0.context.project_id.clone(),canonical_root:self.0.root.path.clone(),device,inode,
             registration_generation:self.0.context.generation,document_identity:document.session_identity.clone(),input_revision:epoch})
     }
@@ -383,11 +383,11 @@ fn agent_review_matches(review:Option<&crate::service_git_requests::NativeLink>,
         _=>false,
     }
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(super) fn agent_running(state:&DocumentState)->bool {
     matches!(&state.git_local,Some(Entry::Original {gate,..}) if gate.0.agent.is_some())
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(super) fn agent_tick(document:&Arc<Inner>,state:&mut DocumentState) {
     if let Some(Entry::Original {ticket,gate})=&state.git_local {
         if let Some(agent)=gate.0.agent.as_ref().filter(|_|!ticket.settled()) {
@@ -543,7 +543,7 @@ impl DocumentBinding {
             let epoch=self.inner.android_registration_control.epoch()?;
             let edit=self.inner.bridge.edits.saved_registration_guard(&self.inner.session_identity)?;
             let stamp=Arc::new(edit.stamp()?);
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Some(agent)=&agent {self.agent_git_index_admission(&state,agent,crate::service_git_requests::Phase::Prepare,&root,generation,epoch,&edit,&args.action,fetch.as_ref(),push.as_ref())?;}
             let gate=GitLocalGate(Arc::new(Selection {document:Arc::downgrade(&self.inner),root,
                 context:wire::Context {project_id:args.project_id.clone(),generation,revision:format!("document-{}",args.expected_document_revision)},
@@ -597,7 +597,7 @@ impl DocumentBinding {
                 lookup_memory::git_local_admission_bytes_for(&self.inner,&state,future,review.action.kind()).map_err(|_|BridgeError::new("busy","The current native tasks leave insufficient Git working storage."))?;
                 let edit=self.inner.bridge.edits.saved_registration_guard(&self.inner.session_identity)?;
                 if !edit.matches(&review.stamp) {return Err(changed())}
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 if let Some(agent)=&agent {self.agent_git_index_admission(&state,agent,crate::service_git_requests::Phase::Apply,&review.root,review.public.context.generation,epoch,&edit,&review.action,fetch.as_ref(),push.as_ref())?;}
                 let gate=GitLocalGate(Arc::new(Selection {document:Arc::downgrade(&self.inner),root:review.root.clone(),
                     context:wire::Context {project_id:args.project_id.clone(),generation:review.public.context.generation,
@@ -637,7 +637,7 @@ impl DocumentBinding {
 #[path="service_git_native_tests.rs"]
 mod agent_tests;
 
-#[cfg(all(test,any(target_os="linux",target_os="macos")))]
+#[cfg(all(test,any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(super) fn assert_prepare_epoch_reconciliation_contracts() {
     agent_tests::assert_prepare_reconciliation_epoch_data();
     agent_tests::assert_prepare_reconciliation_rejection_boundaries();

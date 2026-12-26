@@ -163,7 +163,7 @@ impl DocumentBinding {
         }
         Ok(()) // Edit guard drops before any outer gate, GUI, IO, or GO.
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn tool_application_exclusion_root(
         &self,
         _state: &DocumentState,
@@ -401,9 +401,9 @@ impl DocumentBinding {
             .bridge
             .edits
             .saved_registration_guard(&self.inner.session_identity)?;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some((_, entry)) = agent { self.tool_setup_admission_current(&state, entry, &edit)?; }
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         if agent.is_some() { return Err(wire::invalid()); }
         let saved = match self.tool_acquisition_saved_lane(&state, &input, &edit, registration, &root) {
             Ok(saved) => saved,
@@ -502,9 +502,9 @@ impl DocumentBinding {
                 return Err(error);
             }
         };
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(entry)=entry{self.tool_setup_admission_current(&state,entry,&edit)?;}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         if entry.is_some(){return Err(wire::invalid());}
         let current =
             self.tool_acquisition_saved_lane(&state, &original.context, &edit, registration, &root);

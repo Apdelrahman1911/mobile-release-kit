@@ -1,9 +1,9 @@
 //! Read-only native-state facet of the SAME admitted publication Owner.
 //! No second clock/receipt, protected Authority, namespace, write or agent grant.
 use super::*;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use crate::version_allocation_state_native::counter_setup::Proof as CounterStateProof;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::{
     application_service_host::{NativeProject, NativeStateReady, NativeStateTicket},
     version_allocation_state_native::counter_setup::{Custody, SNAPSHOT_WORK},
@@ -17,9 +17,9 @@ use crate::{
     supervisor::{PublicationControl, VersionAllocationSourceInput},
 };
 use std::path::PathBuf;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) enum CounterStateProof {}
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 impl CounterStateProof {
     pub(crate) fn project_id(&self) -> &str {
         match *self {}
@@ -55,13 +55,13 @@ pub(super) struct Facet {
     ledger_id: String,
     previous: Option<Arc<CounterStateProof>>,
     target: Option<CounterTarget>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     native: Mutex<Native>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     prepare_job: tokio::sync::Mutex<Option<Job>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     read_job: tokio::sync::Mutex<Option<Job>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     retire_job: tokio::sync::Mutex<Option<Job>>,
 }
 impl Facet {
@@ -77,7 +77,7 @@ impl Facet {
         ledger_id: String,
         previous: Option<Arc<CounterStateProof>>,
     ) -> Result<Arc<Self>, BridgeError> {
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = (
                 document, state, project, generation, reference, edit, app_data, ledger_id,
@@ -85,7 +85,7 @@ impl Facet {
             );
             return Err(unavailable());
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let binding = state
                 .saved_input
@@ -188,7 +188,7 @@ impl Facet {
                 v.matches_version_source(&document.inner, &self.saved, &self.input, edit)
             })
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn current(&self) -> Result<(DocumentBinding, NativeProject), BridgeError> {
         let document = DocumentBinding {
             inner: self.document.upgrade().ok_or_else(changed)?,
@@ -212,8 +212,6 @@ impl Facet {
         }
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| changed())?
             .service_identity();
         let native = NativeProject {
             runtime_id: self.input.project_id.clone(),
@@ -229,19 +227,19 @@ impl Facet {
         Ok((document, native))
     }
     pub(super) fn project_before_go(&self) -> Option<String> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let native = held(&self.native).ok()?;
             let custody = held(native.custody.as_ref()?).ok()?;
             custody.proof_before_go().map(|p| p.project_id().to_owned())
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             None
         }
     }
     pub(super) fn retired_proof(&self) -> Option<Arc<CounterStateProof>> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let native = held(&self.native).ok()?;
             if !native.settled {
@@ -250,17 +248,17 @@ impl Facet {
             let custody = held(native.custody.as_ref()?).ok()?;
             custody.retired_proof()
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             None
         }
     }
     pub(super) fn settled(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             held(&self.native).is_ok_and(|v| v.settled)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             false
         }
@@ -269,7 +267,7 @@ impl Facet {
         self: &Arc<Self>,
         control: PublicationControl,
     ) -> Result<(), BridgeError> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let mut slot = self.prepare_job.lock().await;
             if slot.is_some() || !control.current() {
@@ -310,13 +308,13 @@ impl Facet {
             join(slot.as_mut().unwrap(), &control).await?;
             slot.as_ref().unwrap().outcome()
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = control;
             Err(unavailable())
         }
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     async fn prepare_original(
         self: &Arc<Self>,
         control: &PublicationControl,
@@ -449,7 +447,7 @@ impl Facet {
     /// Called only after SAME Owner's driver and watchdog/management originals
     /// returned, before its terminal receipt. No wait on our own final receipt.
     pub(super) async fn finalize(self: &Arc<Self>, control: PublicationControl) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let result = self.finish_original(&control).await;
             if result.is_err() {
@@ -457,13 +455,13 @@ impl Facet {
             }
             result.is_ok()
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = control;
             false
         }
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     async fn finish_original(&self, control: &PublicationControl) -> Result<(), BridgeError> {
         if !control.management_returned() || !control.cleanup_current() {
             return Err(BridgeError::cleanup_unknown());
@@ -588,7 +586,7 @@ impl Facet {
         Ok(())
     }
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[derive(Default)]
 struct Native {
     host_ticket: Option<Arc<NativeStateTicket>>,
@@ -599,14 +597,14 @@ struct Native {
     host_cancelled: bool,
     settled: bool,
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct Job {
     release: Option<tokio::sync::oneshot::Sender<()>>,
     handle: Option<tokio::task::JoinHandle<Result<(), BridgeError>>>,
     result: Option<Result<(), BridgeError>>,
     join_error: Option<tokio::task::JoinError>,
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Job {
     fn new(release: tokio::sync::oneshot::Sender<()>) -> Self {
         Self {
@@ -626,7 +624,7 @@ impl Job {
             .clone()
     }
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn fail_return(control: &PublicationControl, result: &Result<(), BridgeError>) {
     if let Err(error) = result {
         let at = Instant::now();
@@ -636,7 +634,7 @@ fn fail_return(control: &PublicationControl, result: &Result<(), BridgeError>) {
         }
     }
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 async fn join(job: &mut Job, control: &PublicationControl) -> Result<(), BridgeError> {
     if job.returned() {
         return Ok(());
@@ -671,7 +669,7 @@ async fn join(job: &mut Job, control: &PublicationControl) -> Result<(), BridgeE
     }
     Ok(())
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn host_error(error: crate::service_protocol::Error) -> BridgeError {
     use crate::service_protocol::Error;
     match error {

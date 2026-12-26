@@ -268,7 +268,7 @@ pub(super) fn decode_bytes()->Option<usize> {
 pub(super) fn main_call_fits()->bool {
     allow_bytes().zip(decode_bytes()).is_some_and(|(a,d)|a.max(d)<=p::MAIN_CALL_BACKING)
 }
-#[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(super) fn document_bytes(document:&DocumentBinding,state:&DocumentState)->Option<usize> {
     let retained=lookup_memory::retained_document_bytes(&document.inner,state).ok()?;
     let additional=installation_memory::additional_document_bytes(document,state).ok()?;
@@ -280,7 +280,7 @@ pub(super) fn document_bytes(document:&DocumentBinding,state:&DocumentState)->Op
     retained.checked_add(additional)?.checked_add(crate::github_pull_request_protocol::RETAINED_LIMIT)
         .filter(|n|*n<=crate::vault_store::RESIDENT_BYTES)
 }
-#[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 pub(super) fn document_bytes(_: &DocumentBinding,_:&DocumentState)->Option<usize>{None}
 
 #[cfg(test)]

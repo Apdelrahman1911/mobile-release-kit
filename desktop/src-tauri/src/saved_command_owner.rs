@@ -24,9 +24,9 @@ use crate::{installed_runtime::{AdmissionFailure, CloseOutcome, IOSArchiveRuntim
 #[path = "saved_command_upload_key.rs"]
 mod upload_key;
 pub(crate) use upload_key::{UploadKeyPreparation,UploadKeyToolLoan,UploadKeyRun,UploadKeyAdmitted,PrivateUploadKeyInput};
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) use upload_key::UploadKeyCancelledNative;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) use upload_key::document_backing_bytes as upload_key_document_backing_bytes;
 use crate::android_upload_key_protocol as upload_wire;
 
@@ -2401,7 +2401,7 @@ impl SavedCommandOwner {
             return Err(prepare_refusal(self.inner.domain, Availability::RuntimeUnqualified));
         }
         if context.requires_private_material() != material.is_some()
-            || matches!(&context, Context::AndroidBuild(c) if c.signed()) && !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))
+            || matches!(&context, Context::AndroidBuild(c) if c.signed()) && !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))
             || matches!(&context, Context::AndroidBuild(c) if c.candidate()) && !cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))
             || material.as_ref().is_some_and(|original| !original.matches(&context, registration, &project)) {
             return Err(self.inner.domain.invalid_owner());
@@ -3868,6 +3868,8 @@ impl OutputDecoder {
                 match owner.profile {
                     Profile::AndroidBuild(android_wire::Profile::LinuxX64) if owner.android_selection.is_none()=>
                         android_wire::FrameDecoder::new(&owner.id,&owner.generation,context).map(Self::AndroidBuild),
+                    Profile::AndroidBuild(android_wire::Profile::WindowsX64) if owner.android_selection.is_none()=>
+                        android_wire::FrameDecoder::new_windows(&owner.id,&owner.generation,context).map(Self::AndroidBuild),
                     Profile::AndroidBuild(profile @ (android_wire::Profile::MacArm64 | android_wire::Profile::MacX64))=>{
                         let selected=owner.android_selection.as_ref().ok_or_else(BridgeError::protocol)?;
                         if context.candidate(){local_history::candidate_decoder(owner,context,profile,selected.data()).map(Self::AndroidBuild)}

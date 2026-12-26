@@ -95,7 +95,7 @@ pub(super) fn output(
     Ok((code, bytes))
 }
 pub(super) fn execute(command: Command, json: bool) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let (q, grant, review, start) = match command {
             Command::Prepare {
@@ -152,7 +152,7 @@ pub(super) fn execute(command: Command, json: bool) -> Result<(u8, Vec<u8>), Err
             Err(e) => Ok((6, unconfirmed(&q, e, json))),
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (command, json);
         Err(Error::UnsupportedPlatform)

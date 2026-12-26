@@ -7,7 +7,7 @@ use crate::vault_format::{Id, Identity, Revision};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "credential_assignment_store.rs"]
 pub(crate) mod persistence;
 #[path = "credential_setup_recovery.rs"]

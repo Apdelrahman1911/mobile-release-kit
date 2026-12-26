@@ -52,7 +52,7 @@ pub(crate) use version_allocation::{VersionAllocationSource, VersionAllocationSo
     VersionAllocationSourceInput, VersionAllocationSourceReceipt, VersionAllocationSourceRequest,
     VersionAllocationSourceTicket};
 pub(crate) use version_allocation::source_branch as version_allocation_source_branch;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use version_allocation::{VersionReserveControl,VersionReserveInvocation,VersionReserveJoined};
 #[path = "supervisor_history.rs"]
 mod history;
@@ -64,7 +64,7 @@ pub(crate) use git_read::{GitReadAdmission, GitReadTicket, GitReadReceipt, GitRe
 #[path = "supervisor_git_local.rs"]
 mod git_local;
 pub(crate) use git_local::{GitLocalAdmission, GitLocalTicket, GitLocalReceipt, GitLocalPublication, GitLocalFetchHold, GitLocalPushHold};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use git_local::GitLocalNativeJoined;
 use crate::github_repository_create_protocol as repository_create_protocol;
 #[path = "supervisor_repository_create.rs"]
@@ -1877,7 +1877,7 @@ impl Supervisor {
             if let Some(reply) = lock(&owner.state).reply.as_ref() { reply.arm()?; }
             if let Some(source) = &owner.version_allocation_source { source.arm(&owner)?; }
             if let Some(enrollment) = &owner.version_enrollment { enrollment.arm(&owner)?; }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Some(local) = &owner.git_local { local.gate.agent_arm(&owner.id)?; }
             if let Some(gate)=&owner.play_cleanup_gate { gate.agent_arm(&owner.id)?; }
             github_action_delegation::arm(&owner)?;

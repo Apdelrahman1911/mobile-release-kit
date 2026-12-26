@@ -2,7 +2,7 @@
 //! GETs through the existing authenticated worker then one native state CAS.
 //! No allocation/Store floor/remote creation, renderer paths or public grants.
 use super::*;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::{
     application_service_host::{NativeProject, NativeStateTicket},
     application_state_store::{Cleanup, Durability, Effect, StateError},
@@ -46,11 +46,11 @@ pub(super) struct Lane {
     request: Mutex<Option<Arc<p::Request>>>,
     ticket: Mutex<Option<VersionEnrollmentTicket>>,
     joined: Mutex<Option<Arc<VersionEnrollmentJoined>>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     host_ticket: Mutex<Option<Arc<NativeStateTicket>>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     jobs: AsyncMutex<Option<Jobs>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     state_failure: Mutex<Option<StateError>>,
 }
 pub(super) struct State {
@@ -176,7 +176,7 @@ mod tests {
         state.stop();
         assert_eq!(state.view.phase, p::Phase::CleanupUnknown);
         assert_eq!(state.view.reason, p::Reason::CleanupUnknown);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let control = VersionEnrollmentControl::new();
             let work_end = Instant::now() + Duration::from_secs(60);
@@ -203,7 +203,7 @@ fn busy() -> BridgeError {
     p::refused(p::Reason::Busy)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn host_error(
     control: &VersionEnrollmentControl,
     error: crate::service_protocol::Error,
@@ -476,11 +476,11 @@ impl DocumentBinding {
             request: Mutex::new(None),
             ticket: Mutex::new(None),
             joined: Mutex::new(None),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             host_ticket: Mutex::new(None),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             jobs: AsyncMutex::new(None),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             state_failure: Mutex::new(None),
         });
         state.version_enrollment.lane = Some(lane.clone());
@@ -602,7 +602,7 @@ impl DocumentBinding {
             Ok(status)
         }).await
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn enrollment_native(&self, lane: &Arc<Lane>) -> Result<NativeProject, BridgeError> {
         let state = self.lock();
         self.enrollment_current(&state, lane)?;
@@ -610,8 +610,6 @@ impl DocumentBinding {
             .original
             .root
             .identity
-            .posix()
-            .map_err(|_| changed())?
             .service_identity();
         Ok(NativeProject {
             runtime_id: lane.original.pins.project_id.clone(),
@@ -623,7 +621,7 @@ impl DocumentBinding {
             input_revision: lane.original.input_epoch,
         })
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn enrollment_state_error(lane: &Lane, error: StateError) -> BridgeError {
         match lane.state_failure.lock() {
             Ok(mut v) => {
@@ -633,7 +631,7 @@ impl DocumentBinding {
         }
         p::refused(p::Reason::StateUnavailable)
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     async fn enrollment_connect(
         &self,
         lane: &Arc<Lane>,
@@ -726,7 +724,7 @@ impl DocumentBinding {
         };
         self.enrollment_after_load(lane, request, ready).await
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     async fn enrollment_after_load(
         &self,
         lane: &Arc<Lane>,
@@ -777,7 +775,7 @@ impl DocumentBinding {
         &self, project: &str, review_id: &str, app_data: &Path,
         entry: Option<Arc<AgentEntry>>,
     ) -> Result<p::Status, BridgeError> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let (lane, offer) = self
                 .enrollment_begin(project, Some(review_id), entry.as_ref())
@@ -795,7 +793,7 @@ impl DocumentBinding {
                 Ok(status)
             }).await
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = (project, review_id, app_data, entry);
             Err(p::not_started(p::refused(p::Reason::RuntimeUnavailable)))
@@ -817,7 +815,7 @@ impl DocumentBinding {
         if lane.control.uncertain() || joined.is_none() && !lane.control.never_admitted() {
             return Err(BridgeError::cleanup_unknown());
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             self.enrollment_cancel_host(lane)?;
             let mut guard = lane.jobs.lock().await;
@@ -924,7 +922,7 @@ impl DocumentBinding {
         self.inner.changes.send_modify(|_| {});
         Ok(result)
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn enrollment_cancel_host(&self, lane: &Lane) -> Result<(), BridgeError> {
         // OFF Doc. Keep the sole slot while using the exact original ticket;
         // no extra Arc may race its later consuming finish. Conflict can only
@@ -956,7 +954,7 @@ impl DocumentBinding {
         let lane = state.version_enrollment.lane.clone();
         let result = state.version_enrollment.status(Instant::now());
         drop(state);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(lane) = lane {
             self.enrollment_cancel_host(&lane)?;
         }

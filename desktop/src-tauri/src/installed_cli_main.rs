@@ -78,11 +78,8 @@ mod agent_candidate_build;
 mod agent_android_build;
 mod agent_build_requests;
 mod agent_ios_archive;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod application_state_store;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod application_service;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod installed_cli_ipc;
 mod installed_cli;
 

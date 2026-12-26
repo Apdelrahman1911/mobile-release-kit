@@ -17,8 +17,7 @@ mod store_versions;
 #[path="asset_session_paired_store_material.rs"]
 mod paired_material;
 pub(crate) use store_versions::StoreVersionMaterial;
-#[cfg(all(test, any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+#[cfg(all(test, any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 #[path = "asset_session_apple_material_memory_fixture.rs"]
 mod apple_memory_fixture;
 
@@ -261,7 +260,7 @@ impl DocumentBinding {
         if !cfg!(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))
             || !self.native_qualified() || encrypted_mode(state) && !self.persistence_qualified() { return Err(refused()); }
         let original = borrow_material(state, record, context_revision)?;
-        #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         lookup_memory::store_admission_bytes(&self.inner, state, &original, 0).map_err(|_| refused())?;
         Ok(original)
     }
@@ -374,8 +373,7 @@ impl DocumentBinding {
     }
 }
 
-#[cfg(all(test,any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),
-    all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+#[cfg(all(test,any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 mod tests {
     use super::*;
     pub(super) fn sample() -> Vec<u8> {
@@ -422,7 +420,7 @@ mod tests {
             }
             let original=borrow_selected_material(&state,commands::RecordRef{record_id:&c.record_id,expected_revision:1},2,Some(StoreCommand::Prepare(c.clone()))).unwrap();
             assert!(original.current(&state,7,&root)&&original.prepare_matches(&c,7,&root));assert!(!original.prepare_current(&c,7,&root));
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             {
                 let same=borrow_selected_material(&state,commands::RecordRef{record_id:&c.record_id,expected_revision:1},2,Some(StoreCommand::Prepare(c.clone()))).unwrap();
                 crate::asset_session::agent_store::preparation::tests::assert_stage_pins(&original,&same,&c,true);

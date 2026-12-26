@@ -75,8 +75,6 @@ impl InitializationAgentGate {
                 })?;
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| BridgeError::invalid())?
             .service_identity();
         if generation != original.registration_generation
             || root.path != original.canonical_root
@@ -256,14 +254,7 @@ impl DocumentBinding {
         Ok(())
     }
     fn initialization_agent_storage(&self, state: &DocumentState) -> Result<usize, BridgeError> {
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             let denied = || {
                 BridgeError::new("cli_access_busy","This initialization exceeds bounded storage. Preserve the original draft and pending work.")
@@ -286,14 +277,7 @@ impl DocumentBinding {
             )
             .ok_or_else(denied)
         }
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        )))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         {
             let _ = state;
             Err(unavailable())
@@ -316,8 +300,6 @@ impl DocumentBinding {
             })?;
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| BridgeError::invalid())?
             .service_identity();
         if generation != original.registration_generation
             || root.path != original.canonical_root

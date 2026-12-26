@@ -140,24 +140,10 @@ impl DocumentBinding {
     fn images_agent_memory(&self, state: &DocumentState) -> Result<(), BridgeError> {
         let retained =
             lookup_memory::retained_document_bytes(&self.inner, state).map_err(|_| refused())?;
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let extra =
             installation_memory::additional_document_bytes(self, state).map_err(|_| refused())?;
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        )))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let extra: usize = { return Err(refused()) };
         let edit = self.inner.bridge.edits.images_agent_edit_backing()?;
         retained
@@ -402,14 +388,7 @@ mod tests {
         assert!(raw_request(&vec![b' '; p::REQUEST_BYTES + 1]).is_err());
         assert!(raw_request(br#"{"nonce":"a","nonce":"b"}"#).is_err());
     }
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     #[test]
     fn actual_default_document_image_quote_fits_and_keeps_retained_capacity_charged() {
         let bridge = Arc::new(DesktopBridge::new(std::path::PathBuf::from(

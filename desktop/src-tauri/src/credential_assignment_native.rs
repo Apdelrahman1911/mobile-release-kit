@@ -159,9 +159,9 @@ impl DocumentBinding {
         if state.revision == 0 || !state.lifetime.original_bound() { return Err(AssetError::new(Reason::DocumentLost)); }
         let context = state.context.as_ref().ok_or_else(|| AssetError::new(Reason::ContextStale))?;
         if !self.context_matches(state, context)? { return Err(AssetError::new(Reason::ContextStale)); }
-        let actual = context.project.identity.posix().map_err(AssetError::new)?.preflight_identity();
+        let (actual_device, actual_inode) = context.project.identity.service_identity();
         if context.project.path.to_str() != Some(known.canonical_root.as_str())
-            || actual.device.parse::<u64>().ok() != Some(known.device) || actual.inode.parse::<u64>().ok() != Some(known.inode) {
+            || actual_device != known.device || actual_inode != known.inode {
             return Err(AssetError::new(Reason::ContextStale));
         }
         let project = ProjectBinding { project_id: known.project_id.as_str().to_owned(), canonical_root: known.canonical_root,
