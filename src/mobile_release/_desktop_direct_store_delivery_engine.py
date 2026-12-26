@@ -227,23 +227,23 @@ def dispatch(
                     app_store_version_id=str(envelope["appStoreVersionId"]),
                     expected_version_string=str(envelope.get("expectedVersionString") or ""),
                 )
+            elif envelope.get("buildUploadId"):
+                rec = client.reconcile_build_upload(build_upload_id=str(envelope["buildUploadId"]))
             elif envelope.get("buildId"):
                 rec = client.reconcile_build(build_id=str(envelope["buildId"]))
             else:
-                raise DirectDeliveryError("missing-reconcile-target", "appStoreVersionId or buildId required", provider=provider)
+                raise DirectDeliveryError("missing-reconcile-target", "appStoreVersionId, buildUploadId, or buildId required", provider=provider)
             return {"ok": True, "phase": "reconcile", "data": rec.as_dict()}
 
-        ipa_bytes = None
+        ipa_path = None
         ipa_filename = envelope.get("ipaFilename")
         if operation == "ipa-build-upload":
-            ipa_bytes = _read_optional_file(
-                envelope.get("artifactPath"),
-                field="artifactPath",
-                provider=provider,
-                max_bytes=2 * 1024 * 1024 * 1024,
-            )
-            if ipa_filename is None and isinstance(envelope.get("artifactPath"), str):
-                ipa_filename = Path(envelope["artifactPath"]).name
+            raw_path = envelope.get("artifactPath")
+            if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path:
+                raise DirectDeliveryError("missing-artifact", "artifactPath must be an absolute path to a local .ipa file", provider=provider)
+            ipa_path = Path(raw_path)
+            if ipa_filename is None:
+                ipa_filename = ipa_path.name
 
         plan = client.prepare(
             capability=capability,
@@ -251,12 +251,13 @@ def dispatch(
             app_id=app_id,
             release_type=release_type,
             version_string=envelope.get("versionString"),
+            build_version=envelope.get("buildVersion"),
             platform_name=str(envelope.get("platformName") or "IOS"),
             beta_localization_id=envelope.get("betaLocalizationId"),
             whats_new=envelope.get("whatsNew"),
             beta_group_id=envelope.get("betaGroupId"),
             build_id=envelope.get("buildId"),
-            ipa_bytes=ipa_bytes,
+            ipa_path=ipa_path,
             ipa_filename=ipa_filename,
             allow_unverified_build_uploads_api=allow_unverified,
         )

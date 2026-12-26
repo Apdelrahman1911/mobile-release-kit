@@ -1,4 +1,4 @@
-//! Cross-platform Direct Store Delivery Tauri IPC boundary (#79).
+//! Cross-platform Direct Store Delivery Tauri IPC boundary (#79, #176).
 //!
 //! Implements the shared 5-phase Store delivery contract on macOS, Windows, and
 //! Linux: ``preflight -> prepare -> confirm -> execute -> reconcile``.
@@ -11,22 +11,76 @@
 //!   production confirmation + exact target echo; ``changesInReviewBehavior``
 //!   must be ``ERROR_IF_IN_REVIEW``.
 //! * App Store Connect enforces ``releaseType="MANUAL"`` only.
-//! * App Store Connect ``ipa-build-upload`` carries ``unverified_until_live_64``
-//!   and requires explicit opt-in.
+//! * App Store Connect ``ipa-build-upload`` implements Build Uploads API 4.1
+//!   (``POST /v1/buildUploads`` -> ``POST /v1/buildUploadFiles`` -> presigned
+//!   chunk ``PUT``s with zero ASC JWT -> ``PATCH /v1/buildUploadFiles/{id}`` ->
+//!   readback verification), while remaining tagged ``unverified_until_live_64``
+//!   and requiring explicit opt-in until live-account verification in ``#64``.
 //! * Single-use confirmation digest binds exact artifact SHA-256, provider,
 //!   target, and release mode; replay fails closed.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::OpenOptions;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::error::BridgeError;
 
 const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_ZIP_CD_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_UPLOAD_OPERATIONS: usize = 10_000;
+const MAX_UPLOAD_CHUNK_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_UPLOAD_CHUNK_RETRIES: usize = 2;
+#[cfg(feature = "desktop-shell")]
+const DEFAULT_UPLOAD_DEADLINE_SECS: u64 = 3600;
+#[cfg(feature = "desktop-shell")]
+const MAX_HTTP_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+#[cfg(feature = "desktop-shell")]
+const ASC_DEFAULT_TIMEOUT_SECS: u64 = 60;
+#[cfg(feature = "desktop-shell")]
+const UPLOAD_CHUNK_TIMEOUT_SECS: u64 = 300;
+
+const ASC_API_BASE: &str = "https://api.appstoreconnect.apple.com/v1";
+const ASC_HOST: &str = "api.appstoreconnect.apple.com";
+const PLAY_HOST: &str = "androidpublisher.googleapis.com";
 const ASC_BUILD_UPLOAD_VERIFICATION_STATUS: &str = "unverified_until_live_64";
 const PLAY_VERIFICATION_STATUS: &str = "cross-platform-rest-ready-awaiting-live-64";
+
+const ASC_ALLOWED_UPLOAD_HOST_SUFFIXES: &[&str] = &[
+    ".blobstore.apple.com",
+    ".apple.com",
+    ".mzstatic.com",
+    ".icloud-content.com",
+    ".cdn-apple.com",
+    ".apple-cloudkit.com",
+    ".amazonaws.com",
+];
+
+const FORBIDDEN_UPLOAD_HEADERS: &[&str] = &[
+    "authorization",
+    "host",
+    "transfer-encoding",
+    "proxy-authorization",
+    "cookie",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ArtifactFileId {
+    dev: u64,
+    ino: u64,
+    size: u64,
+}
+
+#[derive(Clone, Debug)]
+struct ArtifactInfo {
+    sha256: String,
+    md5: String,
+    size: u64,
+    file_id: ArtifactFileId,
+}
 
 #[derive(Clone, Debug)]
 struct PreparedPlan {
@@ -36,7 +90,14 @@ struct PreparedPlan {
     target: String,
     release_mode: String,
     artifact_sha256: Option<String>,
+    artifact_md5: Option<String>,
     artifact_bytes: u64,
+    artifact_path: Option<PathBuf>,
+    artifact_file_id: Option<ArtifactFileId>,
+    version_string: Option<String>,
+    build_version: Option<String>,
+    platform_name: Option<String>,
+    ipa_filename: Option<String>,
     confirmation_digest: String,
     requires_production_confirm: bool,
     verification_status: String,
@@ -45,6 +106,235 @@ struct PreparedPlan {
 #[derive(Clone, Default)]
 pub(crate) struct DirectDeliveryState {
     pending: Arc<Mutex<Option<PreparedPlan>>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct WireResponse {
+    pub(crate) status: u16,
+    pub(crate) body: Vec<u8>,
+}
+
+pub(crate) trait StoreHttpTransport {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<WireResponse, BridgeError>;
+}
+
+pub(crate) struct AscExecutionContext<'a> {
+    pub(crate) asc_transport: &'a dyn StoreHttpTransport,
+    pub(crate) upload_transport: &'a dyn StoreHttpTransport,
+    pub(crate) asc_jwt: &'a str,
+    pub(crate) cancel_check: Option<&'a dyn Fn() -> bool>,
+    pub(crate) upload_timeout: Duration,
+}
+
+#[cfg(feature = "desktop-shell")]
+struct ReqwestStoreTransport {
+    client: reqwest::blocking::Client,
+    presigned_only: bool,
+}
+
+#[cfg(feature = "desktop-shell")]
+impl ReqwestStoreTransport {
+    fn new(timeout_secs: u64, presigned_only: bool) -> Result<Self, BridgeError> {
+        let client = reqwest::blocking::Client::builder()
+            .user_agent("Mobile-Release-Kit")
+            .https_only(true)
+            .no_proxy()
+            .timeout(Duration::from_secs(timeout_secs))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| BridgeError::new("network_error", "Failed to initialize hardened HTTPS transport."))?;
+        Ok(Self { client, presigned_only })
+    }
+}
+
+#[cfg(feature = "desktop-shell")]
+impl StoreHttpTransport for ReqwestStoreTransport {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<WireResponse, BridgeError> {
+        if self.presigned_only {
+            validate_presigned_upload_url(url)?;
+            if headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")) {
+                return Err(BridgeError::new(
+                    "direct_delivery_invalid_upload_operation",
+                    "Refused to send Authorization header to presigned storage origin.",
+                ));
+            }
+        } else {
+            validate_asc_control_url(url)?;
+        }
+        let req_method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|_| BridgeError::new("direct_delivery_invalid_method", "Unsupported HTTP method."))?;
+        let mut builder = self.client.request(req_method, url);
+        for (name, value) in headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        if !body.is_empty() || matches!(method, "POST" | "PUT" | "PATCH") {
+            builder = builder.body(body.to_vec());
+        }
+        let response = builder
+            .send()
+            .map_err(|_| BridgeError::new("network_error", "HTTPS request to Store origin failed."))?;
+        let status = response.status().as_u16();
+        if (300..400).contains(&status) {
+            return Err(BridgeError::new(
+                "redirect_refused",
+                "Store HTTP redirects are refused to protect credentials.",
+            ));
+        }
+        let mut raw = Vec::new();
+        response
+            .take((MAX_HTTP_RESPONSE_BYTES + 1) as u64)
+            .read_to_end(&mut raw)
+            .map_err(|_| BridgeError::new("network_error", "Failed reading Store HTTP response body."))?;
+        if raw.len() > MAX_HTTP_RESPONSE_BYTES {
+            return Err(BridgeError::new(
+                "response_too_large",
+                "Store HTTP response exceeded maximum allowed bound.",
+            ));
+        }
+        Ok(WireResponse { status, body: raw })
+    }
+}
+
+#[cfg(feature = "desktop-shell")]
+fn resolve_vault_asc_jwt() -> Option<zeroize::Zeroizing<String>> {
+    // Vault-backed ASC ES256 JWT minting is gated on live account verification (#64).
+    // Credentials are never accepted from renderer IPC JSON.
+    None
+}
+
+/// Pure safe RFC 1321 MD5 implementation (used strictly for Apple ASC
+/// Build Uploads API 4.1 checksum interoperability alongside SHA-256).
+struct Md5 {
+    state: [u32; 4],
+    total_bytes: u64,
+    buf: [u8; 64],
+    buf_len: usize,
+}
+
+impl Md5 {
+    const K: [u32; 64] = [
+        0xd76a_a478, 0xe8c7_b756, 0x2420_70db, 0xc1bd_ceee,
+        0xf57c_0faf, 0x4787_c62a, 0xa830_4613, 0xfd46_9501,
+        0x6980_98d8, 0x8b44_f7af, 0xffff_5bb1, 0x895c_d7be,
+        0x6b90_1122, 0xfd98_7193, 0xa679_438e, 0x49b4_0821,
+        0xf61e_2562, 0xc040_b340, 0x265e_5a51, 0xe9b6_c7aa,
+        0xd62f_105d, 0x0244_1453, 0xd8a1_e681, 0xe7d3_fbc8,
+        0x21e1_cde6, 0xc337_07d6, 0xf4d5_0d87, 0x455a_14ed,
+        0xa9e3_e905, 0xfcef_a3f8, 0x676f_02d9, 0x8d2a_4c8a,
+        0xfffa_3942, 0x8771_f681, 0x6d9d_6122, 0xfde5_380c,
+        0xa4be_ea44, 0x4bde_cfa9, 0xf6bb_4b60, 0xbebf_bc70,
+        0x289b_7ec6, 0xeaa1_27fa, 0xd4ef_3085, 0x0488_1d05,
+        0xd9d4_d039, 0xe6db_99e5, 0x1fa2_7cf8, 0xc4ac_5665,
+        0xf429_2244, 0x432a_ff97, 0xab94_23a7, 0xfc93_a039,
+        0x655b_59c3, 0x8f0c_cc92, 0xffef_f47d, 0x8584_5dd1,
+        0x6fa8_7e4f, 0xfe2c_e6e0, 0xa301_4314, 0x4e08_11a1,
+        0xf753_7e82, 0xbd3a_f235, 0x2ad7_d2bb, 0xeb86_d391,
+    ];
+
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+
+    fn new() -> Self {
+        Self {
+            state: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
+            total_bytes: 0,
+            buf: [0u8; 64],
+            buf_len: 0,
+        }
+    }
+
+    fn compress(state: &mut [u32; 4], block: &[u8; 64]) {
+        let mut w = [0u32; 16];
+        for (i, slot) in w.iter_mut().enumerate() {
+            let j = i * 4;
+            *slot = u32::from_le_bytes([block[j], block[j + 1], block[j + 2], block[j + 3]]);
+        }
+        let [mut a, mut b, mut c, mut d] = *state;
+        for (i, (&k_i, &s_i)) in Self::K.iter().zip(Self::S.iter()).enumerate() {
+            let (f, g) = match i {
+                0..=15 => ((b & c) | ((!b) & d), i),
+                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | (!d)), (7 * i) % 16),
+            };
+            let temp = d;
+            d = c;
+            c = b;
+            let mixed = a
+                .wrapping_add(f)
+                .wrapping_add(k_i)
+                .wrapping_add(w[g])
+                .rotate_left(s_i);
+            b = b.wrapping_add(mixed);
+            a = temp;
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+    }
+
+    fn update(&mut self, mut input: &[u8]) {
+        self.total_bytes = self.total_bytes.wrapping_add(input.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(input.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&input[..take]);
+            self.buf_len += take;
+            input = &input[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                Self::compress(&mut self.state, &block);
+                self.buf_len = 0;
+            }
+        }
+        while input.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&input[..64]);
+            Self::compress(&mut self.state, &block);
+            input = &input[64..];
+        }
+        if !input.is_empty() {
+            self.buf[..input.len()].copy_from_slice(input);
+            self.buf_len = input.len();
+        }
+    }
+
+    fn finalize(mut self) -> [u8; 16] {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..64].fill(0);
+            let block = self.buf;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bit_len.to_le_bytes());
+        let block = self.buf;
+        Self::compress(&mut self.state, &block);
+        let mut out = [0u8; 16];
+        for (i, word) in self.state.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        out
+    }
 }
 
 fn valid_package(value: &str) -> bool {
@@ -62,13 +352,556 @@ fn valid_package(value: &str) -> bool {
 }
 
 fn valid_track(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 64
+    !value.is_empty()
+        && value.len() <= 64
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn valid_asc_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128
+    !value.is_empty()
+        && value.len() <= 128
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn valid_version_string(value: &str, max_len: usize) -> bool {
+    if value.is_empty() || value.len() > max_len {
+        return false;
+    }
+    let mut count = 0usize;
+    for part in value.split('.') {
+        count += 1;
+        if count > 4 || part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_ipa_filename(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.ends_with(".ipa")
+        && !value.contains('/')
+        && !value.contains('\\')
+        && !value.contains('\0')
+}
+
+fn valid_header_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn valid_header_value(value: &str) -> bool {
+    value.len() <= 8192 && !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
+}
+
+fn valid_jwt(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 8192
+        && !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
+}
+
+fn validate_asc_control_url(url: &str) -> Result<(), BridgeError> {
+    if url.is_empty()
+        || url.len() > 8192
+        || !url.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        || url.contains('#')
+    {
+        return Err(BridgeError::new(
+            "direct_delivery_forbidden_origin",
+            "ASC request URL contains forbidden characters.",
+        ));
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return Err(BridgeError::new(
+            "direct_delivery_forbidden_origin",
+            "ASC request URL must use HTTPS.",
+        ));
+    };
+    let Some((authority, _path)) = rest.split_once('/') else {
+        return Err(BridgeError::new(
+            "direct_delivery_forbidden_origin",
+            "ASC request URL missing path.",
+        ));
+    };
+    if authority.contains('@') || authority.contains('?') || authority.contains('\\') {
+        return Err(BridgeError::new(
+            "direct_delivery_forbidden_origin",
+            "ASC request URL authority is invalid.",
+        ));
+    }
+    let host_ok = authority.eq_ignore_ascii_case(ASC_HOST)
+        || authority.eq_ignore_ascii_case("api.appstoreconnect.apple.com:443");
+    if !host_ok {
+        return Err(BridgeError::new(
+            "direct_delivery_forbidden_origin",
+            "ASC request URL escaped the fixed HTTPS origin allowlist.",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_presigned_upload_url(url: &str) -> Result<(), BridgeError> {
+    if url.is_empty()
+        || url.len() > 8192
+        || !url.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        || url.contains('#')
+    {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_url",
+            "Presigned upload URL contains forbidden characters or exceeds length bound.",
+        ));
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_url",
+            "Presigned upload URL must use HTTPS.",
+        ));
+    };
+    let Some((authority, _path)) = rest.split_once('/') else {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_url",
+            "Presigned upload URL must include a path.",
+        ));
+    };
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('?')
+        || authority.contains('\\')
+        || authority.contains('[')
+        || authority.contains(']')
+    {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_url",
+            "Presigned upload URL authority is invalid.",
+        ));
+    }
+    let host = match authority.split_once(':') {
+        Some((h, port)) => {
+            if port != "443" {
+                return Err(BridgeError::new(
+                    "direct_delivery_invalid_upload_url",
+                    "Presigned upload URL must use port 443.",
+                ));
+            }
+            h
+        }
+        None => authority,
+    };
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower.is_empty()
+        || host_lower.starts_with('.')
+        || host_lower.ends_with('.')
+        || host_lower.contains("..")
+        || host_lower == "localhost"
+        || host_lower.ends_with(".local")
+        || host_lower.ends_with(".internal")
+        || host_lower == ASC_HOST
+        || host_lower == PLAY_HOST
+        || host_lower.parse::<IpAddr>().is_ok()
+    {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_url",
+            "Presigned upload URL host is disallowed.",
+        ));
+    }
+    let valid_labels = host_lower.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    });
+    if !valid_labels {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_url",
+            "Presigned upload URL host contains invalid DNS labels.",
+        ));
+    }
+    let suffix_ok = ASC_ALLOWED_UPLOAD_HOST_SUFFIXES
+        .iter()
+        .any(|suffix| host_lower.ends_with(suffix) && host_lower.len() > suffix.len());
+    if !suffix_ok {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_url",
+            "Presigned upload URL host is outside Apple/storage allowlist.",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct AscUploadOp {
+    url: String,
+    offset: u64,
+    length: u64,
+    headers: Vec<(String, String)>,
+}
+
+fn validate_upload_operations(
+    raw_ops: Option<&Value>,
+    file_size: u64,
+    asc_jwt: &str,
+) -> Result<Vec<AscUploadOp>, BridgeError> {
+    let ops_arr = raw_ops.and_then(Value::as_array).ok_or_else(|| {
+        BridgeError::new(
+            "direct_delivery_invalid_upload_operations",
+            "ASC buildUploadFiles did not return a valid uploadOperations list.",
+        )
+    })?;
+    if ops_arr.is_empty() || ops_arr.len() > MAX_UPLOAD_OPERATIONS {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_operations",
+            "ASC buildUploadFiles uploadOperations count is out of bounds.",
+        ));
+    }
+    let max_chunk = MAX_UPLOAD_CHUNK_BYTES.min(file_size);
+    let mut parsed = Vec::with_capacity(ops_arr.len());
+    for entry in ops_arr {
+        let obj = entry.as_object().ok_or_else(|| {
+            BridgeError::new(
+                "direct_delivery_invalid_upload_operation",
+                "Upload operation entry must be a JSON object.",
+            )
+        })?;
+        if obj.get("method").and_then(Value::as_str) != Some("PUT") {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_upload_operation",
+                "ASC upload operation must use HTTP PUT.",
+            ));
+        }
+        let url = obj.get("url").and_then(Value::as_str).ok_or_else(|| {
+            BridgeError::new(
+                "direct_delivery_invalid_upload_url",
+                "ASC upload operation missing URL.",
+            )
+        })?;
+        validate_presigned_upload_url(url)?;
+        let offset = obj.get("offset").and_then(Value::as_u64).ok_or_else(|| {
+            BridgeError::new(
+                "direct_delivery_invalid_upload_operation",
+                "ASC upload operation offset must be a non-negative integer.",
+            )
+        })?;
+        let length = obj.get("length").and_then(Value::as_u64).ok_or_else(|| {
+            BridgeError::new(
+                "direct_delivery_invalid_upload_operation",
+                "ASC upload operation length must be a positive integer.",
+            )
+        })?;
+        if offset >= file_size
+            || length == 0
+            || length > max_chunk
+            || offset.checked_add(length).is_none_or(|end| end > file_size)
+        {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_upload_operation",
+                "ASC upload operation byte range is invalid or out of bounds.",
+            ));
+        }
+        let mut clean_headers = Vec::new();
+        if let Some(raw_headers) = obj.get("requestHeaders") {
+            if !raw_headers.is_null() {
+                let hdr_arr = raw_headers.as_array().ok_or_else(|| {
+                    BridgeError::new(
+                        "direct_delivery_invalid_upload_operation",
+                        "Upload operation requestHeaders must be an array.",
+                    )
+                })?;
+                if hdr_arr.len() > 64 {
+                    return Err(BridgeError::new(
+                        "direct_delivery_invalid_upload_operation",
+                        "Upload operation requestHeaders exceeded safety bound.",
+                    ));
+                }
+                for hdr in hdr_arr {
+                    let hobj = hdr.as_object().ok_or_else(|| {
+                        BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Upload operation header must be an object.",
+                        )
+                    })?;
+                    let name = hobj.get("name").and_then(Value::as_str).ok_or_else(|| {
+                        BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Upload operation header missing name.",
+                        )
+                    })?;
+                    let value = hobj.get("value").and_then(Value::as_str).ok_or_else(|| {
+                        BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Upload operation header missing value.",
+                        )
+                    })?;
+                    if !valid_header_name(name) || !valid_header_value(value) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Upload operation header name or value is invalid.",
+                        ));
+                    }
+                    let lower = name.to_ascii_lowercase();
+                    if FORBIDDEN_UPLOAD_HEADERS.contains(&lower.as_str()) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Forbidden upload operation header refused.",
+                        ));
+                    }
+                    if !asc_jwt.is_empty() && value.contains(asc_jwt) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_invalid_upload_operation",
+                            "Upload operation header must not embed ASC JWT.",
+                        ));
+                    }
+                    clean_headers.push((name.to_owned(), value.to_owned()));
+                }
+            }
+        }
+        parsed.push(AscUploadOp {
+            url: url.to_owned(),
+            offset,
+            length,
+            headers: clean_headers,
+        });
+    }
+
+    parsed.sort_by_key(|op| (op.offset, op.length));
+    let mut cursor = 0u64;
+    for op in &parsed {
+        if op.offset < cursor {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_upload_operations_overlap",
+                "ASC upload operations have overlapping byte ranges.",
+            ));
+        }
+        if op.offset > cursor {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_upload_operations_gap",
+                "ASC upload operations have a byte gap.",
+            ));
+        }
+        cursor = cursor.checked_add(op.length).ok_or_else(|| {
+            BridgeError::new(
+                "direct_delivery_invalid_upload_operation",
+                "ASC upload operation range overflowed.",
+            )
+        })?;
+    }
+    if cursor != file_size {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_upload_operations_incomplete",
+            "ASC upload operations do not cover the entire IPA.",
+        ));
+    }
+    Ok(parsed)
+}
+
+fn read_u16_le(bytes: &[u8], offset: usize) -> Result<u16, BridgeError> {
+    let slice = bytes.get(offset..offset + 2).ok_or_else(|| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP header is truncated.")
+    })?;
+    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, BridgeError> {
+    let slice = bytes.get(offset..offset + 4).ok_or_else(|| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP header is truncated.")
+    })?;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_u64_le(bytes: &[u8], offset: usize) -> Result<u64, BridgeError> {
+    let slice = bytes.get(offset..offset + 8).ok_or_else(|| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP64 header is truncated.")
+    })?;
+    Ok(u64::from_le_bytes([
+        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
+    ]))
+}
+
+fn is_ipa_info_plist(entry_name: &str) -> bool {
+    let Some(rest) = entry_name.strip_prefix("Payload/") else {
+        return false;
+    };
+    let Some(app_name) = rest.strip_suffix(".app/Info.plist") else {
+        return false;
+    };
+    !app_name.is_empty() && !app_name.contains('/')
+}
+
+fn validate_zip_artifact_entries(
+    file: &mut std::fs::File,
+    size: u64,
+    expected_ext: &str,
+) -> Result<(), BridgeError> {
+    if size < 22 {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_artifact",
+            "Artifact is too small to be a valid ZIP archive.",
+        ));
+    }
+    let tail_len = usize::try_from(size.min(65_557)).unwrap_or(65_557);
+    let tail_start = size - (tail_len as u64);
+    file.seek(SeekFrom::Start(tail_start)).map_err(|_| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Could not seek artifact ZIP directory.")
+    })?;
+    let mut tail = vec![0u8; tail_len];
+    file.read_exact(&mut tail).map_err(|_| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Could not read artifact ZIP tail.")
+    })?;
+
+    let mut eocd_pos: Option<usize> = None;
+    for i in (0..=tail_len.saturating_sub(22)).rev() {
+        if tail.get(i..i + 4) == Some(b"PK\x05\x06") {
+            let comment_len = usize::from(read_u16_le(&tail, i + 20)?);
+            if i + 22 + comment_len == tail_len {
+                eocd_pos = Some(i);
+                break;
+            }
+        }
+    }
+    let eocd_idx = eocd_pos.ok_or_else(|| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP EOCD record missing.")
+    })?;
+    let mut cd_entries = u64::from(read_u16_le(&tail, eocd_idx + 10)?);
+    let mut cd_size = u64::from(read_u32_le(&tail, eocd_idx + 12)?);
+    let mut cd_offset = u64::from(read_u32_le(&tail, eocd_idx + 16)?);
+
+    if cd_entries == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF {
+        if eocd_idx < 20 || tail.get(eocd_idx - 20..eocd_idx - 16) != Some(b"PK\x06\x07") {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_artifact",
+                "Artifact ZIP64 EOCD locator missing.",
+            ));
+        }
+        let z64_offset = read_u64_le(&tail, eocd_idx - 12)?;
+        if z64_offset.checked_add(56).is_none_or(|end| end > size) {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_artifact",
+                "Artifact ZIP64 EOCD offset out of bounds.",
+            ));
+        }
+        file.seek(SeekFrom::Start(z64_offset)).map_err(|_| {
+            BridgeError::new("direct_delivery_invalid_artifact", "Failed seeking ZIP64 EOCD.")
+        })?;
+        let mut z64 = [0u8; 56];
+        file.read_exact(&mut z64).map_err(|_| {
+            BridgeError::new("direct_delivery_invalid_artifact", "Failed reading ZIP64 EOCD.")
+        })?;
+        if &z64[..4] != b"PK\x06\x06" {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_artifact",
+                "Artifact ZIP64 EOCD signature invalid.",
+            ));
+        }
+        cd_entries = read_u64_le(&z64, 32)?;
+        cd_size = read_u64_le(&z64, 40)?;
+        cd_offset = read_u64_le(&z64, 48)?;
+    }
+
+    if cd_size > MAX_ZIP_CD_BYTES
+        || cd_offset.checked_add(cd_size).is_none_or(|end| end > size)
+    {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_artifact",
+            "Artifact ZIP central directory exceeds bounds.",
+        ));
+    }
+    let cd_len = usize::try_from(cd_size).map_err(|_| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP central directory too large.")
+    })?;
+    file.seek(SeekFrom::Start(cd_offset)).map_err(|_| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Failed seeking ZIP central directory.")
+    })?;
+    let mut cd = vec![0u8; cd_len];
+    file.read_exact(&mut cd).map_err(|_| {
+        BridgeError::new("direct_delivery_invalid_artifact", "Failed reading ZIP central directory.")
+    })?;
+
+    let mut pos = 0usize;
+    let mut seen_entries = 0u64;
+    let mut structure_ok = false;
+    while pos < cd.len() {
+        if cd.get(pos..pos + 4) != Some(b"PK\x01\x02") {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_artifact",
+                "Artifact ZIP central directory contains a corrupt entry.",
+            ));
+        }
+        let name_len = usize::from(read_u16_le(&cd, pos + 28)?);
+        let extra_len = usize::from(read_u16_le(&cd, pos + 30)?);
+        let comment_len = usize::from(read_u16_le(&cd, pos + 32)?);
+        let name_start = pos + 46;
+        let name_end = name_start.checked_add(name_len).ok_or_else(|| {
+            BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP entry length overflow.")
+        })?;
+        let next_pos = name_end
+            .checked_add(extra_len)
+            .and_then(|v| v.checked_add(comment_len))
+            .ok_or_else(|| {
+                BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP entry stride overflow.")
+            })?;
+        let name_bytes = cd.get(name_start..name_end).ok_or_else(|| {
+            BridgeError::new("direct_delivery_invalid_artifact", "Artifact ZIP entry truncated.")
+        })?;
+        if let Ok(name) = std::str::from_utf8(name_bytes) {
+            match expected_ext {
+                "ipa" if is_ipa_info_plist(name) => structure_ok = true,
+                "aab" if name == "BundleConfig.pb" || name == "base/manifest/AndroidManifest.xml" => {
+                    structure_ok = true;
+                }
+                "apk" if name == "AndroidManifest.xml" => structure_ok = true,
+                _ => {}
+            }
+        }
+        seen_entries += 1;
+        pos = next_pos;
+    }
+
+    if seen_entries == 0 || (cd_entries > 0 && seen_entries != cd_entries) {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_artifact",
+            "Artifact ZIP entry count did not match central directory.",
+        ));
+    }
+    if !structure_ok {
+        let msg = match expected_ext {
+            "ipa" => "IPA archive is missing Payload/<App>.app/Info.plist.",
+            "aab" => "AAB archive is missing BundleConfig.pb / base/manifest/AndroidManifest.xml.",
+            "apk" => "APK archive is missing AndroidManifest.xml.",
+            _ => "Artifact archive structure is invalid.",
+        };
+        return Err(BridgeError::new("direct_delivery_invalid_artifact", msg));
+    }
+    Ok(())
+}
+
+fn file_identity(meta: &std::fs::Metadata) -> ArtifactFileId {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ArtifactFileId {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.len(),
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ArtifactFileId {
+            dev: meta.creation_time(),
+            ino: meta.last_write_time(),
+            size: meta.file_size(),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        ArtifactFileId {
+            dev: 0,
+            ino: 0,
+            size: meta.len(),
+        }
+    }
 }
 
 fn reject_ancestor_symlinks(path: &Path) -> Result<(), BridgeError> {
@@ -125,7 +958,7 @@ fn open_regular_no_follow(path: &Path) -> Result<std::fs::File, BridgeError> {
     Ok(file)
 }
 
-fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<(String, u64), BridgeError> {
+fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<ArtifactInfo, BridgeError> {
     if path_str.contains('\0') {
         return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact path contains NUL."));
     }
@@ -140,34 +973,53 @@ fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<(String, u64
     }
     reject_ancestor_symlinks(path)?;
     let mut file = open_regular_no_follow(path)?;
-    let size = file.metadata()
-        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact metadata could not be read."))?
-        .len();
-    if size == 0 || size > MAX_ARTIFACT_BYTES {
+    let meta_before = file.metadata()
+        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact metadata could not be read."))?;
+    let file_id = file_identity(&meta_before);
+    let size = meta_before.len();
+    if size < 4 || size > MAX_ARTIFACT_BYTES {
         return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact file size is outside supported bounds."));
     }
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic)
         .map_err(|_| BridgeError::new("direct_delivery_invalid_artifact", "Artifact file is unreadable or truncated."))?;
-    if &magic[..2] != b"PK" {
+    if &magic != b"PK\x03\x04" {
         return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact must be a valid ZIP-based bundle (.aab/.apk/.ipa)."));
     }
-    let mut hasher = Sha256::new();
-    hasher.update(magic);
+    let mut sha_hasher = Sha256::new();
+    let mut md5_hasher = Md5::new();
+    sha_hasher.update(magic);
+    md5_hasher.update(&magic);
     let mut buf = [0u8; 256 * 1024];
     let mut total = 4u64;
     loop {
         let n = file.read(&mut buf)
             .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Failed reading artifact bytes."))?;
-        if n == 0 { break; }
-        hasher.update(&buf[..n]);
+        if n == 0 {
+            break;
+        }
+        sha_hasher.update(&buf[..n]);
+        md5_hasher.update(&buf[..n]);
         total += n as u64;
         if total > MAX_ARTIFACT_BYTES {
             return Err(BridgeError::new("direct_delivery_invalid_artifact", "Artifact grew past maximum allowed size."));
         }
     }
-    let digest = hex_lower(&hasher.finalize());
-    Ok((digest, total))
+    validate_zip_artifact_entries(&mut file, total, expected_ext)?;
+    let meta_after = file.metadata()
+        .map_err(|_| BridgeError::new("direct_delivery_missing_artifact", "Artifact metadata could not be re-verified."))?;
+    if file_identity(&meta_after) != file_id || total != file_id.size {
+        return Err(BridgeError::new(
+            "direct_delivery_artifact_modified",
+            "Artifact file changed on disk while preparing.",
+        ));
+    }
+    Ok(ArtifactInfo {
+        sha256: hex_lower(&sha_hasher.finalize()),
+        md5: hex_lower(&md5_hasher.finalize()),
+        size: total,
+        file_id,
+    })
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -201,10 +1053,484 @@ fn compute_confirmation_digest(
     hex_lower(&hasher.finalize())
 }
 
+fn check_upload_limits(
+    cancel_check: Option<&dyn Fn() -> bool>,
+    deadline: Instant,
+) -> Result<(), BridgeError> {
+    if cancel_check.is_some_and(|check| check()) {
+        return Err(BridgeError::new(
+            "direct_delivery_upload_cancelled",
+            "ASC IPA upload was cancelled.",
+        ));
+    }
+    if Instant::now() >= deadline {
+        return Err(BridgeError::new(
+            "direct_delivery_upload_timeout",
+            "ASC IPA upload exceeded overall deadline.",
+        ));
+    }
+    Ok(())
+}
+
+fn asc_json_request(
+    transport: &dyn StoreHttpTransport,
+    asc_jwt: &str,
+    method: &str,
+    url: &str,
+    body: &[u8],
+) -> Result<Value, BridgeError> {
+    validate_asc_control_url(url)?;
+    if !valid_jwt(asc_jwt) {
+        return Err(BridgeError::new("direct_delivery_invalid_jwt", "ASC bearer JWT is invalid."));
+    }
+    let headers = vec![
+        ("Authorization".to_owned(), format!("Bearer {asc_jwt}")),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+        ("Accept".to_owned(), "application/json".to_owned()),
+    ];
+    let resp = transport.send(method, url, &headers, body)?;
+    if (300..400).contains(&resp.status) {
+        return Err(BridgeError::new("redirect_refused", "ASC HTTP redirect refused."));
+    }
+    if resp.status == 401 {
+        return Err(BridgeError::new("auth_expired", "ASC rejected authentication."));
+    }
+    if resp.status == 403 {
+        return Err(BridgeError::new("forbidden", "ASC denied access to this resource."));
+    }
+    if resp.status == 429 {
+        return Err(BridgeError::new("rate_limited", "ASC rate limit exceeded."));
+    }
+    if resp.status >= 500 {
+        return Err(BridgeError::new("server_error", "ASC returned a server error."));
+    }
+    if !(200..300).contains(&resp.status) {
+        return Err(BridgeError::new("store_request_rejected", "ASC rejected the request."));
+    }
+    if resp.body.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(&resp.body)
+        .map_err(|_| BridgeError::new("invalid_response", "ASC returned malformed JSON."))
+}
+
+fn execute_asc_ipa_build_upload(
+    plan: &PreparedPlan,
+    ctx: &AscExecutionContext<'_>,
+) -> Result<Value, BridgeError> {
+    let deadline = Instant::now() + ctx.upload_timeout;
+    check_upload_limits(ctx.cancel_check, deadline)?;
+
+    let artifact_path = plan.artifact_path.as_ref().ok_or_else(|| {
+        BridgeError::new("direct_delivery_missing_artifact", "Prepared IPA path unavailable.")
+    })?;
+    let expected_sha256 = plan.artifact_sha256.as_deref().ok_or_else(|| {
+        BridgeError::new("direct_delivery_missing_artifact", "Prepared IPA SHA-256 unavailable.")
+    })?;
+    let expected_md5 = plan.artifact_md5.as_deref().ok_or_else(|| {
+        BridgeError::new("direct_delivery_missing_artifact", "Prepared IPA MD5 unavailable.")
+    })?;
+    let expected_file_id = plan.artifact_file_id.ok_or_else(|| {
+        BridgeError::new("direct_delivery_missing_artifact", "Prepared IPA file identity unavailable.")
+    })?;
+    let version_string = plan.version_string.as_deref().unwrap_or("1.0.0");
+    let build_version = plan.build_version.as_deref().unwrap_or(version_string);
+    let platform_name = plan.platform_name.as_deref().unwrap_or("IOS");
+    let ipa_filename = plan.ipa_filename.as_deref().unwrap_or("App.ipa");
+    let file_size = plan.artifact_bytes;
+
+    // Step 1: POST /v1/buildUploads
+    let upload_body = serde_json::to_vec(&json!({
+        "data": {
+            "type": "buildUploads",
+            "attributes": {
+                "cfBundleShortVersionString": version_string,
+                "cfBundleVersion": build_version,
+                "platform": platform_name,
+            },
+            "relationships": {
+                "app": { "data": { "type": "apps", "id": plan.app_identifier } },
+            },
+        }
+    }))
+    .map_err(|_| BridgeError::protocol())?;
+    let upload_resp = asc_json_request(
+        ctx.asc_transport,
+        ctx.asc_jwt,
+        "POST",
+        &format!("{ASC_API_BASE}/buildUploads"),
+        &upload_body,
+    )?;
+    let upload_data = upload_resp.get("data").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("invalid_build_upload_response", "ASC buildUploads missing data object.")
+    })?;
+    let build_upload_id = upload_data.get("id").and_then(Value::as_str).unwrap_or("");
+    if upload_data.get("type").and_then(Value::as_str) != Some("buildUploads")
+        || !valid_asc_id(build_upload_id)
+    {
+        return Err(BridgeError::new(
+            "invalid_build_upload_response",
+            "ASC buildUploads did not return a valid buildUpload resource id.",
+        ));
+    }
+
+    // Step 2: POST /v1/buildUploadFiles
+    check_upload_limits(ctx.cancel_check, deadline)?;
+    let file_body = serde_json::to_vec(&json!({
+        "data": {
+            "type": "buildUploadFiles",
+            "attributes": {
+                "assetType": "ASSET",
+                "fileName": ipa_filename,
+                "fileSize": file_size,
+                "uti": "com.apple.ipa",
+            },
+            "relationships": {
+                "buildUpload": { "data": { "type": "buildUploads", "id": build_upload_id } },
+            },
+        }
+    }))
+    .map_err(|_| BridgeError::protocol())?;
+    let file_resp = asc_json_request(
+        ctx.asc_transport,
+        ctx.asc_jwt,
+        "POST",
+        &format!("{ASC_API_BASE}/buildUploadFiles"),
+        &file_body,
+    )?;
+    let file_data = file_resp.get("data").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("invalid_build_upload_file_response", "ASC buildUploadFiles missing data object.")
+    })?;
+    let file_id = file_data.get("id").and_then(Value::as_str).unwrap_or("");
+    let file_attrs = file_data.get("attributes").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("invalid_build_upload_file_response", "ASC buildUploadFiles missing attributes.")
+    })?;
+    if !valid_asc_id(file_id) {
+        return Err(BridgeError::new(
+            "invalid_build_upload_file_response",
+            "ASC buildUploadFiles did not return a valid file id.",
+        ));
+    }
+    let operations = validate_upload_operations(
+        file_attrs.get("uploadOperations"),
+        file_size,
+        ctx.asc_jwt,
+    )?;
+
+    // Step 3: Stream exact byte slices to presigned URLs (ZERO ASC Bearer JWT)
+    reject_ancestor_symlinks(artifact_path)?;
+    let mut file = open_regular_no_follow(artifact_path)?;
+    let opened_meta = file.metadata().map_err(|_| {
+        BridgeError::new("direct_delivery_missing_artifact", "Could not inspect IPA during execute.")
+    })?;
+    if file_identity(&opened_meta) != expected_file_id {
+        return Err(BridgeError::new(
+            "direct_delivery_artifact_modified",
+            "IPA file changed on disk between prepare and execute.",
+        ));
+    }
+
+    let mut stream_sha = Sha256::new();
+    let mut stream_md5 = Md5::new();
+    for op in &operations {
+        check_upload_limits(ctx.cancel_check, deadline)?;
+        let chunk_len = usize::try_from(op.length).map_err(|_| {
+            BridgeError::new("direct_delivery_invalid_upload_operation", "Chunk length exceeds platform usize.")
+        })?;
+        file.seek(SeekFrom::Start(op.offset)).map_err(|_| {
+            BridgeError::new("direct_delivery_artifact_modified", "Failed seeking IPA chunk offset.")
+        })?;
+        let mut chunk = vec![0u8; chunk_len];
+        file.read_exact(&mut chunk).map_err(|_| {
+            BridgeError::new("direct_delivery_artifact_modified", "IPA file truncated while streaming chunks.")
+        })?;
+        let meta_now = file.metadata().map_err(|_| {
+            BridgeError::new("direct_delivery_missing_artifact", "Failed re-verifying IPA metadata.")
+        })?;
+        if file_identity(&meta_now) != expected_file_id {
+            return Err(BridgeError::new(
+                "direct_delivery_artifact_modified",
+                "IPA file changed while streaming upload chunks.",
+            ));
+        }
+
+        stream_sha.update(&chunk);
+        stream_md5.update(&chunk);
+
+        let mut put_headers = op.headers.clone();
+        if !put_headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+            put_headers.push(("Content-Length".to_owned(), op.length.to_string()));
+        }
+        if put_headers.iter().any(|(k, v)| {
+            k.eq_ignore_ascii_case("authorization")
+                || (!ctx.asc_jwt.is_empty() && v.contains(ctx.asc_jwt))
+        }) {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_upload_operation",
+                "Refused to send credentials on presigned chunk upload.",
+            ));
+        }
+
+        let mut chunk_ok = false;
+        for attempt in 0..=MAX_UPLOAD_CHUNK_RETRIES {
+            check_upload_limits(ctx.cancel_check, deadline)?;
+            match ctx.upload_transport.send("PUT", &op.url, &put_headers, &chunk) {
+                Ok(resp) => {
+                    if (300..400).contains(&resp.status) {
+                        return Err(BridgeError::new(
+                            "redirect_refused",
+                            "Presigned storage redirect refused.",
+                        ));
+                    }
+                    if (200..300).contains(&resp.status) {
+                        chunk_ok = true;
+                        break;
+                    }
+                    if (resp.status == 429 || resp.status >= 500) && attempt < MAX_UPLOAD_CHUNK_RETRIES {
+                        continue;
+                    }
+                    return Err(BridgeError::new(
+                        "chunk_upload_failed",
+                        "Presigned chunk upload failed with non-2xx response.",
+                    ));
+                }
+                Err(err) => {
+                    if err.code == "redirect_refused" {
+                        return Err(err);
+                    }
+                    if err.code == "network_error" && attempt < MAX_UPLOAD_CHUNK_RETRIES {
+                        continue;
+                    }
+                    return Err(BridgeError::new(
+                        "chunk_upload_failed",
+                        "Presigned chunk upload failed.",
+                    ));
+                }
+            }
+        }
+        if !chunk_ok {
+            return Err(BridgeError::new("chunk_upload_failed", "Presigned chunk upload did not succeed."));
+        }
+    }
+
+    let actual_sha256 = hex_lower(&stream_sha.finalize());
+    let actual_md5 = hex_lower(&stream_md5.finalize());
+    if actual_sha256 != expected_sha256 || actual_md5 != expected_md5 {
+        return Err(BridgeError::new(
+            "checksum_mismatch",
+            "Streamed IPA checksum did not match prepared digest; aborting before commit.",
+        ));
+    }
+
+    // Step 4: PATCH /v1/buildUploadFiles/{fileId} commit
+    check_upload_limits(ctx.cancel_check, deadline)?;
+    let commit_body = serde_json::to_vec(&json!({
+        "data": {
+            "type": "buildUploadFiles",
+            "id": file_id,
+            "attributes": {
+                "uploaded": true,
+                "sourceFileChecksums": {
+                    "file": {
+                        "hash": expected_sha256,
+                        "algorithm": "SHA_256",
+                    }
+                }
+            }
+        }
+    }))
+    .map_err(|_| BridgeError::protocol())?;
+    let file_url = format!("{ASC_API_BASE}/buildUploadFiles/{file_id}");
+    if let Err(err) = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "PATCH", &file_url, &commit_body) {
+        if err.code == "network_error" || err.code == "server_error" {
+            return Err(BridgeError::new(
+                "commit_outcome_ambiguous",
+                "ASC buildUploadFile commit outcome is ambiguous; reconcile buildUpload before retrying.",
+            ));
+        }
+        return Err(err);
+    }
+
+    // Step 5: Readback verification of buildUploadFile and buildUpload
+    check_upload_limits(ctx.cancel_check, deadline)?;
+    let file_rb = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &file_url, b"")?;
+    let rb_data = file_rb.get("data").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("invalid_build_upload_file_response", "ASC file readback missing data.")
+    })?;
+    let rb_attrs = rb_data.get("attributes").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("invalid_build_upload_file_response", "ASC file readback missing attributes.")
+    })?;
+    if rb_data.get("id").and_then(Value::as_str) != Some(file_id) {
+        return Err(BridgeError::new(
+            "invalid_build_upload_file_response",
+            "ASC file readback id did not match committed file id.",
+        ));
+    }
+    if rb_attrs.get("uploaded").and_then(Value::as_bool) == Some(false) {
+        return Err(BridgeError::new(
+            "build_upload_file_incomplete",
+            "ASC buildUploadFile readback reports uploaded=false.",
+        ));
+    }
+    let delivery_state = rb_attrs.get("assetDeliveryState").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("build_upload_file_incomplete", "ASC file readback missing assetDeliveryState.")
+    })?;
+    let file_state = delivery_state.get("state").and_then(Value::as_str).unwrap_or("");
+    let has_file_errors = delivery_state
+        .get("errors")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if file_state == "FAILED" || has_file_errors {
+        return Err(BridgeError::new(
+            "build_upload_file_failed",
+            "ASC buildUploadFile delivery failed after commit.",
+        ));
+    }
+    if !matches!(file_state, "UPLOAD_COMPLETE" | "COMPLETE") {
+        return Err(BridgeError::new(
+            "build_upload_file_incomplete",
+            "ASC buildUploadFile did not reach UPLOAD_COMPLETE or COMPLETE state.",
+        ));
+    }
+    if let Some(ck_file) = rb_attrs
+        .get("sourceFileChecksums")
+        .and_then(Value::as_object)
+        .and_then(|c| c.get("file"))
+        .and_then(Value::as_object)
+    {
+        let algo = ck_file.get("algorithm").and_then(Value::as_str).unwrap_or("");
+        let ck_hash = ck_file.get("hash").and_then(Value::as_str).unwrap_or("");
+        let matches = match algo {
+            "SHA_256" => ck_hash.eq_ignore_ascii_case(expected_sha256),
+            "MD5" => ck_hash.eq_ignore_ascii_case(expected_md5),
+            _ => false,
+        };
+        if !matches {
+            return Err(BridgeError::new(
+                "checksum_mismatch",
+                "ASC readback checksum did not match uploaded IPA.",
+            ));
+        }
+    }
+
+    check_upload_limits(ctx.cancel_check, deadline)?;
+    let upload_url = format!("{ASC_API_BASE}/buildUploads/{build_upload_id}");
+    let upload_rb = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &upload_url, b"")?;
+    let up_data = upload_rb.get("data").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("invalid_build_upload_response", "ASC buildUpload readback missing data.")
+    })?;
+    let up_attrs = up_data.get("attributes").and_then(Value::as_object).ok_or_else(|| {
+        BridgeError::new("invalid_build_upload_response", "ASC buildUpload readback missing attributes.")
+    })?;
+    if up_data.get("id").and_then(Value::as_str) != Some(build_upload_id) {
+        return Err(BridgeError::new(
+            "invalid_build_upload_response",
+            "ASC buildUpload readback id did not match created buildUpload id.",
+        ));
+    }
+    let (up_state, has_up_errors) = match up_attrs.get("state") {
+        Some(Value::Object(obj)) => (
+            obj.get("state").and_then(Value::as_str).unwrap_or(""),
+            obj.get("errors").and_then(Value::as_array).is_some_and(|a| !a.is_empty()),
+        ),
+        Some(Value::String(s)) => (s.as_str(), false),
+        _ => ("", false),
+    };
+    if up_state == "FAILED" || has_up_errors {
+        return Err(BridgeError::new(
+            "build_upload_failed",
+            "ASC buildUpload entered FAILED state.",
+        ));
+    }
+    if !matches!(up_state, "PROCESSING" | "COMPLETE") {
+        return Err(BridgeError::new(
+            "build_upload_incomplete",
+            "ASC buildUpload did not enter PROCESSING or COMPLETE state.",
+        ));
+    }
+
+    Ok(json!({
+        "ok": true,
+        "phase": "execute",
+        "data": {
+            "provider": plan.provider,
+            "operation": plan.operation,
+            "appIdentifier": plan.app_identifier,
+            "target": plan.target,
+            "releaseMode": plan.release_mode,
+            "confirmationDigest": plan.confirmation_digest,
+            "verificationStatus": plan.verification_status,
+            "outcome": {
+                "buildUploadId": build_upload_id,
+                "buildUploadFileId": file_id,
+                "versionString": version_string,
+                "cfBundleVersion": build_version,
+                "platform": platform_name,
+                "ipaFilename": ipa_filename,
+                "ipaBytes": file_size,
+                "ipaSha256": expected_sha256,
+                "ipaMd5": expected_md5,
+                "chunksUploaded": operations.len(),
+                "fileDeliveryState": file_state,
+                "buildUploadState": up_state,
+                "committed": true,
+            }
+        }
+    }))
+}
+
+fn reconcile_asc_build_upload(
+    build_upload_id: &str,
+    ctx: &AscExecutionContext<'_>,
+) -> Result<Value, BridgeError> {
+    if !valid_asc_id(build_upload_id) {
+        return Err(BridgeError::new("direct_delivery_invalid_id", "Invalid buildUpload id."));
+    }
+    let url = format!("{ASC_API_BASE}/buildUploads/{build_upload_id}");
+    let resp = asc_json_request(ctx.asc_transport, ctx.asc_jwt, "GET", &url, b"")?;
+    let attrs = resp
+        .get("data")
+        .and_then(|d| d.get("attributes"))
+        .and_then(Value::as_object);
+    let state = attrs
+        .and_then(|a| a.get("state"))
+        .and_then(|s| match s {
+            Value::Object(o) => o.get("state").and_then(Value::as_str),
+            Value::String(st) => Some(st.as_str()),
+            _ => None,
+        });
+    Ok(json!({
+        "ok": true,
+        "phase": "reconcile",
+        "data": {
+            "provider": "app-store-connect",
+            "appIdentifier": build_upload_id,
+            "target": format!("build-upload:{build_upload_id}"),
+            "matched": state == Some("COMPLETE"),
+            "observed": {
+                "id": build_upload_id,
+                "cfBundleShortVersionString": attrs.and_then(|a| a.get("cfBundleShortVersionString")).cloned().unwrap_or(Value::Null),
+                "cfBundleVersion": attrs.and_then(|a| a.get("cfBundleVersion")).cloned().unwrap_or(Value::Null),
+                "platform": attrs.and_then(|a| a.get("platform")).cloned().unwrap_or(Value::Null),
+                "state": state,
+            }
+        }
+    }))
+}
+
 pub(crate) fn handle_request(
     state: &DirectDeliveryState,
     request: &Value,
     store_uploads_enabled: bool,
+) -> Result<Value, BridgeError> {
+    handle_request_with_asc_context(state, request, store_uploads_enabled, None)
+}
+
+pub(crate) fn handle_request_with_asc_context(
+    state: &DirectDeliveryState,
+    request: &Value,
+    store_uploads_enabled: bool,
+    asc_ctx: Option<&AscExecutionContext<'_>>,
 ) -> Result<Value, BridgeError> {
     let obj = request.as_object().ok_or_else(BridgeError::invalid)?;
     let provider = obj.get("provider").and_then(Value::as_str).ok_or_else(BridgeError::invalid)?;
@@ -265,23 +1591,27 @@ pub(crate) fn handle_request(
         }
 
         if phase == "prepare" {
-            let (sha, size) = match obj.get("artifactPath").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                Some(path) => {
-                    let (d, sz) = hash_artifact_file(path, artifact_kind)?;
-                    (Some(d), sz)
-                }
+            let info = match obj.get("artifactPath").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                Some(path) => hash_artifact_file(path, artifact_kind)?,
                 None => return Err(BridgeError::new("direct_delivery_missing_artifact", "Select a local .aab or .apk file before preparing.")),
             };
             let target = format!("track:{track}");
-            let digest = compute_confirmation_digest(provider, "play-bundle-upload", package_name, &target, release_status, sha.as_deref());
+            let digest = compute_confirmation_digest(provider, "play-bundle-upload", package_name, &target, release_status, Some(&info.sha256));
             let plan = PreparedPlan {
                 provider: provider.into(),
                 operation: "play-bundle-upload".into(),
                 app_identifier: package_name.into(),
                 target: target.clone(),
                 release_mode: release_status.into(),
-                artifact_sha256: sha.clone(),
-                artifact_bytes: size,
+                artifact_sha256: Some(info.sha256.clone()),
+                artifact_md5: Some(info.md5),
+                artifact_bytes: info.size,
+                artifact_path: obj.get("artifactPath").and_then(Value::as_str).map(PathBuf::from),
+                artifact_file_id: Some(info.file_id),
+                version_string: None,
+                build_version: None,
+                platform_name: None,
+                ipa_filename: None,
                 confirmation_digest: digest.clone(),
                 requires_production_confirm: track == "production",
                 verification_status: PLAY_VERIFICATION_STATUS.into(),
@@ -310,6 +1640,31 @@ pub(crate) fn handle_request(
         let release_type = obj.get("releaseType").and_then(Value::as_str).unwrap_or("MANUAL");
         let allow_unverified = obj.get("allowUnverifiedBuildUploadsApi").and_then(Value::as_bool).unwrap_or(false);
 
+        if phase == "reconcile" {
+            if let Some(build_upload_id) = obj.get("buildUploadId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                if let Some(ctx) = asc_ctx {
+                    return reconcile_asc_build_upload(build_upload_id, ctx);
+                }
+                #[cfg(feature = "desktop-shell")]
+                if let Some(jwt) = resolve_vault_asc_jwt() {
+                    let asc_http = ReqwestStoreTransport::new(ASC_DEFAULT_TIMEOUT_SECS, false)?;
+                    let upload_http = ReqwestStoreTransport::new(UPLOAD_CHUNK_TIMEOUT_SECS, true)?;
+                    let live_ctx = AscExecutionContext {
+                        asc_transport: &asc_http,
+                        upload_transport: &upload_http,
+                        asc_jwt: jwt.as_str(),
+                        cancel_check: None,
+                        upload_timeout: Duration::from_secs(DEFAULT_UPLOAD_DEADLINE_SECS),
+                    };
+                    return reconcile_asc_build_upload(build_upload_id, &live_ctx);
+                }
+            }
+            return Err(BridgeError::new(
+                "direct_delivery_credentials_required",
+                "Live Store reconciliation requires assigned Store credentials from Signing & accounts.",
+            ));
+        }
+
         if !matches!(operation, "testflight-beta-notes" | "testflight-group-assign" | "app-store-version-manual-draft" | "ipa-build-upload") {
             blockers.push("invalid-operation");
         }
@@ -322,7 +1677,6 @@ pub(crate) fn handle_request(
             if !allow_unverified {
                 blockers.push("unverified-build-uploads-api-opt-in-required");
             }
-            blockers.push("ipa-build-upload-not-implemented");
         }
 
         if phase == "preflight" {
@@ -344,35 +1698,68 @@ pub(crate) fn handle_request(
         }
 
         if phase == "prepare" {
-            let (sha, size) = if operation == "ipa-build-upload" {
-                match obj.get("artifactPath").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                    Some(path) => {
-                        let (d, sz) = hash_artifact_file(path, "ipa")?;
-                        (Some(d), sz)
-                    }
-                    None => return Err(BridgeError::new("direct_delivery_missing_artifact", "Select a local .ipa file before preparing.")),
-                }
-            } else {
-                (None, 0)
-            };
             let version_string = obj.get("versionString").and_then(Value::as_str).unwrap_or("1.0.0");
             let platform_name = obj.get("platformName").and_then(Value::as_str).unwrap_or("IOS");
+            let mut artifact_info: Option<ArtifactInfo> = None;
+            let mut artifact_path: Option<PathBuf> = None;
+            let mut ipa_filename: Option<String> = None;
+            let mut build_version: Option<String> = None;
+
+            if operation == "ipa-build-upload" {
+                if !matches!(platform_name, "IOS" | "MAC_OS" | "TV_OS" | "VISION_OS") {
+                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-platform"));
+                }
+                if !valid_version_string(version_string, 64) {
+                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-version-string"));
+                }
+                let bv = obj.get("buildVersion").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(version_string);
+                if !valid_version_string(bv, 18) {
+                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-build-version"));
+                }
+                build_version = Some(bv.to_owned());
+                let path_str = obj.get("artifactPath").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| {
+                    BridgeError::new("direct_delivery_missing_artifact", "Select a local .ipa file before preparing.")
+                })?;
+                let info = hash_artifact_file(path_str, "ipa")?;
+                let fname = obj
+                    .get("ipaFilename")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| Path::new(path_str).file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                    .unwrap_or_default();
+                if !valid_ipa_filename(&fname) {
+                    return Err(BridgeError::new("direct_delivery_invalid_artifact", "Invalid .ipa filename."));
+                }
+                artifact_info = Some(info);
+                artifact_path = Some(PathBuf::from(path_str));
+                ipa_filename = Some(fname);
+            }
+
             let target = match operation {
                 "app-store-version-manual-draft" => format!("app-store-version:{platform_name}:{version_string}"),
                 "testflight-beta-notes" => format!("testflight-localization:{}", obj.get("betaLocalizationId").and_then(Value::as_str).unwrap_or("pending")),
                 "testflight-group-assign" => format!("testflight-group:{}", obj.get("betaGroupId").and_then(Value::as_str).unwrap_or("pending")),
-                _ => "build-upload:ipa".into(),
+                _ => format!("build-upload:{platform_name}:{version_string}"),
             };
             let requires_prod = operation == "app-store-version-manual-draft";
-            let digest = compute_confirmation_digest(provider, operation, app_id, &target, "MANUAL", sha.as_deref());
+            let sha_ref = artifact_info.as_ref().map(|i| i.sha256.as_str());
+            let digest = compute_confirmation_digest(provider, operation, app_id, &target, "MANUAL", sha_ref);
             let plan = PreparedPlan {
                 provider: provider.into(),
                 operation: operation.into(),
                 app_identifier: app_id.into(),
                 target: target.clone(),
                 release_mode: "MANUAL".into(),
-                artifact_sha256: sha.clone(),
-                artifact_bytes: size,
+                artifact_sha256: artifact_info.as_ref().map(|i| i.sha256.clone()),
+                artifact_md5: artifact_info.as_ref().map(|i| i.md5.clone()),
+                artifact_bytes: artifact_info.as_ref().map_or(0, |i| i.size),
+                artifact_path,
+                artifact_file_id: artifact_info.as_ref().map(|i| i.file_id),
+                version_string: Some(version_string.to_owned()),
+                build_version,
+                platform_name: Some(platform_name.to_owned()),
+                ipa_filename,
                 confirmation_digest: digest.clone(),
                 requires_production_confirm: requires_prod,
                 verification_status: verification_status.into(),
@@ -410,6 +1797,8 @@ pub(crate) fn handle_request(
         let plan = slot.take().ok_or_else(|| {
             BridgeError::new("direct_delivery_unprepared", "Prepare a direct delivery plan before executing.")
         })?;
+        drop(slot);
+
         let req_app_id = if provider == "google-play" {
             obj.get("packageName").and_then(Value::as_str).unwrap_or("")
         } else {
@@ -424,13 +1813,33 @@ pub(crate) fn handle_request(
         if plan.requires_production_confirm && (!prod_confirm || prod_echo != plan.target) {
             return Err(BridgeError::new("direct_delivery_production_confirm_required", "Production draft execution requires separate confirmation echoing the exact target."));
         }
+
+        if plan.provider == "app-store-connect" && plan.operation == "ipa-build-upload" {
+            if let Some(ctx) = asc_ctx {
+                return execute_asc_ipa_build_upload(&plan, ctx);
+            }
+            #[cfg(feature = "desktop-shell")]
+            if let Some(jwt) = resolve_vault_asc_jwt() {
+                let asc_http = ReqwestStoreTransport::new(ASC_DEFAULT_TIMEOUT_SECS, false)?;
+                let upload_http = ReqwestStoreTransport::new(UPLOAD_CHUNK_TIMEOUT_SECS, true)?;
+                let live_ctx = AscExecutionContext {
+                    asc_transport: &asc_http,
+                    upload_transport: &upload_http,
+                    asc_jwt: jwt.as_str(),
+                    cancel_check: None,
+                    upload_timeout: Duration::from_secs(DEFAULT_UPLOAD_DEADLINE_SECS),
+                };
+                return execute_asc_ipa_build_upload(&plan, &live_ctx);
+            }
+        }
+
         return Err(BridgeError::new(
             "direct_delivery_credentials_required",
             "Live Store upload requires assigned Store credentials from Signing & accounts (verified against a real account in #64). Run mobile-release deliver with --credentials-stdin for direct CLI upload.",
         ));
     }
 
-    // phase == "reconcile"
+    // phase == "reconcile" (google-play)
     Err(BridgeError::new(
         "direct_delivery_credentials_required",
         "Live Store reconciliation requires assigned Store credentials from Signing & accounts.",
@@ -438,8 +1847,234 @@ pub(crate) fn handle_request(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    fn make_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let local_offset = out.len() as u32;
+            let name_bytes = name.as_bytes();
+            let size = data.len() as u32;
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            central.extend_from_slice(b"PK\x01\x02");
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&local_offset.to_le_bytes());
+            central.extend_from_slice(name_bytes);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = central.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    struct TempIpa {
+        dir: PathBuf,
+        path: PathBuf,
+        bytes: Vec<u8>,
+    }
+
+    impl TempIpa {
+        fn create(label: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(1);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("mrk-dd-{label}-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("Demo.ipa");
+            let bytes = make_stored_zip(&[
+                ("Payload/Demo.app/Info.plist", b"bplist00-demo-payload-1234567890"),
+                ("Payload/Demo.app/Demo", b"binary-slice-data-abcdefghijklmnopqrstuvwxyz"),
+            ]);
+            std::fs::write(&path, &bytes).unwrap();
+            Self { dir, path, bytes }
+        }
+    }
+
+    impl Drop for TempIpa {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    struct FakeTransport<F> {
+        handler: F,
+    }
+
+    impl<F> StoreHttpTransport for FakeTransport<F>
+    where
+        F: Fn(&str, &str, &[(String, String)], &[u8]) -> Result<WireResponse, BridgeError>,
+    {
+        fn send(
+            &self,
+            method: &str,
+            url: &str,
+            headers: &[(String, String)],
+            body: &[u8],
+        ) -> Result<WireResponse, BridgeError> {
+            (self.handler)(method, url, headers, body)
+        }
+    }
+
+    #[test]
+    fn md5_matches_rfc1321_vectors() {
+        let hash_str = |s: &[u8]| {
+            let mut m = Md5::new();
+            m.update(s);
+            hex_lower(&m.finalize())
+        };
+        assert_eq!(hash_str(b""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(hash_str(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(hash_str(b"message digest"), "f96b697d7cb7938d525a2f31aaf161d0");
+        let mut streamed = Md5::new();
+        streamed.update(b"mess");
+        streamed.update(b"age ");
+        streamed.update(b"digest");
+        assert_eq!(hex_lower(&streamed.finalize()), "f96b697d7cb7938d525a2f31aaf161d0");
+    }
+
+    #[test]
+    fn validate_presigned_upload_url_enforces_strict_allowlist() {
+        assert!(validate_presigned_upload_url("https://store-01.blobstore.apple.com/upload/part1?sig=abc").is_ok());
+        assert!(validate_presigned_upload_url("https://bucket.s3.amazonaws.com/key?X-Amz-Signature=1").is_ok());
+        assert!(validate_presigned_upload_url("https://p01-content.icloud-content.com:443/upload").is_ok());
+        for bad in [
+            "http://store-01.blobstore.apple.com/upload",
+            "https://store-01.blobstore.apple.com:8443/upload",
+            "https://api.appstoreconnect.apple.com/v1/buildUploads",
+            "https://127.0.0.1/upload",
+            "https://localhost/upload",
+            "https://evil.example.com/upload",
+            "https://user:pass@store-01.blobstore.apple.com/upload",
+            "https://store-01.blobstore.apple.com/upload#frag",
+            "https://store-01.blobstore.apple.com",
+        ] {
+            assert!(validate_presigned_upload_url(bad).is_err(), "should reject {bad}");
+        }
+    }
+
+    #[test]
+    fn validate_upload_operations_enforces_contiguous_put_and_no_jwt() {
+        let jwt = "eyJ.TEST-SECRET-JWT.sig";
+        let ok = validate_upload_operations(
+            Some(&json!([
+                {
+                    "method": "PUT",
+                    "url": "https://store-01.blobstore.apple.com/part2",
+                    "offset": 10,
+                    "length": 5,
+                    "requestHeaders": [{"name": "Content-Type", "value": "application/octet-stream"}]
+                },
+                {
+                    "method": "PUT",
+                    "url": "https://store-01.blobstore.apple.com/part1",
+                    "offset": 0,
+                    "length": 10,
+                    "requestHeaders": []
+                }
+            ])),
+            15,
+            jwt,
+        )
+        .unwrap();
+        assert_eq!(ok.len(), 2);
+        assert_eq!(ok[0].offset, 0);
+        assert_eq!(ok[1].offset, 10);
+
+        // Overlap rejected
+        let err = validate_upload_operations(
+            Some(&json!([
+                {"method": "PUT", "url": "https://store-01.blobstore.apple.com/a", "offset": 0, "length": 10},
+                {"method": "PUT", "url": "https://store-01.blobstore.apple.com/b", "offset": 9, "length": 6}
+            ])),
+            15,
+            jwt,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "direct_delivery_invalid_upload_operations_overlap");
+
+        // Gap rejected
+        let err_gap = validate_upload_operations(
+            Some(&json!([
+                {"method": "PUT", "url": "https://store-01.blobstore.apple.com/a", "offset": 0, "length": 5},
+                {"method": "PUT", "url": "https://store-01.blobstore.apple.com/b", "offset": 6, "length": 9}
+            ])),
+            15,
+            jwt,
+        )
+        .unwrap_err();
+        assert_eq!(err_gap.code, "direct_delivery_invalid_upload_operations_gap");
+
+        // Embedded JWT or Authorization header rejected
+        let err_auth = validate_upload_operations(
+            Some(&json!([
+                {
+                    "method": "PUT",
+                    "url": "https://store-01.blobstore.apple.com/a",
+                    "offset": 0,
+                    "length": 15,
+                    "requestHeaders": [{"name": "Authorization", "value": "Bearer x"}]
+                }
+            ])),
+            15,
+            jwt,
+        )
+        .unwrap_err();
+        assert_eq!(err_auth.code, "direct_delivery_invalid_upload_operation");
+
+        let err_jwt = validate_upload_operations(
+            Some(&json!([
+                {
+                    "method": "PUT",
+                    "url": "https://store-01.blobstore.apple.com/a",
+                    "offset": 0,
+                    "length": 15,
+                    "requestHeaders": [{"name": "X-Custom", "value": jwt}]
+                }
+            ])),
+            15,
+            jwt,
+        )
+        .unwrap_err();
+        assert_eq!(err_jwt.code, "direct_delivery_invalid_upload_operation");
+    }
 
     #[test]
     fn play_preflight_blocks_disabled_capability_and_production_non_draft() {
@@ -473,6 +2108,17 @@ mod tests {
         let blockers = res["data"]["blockers"].as_array().unwrap();
         assert!(blockers.iter().any(|b| b == "automatic-release-refused:manual-only"));
         assert!(blockers.iter().any(|b| b == "unverified-build-uploads-api-opt-in-required"));
+        assert!(!blockers.iter().any(|b| b == "ipa-build-upload-not-implemented"));
+
+        let ready = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "preflight",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "releaseType": "MANUAL",
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        assert_eq!(ready["data"]["ready"], true);
     }
 
     #[test]
@@ -488,7 +2134,6 @@ mod tests {
         let digest = prep["data"]["confirmationDigest"].as_str().unwrap().to_string();
         assert_eq!(digest.len(), 64);
 
-        // Wrong digest fails and consumes single-use plan
         let err = handle_request(&state, &json!({
             "provider": "app-store-connect",
             "phase": "execute",
@@ -499,7 +2144,6 @@ mod tests {
         }), true).unwrap_err();
         assert_eq!(err.code, "direct_delivery_confirmation_mismatch");
 
-        // Replay fails closed because plan was consumed
         let err2 = handle_request(&state, &json!({
             "provider": "app-store-connect",
             "phase": "execute",
@@ -509,5 +2153,325 @@ mod tests {
             "explicitConfirm": true
         }), true).unwrap_err();
         assert_eq!(err2.code, "direct_delivery_unprepared");
+    }
+
+    #[test]
+    fn asc_ipa_build_upload_five_step_chunked_success_retry_and_reconcile() {
+        let ipa = TempIpa::create("ok");
+        let total_len = ipa.bytes.len() as u64;
+        let split = total_len / 2;
+        let jwt = "eyJhbGciOiJFUzI1NiJ9.SECRET-RUST-JWT-NO-LEAK.sig";
+        let state = DirectDeliveryState::default();
+
+        let prep = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.2.4",
+            "buildVersion": "108",
+            "platformName": "IOS",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest = prep["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        let expected_sha = prep["data"]["artifactSha256"].as_str().unwrap().to_owned();
+
+        let uploaded_chunks: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+        let part1_attempts = AtomicUsize::new(0);
+        let expected_sha_clone = expected_sha.clone();
+
+        let asc_transport = FakeTransport {
+            handler: |method: &str, url: &str, headers: &[(String, String)], body: &[u8]| {
+                assert!(headers.iter().any(|(k, v)| k == "Authorization" && v == &format!("Bearer {jwt}")));
+                if method == "POST" && url.ends_with("/v1/buildUploads") {
+                    let req: Value = serde_json::from_slice(body).unwrap();
+                    assert_eq!(req["data"]["attributes"]["cfBundleShortVersionString"], "1.2.4");
+                    assert_eq!(req["data"]["attributes"]["cfBundleVersion"], "108");
+                    return Ok(WireResponse {
+                        status: 201,
+                        body: serde_json::to_vec(&json!({
+                            "data": {"type": "buildUploads", "id": "bu-101"}
+                        })).unwrap(),
+                    });
+                }
+                if method == "POST" && url.ends_with("/v1/buildUploadFiles") {
+                    let req: Value = serde_json::from_slice(body).unwrap();
+                    assert_eq!(req["data"]["attributes"]["fileSize"], total_len);
+                    assert_eq!(req["data"]["attributes"]["uti"], "com.apple.ipa");
+                    return Ok(WireResponse {
+                        status: 201,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "type": "buildUploadFiles",
+                                "id": "buf-202",
+                                "attributes": {
+                                    "uploadOperations": [
+                                        {
+                                            "method": "PUT",
+                                            "url": "https://store-01.blobstore.apple.com/upload/part2?sig=2",
+                                            "offset": split,
+                                            "length": total_len - split,
+                                            "requestHeaders": [{"name": "Content-Type", "value": "application/octet-stream"}]
+                                        },
+                                        {
+                                            "method": "PUT",
+                                            "url": "https://store-01.blobstore.apple.com/upload/part1?sig=1",
+                                            "offset": 0,
+                                            "length": split,
+                                            "requestHeaders": [{"name": "Content-Type", "value": "application/octet-stream"}]
+                                        }
+                                    ]
+                                }
+                            }
+                        })).unwrap(),
+                    });
+                }
+                if method == "PATCH" && url.ends_with("/v1/buildUploadFiles/buf-202") {
+                    let req: Value = serde_json::from_slice(body).unwrap();
+                    assert_eq!(req["data"]["attributes"]["uploaded"], true);
+                    assert_eq!(req["data"]["attributes"]["sourceFileChecksums"]["file"]["hash"], expected_sha_clone);
+                    assert_eq!(req["data"]["attributes"]["sourceFileChecksums"]["file"]["algorithm"], "SHA_256");
+                    return Ok(WireResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&json!({"data": {"id": "buf-202"}})).unwrap(),
+                    });
+                }
+                if method == "GET" && url.ends_with("/v1/buildUploadFiles/buf-202") {
+                    return Ok(WireResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "id": "buf-202",
+                                "attributes": {
+                                    "uploaded": true,
+                                    "assetDeliveryState": {"state": "UPLOAD_COMPLETE", "errors": []},
+                                    "sourceFileChecksums": {
+                                        "file": {"hash": expected_sha_clone, "algorithm": "SHA_256"}
+                                    }
+                                }
+                            }
+                        })).unwrap(),
+                    });
+                }
+                if method == "GET" && url.ends_with("/v1/buildUploads/bu-101") {
+                    return Ok(WireResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "id": "bu-101",
+                                "attributes": {
+                                    "cfBundleShortVersionString": "1.2.4",
+                                    "cfBundleVersion": "108",
+                                    "platform": "IOS",
+                                    "state": {"state": "COMPLETE", "errors": []}
+                                }
+                            }
+                        })).unwrap(),
+                    });
+                }
+                panic!("unexpected ASC call: {method} {url}");
+            },
+        };
+
+        let upload_transport = FakeTransport {
+            handler: |method: &str, url: &str, headers: &[(String, String)], body: &[u8]| {
+                assert_eq!(method, "PUT");
+                // ZERO ASC Bearer JWT on presigned storage upload
+                assert!(!headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
+                assert!(!headers.iter().any(|(_, v)| v.contains(jwt)));
+                if url.contains("part1") && part1_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Ok(WireResponse { status: 503, body: b"retry".to_vec() });
+                }
+                uploaded_chunks.lock().unwrap().extend_from_slice(body);
+                Ok(WireResponse { status: 200, body: Vec::new() })
+            },
+        };
+
+        let ctx = AscExecutionContext {
+            asc_transport: &asc_transport,
+            upload_transport: &upload_transport,
+            asc_jwt: jwt,
+            cancel_check: None,
+            upload_timeout: Duration::from_secs(60),
+        };
+
+        let receipt = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "execute",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "confirmationDigest": digest,
+            "explicitConfirm": true,
+            "allowUnverifiedBuildUploadsApi": true
+        }), true, Some(&ctx)).unwrap();
+
+        assert_eq!(receipt["ok"], true);
+        assert_eq!(receipt["data"]["outcome"]["buildUploadId"], "bu-101");
+        assert_eq!(receipt["data"]["outcome"]["buildUploadFileId"], "buf-202");
+        assert_eq!(receipt["data"]["outcome"]["chunksUploaded"], 2);
+        assert_eq!(receipt["data"]["outcome"]["committed"], true);
+        assert_eq!(receipt["data"]["outcome"]["fileDeliveryState"], "UPLOAD_COMPLETE");
+        assert_eq!(receipt["data"]["outcome"]["buildUploadState"], "COMPLETE");
+        assert_eq!(*uploaded_chunks.lock().unwrap(), ipa.bytes);
+        assert_eq!(part1_attempts.load(Ordering::SeqCst), 2);
+        assert!(!receipt.to_string().contains(jwt));
+
+        // Replay must fail closed
+        let replay = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "execute",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "confirmationDigest": digest,
+            "explicitConfirm": true,
+            "allowUnverifiedBuildUploadsApi": true
+        }), true, Some(&ctx)).unwrap_err();
+        assert_eq!(replay.code, "direct_delivery_unprepared");
+
+        // Reconcile buildUpload
+        let rec = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "reconcile",
+            "buildUploadId": "bu-101"
+        }), true, Some(&ctx)).unwrap();
+        assert_eq!(rec["data"]["matched"], true);
+        assert_eq!(rec["data"]["observed"]["state"], "COMPLETE");
+    }
+
+    #[test]
+    fn asc_ipa_build_upload_fail_closed_on_cancel_redirect_commit_ambiguous_and_toctou() {
+        let ipa = TempIpa::create("fail");
+        let total_len = ipa.bytes.len() as u64;
+        let jwt = "eyJ.TEST-JWT.sig";
+
+        // 1. Cancellation fails closed before any HTTP call
+        let state = DirectDeliveryState::default();
+        let prep = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.0.0",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest = prep["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        let cancelled = AtomicBool::new(true);
+        let cancel_fn = || cancelled.load(Ordering::SeqCst);
+        let cancel_ref: &dyn Fn() -> bool = &cancel_fn;
+        let panic_transport = FakeTransport {
+            handler: |_: &str, _: &str, _: &[(String, String)], _: &[u8]| panic!("no HTTP allowed when cancelled"),
+        };
+        let cancel_ctx = AscExecutionContext {
+            asc_transport: &panic_transport,
+            upload_transport: &panic_transport,
+            asc_jwt: jwt,
+            cancel_check: Some(cancel_ref),
+            upload_timeout: Duration::from_secs(60),
+        };
+        let err = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "execute",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "confirmationDigest": digest,
+            "explicitConfirm": true,
+            "allowUnverifiedBuildUploadsApi": true
+        }), true, Some(&cancel_ctx)).unwrap_err();
+        assert_eq!(err.code, "direct_delivery_upload_cancelled");
+
+        // 2. Commit 500 -> commit_outcome_ambiguous
+        let prep2 = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.0.0",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest2 = prep2["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        let asc_commit_500 = FakeTransport {
+            handler: |method: &str, url: &str, _: &[(String, String)], _: &[u8]| {
+                if method == "POST" && url.ends_with("/v1/buildUploads") {
+                    return Ok(WireResponse {
+                        status: 201,
+                        body: serde_json::to_vec(&json!({"data": {"type": "buildUploads", "id": "bu-9"}})).unwrap(),
+                    });
+                }
+                if method == "POST" && url.ends_with("/v1/buildUploadFiles") {
+                    return Ok(WireResponse {
+                        status: 201,
+                        body: serde_json::to_vec(&json!({
+                            "data": {
+                                "type": "buildUploadFiles",
+                                "id": "buf-9",
+                                "attributes": {
+                                    "uploadOperations": [{
+                                        "method": "PUT",
+                                        "url": "https://store-01.blobstore.apple.com/upload/only",
+                                        "offset": 0,
+                                        "length": total_len,
+                                        "requestHeaders": []
+                                    }]
+                                }
+                            }
+                        })).unwrap(),
+                    });
+                }
+                if method == "PATCH" {
+                    return Ok(WireResponse { status: 502, body: Vec::new() });
+                }
+                panic!("unexpected: {method} {url}");
+            },
+        };
+        let ok_put = FakeTransport {
+            handler: |_: &str, _: &str, _: &[(String, String)], _: &[u8]| {
+                Ok(WireResponse { status: 200, body: Vec::new() })
+            },
+        };
+        let ctx_ambig = AscExecutionContext {
+            asc_transport: &asc_commit_500,
+            upload_transport: &ok_put,
+            asc_jwt: jwt,
+            cancel_check: None,
+            upload_timeout: Duration::from_secs(60),
+        };
+        let err_ambig = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "execute",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "confirmationDigest": digest2,
+            "explicitConfirm": true,
+            "allowUnverifiedBuildUploadsApi": true
+        }), true, Some(&ctx_ambig)).unwrap_err();
+        assert_eq!(err_ambig.code, "commit_outcome_ambiguous");
+
+        // 3. TOCTOU file mutation between prepare and execute -> direct_delivery_artifact_modified
+        let prep3 = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.0.0",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        let digest3 = prep3["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+        let mut mutated = ipa.bytes.clone();
+        mutated.push(0x00);
+        std::fs::write(&ipa.path, &mutated).unwrap();
+        let err_toctou = handle_request_with_asc_context(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "execute",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "confirmationDigest": digest3,
+            "explicitConfirm": true,
+            "allowUnverifiedBuildUploadsApi": true
+        }), true, Some(&ctx_ambig)).unwrap_err();
+        assert_eq!(err_toctou.code, "direct_delivery_artifact_modified");
     }
 }
