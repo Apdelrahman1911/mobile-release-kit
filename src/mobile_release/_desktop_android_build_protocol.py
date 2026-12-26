@@ -22,13 +22,19 @@ CONSENT = "saved-android-build-inspect-v3"
 SIGNED_CONSENT = "saved-android-local-sign-v1"
 SCOPE = "local-post-build-artifact-observation"
 TOOLCHAIN_PROFILE = "android-local-linux-gnu-x86_64-v1"
+WINDOWS_TOOLCHAIN_PROFILE = "android-local-windows-msvc-x86_64-v1"
+WINDOWS_PROFILE = "windows-msvc-x86_64"
 MAC_TOOLCHAIN_PROFILE = "android-registered-macos-arm64-v1"
 MAC_X64_TOOLCHAIN_PROFILE = "android-registered-macos-x86_64-v1"
 MAC_TOOLCHAIN_PROFILES = {"macos-arm64": MAC_TOOLCHAIN_PROFILE, "macos-x86_64": MAC_X64_TOOLCHAIN_PROFILE}
 MAC_TOOLCHAIN_PREFIX = "/Library/Application Support/MobileReleaseKit/android"
 # Closed source contracts, NOT runtime/native qualification flags.
 PROFILES = {"linux-gnu-x86_64": ("linux", "x86_64"), "macos-arm64": ("macos", "arm64"),
-            "macos-x86_64": ("macos", "x86_64")}
+            "macos-x86_64": ("macos", "x86_64"), WINDOWS_PROFILE: ("windows", "x86_64")}
+_PATH_LIMIT = 4096
+_WINDOWS_RESERVED_NAMES = frozenset(("CON", "PRN", "AUX", "NUL",
+                                     *(f"COM{index}" for index in range(1, 10)),
+                                     *(f"LPT{index}" for index in range(1, 10))))
 RENDERER_REQUEST_LIMIT, REQUEST_LIMIT, RESPONSE_LIMIT = 8 * 1024, 32 * 1024, 64 * 1024
 INTENT_SECONDS, WORK_SECONDS, FINALITY_SECONDS = 300, 3000, 3010
 MAX_FRAMES, MAX_FINDINGS, MAX_ARTIFACTS = 8, 128, 1
@@ -259,13 +265,33 @@ def context(value: object) -> dict:
 
 
 def _path(value: object) -> str:
-    require(type(value) is str and len(value) <= 4096 and value.startswith("/"))
+    require(type(value) is str and len(value) <= _PATH_LIMIT and value.startswith("/"))
     try:
-        require(len(value.encode("utf-8")) <= 4096)
+        require(len(value.encode("utf-8")) <= _PATH_LIMIT)
         if value != "/":
             parts = value[1:].split("/")
             require(len(parts) <= 128 and all(part not in {"", ".", ".."} and len(part.encode("utf-8")) <= 255
                     and not any(ord(char) < 32 or ord(char) == 127 or char in "\\:" for char in part) for part in parts))
+    except UnicodeError:
+        require(False)
+    return value
+
+
+def _windows_path(value: object) -> str:
+    require(type(value) is str and 3 <= len(value) <= _PATH_LIMIT
+            and value[0].isascii() and value[0].isalpha() and value[1:3] == ":\\")
+    try:
+        require(len(value.encode("utf-8")) <= _PATH_LIMIT)
+        rest = value[3:]
+        if rest:
+            parts = rest.split("\\")
+            require(len(parts) <= 128)
+            for part in parts:
+                require(part not in {"", ".", ".."} and len(part.encode("utf-8")) <= 255
+                        and not part.endswith((".", " "))
+                        and not any(ord(char) < 32 or ord(char) == 127 or char in '/:<>"|?*' for char in part))
+                stem = part.split(".", 1)[0].rstrip(" ").upper()
+                require(stem not in _WINDOWS_RESERVED_NAMES)
     except UnicodeError:
         require(False)
     return value
@@ -296,21 +322,26 @@ def _native(value: object, *, signed: bool = False, candidate: bool = False) -> 
         require(signed); history=native_history(value["candidateHistory"])
     require(_enum(value["profile"], PROFILES))
     mac = value["profile"] in MAC_TOOLCHAIN_PROFILES
+    windows = value["profile"] == WINDOWS_PROFILE
     require(not candidate or mac)
     toolchain = _keys(value["toolchain"], {"schemaVersion", "profile", "root", "rootIdentity", "inventorySha256",
                                          *({"selection"} if mac else set())})
+    expected_toolchain = (MAC_TOOLCHAIN_PROFILES[value["profile"]] if mac
+                          else WINDOWS_TOOLCHAIN_PROFILE if windows
+                          else TOOLCHAIN_PROFILE)
     require(type(toolchain["schemaVersion"]) is int and toolchain["schemaVersion"] == (2 if mac else 1)
-            and toolchain["profile"] == (MAC_TOOLCHAIN_PROFILES[value["profile"]] if mac else TOOLCHAIN_PROFILE)
+            and toolchain["profile"] == expected_toolchain
             and _text(toolchain["inventorySha256"], _SHA))
     original = _identity(toolchain["rootIdentity"])
-    root = _path(toolchain["root"])
+    validate_path = _windows_path if windows else _path
+    root = validate_path(toolchain["root"])
     if mac:
         selected = mac_toolchain_selection(toolchain["selection"])
         require(selected["inventorySha256"] == toolchain["inventorySha256"]
                 and root == f'{MAC_TOOLCHAIN_PREFIX}/{selected["ownerUid"]}/{selected["instance"]}'
                 and original["uid"] == original["gid"] == 0 and stat.S_IMODE(original["mode"]) == 0o555)
-    return {"profile": value["profile"], "projectRoot": _path(value["projectRoot"]),
-            "rootIdentity": _identity(value["rootIdentity"]), "cwd": _path(value["cwd"]),
+    return {"profile": value["profile"], "projectRoot": validate_path(value["projectRoot"]),
+            "rootIdentity": _identity(value["rootIdentity"]), "cwd": validate_path(value["cwd"]),
             "toolchain": {**toolchain, "root": root, "rootIdentity": original},
             **({"signingContext": content(value["signingContext"])} if signed else {}),
             **({"candidateHistory":history} if candidate else {})}
@@ -536,7 +567,7 @@ def validate_result(value: object) -> None:
                           "command", "findings", "summary", "artifacts", "assurances", "limitations", "artifactValidation",
                           *({"toolchainSelection"} if mac else set()), *({"signing"} if signed else set())})
     require(type(value["schemaVersion"]) is int and value["schemaVersion"] == (2 if mac else 1) and value["scope"] == SCOPE
-            and _enum(value["toolchainProfile"], (TOOLCHAIN_PROFILE, *MAC_TOOLCHAIN_PROFILES.values()))
+            and _enum(value["toolchainProfile"], (TOOLCHAIN_PROFILE, WINDOWS_TOOLCHAIN_PROFILE, *MAC_TOOLCHAIN_PROFILES.values()))
             and type(value["limitations"]) is list
             and value["limitations"] == _limitations(artifact_validation(value["artifactValidation"]), signed=signed))
     if mac:

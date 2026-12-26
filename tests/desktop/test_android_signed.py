@@ -96,6 +96,7 @@ class AndroidSignedMaterialTests(unittest.TestCase):
             ("macos-arm64", wire.MAC_TOOLCHAIN_PROFILE, wire.MAC_X64_TOOLCHAIN_PROFILE, protocol.signed_request_data),
             ("macos-x86_64", wire.MAC_X64_TOOLCHAIN_PROFILE, wire.MAC_TOOLCHAIN_PROFILE, protocol.signed_request_data),
             ("linux-gnu-x86_64", wire.TOOLCHAIN_PROFILE, wire.MAC_TOOLCHAIN_PROFILE, protocol.linux_signed_request_data),
+            ("windows-msvc-x86_64", wire.WINDOWS_TOOLCHAIN_PROFILE, wire.MAC_TOOLCHAIN_PROFILE, protocol.windows_signed_request_data),
         ):
             for changed in (False, True):
                 request = builder()
@@ -121,7 +122,7 @@ class AndroidSignedMaterialTests(unittest.TestCase):
                         self.assertEqual(result.config.data["metadata"]["root"], "release/Café 日本語")
                         self.assertEqual(result.saved.configuration.raw, raw)
                     received.assert_not_called()
-            cross_profile = "linux-gnu-x86_64" if native.startswith("macos-") else "macos-arm64"
+            cross_profile = "linux-gnu-x86_64" if native != "linux-gnu-x86_64" else "macos-arm64"
             for field, value in (("profile", "macos-unknown"), ("profile", cross_profile),
                                  ("toolchain", opposite), ("toolchain", "android-registered-macos-unknown-v1")):
                 bad = builder()
@@ -717,6 +718,195 @@ class LinuxRealAndroidSigningE2ETests(unittest.TestCase):
             self.assertEqual(terminal["result"]["assurances"]["signer"], "matches-saved-upload-certificate")
 
             # 8. Tampering with a signed entry MUST fail real jarsigner verification.
+            tampered_aab = root / "app-release-tampered.aab"
+            with zipfile.ZipFile(aab, "r") as src_zip, zipfile.ZipFile(tampered_aab, "w", compression=zipfile.ZIP_DEFLATED) as dst_zip:
+                for info in src_zip.infolist():
+                    payload = b"tampered-dex" if info.filename == "base/dex/classes.dex" else src_zip.read(info.filename)
+                    dst_zip.writestr(info, payload)
+            tampered = subprocess.run(
+                [jarsigner, "-verify", "-strict", str(tampered_aab)],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            from mobile_release.errors import ValidationError
+            with self.assertRaises(ValidationError):
+                android._jar_signature_policy(tampered.returncode, tampered.stdout, tampered.stderr)
+
+
+class WindowsRealAndroidSigningE2ETests(unittest.TestCase):
+    """End-to-end Windows local Android upload-key signing with real keytool.exe & jarsigner.exe."""
+
+    def test_windows_crlf_jarsigner_and_keytool_outputs_parse_identically(self):
+        fp = "ab" * 32
+        formatted = ":".join(fp[i:i + 2].upper() for i in range(0, 64, 2))
+        keytool_out = f"Signer #1:\r\n\r\nCertificate #1:\r\n\tSHA256: {formatted}\r\n"
+        self.assertEqual(android._keytool_fingerprint(0, keytool_out), fp)
+        jarsigner_out = (
+            "jar verified, with signer errors.\r\n\r\n"
+            "Error:\r\n"
+            "This jar contains entries whose signer certificate is self-signed.\r\n"
+            "This jar contains entries whose certificate chain is invalid. Reason: "
+            "PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: "
+            "unable to find valid certification path to requested target\r\n\r\n"
+            "Warning:\r\n"
+            "This jar contains signatures that do not include a timestamp. "
+            "Without a timestamp, users may not be able to validate this jar after any of the "
+            "signer certificates expire (as early as 2027-12-26).\r\n"
+        )
+        self.assertTrue(android._jar_signature_policy(4, jarsigner_out, ""))
+
+    def test_windows_local_upload_key_signing_and_verification_end_to_end(self):
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        import zipfile
+        from mobile_release.config import ReleaseConfig
+
+        if sys.platform != "win32":
+            self.skipTest("Windows-specific local Android upload-key signing E2E test")
+        java_home = os.environ.get("JAVA_HOME")
+        keytool = shutil.which("keytool.exe") or shutil.which("keytool")
+        jarsigner = shutil.which("jarsigner.exe") or shutil.which("jarsigner")
+        if (not keytool or not jarsigner) and java_home:
+            kt_candidate = Path(java_home) / "bin" / "keytool.exe"
+            js_candidate = Path(java_home) / "bin" / "jarsigner.exe"
+            if kt_candidate.is_file():
+                keytool = str(kt_candidate)
+            if js_candidate.is_file():
+                jarsigner = str(js_candidate)
+        if not keytool or not jarsigner:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                self.fail("Expected keytool.exe and jarsigner.exe on Windows GitHub Actions runner")
+            self.skipTest("keytool.exe/jarsigner.exe not installed in local environment")
+
+        store_pass = "mrk-win-e2e-store-pass-2026"
+        key_pass = "mrk-win-e2e-key-pass-2026"
+        alias = "mrk-win-upload"
+
+        with tempfile.TemporaryDirectory(prefix="mrk-win-sign-e2e-") as tmp:
+            root = Path(tmp)
+            keystore = root / "upload.jks"
+            aab = root / "app-release.aab"
+
+            # 1. Generate a real RSA 2048 JKS upload keystore using real keytool.exe.
+            gen = subprocess.run(
+                [
+                    keytool, "-genkeypair", "-noprompt",
+                    "-keystore", str(keystore), "-storetype", "JKS",
+                    "-alias", alias, "-keyalg", "RSA", "-keysize", "2048", "-validity", "365",
+                    "-dname", "CN=MRK Windows E2E, OU=CI, O=MobileReleaseKit, C=US",
+                    "-storepass:env", "MRK_E2E_STOREPASS",
+                    "-keypass:env", "MRK_E2E_KEYPASS",
+                ],
+                env={**os.environ, "MRK_E2E_STOREPASS": store_pass, "MRK_E2E_KEYPASS": key_pass},
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            self.assertEqual(gen.returncode, 0, gen.stderr or gen.stdout)
+
+            # 2. Extract real SHA-256 fingerprint via keytool.exe (UTC timezone for deterministic parsing).
+            listed = subprocess.run(
+                [
+                    keytool, "-J-Duser.timezone=UTC", "-list", "-v",
+                    "-keystore", str(keystore), "-alias", alias,
+                    "-storepass:env", "MRK_E2E_STOREPASS",
+                ],
+                env={**os.environ, "MRK_E2E_STOREPASS": store_pass},
+                capture_output=True, text=True, check=False, timeout=30,
+            )
+            self.assertEqual(listed.returncode, 0, listed.stderr or listed.stdout)
+            fingerprint = None
+            for line in listed.stdout.splitlines():
+                if "SHA256:" in line:
+                    fingerprint = line.split("SHA256:", 1)[1].strip().replace(":", "").lower()
+                    break
+            self.assertIsNotNone(fingerprint, listed.stdout)
+            self.assertEqual(len(fingerprint), 64)
+
+            # 3. Validate upload keystore through shared android_material_finding policy.
+            config = ReleaseConfig(
+                path=root / "release" / "mobile-release.json",
+                root=root,
+                data={"android": {"uploadCertificateSha256": fingerprint}},
+            )
+            good_finding = credentials.android_material_finding(config, listed.returncode, listed.stdout, listed.stderr)
+            self.assertEqual(good_finding.status, Status.PASS)
+            wrong_config = ReleaseConfig(
+                path=root / "release" / "mobile-release.json",
+                root=root,
+                data={"android": {"uploadCertificateSha256": "0" * 64}},
+            )
+            bad_finding = credentials.android_material_finding(wrong_config, listed.returncode, listed.stdout, listed.stderr)
+            self.assertNotEqual(bad_finding.status, Status.PASS)
+
+            # 4. Stream real JKS bytes + secrets through MRK-ANDROID-MATERIAL/1 on windows-msvc-x86_64.
+            req_data = protocol.windows_signed_request_data()
+            req_data["context"]["artifactValidation"]["uploadCertificateSha256"] = fingerprint
+            req = wire.parse_request(protocol.encoded(req_data))
+            self.assertEqual(req.native["profile"], wire.WINDOWS_PROFILE)
+            self.assertEqual(req.native["toolchain"]["profile"], wire.WINDOWS_TOOLCHAIN_PROFILE)
+            material_frame = frame(req, (keystore.read_bytes(), store_pass.encode(), alias.encode(), key_pass.encode()))
+            with original(req) as operation, patch.object(operation, "checkpoint"), \
+                 memory_input(operation, material_frame, chunk=4096) as source:
+                private.read_material(source, req)
+                operation.signing.bind_values()
+                self.assertEqual(operation.signing.values[private.SCALARS["key-alias"]], alias)
+                self.assertEqual(
+                    operation.signing.values.material(private.FILES["android-keystore"], root=operation.root, cancellation=operation.guard),
+                    keystore.read_bytes(),
+                )
+
+            # 5. Build a minimal real ZIP/AAB and sign with real jarsigner.exe (env-only passwords).
+            with zipfile.ZipFile(aab, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("BundleConfig.pb", b"mrk-windows-e2e-bundle-config")
+                zf.writestr("base/manifest/AndroidManifest.xml", b"<manifest package='org.example.app'/>")
+                zf.writestr("base/dex/classes.dex", b"dex\n035\x00" + b"\x00" * 32)
+            sign_argv = [
+                jarsigner, "-keystore", str(keystore),
+                "-storepass:env", "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD",
+                "-keypass:env", "MOBILE_RELEASE_ANDROID_KEY_PASSWORD",
+                "-sigalg", "SHA256withRSA", "-digestalg", "SHA-256",
+                str(aab), alias,
+            ]
+            self.assertNotIn(store_pass, sign_argv)
+            self.assertNotIn(key_pass, sign_argv)
+            signed = subprocess.run(
+                sign_argv,
+                env={
+                    **os.environ,
+                    "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD": store_pass,
+                    "MOBILE_RELEASE_ANDROID_KEY_PASSWORD": key_pass,
+                },
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            self.assertEqual(signed.returncode, 0, signed.stderr or signed.stdout)
+
+            # 6. Verify real signature integrity and signer SHA-256 via jarsigner.exe & keytool.exe + shared parsers.
+            verified = subprocess.run(
+                [jarsigner, "-verify", "-strict", str(aab)],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            self.assertIn(verified.returncode, (0, 4), verified.stderr or verified.stdout)
+            self.assertTrue(android._jar_signature_policy(verified.returncode, verified.stdout, verified.stderr))
+
+            cert = subprocess.run(
+                [keytool, "-printcert", "-jarfile", str(aab)],
+                capture_output=True, text=True, check=False, timeout=30,
+            )
+            self.assertEqual(cert.returncode, 0, cert.stderr or cert.stdout)
+            observed_fp = android._keytool_fingerprint(cert.returncode, cert.stdout)
+            self.assertEqual(observed_fp, fingerprint)
+
+            # 7. Confirm Windows signed terminal frame validates cleanly under wire protocol.
+            rows = [("android.aab.structure", Status.PASS), ("android.aab.manifest", Status.PASS),
+                    ("android.aab.signature", Status.PASS), ("android.aab.signer", Status.PASS)]
+            terminal = protocol.complete(req, protocol.report(rows))
+            terminal["lifetime"].update(commands=6, buildInputsClosed=True, materialRetired=True)
+            wire.validate_terminal(terminal, req)
+            self.assertEqual(terminal["result"]["toolchainProfile"], wire.WINDOWS_TOOLCHAIN_PROFILE)
+            self.assertEqual(terminal["result"]["assurances"]["toolkitSigning"], "local-upload-key-verified")
+            self.assertEqual(terminal["result"]["assurances"]["signer"], "matches-saved-upload-certificate")
+
+            # 8. Tampering with a signed entry MUST fail real jarsigner.exe verification.
             tampered_aab = root / "app-release-tampered.aab"
             with zipfile.ZipFile(aab, "r") as src_zip, zipfile.ZipFile(tampered_aab, "w", compression=zipfile.ZIP_DEFLATED) as dst_zip:
                 for info in src_zip.infolist():

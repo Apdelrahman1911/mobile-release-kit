@@ -1753,5 +1753,227 @@ class ArtifactReadonlyAdmissionDataTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'original stop'): android.validate_aab_structure(path, artifact=artifact)
             self.assertEqual(events, ['reader-open', 'reader-post-close']); self.assertIsNone(tools.operation.zip_metadata)
 
+
+WIN_ROOT = r"C:\ProgramData\MobileReleaseKit\android\inert-data"
+WIN_WORK = Path(r"C:\inert\project work\work")
+
+
+def win_manifest_data(*, signature=False, launcher="gradle/lib/gradle-launcher-8.10.2.jar"):
+    from mobile_release import android_build_tools_windows as win
+    data = {
+        "schemaVersion": 1, "profile": win.PROFILE, "target": win.TARGET,
+        "instance": "inert-data", "launchContract": win.LAUNCH_CONTRACT,
+        "versions": {"jdkVendor": "inert-data", "jdkVersion": "17.0.12", "gradleVersion": "8.10.2",
+                     "agpVersion": "8.7.2", "sdkPlatform": "android-35",
+                     "sdkPlatformRevision": "1", "sdkBuildToolsVersion": "35.0.0"},
+        "gradleDistribution": {"url": "https://services.gradle.org/distributions/gradle-8.10.2-bin.zip",
+                               "sha256": "b" * 64},
+        "bundletool": {"version": subject.BUNDLETOOL_VERSION, "sha256": subject.BUNDLETOOL_SHA256},
+        "roles": {**win.TOOL_ROLES_FIXED, "gradle": launcher},
+        "files": [
+            file_data("bundletool/bundletool.jar", digest=subject.BUNDLETOOL_SHA256, mode=0o444),
+            file_data(launcher, mode=0o444),
+            file_data(win.AAPT2_PATH, mode=0o555),
+            file_data("jdk/bin/java.exe", mode=0o555),
+            file_data("jdk/bin/javac.exe", mode=0o555),
+            file_data("sdk/licenses/inert-license-data", mode=0o444),
+        ],
+    }
+    if signature:
+        data["files"].extend(file_data(path, mode=0o555) for path in (win.JARSIGNER_PATH, win.KEYTOOL_PATH))
+    data["files"].sort(key=lambda item: item["path"])
+    return data
+
+
+def win_encoded(document=None):
+    from mobile_release import android_build_tools_windows as win
+    raw = json.dumps(win_manifest_data() if document is None else document,
+                     separators=(",", ":"), sort_keys=True).encode("ascii")
+    native = {
+        "schemaVersion": 1, "profile": win.PROFILE, "root": WIN_ROOT,
+        "rootIdentity": {"device": "1", "inode": "50", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+        "inventorySha256": hashlib.sha256(raw).hexdigest(),
+    }
+    return raw, native
+
+
+def win_inert_tools(*, selected=True, signature=False, document=None):
+    from mobile_release import android_build_tools_windows as win
+    document = win_manifest_data(signature=signature) if document is None else document
+    raw, native = win_encoded(document)
+    operation = inert_operation(signature=signature)
+    operation.request = types.SimpleNamespace(native={"toolchain": native})
+    tools = subject.AndroidValidationTools(operation, native)
+    operation.tools = tools
+    tools.profile = win.parse_manifest(raw, tools.binding)
+    tools._acquired = True
+    if selected:
+        sel = {
+            "wrapper_properties": (
+                "distributionUrl=" + tools.profile.distribution_url.replace(":", "\\:")
+                + "\r\ndistributionSha256Sum=" + tools.profile.distribution_sha256 + "\r\n"
+            ).encode("ascii"),
+            "local_properties": None, "root_gradle_properties": None,
+            "module_gradle_properties": None, "daemon_jvm_properties": None,
+        }
+        with patch.object(tools, "check"):
+            if signature:
+                tools.require_signature_tools()
+            tools.check_project_inputs(sel)
+    return tools
+
+
+class WindowsAndroidToolsDataTests(unittest.TestCase):
+    """Windows x86_64 toolchain admission, direct JVM launch, and reparse-point refusal."""
+
+    def test_windows_manifest_requires_pinned_gradle_launcher_jar_and_never_batch_or_cmd(self):
+        from mobile_release import android_build_tools_windows as win
+        for launcher in ("gradle/lib/gradle-launcher.jar", "gradle/lib/gradle-launcher-8.10.2.jar"):
+            raw, native = win_encoded(win_manifest_data(launcher=launcher))
+            profile = win.parse_manifest(raw, subject._binding(native))
+            self.assertEqual(dict(profile.roles)["gradle"], launcher)
+        for bad_launcher in ("gradle/bin/gradle.bat", "gradle/bin/gradle.cmd", "gradle/bin/gradle",
+                             "cmd.exe", "gradle/lib/gradle-launcher.bat", "gradle/lib/../evil.jar"):
+            doc = win_manifest_data(launcher="gradle/lib/gradle-launcher.jar")
+            doc["roles"]["gradle"] = bad_launcher
+            raw, native = win_encoded(doc)
+            with self.subTest(bad_launcher=bad_launcher), self.assertRaises(subject.AndroidToolError):
+                win.parse_manifest(raw, subject._binding(native))
+        for bad_root in (r"\\server\share\inert", r"\\?\C:\inert", r"C:\inert:ads",
+                         r"C:\CON\inert", r"C:\inert\..", "C:/inert/data", "C:\\"):
+            _, native = win_encoded()
+            native["root"] = bad_root
+            with self.subTest(bad_root=bad_root), self.assertRaises(subject.AndroidToolError):
+                subject._binding(native)
+
+    def test_windows_gradle_argv_invokes_java_exe_direct_launcher_never_cmd_or_bat(self):
+        from mobile_release import android_build_tools_windows as win
+        tools = win_inert_tools(signature=True)
+        with patch.object(tools, "check") as checked, \
+             patch.object(AndroidBuildFiles, "work_path", new_callable=PropertyMock, return_value=WIN_WORK), \
+             patch("mobile_release.android.run_owned") as dispatched:
+            argv = tools.gradle_command(tools.task, WIN_WORK)
+            checked.assert_called_once_with()
+            self.assertEqual(argv[0], win.win_join(WIN_ROOT, "jdk/bin/java.exe"))
+            cp_idx = argv.index("-classpath")
+            self.assertEqual(argv[cp_idx + 1], win.win_join(WIN_ROOT, "gradle/lib/gradle-launcher-8.10.2.jar"))
+            self.assertEqual(argv[cp_idx + 2], "org.gradle.launcher.GradleMain")
+            self.assertEqual(argv[-1], ":app:bundleRelease")
+            for forbidden in ("cmd.exe", "cmd", ".bat", ".cmd", "/bin/sh", "/usr/bin/dash"):
+                self.assertFalse(any(forbidden in arg.lower() for arg in argv), (forbidden, argv))
+            for option in subject._jvm_arguments(WIN_WORK):
+                self.assertIn(option, argv[:cp_idx])
+            self.assertIn(f"-Dandroid.aapt2FromMavenOverride={win.win_join(WIN_ROOT, win.AAPT2_PATH)}", argv)
+            self.assertIn(f"-Porg.gradle.java.home={win.win_join(WIN_ROOT, 'jdk')}", argv)
+
+            env = tools.command_environment(WIN_WORK, tools.release)
+            self.assertEqual(env["JAVA_HOME"], win.win_join(WIN_ROOT, "jdk"))
+            self.assertEqual(env["ANDROID_HOME"], win.win_join(WIN_ROOT, "sdk"))
+            self.assertEqual(env["PATH"], win.win_join(WIN_ROOT, "jdk/bin"))
+            self.assertEqual(env["SYSTEMROOT"], r"C:\Windows")
+            self.assertNotIn("COMSPEC", env)
+            self.assertNotIn("JAVA_TOOL_OPTIONS", env)
+            self.assertEqual(env["MOBILE_RELEASE_REQUIRE_SIGNING"], "false")
+        dispatched.assert_not_called()
+
+    def test_windows_signing_and_inspection_commands_use_exe_and_env_only_passwords(self):
+        from mobile_release import android_build_tools_windows as win
+        from mobile_release.android_build_signing import SignedAndroidOperation
+        from mobile_release._desktop_android_build_files import AndroidSigningCandidate
+
+        tools = win_inert_tools(signature=True)
+        operation = tools.operation
+        signing = object.__new__(SignedAndroidOperation)
+        signing.operation, signing.guard = operation, operation.guard
+        operation.signing = signing
+        snapshot = Path(r"C:\inert\artifacts\app-release.aab")
+        artifact = object.__new__(OriginalAndroidArtifact)
+        artifact.files, artifact._native, artifact._reader, artifact.check = tools.files, True, None, Mock()
+        tools.files.artifact = tools.files._original_artifact = operation._artifact = artifact
+        candidate = object.__new__(AndroidSigningCandidate)
+        candidate.files, candidate._native, candidate.integrity_checked = operation.files, True, True
+        candidate.native_path = Mock(return_value=Path(r"C:\inert\signing\app-release.aab"))
+        operation.files.signing_candidate = candidate
+        with patch.object(tools, "check"), \
+             patch.object(AndroidBuildFiles, "work_path", new_callable=PropertyMock, return_value=WIN_WORK), \
+             patch.object(OriginalAndroidArtifact, "path", new_callable=PropertyMock, return_value=snapshot), \
+             patch.object(signing, "command_inputs", return_value=(Path(r"C:\inert\ks.jks"), "secret-store", "upload", "secret-key")):
+            bt = tools.bundletool_command(snapshot)
+            js_verify = tools.jarsigner_command(snapshot)
+            kt_cert = tools.keytool_command(snapshot)
+            kt_in = tools.keystore_input_command()
+            js_sign = tools.aab_sign_command(candidate)
+            self.assertEqual(bt[0], win.win_join(WIN_ROOT, "jdk/bin/java.exe"))
+            self.assertEqual(js_verify[0], win.win_join(WIN_ROOT, "jdk/bin/jarsigner.exe"))
+            self.assertEqual(kt_cert[0], win.win_join(WIN_ROOT, "jdk/bin/keytool.exe"))
+            self.assertEqual(kt_in[0], win.win_join(WIN_ROOT, "jdk/bin/keytool.exe"))
+            self.assertEqual(js_sign[0], win.win_join(WIN_ROOT, "jdk/bin/jarsigner.exe"))
+            for argv in (kt_in, js_sign):
+                self.assertIn("-storepass:env", argv)
+                self.assertIn("-keypass:env", argv)
+                self.assertFalse(any("secret" in arg for arg in argv))
+
+    def test_windows_reparse_points_junctions_symlinks_and_hardlinks_refuse(self):
+        from mobile_release import android_build_tools_windows as win
+        normal_dir = types.SimpleNamespace(st_dev=1, st_ino=50, st_mode=stat.S_IFDIR | 0o777,
+                                           st_uid=0, st_gid=0, st_nlink=1, st_size=0,
+                                           st_mtime_ns=1, st_ctime_ns=1, st_file_attributes=0x10)
+        normal_file = types.SimpleNamespace(st_dev=1, st_ino=51, st_mode=stat.S_IFREG | 0o555,
+                                            st_uid=0, st_gid=0, st_nlink=1, st_size=7,
+                                            st_mtime_ns=1, st_ctime_ns=1, st_file_attributes=0x20)
+        self.assertFalse(win.is_reparse_point(normal_dir))
+        self.assertFalse(win.is_reparse_point(normal_file))
+        self.assertEqual(len(win.win_identity(normal_dir, directory=True, stable_contents=False)), 6)
+        self.assertEqual(len(win.win_identity(normal_file, directory=False, stable_contents=True)), 10)
+
+        # Junction / mount point: directory with FILE_ATTRIBUTE_REPARSE_POINT (0x0400)
+        junction = types.SimpleNamespace(**{**normal_dir.__dict__, "st_file_attributes": 0x10 | 0x0400})
+        self.assertTrue(win.is_reparse_point(junction))
+        with self.assertRaises(subject.AndroidToolError):
+            win.win_identity(junction, directory=True)
+
+        # Symlink file (S_IFLNK) or reparse-point file (0x0400) or hardlink (nlink=2)
+        symlink = types.SimpleNamespace(**{**normal_file.__dict__, "st_mode": stat.S_IFLNK | 0o777})
+        reparse_file = types.SimpleNamespace(**{**normal_file.__dict__, "st_file_attributes": 0x0400})
+        hardlink = types.SimpleNamespace(**{**normal_file.__dict__, "st_nlink": 2})
+        for bad in (symlink, reparse_file, hardlink):
+            with self.assertRaises(subject.AndroidToolError):
+                win.win_identity(bad, directory=False)
+
+        # Acquisition refuses immediately if any ancestor is a reparse point.
+        tools = win_inert_tools(selected=False)
+        tools._acquired = False
+        with patch.object(win.sys, "platform", "win32"), \
+             patch.object(win.host_platform, "machine", return_value="AMD64"), \
+             patch.object(win.os, "lstat", return_value=junction):
+            with self.assertRaises(subject.AndroidToolError):
+                tools.acquire()
+
+    def test_windows_signature_tools_and_project_selection_refuse_missing_exe_or_foreign_sdk(self):
+        from mobile_release import android_build_tools_windows as win
+        for missing in (win.JARSIGNER_PATH, win.KEYTOOL_PATH):
+            doc = win_manifest_data(signature=True)
+            doc["files"] = [row for row in doc["files"] if row["path"] != missing]
+            tools = win_inert_tools(selected=False, signature=True, document=doc)
+            with self.subTest(missing=missing), patch.object(tools, "check"):
+                with self.assertRaises(subject.AndroidToolError):
+                    tools.require_signature_tools()
+        tools = win_inert_tools(selected=False)
+        escaped_sdk = (WIN_ROOT + "\\sdk").replace("\\", "\\\\").replace(":", "\\:")
+        good_sel = {
+            "wrapper_properties": (
+                "distributionUrl=" + tools.profile.distribution_url.replace(":", "\\:")
+                + "\r\ndistributionSha256Sum=" + tools.profile.distribution_sha256 + "\r\n"
+            ).encode("ascii"),
+            "local_properties": f"sdk.dir={escaped_sdk}\n".encode("ascii"),
+            "root_gradle_properties": None, "module_gradle_properties": None, "daemon_jvm_properties": None,
+        }
+        self.assertEqual(subject._selection_data(good_sel, tools.profile, root_module=False)[1][1],
+                         good_sel["local_properties"])
+        bad_sel = {**good_sel, "local_properties": b"sdk.dir=C\\:\\\\other\\\\sdk\n"}
+        with self.assertRaises(subject.AndroidToolError):
+            subject._selection_data(bad_sel, tools.profile, root_module=False)
+
+
 if __name__ == "__main__":
     unittest.main()

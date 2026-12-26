@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -137,6 +140,132 @@ def _valid_request(value: dict) -> None:
 
 
 
+def _run_owned_windows(
+    argv: Sequence[str], *, environ: Mapping[str, str] | None, cwd: Path | None,
+    timeout: int, capture: bool, text: bool, output_limit: int,
+    cancellation: DefaultCancellation | None, on_start: Callable[[int], None] | None,
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+    """Bounded Windows subprocess runner: zero shell=True, zero cmd.exe."""
+    args = list(argv)
+    if type(timeout) is not int or not 1 <= timeout <= 86400 or type(text) is not bool:
+        raise ProcessError("invalid command timeout or text mode")
+    if on_start is not None and not callable(on_start):
+        raise ProcessError("invalid command start callback")
+    resolved_cwd = str(Path.cwd() if cwd is None else cwd.absolute())
+    try:
+        _valid_request({"argv": args, "cwd": resolved_cwd, "capture": capture, "limit": output_limit})
+    except ValueError as error:
+        raise ProcessError(str(error)) from None
+    env = None if environ is None else dict(environ)
+    if env is not None and not all(type(k) is str and type(v) is str and "\x00" not in k and "\x00" not in v for k, v in env.items()):
+        raise ProcessError("invalid command environment")
+    if cancellation is not None:
+        cancellation.check()
+
+    def _drain(stream, sink: list[bytes], budget: list[int], lock: threading.Lock, exceeded: list[bool]) -> None:
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                with lock:
+                    if budget[0] + len(chunk) > output_limit:
+                        exceeded[0] = True
+                        break
+                    budget[0] += len(chunk)
+                    sink.append(chunk)
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    proc: subprocess.Popen[bytes] | None = None
+    dispatched = False
+    try:
+        proc = subprocess.Popen(
+            args,
+            shell=False,
+            cwd=resolved_cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture else None,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+        dispatched = True
+        if cancellation is not None:
+            cancellation.lifetime_ledger._commands += 1
+            cancellation.lifetime_ledger._command_dispatched = True
+        if on_start is not None:
+            on_start(proc.pid)
+        out_chunks: list[bytes] = []
+        err_chunks: list[bytes] = []
+        budget = [0]
+        exceeded = [False]
+        lock = threading.Lock()
+        threads: list[threading.Thread] = []
+        if capture and proc.stdout is not None:
+            threads.append(threading.Thread(target=_drain, args=(proc.stdout, out_chunks, budget, lock, exceeded), daemon=True))
+        if capture and proc.stderr is not None:
+            threads.append(threading.Thread(target=_drain, args=(proc.stderr, err_chunks, budget, lock, exceeded), daemon=True))
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + timeout
+        while proc.poll() is None:
+            if cancellation is not None and cancellation.cancelled:
+                break
+            if exceeded[0] or time.monotonic() >= deadline:
+                break
+            time.sleep(0.02)
+        stopped_reason: str | None = None
+        if proc.poll() is None:
+            if cancellation is not None and cancellation.cancelled:
+                stopped_reason = "cancelled"
+            elif exceeded[0]:
+                stopped_reason = "output-limit"
+            else:
+                stopped_reason = "timeout"
+            contained = True
+            try:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                contained = False
+            for thread in threads:
+                thread.join(timeout=2)
+            if not contained and cancellation is not None:
+                cancellation.lifetime_ledger._command_contained = False
+            if stopped_reason == "cancelled":
+                raise ProcessInterrupted(dispatched=True, contained=contained)
+            message = ("owned command exceeded output limit" if stopped_reason == "output-limit"
+                       else "owned command exceeded its original deadline")
+            raise ProcessError(message, dispatched=True, contained=contained, cleanup_complete=contained)
+        for thread in threads:
+            thread.join(timeout=5)
+        if exceeded[0]:
+            raise ProcessError("owned command exceeded output limit", dispatched=True, contained=True)
+        raw_out = b"".join(out_chunks) if capture else None
+        raw_err = b"".join(err_chunks) if capture else None
+        if capture and text:
+            stdout_val: str | bytes | None = raw_out.decode("utf-8", errors="replace") if raw_out is not None else ""
+            stderr_val: str | bytes | None = raw_err.decode("utf-8", errors="replace") if raw_err is not None else ""
+        else:
+            stdout_val, stderr_val = raw_out, raw_err
+        return subprocess.CompletedProcess(args, proc.returncode, stdout_val, stderr_val)
+    except (ProcessError, ProcessInterrupted):
+        raise
+    except OSError as error:
+        raise ProcessError(
+            f"owned command failed to execute: {error.strerror or type(error).__name__}",
+            dispatched=dispatched, contained=True,
+        ) from None
+
+
 def run_owned(
     argv: Sequence[str], *, environ: Mapping[str, str] | None = None, cwd: Path | None = None,
     timeout: int = 30, capture: bool = True, text: bool = True,
@@ -250,6 +379,10 @@ def run_owned(
             _evidence._cap_store_preflight(source, timeout=timeout)
         # Complete nonzero results remain ordinary policy DATA. This seam
         # changes neither the C/A/W owner nor its original cleanup allowance.
+    if sys.platform == "win32":
+        return _run_owned_windows(argv, environ=environ, cwd=cwd, timeout=timeout, capture=capture,
+                                  text=text, output_limit=output_limit, cancellation=cancellation,
+                                  on_start=on_start)
     return run_command(argv, environ=environ, cwd=cwd, timeout=timeout, capture=capture, text=text,
                        output_limit=output_limit, cancellation=cancellation, on_start=on_start,
                        cleanup=cleanup, execution_scope=execution_scope, journal_binding=journal_binding,
