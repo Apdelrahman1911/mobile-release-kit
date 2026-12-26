@@ -136,13 +136,24 @@ def windows_directory(path, *, allow_concurrent_writers=False):
         kernel.CloseHandle(wintypes.HANDLE(handle))
 
 
+_WINDOWS_RESERVED_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE)
+
+
+def _is_windows_reserved(child: Path) -> bool:
+    isreserved = getattr(os.path, "isreserved", None)
+    if callable(isreserved):
+        return bool(isreserved(child.name))
+    name = child.name.rstrip(" .")
+    return not name or bool(_WINDOWS_RESERVED_RE.match(name)) or child.is_reserved()
+
+
 def windows_entry(path, apply):
     st = path.lstat()
     check_entry(st)
     if stat.S_ISDIR(st.st_mode):
         with windows_directory(path):
             for child in path.iterdir():
-                require(not os.path.isreserved(child.name), "Reserved Windows name")
+                require(not _is_windows_reserved(child), "Reserved Windows name")
                 windows_entry(child, apply)
         if apply:
             path.rmdir()
