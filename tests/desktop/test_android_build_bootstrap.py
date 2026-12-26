@@ -62,20 +62,24 @@ class AndroidBootstrapTests(unittest.TestCase):
         return result, calls, model_sys.path
 
     def test_actual_bootstrap_accepts_paired_mac_host_shapes_and_preserves_linux_clock(self):
-        for platform, machine in (("darwin", "arm64"), ("darwin", "x86_64"), ("linux", "x86_64")):
+        for platform, machine in (("darwin", "arm64"), ("darwin", "x86_64"), ("linux", "x86_64"), ("win32", "AMD64")):
             with self.subTest(platform=platform, machine=machine):
                 result, calls, path = self.invoke(platform=platform, machine=machine)
                 self.assertEqual(result, 0)
                 self.assertEqual(calls[0], "clock")
                 self.assertEqual(calls.count("clock"), 1)
-                self.assertIn(("umask", 0o077), calls)
+                if platform == "win32":
+                    self.assertNotIn(("umask", 0o077), calls)
+                else:
+                    self.assertIn(("umask", 0o077), calls)
                 self.assertEqual(calls[-1], ("engine", 123.25))
                 self.assertEqual(path, ["/protected/core.zip", "fixed-stdlib"])
                 self.assertEqual(calls.count("uname"), int(platform == "darwin"))
 
     def test_unsupported_or_unisolated_entry_never_imports_core_or_changes_path(self):
         refusals = [
-            {"platform": "win32"}, {"platform": "darwin", "machine": "unknown"},
+            {"platform": "win32", "maxsize": 2**31 - 1}, {"platform": "freebsd"},
+            {"platform": "darwin", "machine": "unknown"},
             {"platform": "darwin", "machine": "x86_64", "maxsize": 2**31 - 1},
             {"platform": "darwin", "machine": "aarch64"}, {"uname_error": True},
             {"isolated": False}, {"no_site": False}, {"bytecode": True},

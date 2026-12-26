@@ -610,37 +610,41 @@ fn verify_owner_only_dacl_raw(handle: F::HANDLE, object_type: SA::SE_OBJECT_TYPE
     let owner_matches_token = unsafe { S::EqualSid(owner_sid, user_sid) != 0 } || {
         // Also accept the process token's own TokenOwner SID (e.g. BUILTIN\Administrators
         // on elevated CI runners when inspecting pre-existing system-created parent dirs).
-        let mut token: F::HANDLE = null_mut();
-        let opened = unsafe {
-            T::OpenProcessToken(T::GetCurrentProcess(), S::TOKEN_QUERY, &mut token)
-        };
-        if opened == 0 || token.is_null() {
-            false
-        } else {
-            let _token_guard = HandleGuard(token);
-            let mut needed: u32 = 0;
-            let _ = unsafe {
-                S::GetTokenInformation(token, S::TokenOwner, null_mut(), 0, &mut needed)
-            };
-            if needed == 0 || (needed as usize) > MAX_TOKEN_INFO_BYTES {
-                false
-            } else {
-                let mut owner_buf = vec![0u8; needed as usize];
-                let ok = unsafe {
-                    S::GetTokenInformation(
-                        token,
-                        S::TokenOwner,
-                        owner_buf.as_mut_ptr().cast(),
-                        needed,
-                        &mut needed,
-                    )
+        match open_current_process_token() {
+            Err(_) => false,
+            Ok(token) => {
+                let mut needed: u32 = 0;
+                let _ = unsafe {
+                    S::GetTokenInformation(token.0, S::TokenOwner, null_mut(), 0, &mut needed)
                 };
-                if ok == 0 {
+                if needed == 0 || (needed as usize) > MAX_TOKEN_USER_BYTES {
                     false
                 } else {
-                    let tok_owner = unsafe { (*(owner_buf.as_ptr().cast::<S::TOKEN_OWNER>())).Owner };
-                    !tok_owner.is_null()
-                        && unsafe { S::IsValidSid(tok_owner) != 0 && S::EqualSid(owner_sid, tok_owner) != 0 }
+                    let mut owner_buf = AlignedTokenBuf {
+                        bytes: [0u8; MAX_TOKEN_USER_BYTES],
+                        len: 0,
+                    };
+                    let ok = unsafe {
+                        S::GetTokenInformation(
+                            token.0,
+                            S::TokenOwner,
+                            owner_buf.bytes.as_mut_ptr().cast(),
+                            needed,
+                            &mut needed,
+                        )
+                    };
+                    if ok == 0 {
+                        false
+                    } else {
+                        let tok_owner = unsafe {
+                            (*(owner_buf.bytes.as_ptr().cast::<S::TOKEN_OWNER>())).Owner
+                        };
+                        !tok_owner.is_null()
+                            && unsafe {
+                                S::IsValidSid(tok_owner) != 0
+                                    && S::EqualSid(owner_sid, tok_owner) != 0
+                            }
+                    }
                 }
             }
         }
