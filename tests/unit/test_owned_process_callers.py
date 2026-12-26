@@ -77,7 +77,7 @@ class OwnedCallerTests(unittest.TestCase):
         ready, heartbeat, stop = (root/name for name in ('ready','heartbeat','stop'))
         code=(f'import os,time;from pathlib import Path;Path({str(ready)!r}).write_text(str(os.getpid()));'
               f'\nhb=Path({str(heartbeat)!r});tmp=Path({str(heartbeat)!r}+".tmp");end=time.monotonic()+30\n'
-              f'while not Path({str(stop)!r}).exists() and time.monotonic()<end: tmp.write_text(str(time.monotonic()));os.replace(tmp,hb);time.sleep(.01)')
+              f'while not Path({str(stop)!r}).exists() and time.monotonic()<end: tmp.write_text(str(time.monotonic()));os.replace(tmp,hb);time.sleep(.05)')
         child=[sys.executable,'-I','-S','-B','-c',code]
         client=(f'import subprocess,sys,time;from pathlib import Path;subprocess.Popen({child!r},stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);'
                 f'\nwhile not Path({str(heartbeat)!r}).exists(): time.sleep(.01)\n'
@@ -127,7 +127,7 @@ class OwnedCallerTests(unittest.TestCase):
                     preflight_module.run_project_checks(config,'preflight',environ=env)
                 else: self.fail('unknown caller')
             self.assertTrue(ready.is_file() and heartbeat.is_file(),'real descendant never acknowledged startup')
-            before=heartbeat.read_text();time.sleep(.03)
+            before=heartbeat.read_text();time.sleep(.12)
             self.assertEqual(heartbeat.read_text(),before)
             self.assertTrue(all_original_commands_final(outcomes))
         finally:
@@ -152,13 +152,13 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
     """Real Git/fictional tool executables, original owners and real descendants."""
 
     def monitored(self, root, executable, mode, *, before="", after=""):
-        ready, heartbeat, stop = (root / name for name in ("ready", "heartbeat", "stop"))
+        ready, heartbeat, stop, cancel_ready = (root / name for name in ("ready", "heartbeat", "stop", "cancel-ready"))
         child = (
             "import os,time\nfrom pathlib import Path\n"
             f"Path({str(ready)!r}).write_text(str(os.getpid()))\n"
             f"hb=Path({str(heartbeat)!r});tmp=Path({str(heartbeat)!r}+'.tmp');end=time.monotonic()+30\n"
             f"while not Path({str(stop)!r}).exists() and time.monotonic()<end:\n"
-            " tmp.write_text(str(time.monotonic()));os.replace(tmp,hb);time.sleep(.01)\n"
+            " tmp.write_text(str(time.monotonic()));os.replace(tmp,hb);time.sleep(.05)\n"
         )
         script = (
             "#!" + sys.executable + "\nimport os,sys,subprocess,time,json\nfrom pathlib import Path\n"
@@ -166,7 +166,7 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
             + f"worker=subprocess.Popen({[sys.executable, '-I', '-S', '-B', '-c', child]!r},"
             "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
             + f"while not Path({str(heartbeat)!r}).exists(): time.sleep(.01)\n"
-            + ("worker.wait(timeout=35)\n" if mode in {"timeout", "cancel"} else "")
+            + (f"Path({str(cancel_ready)!r}).write_text('1')\nworker.wait(timeout=35)\n" if mode in {"timeout", "cancel"} else "")
             + ("sys.exit(7)\n" if mode == "failure" else after + "\n")
         )
         executable.write_text(script)
@@ -176,7 +176,7 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
     def observed_absent(self, ready, heartbeat, outcomes):
         self.assertTrue(ready.is_file() and heartbeat.is_file(), "descendant never acknowledged startup")
         observed = heartbeat.read_text()
-        time.sleep(.025)
+        time.sleep(.12)
         self.assertEqual(heartbeat.read_text(), observed)
         self.assertTrue(all_original_commands_final(outcomes))
 
@@ -223,7 +223,7 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
                         # hook to retain real Git descendant-lifecycle coverage.
                         argv = ["git", "--no-pager", "-c", "core.fsmonitor=" + str(hook),
                                 "-c", "core.fsmonitorHookVersion=2", "status", "--porcelain=v1"]
-                        with bounded_commands(mode, heartbeat) as target_outcomes:
+                        with bounded_commands(mode, root / "cancel-ready" if mode == "cancel" else heartbeat) as target_outcomes:
                             if mode == "cancel":
                                 with self.assertRaises(KeyboardInterrupt):
                                     run_owned(argv, cwd=project, environ=environment, timeout=25)
@@ -320,7 +320,7 @@ class BuildDiscoveryCallerTests(unittest.TestCase):
                     outcomes = []
                     try:
                         with patch.dict(os.environ, environment, clear=True), patch.object(android, "run_owned", new=bounded), \
-                             bounded_commands(mode, heartbeat) as outcomes:
+                             bounded_commands(mode, root / "cancel-ready" if mode == "cancel" else heartbeat) as outcomes:
                             if mode == "success":
                                 result = android.run_android_build(config, signed=caller == "signer")
                                 self.assertEqual(result["android-aab"], copied)

@@ -345,14 +345,16 @@ public static class MrkMsixQuitDialog {
             if (!$guiProc.HasExited) { $guiProc.Kill() }
             $aclDiag = @()
             foreach ($p in @(
+                (Join-Path $stdProfile 'AppData'),
                 (Join-Path $stdProfile 'AppData\Local'),
                 (Join-Path $stdProfile 'AppData\Local\Packages'),
                 (Join-Path $stdProfile "AppData\Local\Packages\$pfn"),
                 $stdLocalState
             )) {
                 if (Test-Path -LiteralPath $p) {
-                    $aclOut = (& icacls.exe $p 2>&1) -join '; '
-                    $aclDiag += "$p => $aclOut"
+                    $attrs = (Get-Item -LiteralPath $p -Force).Attributes
+                    $sddl = (Get-Acl -LiteralPath $p).Sddl
+                    $aclDiag += "$p [attrs=$attrs sddl=$sddl]"
                 } else {
                     $aclDiag += "$p => MISSING"
                 }

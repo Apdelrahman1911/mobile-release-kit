@@ -832,6 +832,7 @@ pub struct Prerequisites {
     program_files: String,
     local_data: String,
     package_sid: Option<Sid>,
+    user_data_diag: Option<(&'static str, u8)>,
     parent: Option<usize>,
     image: Option<usize>,
     image_dos: String,
@@ -846,10 +847,21 @@ impl Prerequisites {
         Self { native: NativeBook::new(), probe: ProbeTrace::default(), paths: Vec::new(), input_desktop: null_mut(),
             station: null_mut(), desktop: null_mut(), thread: 0, session: 0, logon: None,
             runtime_text: NativeText::new(), overrides: RegistryAudit::new(), program_files: String::new(), local_data: String::new(),
-            package_sid: None, parent: None, image: None, image_dos: String::new(), facts: None,
+            package_sid: None, user_data_diag: None, parent: None, image: None, image_dos: String::new(), facts: None,
             begun: false, final_attempted: false, unknown: false }
     }
     pub fn facts(&self) -> Option<&PrerequisiteFacts> { self.facts.as_ref() }
+    pub fn user_data_diagnostic(&self) -> Option<(&'static str, u8)> {
+        if self.package_sid.is_none() && !current_msix_package_family().is_ok_and(|value| value.is_some()) {
+            return None;
+        }
+        self.user_data_diag
+    }
+    fn note_user_data(&mut self, stage: &'static str, depth: usize) {
+        if self.user_data_diag.is_none() {
+            self.user_data_diag = Some((stage, u8::try_from(depth).unwrap_or(u8::MAX)));
+        }
+    }
     #[cfg(test)]
     pub(crate) fn observed_user_sid(&self) -> Option<&[u8]> {
         self.native.user.as_ref().map(|facts| facts.user.bytes())
@@ -912,12 +924,22 @@ impl Prerequisites {
             self.probe.policy(Some(detail)); return Err(UiError::ManagedRuntimeUnavailable);
         }
         self.program_files = known_folder(SH::CSIDL_PROGRAM_FILESX86 as i32)?;
-        let local_app_data = known_folder(SH::CSIDL_LOCAL_APPDATA as i32).map_err(|_| UiError::UserDataParent)?;
-        if let Some((local_state, package_sid)) = msix_local_state_dir(&local_app_data)? {
-            self.local_data = local_state;
-            self.package_sid = Some(package_sid);
-        } else {
-            self.local_data = local_app_data;
+        let local_app_data = known_folder(SH::CSIDL_LOCAL_APPDATA as i32).map_err(|_| {
+            self.note_user_data("known-local-appdata", 0);
+            UiError::UserDataParent
+        })?;
+        match msix_local_state_dir(&local_app_data) {
+            Ok(Some((local_state, package_sid))) => {
+                self.local_data = local_state;
+                self.package_sid = Some(package_sid);
+            }
+            Ok(None) => {
+                self.local_data = local_app_data;
+            }
+            Err(error) => {
+                self.note_user_data("msix-local-state-dir", 0);
+                return Err(error);
+            }
         }
         self.image_dos = format!("{}\\Microsoft\\EdgeWebView\\Application\\{}\\{}", self.program_files, version, MANAGED_WEBVIEW_IMAGE);
         let image_path = self.image_dos.clone();
@@ -1023,12 +1045,19 @@ impl Prerequisites {
                 } else {
                     self.native.open_child(&self.paths[parent].original, &components[position], child_kind)
                 };
+                if !protected && result.is_err() {
+                    self.note_user_data(if msix_local_packages { "child-open-msix-packages" } else { "child-open" }, position);
+                }
                 let original = self.probe.mapped(result, &self.native, refusal)?;
                 self.probe.at(ProbeStage::ChildMetadata, None, protected, &self.native);
                 let result = observe_path_metadata(&mut self.native, &original, metadata_profile);
+                if !protected && result.is_err() {
+                    self.note_user_data("child-metadata", position);
+                }
                 let metadata = self.probe.mapped(result, &self.native, refusal)?;
                 self.probe.at(ProbeStage::Alias, None, protected, &self.native);
                 if self.paths.iter().any(|entry| entry.metadata.identity == metadata.identity) {
+                    if !protected { self.note_user_data("child-alias", position); }
                     self.probe.policy(None); return Err(refusal);
                 }
                 self.paths.push(PathOriginal { original, metadata, runtime_scope: None, metadata_profile }); self.paths.len() - 1
@@ -1044,15 +1073,17 @@ impl Prerequisites {
         Ok(index)
     }
     fn admit_path(&mut self, index: usize, scope: Option<AuthorityScope>) -> UiResult<()> {
-        let entry = self.paths.get_mut(index).ok_or(UiError::State)?;
         let refusal = if scope.is_some() { UiError::ManagedRuntimeUnavailable } else { UiError::UserDataParent };
         self.probe.at(ProbeStage::Ntfs, Some(index), scope.is_some(), &self.native);
-        let result = self.native.local_ntfs(&entry.original);
+        let result = self.native.local_ntfs(&self.paths.get(index).ok_or(UiError::State)?.original);
+        if scope.is_none() && result.is_err() { self.note_user_data("parent-ntfs", index); }
         self.probe.mapped(result, &self.native, refusal)?;
         self.probe.at(ProbeStage::Streams, Some(index), scope.is_some(), &self.native);
-        let result = self.native.no_alternate_streams(&entry.original);
+        let result = self.native.no_alternate_streams(&self.paths.get(index).ok_or(UiError::State)?.original);
+        if scope.is_none() && result.is_err() { self.note_user_data("parent-streams", index); }
         self.probe.mapped(result, &self.native, refusal)?;
         if let Some(scope) = scope {
+            let entry = self.paths.get_mut(index).ok_or(UiError::State)?;
             // Internal runtime directories must reject untrusted child creation,
             // not only writes to the final executable. Cached originals retain
             // their strongest admitted scope through all later rechecks.
@@ -1063,10 +1094,25 @@ impl Prerequisites {
             self.probe.mapped(result, &self.native, UiError::ManagedRuntimeUnavailable)?;
             entry.runtime_scope = Some(scope);
         } else {
+            let original_index = self.paths.get(index).ok_or(UiError::State)?.original.index;
             let user = self.native.user.as_ref().ok_or(UiError::State)?.user.clone();
-            let result = mapped(self.native.original_call(entry.original.index, Call::Security), UiError::UserDataParent)?;
-            let count = mapped(result.count(), UiError::UserDataParent)?;
-            private_parent_descriptor(mapped(result.bytes(count), UiError::UserDataParent)?, &user, self.package_sid.as_ref())?;
+            let result = match mapped(self.native.original_call(original_index, Call::Security), UiError::UserDataParent) {
+                Ok(value) => value,
+                Err(error) => { self.note_user_data("parent-security-call", index); return Err(error); }
+            };
+            let count = match mapped(result.count(), UiError::UserDataParent) {
+                Ok(value) => value,
+                Err(error) => { self.note_user_data("parent-security-count", index); return Err(error); }
+            };
+            let raw = match mapped(result.bytes(count), UiError::UserDataParent) {
+                Ok(value) => value,
+                Err(error) => { self.note_user_data("parent-security-bytes", index); return Err(error); }
+            };
+            let mut reason = None;
+            if let Err(error) = private_parent_descriptor_traced(raw, &user, self.package_sid.as_ref(), Some(&mut reason)) {
+                self.note_user_data(reason.unwrap_or("parent-dacl-policy"), index);
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -1262,7 +1308,16 @@ fn msix_local_state_dir(local_app_data: &str) -> UiResult<Option<(String, Sid)>>
     })();
     unsafe { S::FreeSid(psid); }
     let package_sid = sid_result?;
-    let local_state = format!("{local_app_data}\\Packages\\{family}\\LocalState");
+    // Normalize if SHGetFolderPathW returned the MSIX LocalCache\Local redirect
+    // rather than the host AppData\Local root.
+    let redirect_suffix = format!("\\Packages\\{family}\\LocalCache\\Local");
+    let base = if local_app_data.len() > redirect_suffix.len()
+        && local_app_data[local_app_data.len() - redirect_suffix.len()..].eq_ignore_ascii_case(&redirect_suffix) {
+        &local_app_data[..local_app_data.len() - redirect_suffix.len()]
+    } else {
+        local_app_data
+    };
+    let local_state = format!("{base}\\Packages\\{family}\\LocalState");
     mapped(decode::dos_location(&local_state), UiError::UserDataParent)?;
     Ok(Some((local_state, package_sid)))
 }
@@ -1273,36 +1328,46 @@ fn msix_local_state_dir(local_app_data: &str) -> UiResult<Option<(String, Sid)>>
 // mutate the selected ancestry. Everyone may retain ordinary read rights. The
 // newly created leaf gets an exact protected user+SYSTEM DACL (package_sid=None).
 fn private_parent_descriptor(raw: &[u8], user: &Sid, package_sid: Option<&Sid>) -> UiResult<SecurityFacts> {
-    let parse = || -> Result<SecurityFacts> {
+    private_parent_descriptor_traced(raw, user, package_sid, None)
+}
+fn private_parent_descriptor_traced(raw: &[u8], user: &Sid, package_sid: Option<&Sid>,
+    mut reason: Option<&mut Option<&'static str>>) -> UiResult<SecurityFacts> {
+    let mut fail = |tag: &'static str| -> Result<SecurityFacts> {
+        if let Some(slot) = reason.as_deref_mut() { *slot = Some(tag); }
+        Err(Error::Unsafe)
+    };
+    let mut parse = || -> Result<SecurityFacts> {
         let header = size_of::<S::SECURITY_DESCRIPTOR_RELATIVE>();
-        if raw.len() < header || raw.len() > BUFFER || raw[0] != 1 || raw[1] != 0 { return Err(Error::Unsafe); }
+        if raw.len() < header || raw.len() > BUFFER || raw[0] != 1 || raw[1] != 0 { return fail("dacl-header"); }
         let control = decode::u16_at(raw, 2)?;
         let known = S::SE_OWNER_DEFAULTED | S::SE_GROUP_DEFAULTED | S::SE_DACL_PRESENT | S::SE_DACL_DEFAULTED
             | S::SE_SACL_PRESENT | S::SE_SACL_DEFAULTED | S::SE_DACL_AUTO_INHERIT_REQ | S::SE_SACL_AUTO_INHERIT_REQ
             | S::SE_DACL_AUTO_INHERITED | S::SE_SACL_AUTO_INHERITED | S::SE_DACL_PROTECTED | S::SE_SACL_PROTECTED | S::SE_SELF_RELATIVE;
         if control & !known != 0 || control & (S::SE_SELF_RELATIVE | S::SE_DACL_PRESENT) != (S::SE_SELF_RELATIVE | S::SE_DACL_PRESENT)
-            || decode::u32_at(raw, 12)? != 0 { return Err(Error::Unsafe); }
+            || decode::u32_at(raw, 12)? != 0 { return fail("dacl-control"); }
         let owner_offset = decode::u32_at(raw, 4)? as usize;
         let acl_offset = decode::u32_at(raw, 16)? as usize;
-        if owner_offset < header || owner_offset % 4 != 0 || acl_offset < header || acl_offset % 4 != 0 { return Err(Error::Unsafe); }
+        if owner_offset < header || owner_offset % 4 != 0 || acl_offset < header || acl_offset % 4 != 0 { return fail("dacl-offsets"); }
         let owner = security::sid_at(raw, owner_offset, raw.len())?;
-        if owner != *user && !system_trustee(&owner) { return Err(Error::Unsafe); }
+        let trusted_owner = owner == *user || system_trustee(&owner)
+            || package_sid.is_some_and(|p| is_package_or_capability_sid(&owner, p));
+        if !trusted_owner { return fail("dacl-owner"); }
         let acl = decode::span(raw, acl_offset, size_of::<S::ACL>())?;
-        if !matches!(acl[0], 2 | 4) || acl[1] != 0 || decode::u16_at(acl, 6)? != 0 { return Err(Error::Unsafe); }
+        if !matches!(acl[0], 2 | 4) || acl[1] != 0 || decode::u16_at(acl, 6)? != 0 { return fail("dacl-acl-header"); }
         let length = decode::u16_at(acl, 2)? as usize;
         let count = decode::u16_at(acl, 4)? as usize;
-        if length < 8 || length % 4 != 0 || count > 128 { return Err(Error::Unsafe); }
+        if length < 8 || length % 4 != 0 || count > 128 { return fail("dacl-acl-bounds"); }
         let acl = decode::span(raw, acl_offset, length)?; let mut offset = 8;
         let overlaps = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
         let acl_range = (acl_offset, acl_offset + length);
         let owner_range = (owner_offset, owner_offset + owner.bytes().len());
-        if overlaps(owner_range, acl_range) { return Err(Error::Unsafe); }
+        if overlaps(owner_range, acl_range) { return fail("dacl-overlap"); }
         let group_offset = decode::u32_at(raw, 8)? as usize;
         if group_offset != 0 {
-            if group_offset < header || group_offset % 4 != 0 { return Err(Error::Unsafe); }
+            if group_offset < header || group_offset % 4 != 0 { return fail("dacl-group-offset"); }
             let group = security::sid_at(raw, group_offset, raw.len())?;
             let range = (group_offset, group_offset + group.bytes().len());
-            if overlaps(range, acl_range) || range != owner_range && overlaps(range, owner_range) { return Err(Error::Unsafe); }
+            if overlaps(range, acl_range) || range != owner_range && overlaps(range, owner_range) { return fail("dacl-group-overlap"); }
         }
         let mut aces = Vec::with_capacity(count);
         let mutation = FS::FILE_WRITE_EA | FS::FILE_WRITE_ATTRIBUTES
@@ -1316,29 +1381,29 @@ fn private_parent_descriptor(raw: &[u8], user: &Sid, package_sid: Option<&Sid>) 
                 1 => (false, false),
                 9 if package_sid.is_some() => (true, true),
                 10 if package_sid.is_some() => (false, true),
-                _ => return Err(Error::Unsafe),
+                _ => return fail("dacl-ace-type"),
             };
             if extent < 16 || extent % 4 != 0
                 || head[1] as u32 & !(S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE | S::NO_PROPAGATE_INHERIT_ACE | S::INHERIT_ONLY_ACE | S::INHERITED_ACE) != 0 {
-                return Err(Error::Unsafe);
+                return fail("dacl-ace-flags");
             }
             let ace = decode::span(acl, offset, extent)?;
             let sid = security::sid_at(ace, 8, extent)?;
             let sid_end = 8usize.checked_add(sid.bytes().len()).ok_or(Error::Bounds)?;
-            if (!callback && sid_end != extent) || (callback && sid_end > extent) { return Err(Error::Unsafe); }
+            if (!callback && sid_end != extent) || (callback && sid_end > extent) { return fail("dacl-ace-extent"); }
             let flags = head[1] as u32;
             if flags & (S::NO_PROPAGATE_INHERIT_ACE | S::INHERIT_ONLY_ACE) != 0
-                && flags & (S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE) == 0 { return Err(Error::Unsafe); }
+                && flags & (S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE) == 0 { return fail("dacl-ace-inherit"); }
             let rights = decode::u32_at(ace, 4)?;
             let trusted_mutator = sid == *user || system_trustee(&sid)
                 || package_sid.is_some_and(|p| is_package_or_capability_sid(&sid, p));
             if rights & !(FS::FILE_ALL_ACCESS | F::GENERIC_READ | F::GENERIC_WRITE | F::GENERIC_EXECUTE | F::GENERIC_ALL) != 0
                 || allow && flags & S::INHERIT_ONLY_ACE == 0
-                && !trusted_mutator && rights & mutation != 0 { return Err(Error::Unsafe); }
+                && !trusted_mutator && rights & mutation != 0 { return fail("dacl-ace-rights"); }
             aces.push(AceFact { allow, flags: head[1], mask: rights, sid });
             offset += extent;
         }
-        if acl[offset..].iter().any(|byte| *byte != 0) { return Err(Error::Unsafe); }
+        if acl[offset..].iter().any(|byte| *byte != 0) { return fail("dacl-pad"); }
         Ok(SecurityFacts { owner, control, revision: acl[0], aces })
     };
     mapped(parse(), UiError::UserDataParent)
@@ -1796,6 +1861,9 @@ impl ShellSession {
     pub fn prepare(&mut self) -> UiResult<PathBuf> {
         self.prerequisites.inspect()?; self.profile.create(&mut self.prerequisites)?;
         Ok(self.profile.path()?.to_path_buf())
+    }
+    pub fn user_data_diagnostic(&self) -> Option<(&'static str, u8)> {
+        self.prerequisites.user_data_diagnostic()
     }
     pub fn before_webview(&mut self) -> UiResult<()> {
         if self.construction_started || self.unknown { return Err(UiError::State); }
