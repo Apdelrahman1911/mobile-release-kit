@@ -23,6 +23,7 @@ export { ANDROID_CANDIDATE_CONSENT };
 export const ANDROID_BUILD_SIGNED_CONSENT = 'saved-android-local-sign-v1';
 export const ANDROID_BUILD_SCOPE = 'local-post-build-artifact-observation';
 export const ANDROID_BUILD_TOOLCHAIN_PROFILE = 'android-local-linux-gnu-x86_64-v1';
+export const ANDROID_BUILD_WINDOWS_TOOLCHAIN_PROFILE = 'android-local-windows-msvc-x86_64-v1';
 export const ANDROID_BUILD_MAC_TOOLCHAIN_PROFILE = 'android-registered-macos-arm64-v1';
 export const ANDROID_BUILD_MAC_X64_TOOLCHAIN_PROFILE = 'android-registered-macos-x86_64-v1';
 export const ANDROID_BUILD_COUNTER_MAX = 0xffff_fffe;
@@ -312,12 +313,13 @@ function macToolchainSelection(value: unknown): boolean {
 function result(value: unknown): value is AndroidBuildResult {
   if (!record(value)) return false;
   const mac = value.toolchainProfile === ANDROID_BUILD_MAC_TOOLCHAIN_PROFILE || value.toolchainProfile === ANDROID_BUILD_MAC_X64_TOOLCHAIN_PROFILE,
+    localV1 = value.toolchainProfile === ANDROID_BUILD_TOOLCHAIN_PROFILE || value.toolchainProfile === ANDROID_BUILD_WINDOWS_TOOLCHAIN_PROFILE,
     signed = Object.hasOwn(value, 'signing');
   if (signed && value.signing !== 'local-upload-key') return false;
   if (!keys(value, ['schemaVersion', 'scope', 'usedConfig', 'usedVersion', 'selection', 'toolchainProfile', 'command', 'findings', 'summary',
       'artifacts', 'assurances', 'limitations', 'artifactValidation', ...(mac ? ['toolchainSelection'] : []), ...(signed ? ['signing'] : [])]) ||
       value.schemaVersion !== (mac ? 2 : 1) || value.scope !== ANDROID_BUILD_SCOPE ||
-      (mac ? !macToolchainSelection(value.toolchainSelection) : value.toolchainProfile !== ANDROID_BUILD_TOOLCHAIN_PROFILE) ||
+      (mac ? !macToolchainSelection(value.toolchainSelection) : !localV1) ||
       !content(value.usedConfig) || !savedVersion(value.usedVersion) || !artifactValidation(value.artifactValidation) || !selection(value.selection) ||
       !commandObservation(value.command) || !exitedZero(value.command) || !Array.isArray(value.artifacts) || value.artifacts.length !== 1 ||
       !artifact(value.artifacts[0]) || !Array.isArray(value.limitations) || value.limitations.length !== ANDROID_BUILD_LIMITATIONS.length) return false;

@@ -21,8 +21,11 @@ running the CLI or parsing console output.
   between multiple apps. A variant such as `release` selects its bundle task.
 - **Tools:** a separately approved JDK, Android SDK, Gradle and bundletool profile
   is required. An installed Java executable or a successful environment check
-  alone does not qualify it. The first profile targets Linux GNU x86_64; macOS
-  and Windows require their own implementation and native verification.
+  alone does not qualify it. All three desktop operating systems have dedicated
+  local Android build and upload-key signing profiles:
+  - **Linux (`#201`):** `linux-gnu-x86_64` / `android-local-linux-gnu-x86_64-v1` (schema v1, with local upload-key signing parity).
+  - **macOS:** `macos-arm64` (`android-registered-macos-arm64-v1`) and `macos-x86_64` (`android-registered-macos-x86_64-v1`) (schema v2, registered protected tool copies).
+  - **Windows (`#202`):** `windows-msvc-x86_64` / `android-local-windows-msvc-x86_64-v1` (schema v1, launching Gradle via direct JVM `gradle-launcher` invocation with **zero `cmd.exe` shell execution**, and local upload-key signing parity).
 - **Optional upload-signature inspection:** **Also verify upload signature** is
   off by default. Turn it on before reviewing saved inputs to check signature
   integrity and compare the captured bundle's signer with the saved upload
@@ -132,12 +135,33 @@ bundle itself. Without the optional checkbox, its signature and signer are
 explicitly **not inspected**. Offline checks remain a separate build-free action
 and never implicitly start this build.
 
-### Optional local upload-key signing (preparation source, not qualified)
+### Windows MSVC x86_64 profile (`android-local-windows-msvc-x86_64-v1`, `#202`)
 
-**Sign locally with your upload key** is a separate, default-off choice for the
-separately admitted Apple-silicon or Intel Mac tool owner. It does not enable Linux or
-Windows signing or bypass missing runtime, tool, helper or credential gates.
-Real native verification and implementation acceptance remain required.
+The Windows x64 profile brings full local Android AAB build and upload-key
+signing parity to Windows without relaxing any execution or credential boundary:
+
+- **Direct JVM launch (zero `cmd.exe` shell execution):** Gradle runs by
+  invoking the admitted `java.exe` directly against the pinned
+  `gradle-launcher` JAR (`org.gradle.launcher.GradleMain`), never through
+  `cmd.exe /c` or `gradlew.bat`.
+- **Upload-key signing parity:** Local upload-key signing uses the Windows
+  DPAPI-backed encrypted credential vault (`CryptProtectData` with
+  `CRYPTPROTECT_UI_FORBIDDEN` and NTFS owner-only ACLs) or an admitted
+  memory-only session, signs a private copy of the captured AAB without passing
+  signing passwords to Gradle, and verifies both signature integrity and the
+  saved `android.uploadCertificateSha256` fingerprint.
+- **No reduced Windows edition (`#19`):** Local Android build and signing
+  controls are enabled on Windows alongside macOS and Linux; physical Windows 11
+  x64 hardware acceptance (`#24`, `#58`) remains a separate release gate.
+
+### Optional local upload-key signing (macOS, Linux, and Windows parity)
+
+**Sign locally with your upload key** is a separate, default-off choice
+available across all three desktop OS profiles: macOS (`macos-arm64` /
+`macos-x86_64`), Linux (`linux-gnu-x86_64`, `#201`), and Windows
+(`windows-msvc-x86_64`, `#202`). Selecting it never bypasses missing runtime,
+tool, helper, or credential gates, and physical hardware acceptance (`#58`,
+`#59`, `#61`) remains separate from source implementation.
 
 In **Credentials**, select Android → Candidate / internal testing → Build /
 signing. Use the file picker for your existing `.jks`/`.keystore`, enter its store

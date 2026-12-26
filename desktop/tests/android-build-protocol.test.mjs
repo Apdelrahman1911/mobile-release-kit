@@ -9,6 +9,7 @@ import { ANDROID_BUILD_ABIS, ANDROID_BUILD_CHECK_IDS, ANDROID_BUILD_CONSENT, AND
   ANDROID_BUILD_CORE_STATUSES, ANDROID_BUILD_COUNTER_MAX, ANDROID_BUILD_EVENT, ANDROID_BUILD_IPC_LIMIT,
   ANDROID_BUILD_LIMITATIONS, ANDROID_BUILD_MAX_AAB_BYTES, ANDROID_BUILD_MAX_FINDINGS, ANDROID_BUILD_SCOPE,
   ANDROID_BUILD_SIGNER_MESSAGE, ANDROID_BUILD_STAGES, ANDROID_BUILD_STATUS_LIMIT, ANDROID_BUILD_TOOLCHAIN_PROFILE,
+  ANDROID_BUILD_WINDOWS_TOOLCHAIN_PROFILE,
   androidBuildAvailabilityText, androidBuildCounter, androidBuildError, androidBuildFindingText, androidBuildLimitationText,
   androidBuildOperationProgress, androidBuildReasonText, copyAndroidBuildRequest, encodeAndroidBuildRequest,
   parseAndroidBuildArtifactValidation, parseAndroidBuildResult, parseAndroidBuildSavedConfig, parseAndroidBuildSavedVersion, parseAndroidBuildStatus,
@@ -603,16 +604,20 @@ test('signed results require valid profile parity and every final verification, 
       assert.equal(parseAndroidBuildStatus(status(badDone)), null, unknown);
     }
   }
-  const signedLinux = { ...uploadReport(), schemaVersion: 1, toolchainProfile: ANDROID_BUILD_TOOLCHAIN_PROFILE, signing: 'local-upload-key' };
-  signedLinux.assurances.toolkitSigning = 'local-upload-key-verified';
-  signedLinux.limitations = signedLinux.limitations.map(item => item === 'toolkit-signing-not-requested' ? 'local-signing-not-store-enrollment' : item);
-  assert.ok(parseAndroidBuildResult(signedLinux));
-  const doneLinux = completed(signedLinux); doneLinux.context = { ...signedRequest(), platform: 'android', operation: 'android-build-sign' };
-  assert.ok(parseAndroidBuildStatus(status(doneLinux)));
-  for (const mutate of [x => { x.schemaVersion = 2; },
-    x => { x.toolchainSelection = { instance: OTHER, ownerUid: 501, catalogGeneration: 1, recordSha256: 'a'.repeat(64), inventorySha256: 'b'.repeat(64), osProviderSha256: 'c'.repeat(64) }; },
-    x => { x.signing = 'other'; }, x => { x.assurances.toolkitSigning = 'not-requested'; }]) {
-    const bad = clone(signedLinux); mutate(bad); assert.equal(parseAndroidBuildResult(bad), null);
+  for (const toolchainProfile of [ANDROID_BUILD_TOOLCHAIN_PROFILE, ANDROID_BUILD_WINDOWS_TOOLCHAIN_PROFILE]) {
+    const unsignedLocal = { ...report(), toolchainProfile };
+    assert.ok(parseAndroidBuildResult(unsignedLocal), toolchainProfile);
+    const signedLocal = { ...uploadReport(), schemaVersion: 1, toolchainProfile, signing: 'local-upload-key' };
+    signedLocal.assurances.toolkitSigning = 'local-upload-key-verified';
+    signedLocal.limitations = signedLocal.limitations.map(item => item === 'toolkit-signing-not-requested' ? 'local-signing-not-store-enrollment' : item);
+    assert.ok(parseAndroidBuildResult(signedLocal), toolchainProfile);
+    const done = completed(signedLocal); done.context = { ...signedRequest(), platform: 'android', operation: 'android-build-sign' };
+    assert.ok(parseAndroidBuildStatus(status(done)), toolchainProfile);
+    for (const mutate of [x => { x.schemaVersion = 2; },
+      x => { x.toolchainSelection = { instance: OTHER, ownerUid: 501, catalogGeneration: 1, recordSha256: 'a'.repeat(64), inventorySha256: 'b'.repeat(64), osProviderSha256: 'c'.repeat(64) }; },
+      x => { x.signing = 'other'; }, x => { x.assurances.toolkitSigning = 'not-requested'; }]) {
+      const bad = clone(signedLocal); mutate(bad); assert.equal(parseAndroidBuildResult(bad), null, toolchainProfile);
+    }
   }
 });
 

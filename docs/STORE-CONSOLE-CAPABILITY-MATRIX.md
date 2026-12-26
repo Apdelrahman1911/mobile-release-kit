@@ -2,11 +2,24 @@
 
 Store Console reads app, release and customer-review data, supports developer responses to individual reviews, and integrates **Direct Store Delivery (`#79`)** for preflighted Google Play and App Store Connect artifact uploads under manual-public-release guardrails. Use **Portfolio** to find an app, **App Store Connect** or **Google Play** to inspect its records and approve a reply, and **Direct Delivery** to validate and submit signed release artifacts.
 
+## 3-OS Platform Parity Summary (`#19`, `#201`, `#202`, `#203`)
+
+All Store Console, credential custody, Apple provisioning, local Android build/signing, and CLI/agent bridge surfaces operate with full parity across **macOS**, **Linux**, and **Windows**. **Only local `xcodebuild` iOS Archive/Export remains macOS-only.**
+
+| Capability | macOS (`arm64` / `x86_64`) | Linux (`x86_64`) | Windows (`x64`) |
+| --- | --- | --- | --- |
+| Store Console (Portfolio, ASC, Google Play, Direct Delivery `#79`) | Supported | Supported | Supported |
+| OS-backed encrypted credential vault | macOS login Keychain | Linux Secret Service | Windows DPAPI (`CryptProtectData`, `CRYPTPROTECT_UI_FORBIDDEN`, NTFS owner-only ACLs) |
+| Apple App Store Connect provisioning (Bundle IDs, keys, certs, P12, profiles) (`#203`) | Supported | Supported | Supported |
+| Local Android build & upload-key signing (`#201`, `#202`) | Supported | Supported (`linux-gnu-x86_64`) | Supported (`windows-msvc-x86_64`, direct JVM launch, zero `cmd.exe`) |
+| Local `xcodebuild` iOS Archive / Export | **macOS-only** | Not available (requires Xcode) | Not available (requires Xcode) |
+| Application Service & CLI/Agent bridge transport | Unix domain sockets | Unix domain sockets | Authenticated Windows Named Pipes |
+
 ## Access and consent
 
 | Surface | What grants access | What crosses the boundary |
 | --- | --- | --- |
-| App Store Connect | The qualified installed runtime resolves the current iOS Store assignment for the P8, key ID and issuer ID. Persistent custody uses the Desktop OS-backed vault (macOS Keychain, Windows DPAPI, or Linux Secret Service). | A private stdin frame supplies the worker with signing material. It signs a short-lived ES256 JWT (10 minutes by default) and sends it to Apple over HTTPS. |
+| App Store Connect | The qualified installed runtime resolves the current iOS Store assignment for the P8, key ID and issuer ID. Persistent custody uses the Desktop OS-backed vault (macOS login Keychain, Linux Secret Service, or Windows DPAPI with `CRYPTPROTECT_UI_FORBIDDEN` and NTFS owner-only ACLs). | A private stdin frame supplies the worker with signing material. It signs a short-lived ES256 JWT (10 minutes by default) and sends it to Apple over HTTPS. |
 | Google Play | Choose **Vault** for the assigned service-account credential or **ADC** for Application Default Credentials. Supported across qualified installed macOS, Windows, and Linux runtimes (and explicitly configured development runtimes). | The native owner passes credential material over stdin. A service account uses an RS256 assertion, an authorized-user ADC document uses a refresh token, and external-account ADC uses Workload Identity Federation with a file-sourced subject token, Google STS and optional IAM service-account impersonation. Publisher and Reporting requests use their respective OAuth scopes. |
 | Direct Store Delivery (`#79`) | Gated by `Capability::StoreUploads` (`#82`) and explicit two-step preflight + single-use SHA-256 confirmation token bound to the exact artifact digest. | Pure stdlib HTTPS to `androidpublisher.googleapis.com` and `api.appstoreconnect.apple.com` with 3xx redirect refusal, durable `0600` confirmation digest replay fence, and zero credential material in argv, environment, or renderer DTOs. |
 | Browser preview | Synthetic fixtures supply the example apps, metrics and reviews. | Preview invokes fixture handlers. It has no native credential access, direct upload execution, or live reply submission. |

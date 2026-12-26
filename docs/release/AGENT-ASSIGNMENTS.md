@@ -403,7 +403,7 @@ _Effort = implementation agent-days only. CI time, external waiting (certificate
 - Agent: **Windows Agent** · Effort: 15 agent-days (low confidence) · Waiting: Windows CI
 - Skills: Transactional file ownership on NTFS, Rust FFI, shared edit owner contracts
 - Risks: Windows modules are closed stubs (~5k lines vs ~130k macOS); shared contracts must not regress macOS/Linux
-- Files/modules: `desktop/src-tauri/src/*windows_closed*` → real implementations, `runtime.rs` Windows cfg blocks
+- Files/modules: Real Windows transactional save/edit modules (`application_state_store.rs`, `runtime.rs` Windows cfg blocks, NTFS edit owners) — legacy closed Windows stubs removed under 3-OS parity (`#202`/`#203`)
 - Blockers (all): #19, #26, #35; open: #26, #35 · Parallel: No — critical path, sequential
 - Validation: Installed Windows saves configuration, release version and metadata with crash-safe writes
 - Independent review mandatory: yes · Owner involvement: no
@@ -414,7 +414,7 @@ _Effort = implementation agent-days only. CI time, external waiting (certificate
 - Agent: **Windows Agent** · Effort: 10 agent-days (low confidence) · Waiting: Windows CI
 - Skills: DPAPI/Credential Manager, Rust Win32 FFI, vault format
 - Risks: Credential confidentiality; per-user scope incl. elevated mode; vault format shared contract
-- Files/modules: `asset_session_vault_windows_closed.rs` → implementation, vault adapters
+- Files/modules: `vault_keyring_windows.rs` + `vault_store_windows.rs` (DPAPI `CryptProtectData` with `CRYPTPROTECT_UI_FORBIDDEN` and NTFS owner-only ACLs) + vault adapters — legacy closed Windows vault stub replaced under 3-OS parity (`#202`/`#203`)
 - Blockers (all): #19, #36; open: #36 · Parallel: No — critical path, sequential
 - Validation: Store/read/delete secrets; elevated session sees only the same user's vault; security review
 - Independent review mandatory: yes · Owner involvement: no

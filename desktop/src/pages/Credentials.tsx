@@ -139,7 +139,7 @@ function AssetGuide({ guide, selected, onSelect, sessionAvailable, onHelp }: { g
         <ul className="asset-guide-fields">{kind.fields.map((field) => <li key={field.id}>
           <div className="inline-heading"><h4>{field.label}</h4><HelpButton content={field} onHelp={onHelp} /></div>
           <p>{field.what}</p><dl className="asset-guide-definitions"><div><dt>Where to find it</dt><dd>{field.where}</dd></div><div><dt>Expected format</dt><dd>{field.format}</dd></div><div><dt>When you need it</dt><dd>{field.requiredWhen}</dd></div></dl>
-          {field.input === 'file' && <p className="asset-guide-file-note"><Icon name="folder" size={16} /><span>{isAssetFileKind(kind.id) ? sessionAvailable ? 'Use the session importer above for its explicitly supported formats. Apple P12 and profile envelopes require separately admitted macOS; binary plist is not supported. It preserves your original. This guide itself does not read files or verify signing.' : 'The session importer is currently unavailable. Read its status and reason above; no manual copying or renaming is needed.' : 'Native selection of this file type is not available in this build. No manual copying or renaming is needed for this guide.'}</span></p>}
+          {field.input === 'file' && <p className="asset-guide-file-note"><Icon name="folder" size={16} /><span>{isAssetFileKind(kind.id) ? sessionAvailable ? 'Use the session importer above for its explicitly supported formats across macOS, Linux, and Windows; binary plist is not supported. It preserves your original. This guide itself does not read files or verify signing.' : 'The session importer is currently unavailable. Read its status and reason above; no manual copying or renaming is needed.' : 'Native selection of this file type is not available in this build. No manual copying or renaming is needed for this guide.'}</span></p>}
         </li>)}</ul>
         <div className="asset-guide-checks"><h4>Format-check scope — not a result for your file</h4><ul>{kind.plannedChecks.map((check, index) => <li key={index}>{check}</li>)}</ul><h4>What format checks do not verify</h4><ul>{kind.notVerified.map((check, index) => <li key={index}>{check}</li>)}</ul></div>
       </div>
@@ -197,7 +197,7 @@ export function Credentials({ showAndroidSigning, catalog, state, controller, pr
     <div className="notice notice-info technical-only"><Icon name="lock" /><div>
       <strong>Keep the key your app already uses</strong>
       <p>For an Android app update, use your existing upload key. Replacing it can prevent updates. Private files and passwords belong only in the supported controls below, never in project settings.</p>
-      <p className="technical-only">Keep an encrypted backup and its recovery code separately. You need both to restore, including on another Mac. The controls below show which storage and backup actions are available.</p>
+      <p className="technical-only">Keep an encrypted backup and its recovery code separately. You need both to restore, including on another computer. The controls below show which storage and backup actions are available.</p>
     </div></div>
     {nativeBusyReason && <p className="review-caution" role="status">{nativeBusyReason} Private session controls cannot start conflicting work; original status, cancellation and discard remain separate.</p>}
     <Tabs defaultValue="vault" value={activeTab} onValueChange={(value) => setActiveTab(value as CredentialTab)} className="credentials-tabs">

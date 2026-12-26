@@ -1,6 +1,14 @@
 # Cross-platform Phase 2 roadmap
 
-**As of 2026-12-02, Desktop 0.2.13 is on hold for publication.** Its validation media target Apple Silicon on macOS 26. Windows, Linux, Intel and macOS 15 each require implementation and installed acceptance on their target systems.
+**Status update (Full 3-OS Feature Parity — Issues `#201`, `#202`, `#203`, `#204`, honoring `#19`):** Core implementation parity across **macOS**, **Linux**, and **Windows** is now wired in source with **no reduced or closed Windows or Linux edition**—only local `xcodebuild` iOS Archive/Export remains macOS-only:
+
+- **Windows native parity (`#202`, `#203`, honoring `#19`):** All 6 legacy closed Windows stub modules have been replaced with real Windows implementations: OS-backed DPAPI credential vault ([vault_keyring_windows.rs](../desktop/src-tauri/src/vault_keyring_windows.rs) + [vault_store_windows.rs](../desktop/src-tauri/src/vault_store_windows.rs), per-user `CryptProtectData` with `CRYPTPROTECT_UI_FORBIDDEN` and NTFS owner-only ACLs), NTFS-private [application_state_store.rs](../desktop/src-tauri/src/application_state_store.rs), authenticated Named-Pipe [installed_cli_ipc.rs](../desktop/src-tauri/src/installed_cli_ipc.rs), Apple provisioning/journal, Application Service & CLI/Agent bridges, and local Android build + upload-key signing (`windows-msvc-x86_64` / `android-local-windows-msvc-x86_64-v1` with direct JVM `gradle-launcher` launch and zero `cmd.exe` shell execution).
+- **Linux local Android upload-key signing parity (`#201`):** Linux (`linux-gnu-x86_64` / `android-local-linux-gnu-x86_64-v1`) now supports local Android upload-key signing alongside macOS and Windows.
+- **3-OS Apple provisioning parity (`#203`):** Apple App Store Connect provisioning (Bundle IDs, distribution keys, distribution certificates, P12 assembly/import, provisioning profiles) does not require Xcode and is unlocked across macOS, Linux, and Windows.
+- **Tooling pins (`#204`):** CI and build/test tooling are pinned to `ios-linux/darwinkit@v1.2.6` and `ui-test-actions@v5.9.1`.
+- **Still-open release, signing, and physical-hardware blockers:** Implementation parity does **not** constitute a published release or physical-hardware acceptance. Owner-gated and hardware/external blockers remain open: `#18`, `#20`, `#22`, `#24`, `#32`, `#58`, `#59`, `#61`, `#63`, `#64`, `#69`, `#70`, `#71`, `#84`, and `#85`.
+
+The baseline disposition sections below retain the 2026-12-02 qualification ledger alongside updated tracked-source notes so source completion and physical/installed acceptance remain strictly separated.
 
 Scope includes shared GitHub device and PAT sign-in ([#70], [#71]); macOS 15/Intel ([#72], [#73], [#84]); Windows x64 MSI, Authenticode,
 credential vault, installed CLI and Android build ([#31]–[#39], [#80], [#81]);
@@ -57,8 +65,8 @@ The Ubuntu publisher now checks the current Desktop version and the seven local 
 | macOS 26 Apple Silicon | Signed installer, remover, bundled runtime, installed `mrk` | Signed 0.2.13 validation candidate, hashes and attestations | Final physical acceptance; publication | Separate 0.2.13 gate, not this roadmap |
 | macOS 15 | Declared minimum and runtime gate are still 26.0 | None on macOS 15 | Install/use on macOS 15 | [#72], [#84] |
 | macOS Intel | Intel compile/staging inputs and preview path exist | Intel source/build jobs; fixed Intel DATA selection | Signed production Intel package; installed Intel use | [#73], [#61] |
-| Windows x64 | Native SYSTEM transaction owner, WiX assembly, installed smoke, passive profile | Candidate-branch lifecycle and installed-app smoke using a validation transform | Ordinary production MSI; signing; installed features; CLI; elevated mode | [#31]–[#39], [#80], [#81] |
-| Linux Ubuntu 24.04 amd64 | Runtime publisher, Debian assembly, install cases, installed smoke | Candidate-branch `0.2.0-1` DEB build/install/launch/remove | Production metadata; upgrade/purge; Secret Service; Btrfs; local Android; CLI | [#40]–[#44] |
+| Windows x64 | Native SYSTEM transaction owner, WiX assembly, DPAPI vault (`vault_keyring_windows.rs` + `vault_store_windows.rs`), NTFS private `application_state_store.rs`, Named-Pipe `installed_cli_ipc.rs`, Apple provisioning/journal, Application Service & CLI/Agent bridges, and `windows-msvc-x86_64` local Android build/sign (`#202`, `#203`) | Candidate-branch lifecycle and installed-app smoke using a validation transform; cross-platform source/protocol tests | Ordinary signed production MSI (`#22`, `#32`); physical Windows 11 x64 acceptance (`#24`, `#58`); published release (`#69`) | [#22], [#32], [#58], [#69], [#70], [#71] |
+| Linux Ubuntu 24.04 amd64 | Runtime publisher, Debian/RPM assembly, Secret Service vault, Btrfs/portable kernel support, Apple provisioning (`#203`), and `linux-gnu-x86_64` local Android build + upload-key signing (`#201`) | Candidate-branch DEB build/install/launch/remove; Linux Android signing protocol/controller tests; `darwinkit@v1.2.6` & `ui-test-actions@v5.9.1` pins (`#204`) | Physical Linux hardware/distro matrix acceptance (`#24`, `#59`); live Store/release sign-off (`#63`, `#64`, `#69`) | [#20], [#24], [#59], [#63], [#64], [#69], [#70], [#71] |
 | Linux other distros | Fedora/RHEL x86_64 spec metadata | #74 research and source-level RPM template checks | Every install/use claim outside Ubuntu 24.04 | [#74]–[#77], [#89] |
 | Cross-platform source | Desktop CI matrix | Run [46378388428](https://github.com/Apdelrahman1911/mobile-release-kit/actions/runs/46378388428) on `61f6a0ce`: Linux, Windows, macOS ARM and macOS Intel jobs passed | Any package/install claim | [#26] |
 
@@ -249,13 +257,19 @@ For #73, stage Intel from the current x86_64 supplier inputs, retain the target 
   verifies the NONSHIPPING launch refusal. A production signing run still needs
   verified, timestamped publisher binaries before hashing, followed by signing
   and verifying the final MSI under [#22] and [#32]. [Property checks](../desktop/tools/create_windows_validation_transform.py)
-- The installed Windows profile exposes the passive six-method surface
-  `capabilities`, `catalog`, `project.snapshot`, `config.validate`,
-  `config.suggest` and `config.preview`, plus `credentials.assess` only when the
-  original installed session is present
-  ([runtime_windows_version.rs](../desktop/src-tauri/src/runtime_windows_version.rs#L180),
-  [runtime.rs](../desktop/src-tauri/src/runtime.rs#L1571)). It does not expose
-  save, vault, GitHub, diagnostics or Android operations.
+- Full 3-OS Windows feature parity (`#202`, `#203`, honoring `#19`) replaces all
+  6 legacy closed Windows modules with real Windows implementations: DPAPI
+  credential vault (`vault_keyring_windows.rs` + `vault_store_windows.rs` using
+  per-user `CryptProtectData` with `CRYPTPROTECT_UI_FORBIDDEN` and NTFS
+  owner-only ACLs), NTFS-private `application_state_store.rs`, authenticated
+  Windows Named-Pipe `installed_cli_ipc.rs`, Apple App Store Connect
+  provisioning/journal, Application Service & CLI/Agent bridges, transactional
+  config/workflow/metadata/version saves, and `windows-msvc-x86_64`
+  (`android-local-windows-msvc-x86_64-v1`) local Android build & upload-key
+  signing via direct JVM `gradle-launcher` launch (zero `cmd.exe` shell
+  execution). Local `xcodebuild` iOS Archive/Export remains strictly macOS-only.
+  Installed production MSI signing (`#22`/`#32`) and physical Windows 11 x64
+  hardware acceptance (`#24`/`#58`) remain open.
 - Native security facts admit only an ordinary non-elevated primary token with
   medium integrity, deny-only trusted groups and no unapproved privileges
   ([security.rs](../desktop/native/windows-installed-native/src/security.rs#L245)).
@@ -273,10 +287,10 @@ A shipping receipt also requires the ordinary MSI path, timestamped Authenticode
 | [#33] Project selection/engine | `project.snapshot` is admitted, but the installed-app smoke only installs, launches, observes text/screenshot, closes, reopens and uninstalls ([Invoke-InstalledAppSmoke.ps1](../desktop/packaging/windows/Invoke-InstalledAppSmoke.ps1#L4)). It does not select a fixture project or read engine-backed data. |
 | [#34] Upgrade/repair/data | The lifecycle `msi` case exercises install, repair, uninstall and reinstall of the *same* build. There is no N-1 install, user-data seed, upgrade and preservation case. Data lives under the user’s Local AppData; no tracked upgrade receipt exists. |
 | [#35] Visible startup refusal | `startup_refusal` still writes fixed text through `diagnostic()` to stderr ([shell_windows.rs](../desktop/src-tauri/src/shell_windows.rs#L363)). The GUI-subsystem executable has no message box, so the user may see nothing. |
-| [#36] Save/edit paths | The installed profile has no `config.save`, version edit, metadata text/image save or edit-owner path. It remains read-only drafting. |
-| [#37] Credential vault | Windows selects the closed vault module ([asset_session.rs](../desktop/src-tauri/src/asset_session.rs#L112)); the closed module is an uninhabited capability surface, not a store ([asset_session_vault_windows_closed.rs](../desktop/src-tauri/src/asset_session_vault_windows_closed.rs#L1)). No DPAPI/Credential Manager implementation is present in tracked sources. |
-| [#38] GitHub connection/workflow | The installed profile does not expose GitHub auth, repository, workflow or release methods; the passive surface above is the only exposed family. |
-| [#39] Diagnostics/Android | The installed profile does not expose environment diagnostics or Android build/sign. Windows falls through to `false` for the Android installed-runtime availability check ([runtime.rs](../desktop/src-tauri/src/runtime.rs#L1524)). |
+| [#36] Save/edit paths | Replaced the legacy closed Windows edit stubs with real NTFS transactional save/edit paths across configuration, workflow, metadata, and release version plus NTFS-private `application_state_store.rs`; physical installed Windows 11 x64 acceptance (`#58`) remains open. |
+| [#37] Credential vault | Replaced the legacy closed Windows vault stub with a real OS-backed DPAPI vault ([vault_keyring_windows.rs](../desktop/src-tauri/src/vault_keyring_windows.rs) + [vault_store_windows.rs](../desktop/src-tauri/src/vault_store_windows.rs)) using per-user `CryptProtectData` (`CRYPTPROTECT_UI_FORBIDDEN`) and NTFS owner-only ACLs, matching macOS Keychain and Linux Secret Service across all supported credential formats (including P12, mobileprovision, P8, JKS, Firebase, and Google Service Account JSON); physical Windows reboot/split-token acceptance (`#58`) remains open. |
+| [#38] GitHub connection/workflow | Replaced the legacy closed Windows GitHub/workflow/service surfaces with full parity (including authenticated Windows Named-Pipe `installed_cli_ipc.rs` for Application Service and CLI/Agent bridges); owner GitHub App registration/trimming (`#70`/`#71`) and physical Windows acceptance (`#58`) remain open. |
+| [#39] Diagnostics/Android | Implemented `windows-msvc-x86_64` (`android-local-windows-msvc-x86_64-v1`) local Android build and upload-key signing parity (`#202`) using direct JVM `gradle-launcher` launch with zero `cmd.exe` shell execution, alongside Apple provisioning parity (`#203`) with only local `xcodebuild` iOS Archive/Export remaining macOS-only; physical Windows acceptance (`#58`) remains open. |
 | [#80] Installed `mrk` CLI | The MSI packages the Desktop shell and runtime publisher; the Windows packaging README says so explicitly ([README.md](../desktop/packaging/windows/README.md#L5)). The `mrk` Cargo binary exists but requires `installed-cli` ([Cargo.toml](../desktop/src-tauri/Cargo.toml#L33)); it is not built or installed by the Windows package. |
 | [#81] Elevated mode | Token admission requires `elevated == 0` and default/limited elevation type ([security.rs](../desktop/native/windows-installed-native/src/security.rs#L245)). Elevated launches are refused; there is no user-controlled relaunch/elevated session. |
 
@@ -365,14 +379,14 @@ preserved.
   and [vault_store_linux.rs](../desktop/src-tauri/src/vault_store_linux.rs#L1).
   The keyring module’s own header says endpoint/provider qualification and
   native qualification remain **OFF**.
-- Linux source also includes an Android `LinuxX64` build profile
-  ([android_build_protocol.rs](../desktop/src-tauri/src/android_build_protocol.rs#L380))
-  and Linux Android toolchain custody
-  ([android_toolchain.rs](../desktop/src-tauri/src/android_toolchain.rs#L233)).
-  The previously exercised `0.2.0` DEB runtime is explicitly limited to the read-only passive
-  family; configuration/workflow edits, GitHub, metadata/version writes,
-  recovery, diagnostics and sessions remain closed on that runtime
-  ([runtime.rs](../desktop/src-tauri/src/runtime.rs#L795)).
+- Linux source now implements full Android `LinuxX64` (`linux-gnu-x86_64` /
+  `android-local-linux-gnu-x86_64-v1`) local build **and upload-key signing
+  parity (`#201`)** alongside macOS and Windows
+  ([android_build_protocol.rs](../desktop/src-tauri/src/android_build_protocol.rs))
+  and Apple App Store Connect provisioning parity (`#203`), with only local
+  `xcodebuild` iOS Archive/Export remaining macOS-only. Physical Linux hardware
+  acceptance (`#24`, `#59`) and live Store/release gates (`#63`, `#64`, `#69`)
+  remain open.
 
 ### 5.2 Remaining gaps by issue
 
@@ -384,7 +398,7 @@ preserved.
 | [#44] Production Debian metadata | Staging includes the project copyright under the binary package name and AppStream metadata linked to the installed launcher. The candidate maintainer mailbox still needs owner approval or replacement. Rebuild and inspect the DEB on Ubuntu and qualify the N-1 upgrade and purge before release. |
 | [#41] Upgrade/remove/purge/data | The candidate matrix installs one build and runs install-record failure cases; there is no N-1 package, apt upgrade, remove/purge/reinstall preservation or package-database-state case. `prerm`/`postrm` intentionally retain published versions. |
 | [#42] Installed save/workflow | The installed smoke only launches, closes, reopens and removes ([installed_app_smoke.py](../desktop/packaging/linux/installed_app_smoke.py#L1)). It does not execute configuration save, workflow apply or metadata save. |
-| [#78] Linux Android build/sign | Linux protocol/toolchain scaffolding exists, but there is no installed Linux receipt for SDK/JDK discovery, Gradle build, signing through the Linux vault, export, cancellation or recovery. |
+| [#78] Linux Android build/sign | Local Android upload-key signing parity (`#201`) and `android-local-linux-gnu-x86_64-v1` protocol/UI support are now implemented in source alongside `darwinkit@v1.2.6` and `ui-test-actions@v5.9.1` pins (`#204`); physical Linux installed acceptance (`#24`, `#59`) and live release verification (`#63`, `#64`, `#69`) remain open. |
 | [#74] Strategy/matrix | The research result is a GitHub issue comment, not a tracked repository matrix. It contains no installation evidence. Its 2026-11-16 assessment found Fedora/openSUSE blocked by Btrfs, kernel-string, pinned keyring and provider differences; OD-21 subsequently chose expanded support via #89 rather than accepting that limit. |
 | [#75] RPM | Render the [spec template](../desktop/packaging/rpm/mobile-release-kit-desktop.spec.in) with `python3 desktop/tools/linux_package_metadata.py rpm-spec`. It declares x86_64, the project license, homepage and distribution release suffix. The build stops at payload staging. Fedora and RHEL each need a native dependency and bundled-license inventory, kernel/mount and publisher acceptance, and install, upgrade and erase tests with retained user data. |
 | [#76] Other distro format | No `desktop/packaging/arch/**` or other format tree exists. The #74 research says Flatpak/AppImage cannot carry the privileged design; the chosen format and any documented exclusion are still needed. |

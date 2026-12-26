@@ -963,9 +963,9 @@ test('live session help explains actual collection and does not promise restored
   assert.match(keystore.fields.find((field) => field.id === 'storePassword').failure, /accepts the write-only value/u);
   assert.doesNotMatch(keystore.fields.find((field) => field.id === 'storePassword').failure, /No password is entered/u);
   assert.deepEqual(keystore.fields.find((field) => field.id === 'file').suffixes, ['.jks', '.keystore']);
-  assert.match(keystore.fields.find((field) => field.id === 'file').where, /admitted Linux or Apple-silicon Mac session.*private original outside registered project/);
+  assert.match(keystore.fields.find((field) => field.id === 'file').where, /admitted macOS, Linux, or Windows session.*private original outside registered project/);
   const android = sessionKindHelp(guide.kinds.find((kind) => kind.id === 'android-firebase'));
-  assert.match(android.fields[0].where, /intended Android app.*google-services\.json.*admitted Linux or Apple-silicon Mac session/);
+  assert.match(android.fields[0].where, /intended Android app.*google-services\.json.*admitted macOS, Linux, or Windows session/);
   assert.match(android.fields[0].failure, /application-ID mismatch.*No Firebase service is contacted/);
   assert.match(sessionControlHelp(guide, 'save').failure, /never restores assignment automatically/u);
   assert.doesNotMatch(sessionControlHelp(guide, 'save').failure, /preserves prior authority|No save is available/u);
@@ -976,7 +976,8 @@ test('live session help explains actual collection and does not promise restored
   assert.match(ios.fields[0].where, /intended iOS app.*GoogleService-Info\.plist/u);
   assert.match(ios.fields[0].format, /UTF-8 XML 1\.0.*4 MiB.*Binary plist is not supported.*depth to 32.*duplicate keys/u);
   assert.match(ios.fields[0].failure, /bundle-ID match do not verify a Firebase account.*original is never changed/u);
-  assert.match(sessionControlHelp(guide, 'choose').format, /iOS Firebase XML plist.*native availability is a separate gate/u);
+  assert.match(sessionControlHelp(guide, 'choose').format, /iOS Firebase XML plist.*Google Service Account JSON.*native availability is a separate gate/u);
+  assert.doesNotMatch(sessionControlHelp(guide, 'choose').format, /macOS-only/u);
   const p12 = sessionKindHelp(guide.kinds.find((kind) => kind.id === 'apple-p12'));
   assert.deepEqual(p12.fields.map((field) => field.id), ['file', 'password']);
   assert.match(p12.fields[0].format, /32 MiB.*4 MiB.*not password or trust checks/u);
@@ -1409,7 +1410,7 @@ test('encrypted live help keeps user labels nonsecret and saving distinct from a
     for (const field of ['label', 'requiredWhen', 'what', 'why', 'where', 'format', 'failure']) assert.ok(help[field].length, `${id}/${field}`);
   }
   assert.equal(sessionControlHelp(guide, 'label', 'encrypted').requiredness, 'optional');
-  assert.match(sessionControlHelp(guide, 'mode', 'encrypted').failure, /trusted operating system.*desktop account.*Secret Service.*not atomic process protection/);
+  assert.match(sessionControlHelp(guide, 'mode', 'encrypted').failure, /trusted operating system.*desktop account.*Secret Service.*login Keychain.*Windows DPAPI.*CRYPTPROTECT_UI_FORBIDDEN.*not atomic process protection/);
   assert.match(sessionControlHelp(guide, 'label', 'encrypted').format, /128 UTF-8 bytes/);
   assert.match(sessionControlHelp(guide, 'save', 'encrypted').format, /Saved means not assigned.*stored payload has not yet been checked/);
   assert.match(sessionControlHelp(guide, 'assign', 'encrypted').format, /actual stored revision/);
