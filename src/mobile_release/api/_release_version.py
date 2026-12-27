@@ -51,8 +51,7 @@ def _refuse(reason: str) -> None:
 
 
 def release_version_observation_available() -> bool:
-    # No inheritance from the separately staged Windows snapshot reader.
-    return _snapshot.posix_snapshot_available()
+    return _snapshot.snapshot_available()
 
 
 def _params(params: object) -> dict[str, Any]:
@@ -90,7 +89,7 @@ def _sensitive(text: str) -> bool:
                for code, _ in check_metadata_text("release-version", text).issues)
 
 
-def _read_outcome(reader: _snapshot._NamedTextReads) -> tuple[str | None, ReleaseVersionObservationResult | None]:
+def _read_outcome(reader: Any) -> tuple[str | None, ReleaseVersionObservationResult | None]:
     config_raw = cast(bytes | None, reader.read(CONFIG_PATH, limit=MAX_CONFIG_BYTES, binary=True))
     if config_raw is None:
         return "config_missing", None
@@ -142,12 +141,17 @@ def observe_release_version(params: object) -> ReleaseVersionObservationResult:
         _refuse("unavailable")
     inventory = _snapshot._Inventory()
     try:
-        root = _snapshot.validate_root(supplied["root"])
-        with _snapshot._root_handles(root, inventory) as descriptor:
-            with _snapshot._named_text_reads(descriptor, inventory) as reader:
-                # Do not raise/return ordinary policy outcomes inside either
-                # context: that skips their original post-yield rechecks.
+        if _snapshot.windows_snapshot_available():
+            from . import _snapshot_windows
+            with _snapshot_windows._named_text_reads(supplied["root"], inventory) as reader:
                 reason, result = _read_outcome(reader)
+        else:
+            root = _snapshot.validate_root(supplied["root"])
+            with _snapshot._root_handles(root, inventory) as descriptor:
+                with _snapshot._named_text_reads(descriptor, inventory) as reader:
+                    # Do not raise/return ordinary policy outcomes inside either
+                    # context: that skips their original post-yield rechecks.
+                    reason, result = _read_outcome(reader)
         # These contexts recheck and close original resources, not replacements.
         if inventory.partial:
             _refuse("changed" if any(item["code"] == "snapshot.changed" for item in inventory.issues) else "limit")
@@ -166,6 +170,7 @@ def observe_release_version(params: object) -> ReleaseVersionObservationResult:
         if error.code.startswith("release_version_") and reason in _ERRORS:
             _refuse(reason)
         _refuse({"invalid_params": "invalid_params", "unsafe_path": "unsafe",
+                 "platform_unavailable": "unavailable",
                  "snapshot_unavailable": "unreadable"}.get(error.code, "unreadable"))
     except (ConfigurationError, ValueError, TypeError, UnicodeError, RecursionError):
         _refuse("limit")

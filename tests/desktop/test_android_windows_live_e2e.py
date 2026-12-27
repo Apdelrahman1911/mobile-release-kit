@@ -1871,6 +1871,36 @@ aUBMkYtWjTKzjA4pT21NPKLG
         with self.assertRaises(libcrypto.WindowsLibcryptoError):
             libcrypto.sign_rs256(b"not-a-valid-pem", rs_msg)
 
+    def test_live_windows_metadata_text_and_release_version_observe(self) -> None:
+        from mobile_release import api
+
+        caps = api.execute("capabilities", {})
+        methods = {row["method"]: row["available"] for row in caps["methods"]}
+        self.assertTrue(methods["metadata.text.observe"])
+        self.assertTrue(methods["release.version.observe"])
+
+        proj = self._temp_root / "proj-observe"
+        (proj / "release" / "metadata" / "android" / "en-US").mkdir(parents=True)
+        cfg_data, cfg_raw, ver_raw = build_project_config_and_version()
+        cfg_data["metadata"] = {"root": "release/metadata", "androidLocales": ["en-US"], "iosLocales": []}
+        cfg_bytes = json.dumps(cfg_data, indent=2).encode("utf-8")
+        (proj / "release" / "mobile-release.json").write_bytes(cfg_bytes)
+        (proj / "release" / "version.properties").write_bytes(ver_raw)
+        (proj / "release" / "metadata" / "android" / "en-US" / "title.txt").write_bytes(b"Live Windows Title")
+
+        meta = api.execute("metadata.text.observe", {
+            "root": str(proj), "platform": "android", "locale": "en-US",
+        })
+        by_id = {row["id"]: row for row in meta["fields"]}
+        self.assertEqual(by_id["title.txt"]["state"], "present")
+        self.assertEqual(by_id["title.txt"]["text"], "Live Windows Title")
+        self.assertEqual(by_id["short_description.txt"]["state"], "absent")
+
+        ver = api.execute("release.version.observe", {"root": str(proj)})
+        self.assertEqual(ver["version"], {"name": "1.2.3", "build": 42})
+        self.assertEqual(ver["savedConfig"]["bytes"], len(cfg_bytes))
+        self.assertEqual(ver["savedVersion"]["bytes"], len(ver_raw))
+
 
 if __name__ == "__main__":
     unittest.main()

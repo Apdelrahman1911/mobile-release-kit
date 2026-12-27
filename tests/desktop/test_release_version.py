@@ -121,6 +121,7 @@ def inert_observation(supplied, *, named_error=None, root_note=None, named_close
                 raise snapshot._DescriptorCleanupError("private-error-marker")
 
     with no_io(), patch.object(api, "release_version_observation_available", return_value=True), \
+            patch.object(snapshot, "windows_snapshot_available", return_value=False), \
             patch.object(snapshot, "_root_handles", side_effect=root_scope), \
             patch.object(snapshot, "_named_text_reads", side_effect=named_scope):
         yield reader
@@ -149,19 +150,26 @@ class ReleaseVersionTests(unittest.TestCase):
                 with self.subTest(kind=type(supplied).__name__), self.assertRaises(ApiError) as caught:
                     execute("release.version.observe", supplied)
                 self.assertEqual(caught.exception.code, "release_version_invalid_params")
-            with patch.object(api, "release_version_observation_available", return_value=True):
+            with patch.object(api, "release_version_observation_available", return_value=True), \
+                    patch.object(snapshot, "windows_snapshot_available", return_value=False):
                 for root in ("relative", "/a/../b", "//a", "/a/", "/a\\b", "/"):
                     with self.subTest(root=root), self.assertRaises(ApiError) as caught:
                         execute("release.version.observe", {"root": root})
                     self.assertEqual(caught.exception.code, "release_version_unsafe")
 
     def test_windows_and_installed_capability_claims_do_not_enable_observation(self):
-        with no_io(), patch.object(sys, "platform", "win32"), \
-                patch.object(snapshot, "_WINDOWS_SNAPSHOT_QUALIFIED", True), \
+        with no_io(), patch.object(sys, "platform", "win32"), patch.object(os, "name", "nt"), \
+                patch.object(snapshot, "_WINDOWS_SNAPSHOT_QUALIFIED", False), \
                 patch.object(snapshot, "_root_handles", side_effect=forbidden):
             self.refused("unavailable")
             caps = execute("capabilities", {})
             self.assertFalse(next(row for row in caps["methods"] if row["method"] == "release.version.observe")["available"])
+            self.assertTrue(all(not row["available"] for row in caps["actions"]))
+        with no_io(), patch.object(sys, "platform", "win32"), patch.object(os, "name", "nt"), \
+                patch.object(snapshot, "_WINDOWS_SNAPSHOT_QUALIFIED", True), \
+                patch.object(snapshot, "_root_handles", side_effect=forbidden):
+            caps = execute("capabilities", {})
+            self.assertTrue(next(row for row in caps["methods"] if row["method"] == "release.version.observe")["available"])
             self.assertTrue(all(not row["available"] for row in caps["actions"]))
 
     def test_only_saved_source_and_selected_normalized_values_are_returned(self):
