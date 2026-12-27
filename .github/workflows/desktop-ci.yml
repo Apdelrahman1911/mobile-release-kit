@@ -494,10 +494,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${JAVA_HOME:-}" ]; then
-            export PATH="$(cygpath -u "$JAVA_HOME")/bin:$PATH"
+            java_bin="$(cygpath -u "$JAVA_HOME")/bin"
+            export PATH="$java_bin:$PATH"
           elif [ -n "${JAVA_HOME_17_X64:-}" ]; then
             export JAVA_HOME="$JAVA_HOME_17_X64"
-            export PATH="$(cygpath -u "$JAVA_HOME")/bin:$PATH"
+            java_bin="$(cygpath -u "$JAVA_HOME")/bin"
+            export PATH="$java_bin:$PATH"
           fi
           for tool in java javac jar keytool jarsigner; do
             command -v "$tool" >/dev/null

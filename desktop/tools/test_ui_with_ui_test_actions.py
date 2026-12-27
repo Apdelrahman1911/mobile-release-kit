@@ -406,6 +406,8 @@ def disclosure(ui, page, selector, pattern, *tabs, section=None):
         require(ui.read("return !arguments[0].parentElement.open", summary), f"{section} started expanded")
         ui.click_element(summary)
         require(ui.read("return arguments[0].parentElement.open", summary), f"{section} stayed closed")
+        wait(lambda: ui.read("return document.querySelectorAll(arguments[0]).length > 0", selector),
+             f"{section} content did not mount")
     toggle = '.app-topbar .tech-toggle input[type=checkbox]'
     ui.element('.tech-toggle', 'Show technical details')
     for shown in (False, True, False):
