@@ -92,11 +92,8 @@ enum InstalledEditProfile {
     MetadataText(crate::runtime::MetadataTextInstalledProfile),
     ReleaseVersion(crate::runtime::ReleaseVersionInstalledProfile),
     MetadataImages(crate::runtime::MetadataImagesInstalledProfile),
-    #[allow(dead_code)] // Wired in Wave 4.1
     ProjectInitialization(crate::runtime::ProjectInitializationInstalledProfile),
-    #[allow(dead_code)] // Wired in Wave 4.1
     ProjectIdentity(crate::runtime::ProjectIdentityInstalledProfile),
-    #[allow(dead_code)] // Wired in Wave 4.1
     ArtifactInspection(crate::runtime::ArtifactInspectionInstalledProfile),
     EnvironmentDiagnostics(crate::runtime::EnvironmentDiagnosticsInstalledProfile),
     OfflinePreflight(crate::runtime::OfflinePreflightInstalledProfile),
@@ -1435,9 +1432,7 @@ impl OfflinePreflightRuntimeSlots {
 }
 
 /// Domain-fixed storage inside the original EditOwner for project initialization.
-#[allow(dead_code)] // Wired in Wave 4.1
 pub(crate) struct ProjectInitializationRuntimeSlots { inner: InstalledEditRuntimeSlots }
-#[allow(dead_code)] // Wired in Wave 4.1
 impl ProjectInitializationRuntimeSlots {
     pub(crate) fn new() -> Self { Self { inner: InstalledEditRuntimeSlots::new(InstalledEditDomain::ProjectInitialization) } }
     pub(crate) fn inspect_once(&mut self, profile: crate::runtime::ProjectInitializationInstalledProfile,
@@ -1461,9 +1456,7 @@ impl ProjectInitializationRuntimeSlots {
 }
 
 /// Domain-fixed storage inside the original EditOwner for project identity edits.
-#[allow(dead_code)] // Wired in Wave 4.1
 pub(crate) struct ProjectIdentityRuntimeSlots { inner: InstalledEditRuntimeSlots }
-#[allow(dead_code)] // Wired in Wave 4.1
 impl ProjectIdentityRuntimeSlots {
     pub(crate) fn new() -> Self { Self { inner: InstalledEditRuntimeSlots::new(InstalledEditDomain::ProjectIdentity) } }
     pub(crate) fn inspect_once(&mut self, profile: crate::runtime::ProjectIdentityInstalledProfile,
@@ -1487,15 +1480,14 @@ impl ProjectIdentityRuntimeSlots {
 }
 
 /// Domain-fixed storage inside the original diagnostics owner for artifact inspection.
-#[allow(dead_code)] // Wired in Wave 4.1
 pub(crate) struct ArtifactInspectionRuntimeSlots { inner: InstalledEditRuntimeSlots }
-#[allow(dead_code)] // Wired in Wave 4.1
 impl ArtifactInspectionRuntimeSlots {
     pub(crate) fn new() -> Self { Self { inner: InstalledEditRuntimeSlots::new(InstalledEditDomain::ArtifactInspection) } }
     pub(crate) fn inspect_once(&mut self, profile: crate::runtime::ArtifactInspectionInstalledProfile,
         end: Instant, stop: &watch::Receiver<bool>) -> Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> {
         self.inner.inspect_once(InstalledEditProfile::ArtifactInspection(profile), end, stop)
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn never_started(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ArtifactInspection).is_ok() && self.inner.never_started() }
     pub(crate) fn transfer_once(&mut self) -> AdmissionResult<()> {
         self.inner.require_domain(InstalledEditDomain::ArtifactInspection)?; self.inner.transfer_once()

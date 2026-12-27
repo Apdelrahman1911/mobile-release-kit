@@ -141,7 +141,6 @@ impl PassiveInstalledProfile {
         if !selected { return Err(unavailable()); }
         windows_version::VersionSpec::compiled()
     }
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn is_normal(&self) -> bool { self.selection == windows_version::Selection::Normal }
     fn permits(&self, method: &str) -> bool { self.selection.permits(method) }
 }
@@ -1909,7 +1908,6 @@ impl RuntimeConfig {
         originals.inspect_once(profile, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_configuration_installed(&self, originals: &mut crate::installed_runtime_windows::ConfigurationRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -1936,13 +1934,11 @@ impl RuntimeConfig {
         Ok(ProjectIdentityInstalledProfile { _private: () })
     }
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-    #[cfg_attr(target_os = "linux", allow(dead_code))] // Wired in Wave 4.1
     pub(crate) fn resolve_project_identity_installed(&self, originals: &mut crate::installed_runtime::ProjectIdentityRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.project_identity_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_project_identity_installed(&self, originals: &mut crate::installed_runtime_windows::ProjectIdentityRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -1969,13 +1965,11 @@ impl RuntimeConfig {
         Ok(ProjectInitializationInstalledProfile { _private: () })
     }
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-    #[cfg_attr(target_os = "linux", allow(dead_code))] // Wired in Wave 4.1
     pub(crate) fn resolve_project_initialization_installed(&self, originals: &mut crate::installed_runtime::ProjectInitializationRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.project_initialization_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_project_initialization_installed(&self, originals: &mut crate::installed_runtime_windows::ProjectInitializationRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -2011,7 +2005,6 @@ impl RuntimeConfig {
         originals.inspect_once(self.github_workflow_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_github_workflow_installed(&self, originals: &mut crate::installed_runtime_windows::GitHubWorkflowRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -2299,7 +2292,6 @@ impl RuntimeConfig {
         originals.inspect_once(self.metadata_text_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_metadata_text_installed(&self, originals: &mut crate::installed_runtime_windows::MetadataTextRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -2334,7 +2326,6 @@ impl RuntimeConfig {
         originals.inspect_once(self.release_version_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_release_version_installed(&self, originals: &mut crate::installed_runtime_windows::ReleaseVersionRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -2371,7 +2362,6 @@ impl RuntimeConfig {
         originals.inspect_once(self.metadata_images_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_metadata_images_installed(&self, originals: &mut crate::installed_runtime_windows::MetadataImagesRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -2425,7 +2415,6 @@ impl RuntimeConfig {
         originals.inspect_once(self.environment_diagnostics_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_environment_diagnostics_installed(&self, originals: &mut crate::installed_runtime_windows::EnvironmentDiagnosticsRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -2457,7 +2446,6 @@ impl RuntimeConfig {
         originals.inspect_once(self.offline_preflight_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_offline_preflight_installed(&self, originals: &mut crate::installed_runtime_windows::OfflinePreflightRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
@@ -2584,13 +2572,11 @@ impl RuntimeConfig {
         originals.inspect_once(ArtifactInspectionInstalledProfile{_private:()},end,stop)
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_artifact_inspection_installed(&self, originals:&mut crate::installed_runtime::ArtifactInspectionRuntimeSlots,
         end:Instant,stop:&tokio::sync::watch::Receiver<bool>)->Result<VerifiedRuntime,BridgeError>{
         originals.inspect_once(self.artifact_inspection_installed_profile()?,end,stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_artifact_inspection_installed(&self, originals:&mut crate::installed_runtime_windows::ArtifactInspectionRuntimeSlots,
         end:Instant,stop:&tokio::sync::watch::Receiver<bool>)->Result<VerifiedRuntime,BridgeError>{
         originals.inspect_once(self.windows_normal_installed_profile()?,end,stop)
@@ -2622,7 +2608,6 @@ impl RuntimeConfig {
         originals.inspect_once(self.project_recovery_installed_profile()?, end, stop)
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-    #[allow(dead_code)] // Wired in Wave 4.1
     pub(crate) fn resolve_project_recovery_installed(&self, originals: &mut crate::installed_runtime_windows::ProjectRecoveryRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
