@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createNativeApi } from '../src/bridge.ts';
 import { previewApi } from '../src/preview.ts';
-import { EnvironmentDiagnosticsController, diagnosticsOwnerReason } from '../src/environmentDiagnosticsController.ts';
+import { EnvironmentDiagnosticsController, diagnosticsAvailabilityText, diagnosticsOwnerReason } from '../src/environmentDiagnosticsController.ts';
 import { selectionDiagnosticGuidance } from '../src/environmentDiagnosticsGuidance.ts';
 import { diagnosticsProjectionProgress, diagnosticsStatusProgress, ENVIRONMENT_DIAGNOSTICS_EVENT,
   environmentDiagnosticsError, environmentDiagnosticsRequestFits, parseEnvironmentDiagnosticsStatus } from '../src/environmentDiagnosticsProtocol.ts';
@@ -583,4 +583,12 @@ test('a display exception cannot latch a diagnostics status read', async () => {
   try { await h.controller.checkStatus(); } finally { off(); }
   assert.equal(h.controller.startReason(), null);
   h.controller.dispose();
+});
+
+test('unsupported-platform diagnostics copy stays neutral across desktop platforms', () => {
+  assert.equal(
+    diagnosticsAvailabilityText['unsupported-platform'],
+    'Build-tool diagnostics are unavailable in this desktop runtime profile.',
+  );
+  assert.doesNotMatch(diagnosticsAvailabilityText['unsupported-platform'], /Windows and other unsupported|host profile/i);
 });

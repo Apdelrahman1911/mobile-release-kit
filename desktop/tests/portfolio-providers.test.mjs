@@ -9,6 +9,7 @@ import {
 } from '../src/storeConsole/portfolioProviders.ts';
 import { PlayDashboardController } from '../src/storeConsole/playController.ts';
 import { UnifiedStoreController } from '../src/storeConsole/unifiedStore.ts';
+import { portfolioStatus, statusTone } from '../src/components/store-console/appleStoreDashboardHelpers.ts';
 
 const APPLE_A = '111';
 const APPLE_B = '222';
@@ -646,4 +647,13 @@ test('invalid or unscoped package entries are skipped without inventing records'
   assert.match(source.warnings.join(' '), /invalid/);
   assert.match(source.warnings.join(' '), /not configured/);
   assert.equal(play.calls.length, 0);
+});
+
+test('Apple portfolio status helper stays neutral when no app or version is loaded', () => {
+  assert.equal(portfolioStatus(null, []), 'No app selected');
+  assert.equal(statusTone(portfolioStatus(null, [])), 'neutral');
+  assert.equal(portfolioStatus({ id: '1' }, []), 'Not loaded');
+  assert.equal(statusTone(portfolioStatus({ id: '1' }, [])), 'neutral');
+  assert.equal(portfolioStatus({ id: '1', appStoreState: 'READY_FOR_SALE' }, []), 'Ready for sale');
+  assert.equal(statusTone(portfolioStatus({ id: '1', appStoreState: 'READY_FOR_SALE' }, [])), 'positive');
 });

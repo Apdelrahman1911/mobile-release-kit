@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import type {AgentIOSArchivePermission} from '../agentIOSArchive.ts';
 import type {IOSArchiveController, IOSArchiveState} from '../iosArchive.ts';
+import {ProgressiveDisclosure} from './ProgressiveDisclosure.tsx';
 
 /** One view of the App-owned iOS permission, not a second executor/queue. */
 export function AgentIOSRecoveryAccess({controller, state, permission}: {
@@ -16,8 +17,9 @@ export function AgentIOSRecoveryAccess({controller, state, permission}: {
       permission.acknowledge(false); permission.syncContext();
     }
   };
-  return <details className="session-review">
-    <summary>Advanced: delegate one local iOS recovery action</summary>
+  const needsAttention = Boolean(pending || accessState.access?.enabled || accessState.message);
+  return <ProgressiveDisclosure title="Advanced: delegate one local iOS recovery action" needsAttention={needsAttention}>
+    <div className="session-review">
     <p>The same CLI and Desktop owner can inspect local state, or restore only a session offered by that original inspection. This does not build, sign, contact a Store, force cleanup or accept a session supplied by the CLI.</p>
     <div className="button-row">
       {(['inspect','account','project'] as const).map(action=>{
@@ -50,5 +52,6 @@ export function AgentIOSRecoveryAccess({controller, state, permission}: {
     <p>After a CLI inspection finishes, leave Inspect selected and Check permission for its actual caller/history acknowledgement before choosing restoration. After restoration, inspect again. Android, iOS builds and local recovery share the same finite permission/inbox; this adds no headless or forced-recovery mode.</p>
     {selected&&controller.agentRecoveryReason(selected.action,receipt)&&<p className="review-caution">{controller.agentRecoveryReason(selected.action,receipt)}</p>}
     {accessState.message&&<p className="review-caution" role="status">{accessState.message}</p>}
-  </details>;
+    </div>
+  </ProgressiveDisclosure>;
 }

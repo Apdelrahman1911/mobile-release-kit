@@ -1,5 +1,5 @@
 // Compact DATA only. Full draft and four-file before/after review stay with
-// the genuine main-Webview WorkflowEdit owner. This installed facet is macOS-only.
+// the genuine main-Webview WorkflowEdit owner on installed desktop runtimes.
 import { copyBoundedComparisonData } from './offlinePreflightProtocol.ts';
 import { workflowEditRequestFits, parseGitHubWorkflowEditStatus } from './githubWorkflowEditProtocol.ts';
 import { GITHUB_WORKFLOWS } from './githubSetupProtocol.ts';

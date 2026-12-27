@@ -44,6 +44,7 @@ import {
   mediaImages,
   mediaPreviews,
   metricRows,
+  portfolioStatus,
   priceRows,
   pricingCoverage,
   reviewAnswered,
@@ -818,6 +819,8 @@ test('dashboard SSR renders the portfolio selector, seven tabs, review controls 
   const dialog = render(h.controller);
   assert.match(dialog, /role="dialog"/);
   assert.match(dialog, /aria-modal="true"/);
+  assert.match(dialog, /aria-label="Close review approval"[^>]*><svg\b/);
+  assert.doesNotMatch(dialog, /aria-label="Close review approval"[^>]*>×/);
   assert.match(dialog, /Review response before publishing/);
   assert.match(dialog, /Approve publish/);
   assert.match(dialog, /type="checkbox"/);
@@ -967,10 +970,36 @@ test('dashboard SSR covers skeleton, empty and error states without invoking Tau
   const errorHarness = harness(() => failure('unauthorized', 'Sign in again.'));
   await errorHarness.controller.load('apps');
   const error = render(errorHarness.controller);
-  assert.match(error, /role="alert"/);
+  assert.equal((error.match(/role="alert"/g) ?? []).length, 1, 'only one alert renders when no app is selected');
   assert.match(error, /Sign in again/);
   assert.match(error, /unauthorized/);
   assert.match(error, /Retry/);
+  assert.match(error, /asc-badge--neutral">No app selected<\/span>/);
+  assert.doesNotMatch(error, /Status unavailable/);
+  assert.doesNotMatch(error, /asc-badge--danger/);
+});
+
+test('cold-mount ASC unavailable state shows one calm setup status and neutral badge without alerts', async () => {
+  assert.equal(portfolioStatus(null, []), 'No app selected');
+  assert.equal(statusTone(portfolioStatus(null, [])), 'neutral');
+  assert.equal(portfolioStatus({ id: '1' }, []), 'Not loaded');
+  assert.equal(statusTone(portfolioStatus({ id: '1' }, [])), 'neutral');
+
+  for (const code of ['asc_dashboard_unavailable', 'runtime-unavailable']) {
+    const coldHarness = harness(() => failure(code, 'The App Store Connect dashboard runtime or credential is unavailable.'));
+    await coldHarness.controller.load('apps');
+    const html = render(coldHarness.controller);
+    assert.equal((html.match(/role="alert"/g) ?? []).length, 0, `${code} must not render role="alert" on cold mount`);
+    assert.match(html, /role="status"/);
+    assert.match(html, /Signing &amp; accounts/);
+    assert.match(html, /\.p8/);
+    assert.match(html, /Key ID/);
+    assert.match(html, /Issuer ID/);
+    assert.match(html, /Retry/);
+    assert.match(html, /asc-badge--neutral">No app selected<\/span>/);
+    assert.doesNotMatch(html, /Status unavailable/);
+    assert.doesNotMatch(html, /asc-badge--danger/);
+  }
 });
 
 test('scoped dashboard CSS uses semantic variables and avoids global theme selectors', () => {
