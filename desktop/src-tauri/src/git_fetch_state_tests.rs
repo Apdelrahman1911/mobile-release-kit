@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 fn project(n: u8) -> ProjectBinding {
     ProjectBinding {
         project_id: crate::service_protocol::Id::parse(&format!("{n:032x}")).unwrap(),
-        canonical_root: "/inert/project".into(),
+        canonical_root: crate::test_absolute_path!("/inert/project").into(),
         device: 1,
         inode: 2,
     }

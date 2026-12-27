@@ -538,7 +538,11 @@ mod tests {
         facts.accepted = true; facts.accepted_at = Some(Instant::now());
         facts.destroyed = true; facts.close_queued = true; facts.close_ack = true;
         facts.release_queued = true; facts.released = true;
-        facts.selected = Some(path.into());
+        #[cfg(windows)]
+        let selected = PathBuf::from(format!("C:{}", path.replace('/', "\\")));
+        #[cfg(not(windows))]
+        let selected = PathBuf::from(path);
+        facts.selected = Some(selected);
     }
 
     #[test]

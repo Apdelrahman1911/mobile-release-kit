@@ -16,7 +16,7 @@ pub(in crate::apple_provisioning_journal) fn intent() -> BundleRegistrationInten
         provenance: NativeProvenance {
             project_binding: ProjectBinding {
                 project_id: Id::parse(&"2".repeat(32)).unwrap(),
-                canonical_root: "/synthetic/reference-only".into(),
+                canonical_root: crate::test_absolute_path!("/synthetic/reference-only").into(),
                 device: 202,
                 inode: 101,
             },
@@ -24,7 +24,7 @@ pub(in crate::apple_provisioning_journal) fn intent() -> BundleRegistrationInten
             owner_generation: Id::parse(&"5".repeat(32)).unwrap(),
             registration_generation: 1,
             registered_root: RegisteredRootData {
-                path: "/synthetic/reference-only".into(),
+                path: crate::test_absolute_path!("/synthetic/reference-only").into(),
                 device: 202,
                 inode: 101,
                 mode: 0o40755,
@@ -134,17 +134,23 @@ fn fixed_bundle_plan_matches_actual_python_ascii_hash_vector() {
 
 #[cfg(windows)]
 #[test]
-fn native_provisioning_journal_refuses_both_rooted_and_drive_qualified_windows_shapes() {
+fn native_provisioning_journal_accepts_drive_qualified_and_refuses_unrooted_or_unc_windows_shapes() {
     let mut intent = intent();
-    assert!(!Path::new(&intent.provenance.registered_root.path).is_absolute());
-    assert!(intent.validate().is_err());
+    assert!(Path::new(&intent.provenance.registered_root.path).is_absolute());
+    intent.validate().unwrap();
 
-    let absolute = crate::test_absolute_path!("/synthetic/reference-only");
-    assert!(Path::new(absolute).is_absolute());
-    intent.provenance.registered_root.path = absolute.into();
-    intent.provenance.project_binding.canonical_root = absolute.into();
-    assert!(!intent.provenance.valid());
-    assert!(intent.validate().is_err());
+    for bad in [
+        "/synthetic/reference-only",
+        r"\\server\share\reference-only",
+        r"\\?\C:\synthetic\reference-only",
+        r"C:\synthetic\..\escape",
+        r"C:\synthetic\ads:stream",
+    ] {
+        intent.provenance.registered_root.path = bad.into();
+        intent.provenance.project_binding.canonical_root = bad.into();
+        assert!(!intent.provenance.valid(), "{bad}");
+        assert!(intent.validate().is_err(), "{bad}");
+    }
 }
 
 #[test]

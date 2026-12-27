@@ -3,7 +3,7 @@ use super::*;
 use crate::{asset_session::DocumentBinding,bridge::DesktopBridge};
 #[test]
 fn git_local_publisher_host_wait_does_not_hold_document_status_or_stop() {
-    let bridge=Arc::new(DesktopBridge::new("/never-opened-git-local-lock-test".into()));
+    let bridge=Arc::new(DesktopBridge::new(crate::test_absolute_path!("/never-opened-git-local-lock-test").into()));
     let document=DocumentBinding::new(bridge.clone());
     let host=bridge.application_service.clone();
     let (entered,arrived)=std::sync::mpsc::sync_channel(1);
@@ -42,11 +42,21 @@ fn git_local_publisher_host_wait_does_not_hold_document_status_or_stop() {
 // Store creation and positive NativeStateReady are deliberately never run.
 fn unopened_ticket()->(ApplicationHost,Arc<NativeStateTicket>,NativeProject) {
     let host=ApplicationHost::new();
-    let project=NativeProject {runtime_id:"project-1".into(),canonical_root:"/unopened-git-local-project".into(),
+    #[cfg(windows)]
+    let (project_path, state_path) = (
+        std::path::PathBuf::from(r"C:\unopened-git-local-project"),
+        Path::new(r"C:\unopened-git-local-state\dev.mobile-release-kit.desktop"),
+    );
+    #[cfg(not(windows))]
+    let (project_path, state_path) = (
+        std::path::PathBuf::from("/unopened-git-local-project"),
+        Path::new("/unopened-git-local-state/dev.mobile-release-kit.desktop"),
+    );
+    let project=NativeProject {runtime_id:"project-1".into(),canonical_root:project_path,
         device:1,inode:2,registration_generation:1,document_identity:Arc::new(()),input_revision:1};
     let root=RegisteredRoot {path:project.canonical_root.clone(),identity:asset_source::ProjectIdentity::Posix(
         asset_source::DirectoryIdentity::vault_original(1,2,0o40700,1001,1001))};
-    host.reserve_native_state_location(Path::new("/unopened-git-local-state/dev.mobile-release-kit.desktop"),&[root]).unwrap();
+    host.reserve_native_state_location(state_path,&[root]).unwrap();
     let ticket=Arc::new(host.begin_native_state_until(project.clone(),Instant::now()+Duration::from_secs(45)).unwrap());
     (host,ticket,project)
 }

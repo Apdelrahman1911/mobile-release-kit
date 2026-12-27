@@ -9,7 +9,7 @@ fn id(n: u64) -> Id {
 }
 fn root() -> asset_source::RegisteredRoot {
     asset_source::RegisteredRoot {
-        path: "/never-opened-enrollment-native-data".into(),
+        path: crate::test_absolute_path!("/never-opened-enrollment-native-data").into(),
         identity: asset_source::ProjectIdentity::Posix(
             asset_source::DirectoryIdentity::synthetic_evidence_identity(),
         ),
@@ -67,7 +67,7 @@ struct F {
 }
 impl F {
     fn new() -> Self {
-        let bridge = Arc::new(DesktopBridge::new("/never-opened-enrollment-data".into()));
+        let bridge = Arc::new(DesktopBridge::new(crate::test_absolute_path!("/never-opened-enrollment-data").into()));
         let doc = DocumentBinding::new(bridge.clone());
         bridge.edits.initial_document("main").unwrap();
         let now = Instant::now();
@@ -486,7 +486,7 @@ fn enrollment_public_reason_roster_matches_original_native_codes_not_provider_me
 ))]
 #[test]
 fn enrollment_uses_complete_actual_document_and_original_code_plus_data_admission() {
-    let bridge = Arc::new(DesktopBridge::new("/never-opened-enrollment-census".into()));
+    let bridge = Arc::new(DesktopBridge::new(crate::test_absolute_path!("/never-opened-enrollment-census").into()));
     let doc = DocumentBinding::new(bridge.clone());
     bridge.edits.initial_document("main").unwrap();
     let mut state = doc.lock();

@@ -1,7 +1,7 @@
 //! Same original journal codec, no Store or NativeUse receipt fabricated.
 use super::*;
 use crate::git_upstream_protocol::tests as data;
-fn project(n:u8)->ProjectBinding{ProjectBinding{project_id:crate::service_protocol::Id::parse(&format!("{n:032x}")).unwrap(),canonical_root:"/inert/project".into(),device:1,inode:2}}
+fn project(n:u8)->ProjectBinding{ProjectBinding{project_id:crate::service_protocol::Id::parse(&format!("{n:032x}")).unwrap(),canonical_root:crate::test_absolute_path!("/inert/project").into(),device:1,inode:2}}
 fn row(n:u8)->Row{Row::preparing(&project(n),&format!("upstream-{n}"),&wire::Review::Upstream(data::review())).unwrap()}
 #[test]
 fn schema_nine_is_only_explicit_upstream_write_and_preserves_old_rows() {

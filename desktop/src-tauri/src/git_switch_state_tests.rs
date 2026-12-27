@@ -4,7 +4,7 @@ use crate::git_switch_protocol::tests as data;
 use serde_json::json;
 
 fn project(number:u8)->ProjectBinding {ProjectBinding {project_id:crate::service_protocol::Id::parse(&format!("{number:032x}")).unwrap(),
-    canonical_root:"/inert/project".into(),device:1,inode:2}}
+    canonical_root:crate::test_absolute_path!("/inert/project").into(),device:1,inode:2}}
 fn row(number:u8)->Row {Row::preparing(&project(number),"switch-original",&wire::Review::Switch(data::review())).unwrap()}
 fn intent()->wire::Intent {wire::Intent::Switch(data::intent())}
 fn old(number:u8)->Row {Row::preparing(&project(number),"old-original",&wire::Review::Files(wire::FileReview {

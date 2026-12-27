@@ -377,7 +377,7 @@ mod tests {
     impl Fixture {
         fn for_mode(mode: apple_wire::Mode) -> Self {
             let owner = SavedCommandOwner::apple_provisioning(RuntimeConfig::packaged(
-                "/never-opened-apple-prepare-runtime".into(),
+                crate::test_absolute_path!("/never-opened-apple-prepare-runtime").into(),
             ));
             let context = Input::census_context(mode);
             let selection = owner.apple_prepare_selection(&context).unwrap();
@@ -395,7 +395,7 @@ mod tests {
             let point = crate::agent_local_checks::SavedPoint {
                 project_id: id('1'),
                 runtime_id: context.project_id.clone(),
-                root: "/never-opened-apple-prepare-project".into(),
+                root: crate::test_absolute_path!("/never-opened-apple-prepare-project").into(),
                 device: 1,
                 inode: 2,
                 revision: 1,

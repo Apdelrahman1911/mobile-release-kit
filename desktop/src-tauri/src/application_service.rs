@@ -654,10 +654,40 @@ impl ApplicationService {
 
 fn valid_root(path: &Path) -> Result<&str, Error> {
     let text = path.to_str().ok_or(Error::InvalidRequest)?;
-    if !path.is_absolute() || text.len() > 4096 || text.contains('\0') || text.contains("//")
-        || path.components().any(|p| !matches!(p, Component::RootDir | Component::Normal(_)))
-        || text.split('/').any(|s| s == "." || s == "..") { return Err(Error::InvalidRequest); }
-    Ok(text)
+    if !path.is_absolute() || text.len() > 4096 || text.contains('\0') {
+        return Err(Error::InvalidRequest);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let bytes = text.as_bytes();
+        if bytes.len() < 3
+            || !bytes[0].is_ascii_alphabetic()
+            || bytes[1] != b':'
+            || !matches!(bytes[2], b'\\' | b'/')
+            || text.contains("//")
+            || text.contains("\\\\")
+            || text[2..].contains(':')
+            || text.split(['/', '\\']).any(|s| s == "." || s == "..")
+            || path.components().any(|p| match p {
+                Component::Prefix(prefix) => !matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+                Component::RootDir | Component::Normal(_) => false,
+                _ => true,
+            })
+        {
+            return Err(Error::InvalidRequest);
+        }
+        Ok(text)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if text.contains("//")
+            || path.components().any(|p| !matches!(p, Component::RootDir | Component::Normal(_)))
+            || text.split('/').any(|s| s == "." || s == "..")
+        {
+            return Err(Error::InvalidRequest);
+        }
+        Ok(text)
+    }
 }
 fn view(state: &State, project: &ProjectRecord) -> p::ProjectObservation {
     p::ProjectObservation { project_id: project.binding.project_id.clone(), registered_in_current_host: state.runtime_aliases.values().any(|id| id == &project.binding.project_id),

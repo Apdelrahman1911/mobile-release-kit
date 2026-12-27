@@ -103,7 +103,7 @@ fn account_gate_covers_other_projects_and_rotated_record_contexts() {
     changed.context.credential_record_id = "rotated-record".into();
     changed.context.credential_revision = 2;
     changed.provenance.project_binding.project_id = Id::parse(&"7".repeat(32)).unwrap();
-    changed.provenance.project_binding.canonical_root = "/synthetic/other-project".into();
+    changed.provenance.project_binding.canonical_root = crate::test_absolute_path!("/synthetic/other-project").into();
     changed.provenance.project_binding.inode = 303;
     changed.provenance.registered_root.path =
         changed.provenance.project_binding.canonical_root.clone();

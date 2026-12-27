@@ -147,13 +147,25 @@ pub(crate) struct Source {
 }
 impl Source {
     fn valid(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        let root_ok = {
+            let bytes = self.canonical_root.as_bytes();
+            bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'\\' | b'/')
+                && !self.canonical_root[2..].contains(':')
+                && std::path::Path::new(&self.canonical_root).is_absolute()
+        };
+        #[cfg(not(target_os = "windows"))]
+        let root_ok = self.canonical_root.starts_with('/');
         !self.runtime_id.is_empty()
             && self.runtime_id.len() <= 64
             && self
                 .runtime_id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            && self.canonical_root.starts_with('/')
+            && root_ok
             && self.canonical_root.len() <= 4096
             && !self.canonical_root.contains('\0')
             && self.inode != 0

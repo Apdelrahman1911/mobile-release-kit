@@ -16,7 +16,7 @@ fn links(document: &Arc<()>) -> (Arc<requests::NativeLink>, Arc<requests::Native
     let scope = Arc::new(requests::NativeScope {
         project_id: id('c'),
         runtime_id: "project-1".into(),
-        root: "/inert/not-opened".into(),
+        root: crate::test_absolute_path!("/inert/not-opened").into(),
         device: 1,
         inode: 2,
         registration: 1,
