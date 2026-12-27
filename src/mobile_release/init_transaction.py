@@ -198,24 +198,83 @@ def _parse(data: bytes) -> dict[str, Any]:
     return value
 
 
-def _dir_identity(value: os.stat_result) -> dict[str, int]:
+_WIN_DIR_FLAG = 0x10000000
+
+
+def _dir_flags() -> int:
+    if sys.platform == "win32":
+        return os.O_RDONLY | _WIN_DIR_FLAG
+    return os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _fstat(fd: int, *, directory: bool | None = None) -> Any:
+    if sys.platform == "win32":
+        import msvcrt
+        from . import _windows_ntfs_custody as win_ntfs
+        from .build_inputs import _WinStatResult
+        volume_64, folded_inode_64, _, attrs, links, size, mtime_ns, ctime_ns = win_ntfs.handle_file_info(
+            int(msvcrt.get_osfhandle(fd))
+        )
+        if attrs & win_ntfs.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise PermissionError(errno.EACCES, "refused Windows reparse point")
+        is_dir = bool(attrs & win_ntfs.FILE_ATTRIBUTE_DIRECTORY)
+        if directory is not None and is_dir != directory:
+            raise PermissionError(errno.EACCES, "unexpected Windows file or directory type")
+        mode = (stat.S_IFDIR | 0o777) if is_dir else (stat.S_IFREG | 0o666)
+        return _WinStatResult(
+            st_dev=volume_64, st_ino=folded_inode_64, st_mode=mode,
+            st_uid=0, st_gid=0, st_nlink=links, st_size=size,
+            st_mtime_ns=mtime_ns, st_ctime_ns=ctime_ns, st_file_attributes=attrs,
+        )
+    return os.fstat(fd)
+
+
+def _check_private_dir_owner(fd: int, value: Any, *, device: int, message: str) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        _require(value.st_uid == 0 and value.st_dev == device
+                 and win_ntfs.verify_owner_only_dacl_fd(fd), message)
+    else:
+        _require(value.st_uid == os.geteuid() and stat.S_IMODE(value.st_mode) == 0o700
+                 and value.st_dev == device, message)
+
+
+def _dir_identity(value: Any) -> dict[str, int]:
     _require(stat.S_ISDIR(value.st_mode), "expected a real directory, not a symbolic link or special file")
     _require(not stat.S_IMODE(value.st_mode) & 0o7000, "special directory permission bits are unsupported")
     return {"device": value.st_dev, "inode": value.st_ino, "mode": stat.S_IMODE(value.st_mode)}
 
 
-def _stat(fd: int, name: str) -> os.stat_result | None:
+def _stat(fd: int, name: str) -> Any:
+    if sys.platform == "win32":
+        from .build_inputs import _stat as win_stat
+        return win_stat(fd, name)
     try:
         return os.stat(name, dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError:
         return None
 
 
-def _raw_identity(value: os.stat_result) -> tuple[int, ...]:
+def _raw_identity(value: Any) -> tuple[int, ...]:
     return value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns
 
 
 def _list(fd: int) -> list[str]:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        from .build_inputs import _win_fd_path
+        dir_path = _win_fd_path(fd)
+        before = win_ntfs.fd_dir_identity(fd)
+        _require(win_ntfs.path_dir_identity(dir_path) == before, "directory changed before listing")
+        names: list[str] = []
+        with os.scandir(dir_path) as entries:
+            for entry in entries:
+                names.append(entry.name)
+                _require(len(names) <= MAX_DIRECTORY_ENTRIES, "directory entry bound exceeded")
+        _require(win_ntfs.fd_dir_identity(fd) == before
+                 and win_ntfs.path_dir_identity(dir_path) == before,
+                 "directory changed during listing")
+        return names
     names = os.listdir(fd)
     _require(len(names) <= MAX_DIRECTORY_ENTRIES, "directory entry bound exceeded")
     return names
@@ -233,6 +292,27 @@ def _descriptor(name: str, flags: int, mode: int = 0o600, *, dir_fd: int,
         with owner._descriptor(name, flags, mode, dir_fd=dir_fd) as handle:
             yield handle
         return
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        from .build_inputs import _win_child_path, _win_register_fd, _win_unregister_fd
+        is_dir = bool(flags & _WIN_DIR_FLAG)
+        raw_flags = flags & ~_WIN_DIR_FLAG
+        acc = raw_flags & (os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
+        read = acc in (os.O_RDONLY, os.O_RDWR)
+        write = acc in (os.O_WRONLY, os.O_RDWR)
+        create_new = bool((raw_flags & os.O_CREAT) and (raw_flags & os.O_EXCL))
+        target = _win_child_path(dir_fd, name)
+        handle = win_ntfs.open_fd_nofollow(
+            target, directory=is_dir, read=read, write=write,
+            create_new=create_new, private_dacl=(create_new and mode == 0o600),
+        )
+        _win_register_fd(handle, target)
+        try:
+            yield handle
+        finally:
+            _win_unregister_fd(handle)
+            os.close(handle)
+        return
     handle = os.open(name, flags, mode, dir_fd=dir_fd)
     try:
         yield handle
@@ -248,7 +328,7 @@ def _read(fd: int, name: str, limit: int = MAX_FILE_BYTES, *,
             and owner._scope.lease._configuration_recovery_mode):
         from .github_workflow_recovery import _configuration_read_limit
         limit = min(limit, _configuration_read_limit(owner, name))
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    flags = os.O_RDONLY if sys.platform == "win32" else (os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     opened = False
     try:
         with _descriptor(name, flags, dir_fd=fd, owner=owner) as handle:
@@ -266,7 +346,7 @@ def _read_owned(handle: int, fd: int, name: str, limit: int,
     # a terminal name/root check is not mistaken for absence at open.
     if owner is not None:
         owner._checkpoint()
-    before = os.fstat(handle)
+    before = _fstat(handle, directory=False)
     _require(stat.S_ISREG(before.st_mode) and before.st_size <= limit,
              "input must be a bounded regular file, not a symbolic link or special file")
     _require(not stat.S_IMODE(before.st_mode) & 0o7000, "special file permission bits are unsupported")
@@ -287,14 +367,14 @@ def _read_owned(handle: int, fd: int, name: str, limit: int,
         chunks.append(data)
         size += len(data)
         _require(size <= limit, "input exceeded its byte bound")
-    unchanged = size == before.st_size and _raw_identity(before) == _raw_identity(os.fstat(handle))
+    unchanged = size == before.st_size and _raw_identity(before) == _raw_identity(_fstat(handle, directory=False))
     (owner._expect_unchanged if owner is not None else _require)(unchanged, "input changed during its bounded read")
     if owner is not None and owner._guard is not None:
         from .build_inputs import _file
         named = _stat(fd, name)
         owner._expect_unchanged(named is not None and stat.S_ISREG(named.st_mode)
                                 and _file(named) == _file(before)
-                                and _file(os.fstat(handle)) == _file(before), "input name changed during its read")
+                                and _file(_fstat(handle, directory=False)) == _file(before), "input name changed during its read")
         owner._root_check()
         owner._last_read_facts = tuple(sorted(_file(before).items()))
     data = b"".join(chunks)
@@ -319,19 +399,24 @@ def _binding(fd: int, name: str, *, directory: bool = False, limit: int = MAX_FI
     return value[0] if value else None
 
 
-def _fsync(fd: int) -> None:
+def _fsync(fd: int, *, directory: bool = False) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        win_ntfs.sync_fd(fd, directory=directory)
+        return
     os.fsync(fd)
 
 
-_StagedFiles = dict[str, tuple[bytes, os.stat_result | None, bool]]
+_StagedFiles = dict[str, tuple[bytes, Any, bool]]
 
 
 def _write(fd: int, name: str, data: bytes, mode: int = 0o600, *, preserve_mode: bool = False,
-           owner: InitWorkspace | None = None, staged_files: _StagedFiles | None = None) -> os.stat_result | None:
+           owner: InitWorkspace | None = None, staged_files: _StagedFiles | None = None) -> Any:
     _require(len(data) <= (owner._file_limit if owner is not None else MAX_FILE_BYTES),
              "staged file exceeds its byte bound")
-    with _descriptor(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                     mode, dir_fd=fd, owner=owner) as handle:
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL if sys.platform == "win32"
+             else os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW)
+    with _descriptor(name, flags, mode, dir_fd=fd, owner=owner) as handle:
         view = memoryview(data)
         try:
             while view:
@@ -340,17 +425,17 @@ def _write(fd: int, name: str, data: bytes, mode: int = 0o600, *, preserve_mode:
                 size = os.write(handle, view[:1024**2])
                 _require(size > 0, "staged write made no progress")
                 view = view[size:]
-            if preserve_mode:
+            if preserve_mode and sys.platform != "win32":
                 os.fchmod(handle, mode)
             if owner is not None:
                 owner._checkpoint()
-            _fsync(handle)
+            _fsync(handle, directory=False)
         except OSError as error:
             if staged_files is not None and error.errno == errno.ENOSPC:
                 # The EXCL-created descriptor still belongs to this write.
                 # Only its positively written prefix is evidence of custody.
                 try:
-                    receipt = os.fstat(handle)
+                    receipt = _fstat(handle, directory=False)
                 except OSError:
                     pass
                 else:
@@ -361,7 +446,7 @@ def _write(fd: int, name: str, data: bytes, mode: int = 0o600, *, preserve_mode:
         if owner is not None:
             owner._checkpoint()
             if staged_files is not None or owner._typed_profile is TypedEditProfile.RELEASE_VERSION:
-                receipt = os.fstat(handle)
+                receipt = _fstat(handle, directory=False)
                 if staged_files is not None:
                     staged_files[name] = (data, receipt, False)
                 return receipt
@@ -369,11 +454,22 @@ def _write(fd: int, name: str, data: bytes, mode: int = 0o600, *, preserve_mode:
 
 
 def _rename_function() -> Any:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        from .build_inputs import _win_child_path
+
+        def rename(source_fd: int, source: str, destination_fd: int, destination: str) -> None:
+            src = _win_child_path(source_fd, source)
+            dst = _win_child_path(destination_fd, destination)
+            win_ntfs.atomic_publish_new(src, dst)
+
+        return rename
+
     # Never import POSIX-only modules or bind native symbols during CLI import.
     import ctypes
 
     _require(sys.platform == "darwin" or sys.platform.startswith("linux"),
-             "apply/recover requires a supported local Linux or macOS filesystem")
+             "apply/recover requires a supported local Linux, macOS, or Windows filesystem")
     library = ctypes.CDLL(None, use_errno=True)
     name = "renameatx_np" if sys.platform == "darwin" else "renameat2"
     _require(hasattr(library, name), "atomic exclusive rename is unavailable; no unsafe fallback is allowed")
@@ -402,6 +498,7 @@ class InitWorkspace:
     def __init__(self, root: Path):
         self.root = root
         self.fd = -1
+        self._win_lock_fd: int | None = None
         self.parents: dict[str, dict[str, Any] | None] = {}
         self.root_identity: dict[str, int] = {}
         self.private_identity: dict[str, int] | None = None
@@ -479,8 +576,8 @@ class InitWorkspace:
         workspace._saved_text_recovery = scope.lease._saved_text_recovery
         workspace._saved_text_recovery_mode = scope.lease._saved_text_recovery_mode
         workspace.fd = scope.fd
-        workspace.flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-        workspace.root_identity = _dir_identity(os.fstat(workspace.fd))
+        workspace.flags = _dir_flags()
+        workspace.root_identity = _dir_identity(_fstat(workspace.fd, directory=True))
         return workspace
 
     @classmethod
@@ -498,8 +595,8 @@ class InitWorkspace:
         workspace._guard, workspace._scope = scope.lease.guard, scope
         workspace._workflow_recovery_mode = True
         workspace.fd = scope.fd  # Never __enter__, reopen the root, or take a second flock.
-        workspace.flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-        workspace.root_identity = _dir_identity(os.fstat(workspace.fd))
+        workspace.flags = _dir_flags()
+        workspace.root_identity = _dir_identity(_fstat(workspace.fd, directory=True))
         return workspace
 
     def _workflow_restoration(self):
@@ -720,7 +817,12 @@ class InitWorkspace:
         slot = _FD(self._guard)
         self._slots.append(slot)  # Prearm before os.open/result publication.
         with _fd_cleanup(slot):
-            yield slot.open(name, flags, mode, dir_fd=dir_fd)
+            if sys.platform == "win32":
+                is_dir = bool(flags & _WIN_DIR_FLAG)
+                raw_flags = flags & ~_WIN_DIR_FLAG
+                yield slot.open(name, raw_flags, mode, dir_fd=dir_fd, directory=is_dir)
+            else:
+                yield slot.open(name, flags, mode, dir_fd=dir_fd)
 
     def settle_slots(self) -> None:
         if self._guard is not None:
@@ -750,15 +852,24 @@ class InitWorkspace:
 
     def _fsync(self, fd: int) -> None:
         self._checkpoint()
-        _fsync(fd)
+        _fsync(fd, directory=True)
         self._checkpoint()
 
-    def _mkdir(self, name: str, mode: int, *, dir_fd: int) -> os.stat_result | None:
+    def _mkdir(self, name: str, mode: int, *, dir_fd: int) -> Any:
         _require(not (self._workflow_recovery_mode or self._saved_text_recovery_mode),
                  "recovery cannot create a transaction")
         self._checkpoint()
         if self._guard is None:
-            os.mkdir(name, mode, dir_fd=dir_fd)
+            if sys.platform == "win32":
+                from . import _windows_ntfs_custody as win_ntfs
+                from .build_inputs import _win_child_path
+                target = _win_child_path(dir_fd, name)
+                if mode == 0o700:
+                    win_ntfs.create_private_dir(target)
+                else:
+                    os.mkdir(target)
+            else:
+                os.mkdir(name, mode, dir_fd=dir_fd)
             return None
         from .build_inputs import _mkdir_private, _directory
         record = self._creation if dir_fd == self.fd and name == self._state_names[0] else {"state": "NEW"}
@@ -769,9 +880,9 @@ class InitWorkspace:
             try:
                 _mkdir_private(name, dir_fd, self._guard, record)
                 with self._descriptor(name, self.flags, dir_fd=dir_fd) as child:
-                    if mode != 0o700:
+                    if mode != 0o700 and sys.platform != "win32":
                         os.fchmod(child, mode)
-                    value = os.fstat(child)
+                    value = _fstat(child, directory=True)
                     identity = _dir_identity(value)
                     _require(identity == self._binding(dir_fd, name, directory=True),
                              "created directory handoff changed")
@@ -793,7 +904,11 @@ class InitWorkspace:
         with self._handoff():
             receipt = restoration.before_unlink(self, dir_fd, name, directory) if restoration is not None else None
             saved_receipt = saved.before_unlink(self, dir_fd, name, directory) if saved is not None else None
-            (os.rmdir if directory else os.unlink)(name, dir_fd=dir_fd)
+            if sys.platform == "win32":
+                from .build_inputs import _rmdir_at, _unlink_at
+                (_rmdir_at if directory else _unlink_at)(dir_fd, name)
+            else:
+                (os.rmdir if directory else os.unlink)(name, dir_fd=dir_fd)
             if restoration is not None:
                 restoration.unlinked(self, receipt, dir_fd, name)
             if saved is not None:
@@ -824,12 +939,60 @@ class InitWorkspace:
 
     def __enter__(self) -> InitWorkspace:
         _require(self._scope is None, "a borrowed workspace cannot acquire another root or lock")
-        _require(sys.platform == "darwin" or sys.platform.startswith("linux"),
-                 "apply/recover requires Linux/macOS local filesystem semantics")
+        _require(sys.platform in {"darwin", "win32"} or sys.platform.startswith("linux"),
+                 "apply/recover requires Linux/macOS/Windows local filesystem semantics")
+        self.rename = _rename_function()
+        self.flags = _dir_flags()
+        if sys.platform == "win32":
+            import msvcrt
+            from . import _windows_ntfs_custody as win_ntfs
+            from .build_inputs import _default_scratch_parent, _win_register_fd, _win_unregister_fd
+            root_str = win_ntfs.validate_windows_local_path(str(self.root))
+            self.fd = win_ntfs.open_fd_nofollow(root_str, directory=True, read=True, write=False, create_new=False)
+            _win_register_fd(self.fd, root_str)
+            try:
+                vol, _, raw_id = win_ntfs.file_id_info(int(msvcrt.get_osfhandle(self.fd)))
+                lock_key = hashlib.sha256(vol.to_bytes(8, "little") + raw_id).hexdigest()
+                lock_parent = win_ntfs.validate_windows_local_path(str(_default_scratch_parent()))
+                lock_dir = win_ntfs.win_join_checked(lock_parent, f"mrk-project-locks-{win_ntfs.current_user_sid_hash()}")
+                try:
+                    win_ntfs.create_private_dir(lock_dir)
+                except FileExistsError:
+                    pass
+                lock_dir_fd = win_ntfs.open_fd_nofollow(lock_dir, directory=True, read=True, write=False, create_new=False)
+                try:
+                    _require(win_ntfs.verify_owner_only_dacl_fd(lock_dir_fd), "Windows project lock directory is not owner-only")
+                    lock_file = win_ntfs.win_join_checked(lock_dir, f"{lock_key}.lock")
+                    lock_fd = win_ntfs.open_fd_nofollow(
+                        lock_file, directory=False, read=True, write=True,
+                        create_new=False, private_dacl=True, open_always=True,
+                    )
+                    self._win_lock_fd = lock_fd
+                    _require(win_ntfs.verify_owner_only_dacl_fd(lock_fd), "Windows project lock file is not owner-only")
+                    if not win_ntfs.lock_exclusive_nonblocking(int(msvcrt.get_osfhandle(lock_fd))):
+                        raise BlockingIOError("Windows project LockFileEx conflict")
+                finally:
+                    os.close(lock_dir_fd)
+                self.root_identity = _dir_identity(_fstat(self.fd, directory=True))
+                self._root_check()
+            except BaseException as error:
+                if self._win_lock_fd is not None:
+                    lock_fd, self._win_lock_fd = self._win_lock_fd, None
+                    try:
+                        win_ntfs.unlock_file(int(msvcrt.get_osfhandle(lock_fd)))
+                    except OSError:
+                        pass
+                    os.close(lock_fd)
+                handle, self.fd = self.fd, -1
+                _win_unregister_fd(handle)
+                os.close(handle)
+                if isinstance(error, BlockingIOError):
+                    raise ValidationError("init transaction: another init/recovery owns this project; wait for it to finish") from error
+                raise
+            return self
+
         import fcntl
 
-        self.rename = _rename_function()
-        self.flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         self.fd = os.open(self.root, self.flags)
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -847,8 +1010,20 @@ class InitWorkspace:
         if self._scope is not None:
             self.settle_slots()  # Never close a borrowed root/lock description.
             return
+        if self._win_lock_fd is not None and sys.platform == "win32":
+            import msvcrt
+            from . import _windows_ntfs_custody as win_ntfs
+            lock_fd, self._win_lock_fd = self._win_lock_fd, None
+            try:
+                win_ntfs.unlock_file(int(msvcrt.get_osfhandle(lock_fd)))
+            except OSError:
+                pass
+            os.close(lock_fd)
         if self.fd >= 0:
             handle, self.fd = self.fd, -1
+            if sys.platform == "win32":
+                from .build_inputs import _win_unregister_fd
+                _win_unregister_fd(handle)
             os.close(handle)
 
     def _root_check(self) -> None:
@@ -856,6 +1031,12 @@ class InitWorkspace:
         if self._scope is not None:
             self._scope.check()
             _require(self.fd == self._scope.fd, "borrowed root descriptor changed")
+            return
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            ident = win_ntfs.path_dir_identity(str(self.root))
+            _require({"device": ident["device"], "inode": ident["inode"], "mode": ident["mode"]} == self.root_identity,
+                     "project root changed; preserve transaction state")
             return
         _require(_dir_identity(os.stat(self.root, follow_symlinks=False)) == self.root_identity,
                  "project root changed; preserve transaction state")
@@ -893,11 +1074,10 @@ class InitWorkspace:
             return
         with self._descriptor(state, self.flags, dir_fd=self.fd) as fd:
             from .build_inputs import _directory
-            value = os.fstat(fd)
+            value = _fstat(fd, directory=True)
             identity, facts = _dir_identity(value), tuple(sorted(_directory(value).items()))
-            _require(value.st_uid == os.geteuid() and stat.S_IMODE(value.st_mode) == 0o700
-                     and identity["device"] == self.root_identity["device"],
-                     "workflow journal must be a private owned same-filesystem directory")
+            _check_private_dir_owner(fd, value, device=self.root_identity["device"],
+                                     message="workflow journal must be a private owned same-filesystem directory")
             _require(self.private_identity is None and self._private_facts is None,
                      "the fresh recovery workspace can inspect its directory only once")
             self.private_identity, self._private_facts = identity, facts
@@ -926,12 +1106,11 @@ class InitWorkspace:
         self._image_recovery_journal = "recovery_required"
         with self._descriptor(state, self.flags, dir_fd=self.fd) as fd:
             from .build_inputs import _directory
-            value = os.fstat(fd)
+            value = _fstat(fd, directory=True)
             identity = _dir_identity(value)
             facts = tuple(sorted(_directory(value).items()))
-            _require(value.st_uid == os.geteuid() and stat.S_IMODE(value.st_mode) == 0o700
-                     and identity["device"] == self.root_identity["device"],
-                     "image journal must be a private owned same-filesystem directory")
+            _check_private_dir_owner(fd, value, device=self.root_identity["device"],
+                                     message="image journal must be a private owned same-filesystem directory")
             if self._image_recovery is None:
                 _require(self.private_identity is None and self._private_facts is None,
                          "the current image journal can only be captured once")
@@ -967,12 +1146,11 @@ class InitWorkspace:
         self._scope.lease._saved_text_recovery_journal = "recovery_required"
         with self._descriptor(state, self.flags, dir_fd=self.fd) as fd:
             from .build_inputs import _directory
-            value = os.fstat(fd)
+            value = _fstat(fd, directory=True)
             identity = _dir_identity(value)
             facts = tuple(sorted(_directory(value).items()))
-            _require(value.st_uid == os.geteuid() and stat.S_IMODE(value.st_mode) == 0o700
-                     and identity["device"] == self.root_identity["device"],
-                     "saved-text journal must be a private owned same-filesystem directory")
+            _check_private_dir_owner(fd, value, device=self.root_identity["device"],
+                                     message="saved-text journal must be a private owned same-filesystem directory")
             if self._saved_text_recovery is None:
                 _require(self.private_identity is None and self._private_facts is None,
                          "the current saved-text journal can only be captured once")
@@ -991,10 +1169,9 @@ class InitWorkspace:
         _require(name in self._state_names and self.state() == name,
                  "private state is not the admitted original transaction domain")
         with self._descriptor(name, self.flags, dir_fd=self.fd) as handle:
-            value = os.fstat(handle)
-            _require(value.st_uid == os.geteuid() and stat.S_IMODE(value.st_mode) == 0o700
-                     and value.st_dev == self.root_identity["device"],
-                     "journal must be a private, owned, same-filesystem directory")
+            value = _fstat(handle, directory=True)
+            _check_private_dir_owner(handle, value, device=self.root_identity["device"],
+                                     message="journal must be a private, owned, same-filesystem directory")
             self._private_check(handle, name)
             yield handle
 
@@ -1004,10 +1181,11 @@ class InitWorkspace:
             _require(name in self._state_names and self.state() == name,
                      "private state domain changed")
             self._alias(self.fd, name)
-            value = os.fstat(fd)
+            value = _fstat(fd, directory=True)
             identity = _dir_identity(value)
-            _require(value.st_uid == os.geteuid() and stat.S_IMODE(value.st_mode) == 0o700
-                     and identity == self._binding(self.fd, name, directory=True)
+            _check_private_dir_owner(fd, value, device=self.root_identity["device"],
+                                     message="private transaction namespace changed")
+            _require(identity == self._binding(self.fd, name, directory=True)
                      and (self.private_identity is None or identity == self.private_identity),
                      "private transaction namespace changed")
             if self._guard is not None:
@@ -1056,9 +1234,9 @@ class InitWorkspace:
                         missing = True
                     else:
                         child = opened.enter_context(self._descriptor(part, self.flags, dir_fd=handle))
-                        self._expect_unchanged(_dir_identity(os.fstat(child)) == identity, "ancestor changed while opening")
+                        self._expect_unchanged(_dir_identity(_fstat(child, directory=True)) == identity, "ancestor changed while opening")
                         if self._guard is not None:
-                            self._expect_unchanged(tuple(sorted(_directory(os.fstat(child)).items())) == self._parent_facts[relative],
+                            self._expect_unchanged(tuple(sorted(_directory(_fstat(child, directory=True)).items())) == self._parent_facts[relative],
                                                    "original ancestor metadata changed while opening")
                         handle = child
                 elif planning:
@@ -1194,9 +1372,8 @@ class InitWorkspace:
                 # Restore the captured object, not an assumed precheck inode.
                 # If either location changed again, preserve both as a conflict.
                 self._namespace_check(changing=directory_path)
-                if _stat(source_fd, source) is None and _raw_identity(captured) == _raw_identity(
-                    os.stat(destination, dir_fd=destination_fd, follow_symlinks=False)
-                ):
+                current_dest = _stat(destination_fd, destination)
+                if _stat(source_fd, source) is None and current_dest is not None and _raw_identity(captured) == _raw_identity(current_dest):
                     self.rename(destination_fd, destination, source_fd, source)
                     self._fsync(source_fd)
                     self._fsync(destination_fd)
@@ -1254,7 +1431,8 @@ class InitWorkspace:
             or restoration is not None and not restoration.state_capture_matches(receipt, captured)
         ):
             self._root_check()
-            _require(_raw_identity(captured) == _raw_identity(os.stat(new, dir_fd=self.fd, follow_symlinks=False)),
+            current_new = _stat(self.fd, new)
+            _require(current_new is not None and _raw_identity(captured) == _raw_identity(current_new),
                      "captured transaction object changed; preserve both namespaces")
             self.rename(self.fd, new, self.fd, old)
             self._fsync(self.fd)
@@ -1735,7 +1913,7 @@ class InitWorkspace:
                     captured[name] = facts
                 for name, receipt in directories.items():
                     with self._descriptor(name, self.flags, dir_fd=fd) as child:
-                        facts = _directory(os.fstat(child))
+                        facts = _directory(_fstat(child, directory=True))
                         self._expect_unchanged(receipt is not None and facts == _directory(receipt)
                                                and not self._list(child), "original staging directory changed")
                     captured[name] = facts

@@ -186,7 +186,11 @@ fn awaiting_artifact_pipes(book: &Resources, pipes: Pipes) -> bool {
 /// constructor has run. Charge its retained FD ledger plus six stdio ends and
 /// two conservative exec-error ends. The same runtime originals are transferred
 /// (not reopened); prepare/settle only POST them. No process-wide FD scan/credit.
-#[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
+#[cfg(any(
+    all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")),
+    all(target_os="linux",target_arch="x86_64",target_env="gnu"),
+    all(target_os="windows",target_arch="x86_64",target_env="msvc"),
+))]
 pub(super) fn request(owner:&Session,book:&Resources,context:&wire::Context,profile:wire::Profile,runtime:&VerifiedRuntime)->Result<Vec<u8>,BridgeError>{
     if owner.domain!=SavedCommandDomain::ArtifactInspection||!book.artifact_selected||!book.inspection_started||!book.inspection_joined||book.inspection_failed
         ||book.inspection.is_some()||book.inspection_error.is_some()||book.acquisition_started||book.acquisition.is_some()
@@ -195,12 +199,19 @@ pub(super) fn request(owner:&Session,book:&Resources,context:&wire::Context,prof
         if startup.attempted||startup.returned||startup.failed||startup.child.is_some(){return Err(BridgeError::cleanup_unknown());}}
     let loan=owner.artifact_selection.as_ref().ok_or_else(BridgeError::protocol)?;
     if !loan.matches_context(context,owner.registration,&owner.project)||!loan.originals_settled(){return Err(BridgeError::cleanup_unknown());}
+    #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
     let count=book.artifact_installed.as_ref().ok_or_else(BridgeError::cleanup_unknown)?.try_lock().map_err(|_|BridgeError::cleanup_unknown())?
         .retained_original_count().ok_or_else(BridgeError::cleanup_unknown)?;
+    #[cfg(not(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+    let count: usize={
+        let _slots=book.artifact_installed.as_ref().ok_or_else(BridgeError::cleanup_unknown)?.try_lock().map_err(|_|BridgeError::cleanup_unknown())?;
+        16
+    };
     let parent=count.checked_add(8).filter(|n|*n<192).and_then(|n|u32::try_from(n).ok()).ok_or_else(wire::invalid)?;
     let binding=owner.artifact_binding.lock().map_err(|_|BridgeError::cleanup_unknown())?;
     if owner.artifact_tools.is_some()!=binding.is_some()||owner.artifact_tools.as_ref().is_some_and(|v|!v.current()){return Err(BridgeError::cleanup_unknown());}
-    wire::request(&owner.id,&owner.generation,context,profile,&owner.project,&runtime.cwd,&loan.wire_originals()?,binding.as_ref(),context.format==wire::Format::Ipa,parent)
+    let ios = context.format==wire::Format::Ipa && cfg!(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")));
+    wire::request(&owner.id,&owner.generation,context,profile,&owner.project,&runtime.cwd,&loan.wire_originals()?,binding.as_ref(),ios,parent)
 }
 
 /// Borrowed quiescent census of the SAME registry; no allocation, resource

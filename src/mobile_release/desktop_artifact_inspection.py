@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import platform as host_platform
 import re
+import secrets
 import stat
 import subprocess
 import sys
@@ -21,7 +23,7 @@ from ._desktop_artifact_inspection_control import ArtifactInspectionInput
 from ._desktop_artifact_inspection_protocol import (ArtifactInspectionRequest, CHECKS, LIMITATIONS,
     SCOPE, ProtocolError, require, validate_result)
 from ._desktop_artifact_inspection_selection import (ArtifactInspectionArtifact, ArtifactInspectionFiles,
-    ArtifactInspectionInputs, ArtifactInspectionRefused, _identity)
+    ArtifactInspectionInputs, ArtifactInspectionRefused, _identity, _identity_fd, _identity_path)
 from .artifact_inspection import (GIB, KIB, MIB, MAX_CALL_UNITS, MAX_NAMESPACE_ENTRIES,
     MAX_NAMESPACE_NAMES, PROFILE_DESCRIPTORS, PROFILE_CAPTURE, ArtifactInspectionLimitError,
     TreeEntryData, capture_quote_data, captured_bytes_data, control_quote_data, decode_budget_data,
@@ -52,7 +54,8 @@ class _ArtifactInspectionDeadline:
         operation = operation_for(self)
         require(operation is not None)
         self.check()
-        with operation.descriptor(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK) as number:
+        flags = os.O_RDONLY if sys.platform == "win32" else (os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with operation.descriptor(path, flags) as number:
             yield number
         self.check()
 
@@ -397,6 +400,455 @@ def _project_artifact_result(operation, *, aab=None, ipa=None, structure_ok: boo
         "checks": [rows[check] for check in CHECKS], "limitations": list(LIMITATIONS)}, context)
 
 
+def _linux_available_memory_bytes(*, check) -> int | None:
+    """Bounded read of /proc/meminfo (MemAvailable fallback MemFree) on Linux."""
+    check()
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = -1
+    try:
+        fd = os.open("/proc/meminfo", flags)
+        chunks = []
+        total = 0
+        while total < 64 * KIB:
+            check()
+            chunk = os.read(fd, min(8 * KIB, 64 * KIB - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    check()
+    try:
+        text = b"".join(chunks).decode("ascii", "strict")
+    except UnicodeError:
+        return None
+    available_kib = free_kib = None
+    for line in text.splitlines():
+        if line.startswith("MemAvailable:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                available_kib = int(parts[1])
+                break
+        elif line.startswith("MemFree:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                free_kib = int(parts[1])
+    kib = available_kib if available_kib is not None else free_kib
+    return None if kib is None else kib * KIB
+
+
+def _windows_available_memory_bytes(*, check) -> int | None:
+    """Query Win32 GlobalMemoryStatusEx via ctypes.WinDLL(..., use_last_error=True)."""
+    import ctypes
+    from ctypes import wintypes
+
+    check()
+    class _MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", wintypes.DWORD),
+            ("dwMemoryLoad", wintypes.DWORD),
+            ("ullTotalPhys", ctypes.c_uint64),
+            ("ullAvailPhys", ctypes.c_uint64),
+            ("ullTotalPageFile", ctypes.c_uint64),
+            ("ullAvailPageFile", ctypes.c_uint64),
+            ("ullTotalVirtual", ctypes.c_uint64),
+            ("ullAvailVirtual", ctypes.c_uint64),
+            ("ullAvailExtendedVirtual", ctypes.c_uint64),
+        ]
+
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(_MEMORYSTATUSEX)]
+        k32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+        status = _MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if not k32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        check()
+        return int(status.ullAvailPhys)
+    except OSError:
+        return None
+
+
+def _windows_free_disk_bytes(path: Path) -> int:
+    """Query Win32 GetDiskFreeSpaceExW via ctypes.WinDLL(..., use_last_error=True)."""
+    import ctypes
+    from ctypes import wintypes
+    from . import _windows_ntfs_custody as win_ntfs
+
+    validated = win_ntfs.validate_windows_local_path(str(path))
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetDiskFreeSpaceExW.argtypes = [
+        wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_uint64),
+        ctypes.POINTER(ctypes.c_uint64),
+        ctypes.POINTER(ctypes.c_uint64),
+    ]
+    k32.GetDiskFreeSpaceExW.restype = wintypes.BOOL
+    free_avail = ctypes.c_uint64(0)
+    total = ctypes.c_uint64(0)
+    total_free = ctypes.c_uint64(0)
+    if not k32.GetDiskFreeSpaceExW(
+        validated, ctypes.byref(free_avail), ctypes.byref(total), ctypes.byref(total_free)
+    ):
+        raise OSError(ctypes.get_last_error(), "GetDiskFreeSpaceExW failed")
+    return int(free_avail.value)
+
+
+class _OriginalFdStream:
+    """Non-closing read-only stream view over a held original FD (Windows ZIP preflight)."""
+    def __init__(self, fd: int, size: int, check) -> None:
+        self._fd, self._size, self._check = fd, size, check
+        self._pos = 0
+
+    def fileno(self) -> int:
+        return self._fd
+
+    def seekable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        self._check()
+        return self._pos
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self._check()
+        target = (0, self._pos, self._size)[whence] + offset
+        require(0 <= target <= self._size)
+        self._pos = target
+        return target
+
+    def read(self, amount: int = -1) -> bytes:
+        self._check()
+        remaining = self._size - self._pos
+        wanted = remaining if amount is None or amount < 0 else min(amount, remaining)
+        if wanted <= 0:
+            return b""
+        os.lseek(self._fd, self._pos, os.SEEK_SET)
+        chunks, consumed = [], 0
+        while consumed < wanted:
+            self._check()
+            chunk = os.read(self._fd, min(MIB, wanted - consumed))
+            if not chunk:
+                break
+            consumed += len(chunk)
+            self._pos += len(chunk)
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+
+class _WindowsArtifactSnapshot:
+    """Windows NTFS owner-only private copy of selected artifacts with verified disposal."""
+    _owner = None
+
+    def __init__(self, operation: ArtifactInspectionOperation) -> None:
+        self.operation = operation
+        self.deadline = operation.inspection_deadline
+        self.cancellation = operation.guard
+        self.originals = operation.artifact_paths()
+        self.bindings = dict(operation.original_bindings)
+        self.paths: dict[str, Path] = {}
+        self._file_identities: dict[Path, dict] = {}
+        self._dir_path: Path | None = None
+        self._dir_identity: dict[str, int] | None = None
+        self._directory: _Directory | None = None
+        self._closed = False
+
+    def __enter__(self) -> _WindowsArtifactSnapshot:
+        from . import _windows_ntfs_custody as win_ntfs
+        from .ios_artifacts import _File
+
+        op = self.operation
+        op.checkpoint()
+        require(op._preflight_complete and op._scratch_parent is not None and op.snapshot is None)
+        op._scratch_parent.check()
+        dir_path = op._scratch_parent.path / f"mobile-release-artifact-snap-{secrets.token_hex(12)}"
+        win_ntfs.create_private_dir(str(dir_path))
+        self._dir_path = dir_path
+        directory = _Directory(dir_path, op.guard, system_root_aliases=True, edit_checkpoints=True)
+        self._directory = directory
+        try:
+            directory.acquire()
+            require(win_ntfs.verify_owner_only_dacl_fd(directory.fd))
+            self._dir_identity = win_ntfs.fd_dir_identity(directory.fd)
+            for name, src_path in self.originals.items():
+                original = op.files.source_at(src_path)
+                require(original is not None and original.kind == "file")
+                expected_binding = self.bindings[name]
+                require(type(expected_binding) is _File)
+                dst_name = f"{name}.bin"
+                dst_path = dir_path / dst_name
+                slot = _FD(op.guard)
+                with _fd_cleanup(slot):
+                    dst_fd = slot.open(
+                        dst_name,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                        dir_fd=directory.fd,
+                        private_dacl=True,
+                    )
+                    with original.root() as src_fd:
+                        digest, count = hashlib.sha256(), 0
+                        while count < expected_binding.size:
+                            op.inspection_deadline.check()
+                            chunk = os.read(src_fd, min(MIB, expected_binding.size - count))
+                            if not chunk:
+                                raise ArtifactInspectionRefused("selection-changed")
+                            view = memoryview(chunk)
+                            written = 0
+                            while written < len(chunk):
+                                step = os.write(dst_fd, view[written:])
+                                require(step > 0)
+                                written += step
+                            digest.update(chunk)
+                            count += len(chunk)
+                        if os.read(src_fd, 1) or digest.hexdigest() != expected_binding.sha256:
+                            raise ArtifactInspectionRefused("selection-changed")
+                    win_ntfs.sync_fd(dst_fd, directory=False)
+                    ident = _identity_fd(dst_fd, directory=False)
+                    require(int(ident["bytes"]) == expected_binding.size and ident["nlink"] == "1")
+                self.paths[name] = dst_path
+                self._file_identities[dst_path] = ident
+            op.snapshot = self
+            main_name = op.artifact_names()[0]
+            main_binding = self.bindings[main_name]
+            artifact = ArtifactInspectionArtifact(op.files, self.paths[main_name], main_binding.size, main_binding.sha256)
+            op.files.artifact = op._artifact = artifact
+            artifact.check()
+            return self
+        except BaseException as error:
+            op.remember(error)
+            self._dispose(first_error=error)
+            raise
+
+    def check_origin(self, operation: ArtifactInspectionOperation) -> None:
+        from . import _windows_ntfs_custody as win_ntfs
+        require(operation is self.operation and operation.snapshot is self
+                and not self._closed and self._directory is not None and self._dir_identity is not None)
+        operation.owner()
+        self._directory.check()
+        require(win_ntfs.verify_owner_only_dacl_fd(self._directory.fd)
+                and win_ntfs.fd_dir_identity(self._directory.fd) == self._dir_identity)
+
+    def assert_unchanged(self) -> None:
+        self.check_origin(self.operation)
+        for original in self.operation.files.selected:
+            original.check()
+        for name, dst_path in self.paths.items():
+            binding = self.bindings[name]
+            self.operation.check_private_file(dst_path, binding.size, binding.sha256, content=True)
+
+    @contextmanager
+    def descriptor(self, path: Path):
+        self.check_origin(self.operation)
+        expected = self._file_identities.get(path)
+        require(expected is not None and self._directory is not None)
+        slot = _FD(self.operation.guard)
+        with _fd_cleanup(slot):
+            before = _identity_path(self._directory.fd, path.name, directory=False)
+            require(before == expected)
+            number = slot.open(path.name, os.O_RDONLY, dir_fd=self._directory.fd)
+            require(_identity_fd(number, directory=False) == expected)
+            first = None
+            try:
+                yield number
+            except BaseException as error:
+                first = error
+                if isinstance(error, OSError):
+                    self.operation.remember(error)
+                raise
+            finally:
+                try:
+                    with self.operation.guard.deferred(check_on_exit=False):
+                        require(_identity_fd(number, directory=False) == expected
+                                and _identity_path(self._directory.fd, path.name, directory=False) == expected)
+                        self._directory.check()
+                except BaseException as error:
+                    self.operation.remember(error)
+                    if first is None:
+                        raise
+
+    def _dispose(self, *, first_error: BaseException | None = None) -> None:
+        from . import _windows_ntfs_custody as win_ntfs
+        op = self.operation
+        if self._closed:
+            return
+        first = first_error
+        fatal = False
+        if not op.dependents_settled():
+            err = ArtifactInspectionRefused("cleanup-unknown")
+            op.remember(err, fatal=True)
+            if first is None:
+                first = err
+            fatal = True
+        else:
+            with op.guard.deferred(check_on_exit=False):
+                for dst_path, ident in reversed(tuple(self._file_identities.items())):
+                    try:
+                        win_ntfs.delete_file_exact(
+                            str(dst_path),
+                            expected_identity=(int(ident["device"]), int(ident["inode"])),
+                        )
+                    except FileNotFoundError:
+                        pass
+                    except BaseException as error:
+                        op.remember(error, fatal=True)
+                        fatal = True
+                        if first is None:
+                            first = error
+                if self._directory is not None:
+                    try:
+                        self._directory.close()
+                    except BaseException as error:
+                        op.remember(error, fatal=True)
+                        fatal = True
+                        if first is None:
+                            first = error
+                if self._dir_path is not None:
+                    expected_dir = (
+                        (self._dir_identity["device"], self._dir_identity["inode"])
+                        if self._dir_identity is not None else None
+                    )
+                    try:
+                        win_ntfs.remove_dir_exact(str(self._dir_path), expected_identity=expected_dir)
+                    except FileNotFoundError:
+                        pass
+                    except BaseException as error:
+                        op.remember(error, fatal=True)
+                        fatal = True
+                        if first is None:
+                            first = error
+            self._closed = not fatal
+        if fatal:
+            raise _cleanup_failure(op.guard, first or ArtifactInspectionRefused("cleanup-unknown"))
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._dispose(first_error=exc)
+
+
+class _WindowsWorkScratch:
+    """Owner-only NTFS tool scratch workspace for Windows AAB inspection."""
+    def __init__(self, operation: ArtifactInspectionOperation, prefix: str) -> None:
+        self.operation = operation
+        self.prefix = prefix
+        self._dir_path: Path | None = None
+        self._dir_identity: dict[str, int] | None = None
+        self._directory: _Directory | None = None
+
+    def __enter__(self) -> Path:
+        from . import _windows_ntfs_custody as win_ntfs
+        op = self.operation
+        op.checkpoint()
+        require(op._preflight_complete and op._scratch_parent is not None
+                and op.files._win_work_directory is None)
+        op._scratch_parent.check()
+        dir_path = op._scratch_parent.path / f"{self.prefix}{secrets.token_hex(12)}"
+        win_ntfs.create_private_dir(str(dir_path))
+        self._dir_path = dir_path
+        directory = _Directory(dir_path, op.guard, system_root_aliases=True, edit_checkpoints=True)
+        self._directory = directory
+        try:
+            directory.acquire()
+            require(win_ntfs.verify_owner_only_dacl_fd(directory.fd))
+            self._dir_identity = win_ntfs.fd_dir_identity(directory.fd)
+            op.files._win_work_directory = directory
+            return directory.path
+        except BaseException as error:
+            op.remember(error)
+            self._cleanup(first_error=error)
+            raise
+
+    @staticmethod
+    def _remove_tree(root_path: Path, deadline: _ArtifactInspectionDeadline) -> None:
+        from . import _windows_ntfs_custody as win_ntfs
+        total_entries = 0
+        total_bytes = 0
+
+        def walk(current: Path, depth: int) -> None:
+            nonlocal total_entries, total_bytes
+            deadline.check()
+            require(depth <= 64)
+            with os.scandir(str(current)) as entries:
+                items = list(entries)
+            for item in items:
+                deadline.check()
+                total_entries += 1
+                require(total_entries <= MAX_NAMESPACE_ENTRIES)
+                child = current / item.name
+                entry = win_ntfs.path_entry_identity(str(child))
+                if entry is None:
+                    continue
+                is_dir, ident = entry
+                if is_dir:
+                    walk(child, depth + 1)
+                    win_ntfs.remove_dir_exact(str(child), expected_identity=(ident["device"], ident["inode"]))
+                else:
+                    total_bytes += ident["size"]
+                    require(total_bytes <= 8 * GIB)
+                    win_ntfs.delete_file_exact(str(child), expected_identity=(ident["device"], ident["inode"]))
+
+        walk(root_path, 0)
+
+    def _cleanup(self, *, first_error: BaseException | None = None) -> None:
+        from . import _windows_ntfs_custody as win_ntfs
+        op = self.operation
+        first = first_error
+        fatal = False
+        if not op.dependents_settled():
+            err = ArtifactInspectionRefused("cleanup-unknown")
+            op.remember(err, fatal=True)
+            fatal = True
+            if first is None:
+                first = err
+        else:
+            with op.guard.deferred(check_on_exit=False):
+                if self._dir_path is not None and self._directory is not None:
+                    try:
+                        self._directory.check()
+                        self._remove_tree(self._dir_path, op.inspection_deadline)
+                    except BaseException as error:
+                        op.remember(error, fatal=True)
+                        fatal = True
+                        if first is None:
+                            first = error
+                if op.files._win_work_directory is self._directory:
+                    op.files._win_work_directory = None
+                if self._directory is not None:
+                    try:
+                        self._directory.close()
+                    except BaseException as error:
+                        op.remember(error, fatal=True)
+                        fatal = True
+                        if first is None:
+                            first = error
+                if self._dir_path is not None:
+                    expected_dir = (
+                        (self._dir_identity["device"], self._dir_identity["inode"])
+                        if self._dir_identity is not None else None
+                    )
+                    try:
+                        win_ntfs.remove_dir_exact(str(self._dir_path), expected_identity=expected_dir)
+                    except FileNotFoundError:
+                        pass
+                    except BaseException as error:
+                        op.remember(error, fatal=True)
+                        fatal = True
+                        if first is None:
+                            first = error
+        if fatal:
+            raise _cleanup_failure(op.guard, first or ArtifactInspectionRefused("cleanup-unknown"))
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._cleanup(first_error=exc)
+
+
 class ArtifactInspectionOperation:
     def __init__(self, request: ArtifactInspectionRequest, guard: DefaultCancellation,
                  source: ArtifactInspectionInput) -> None:
@@ -582,6 +1034,11 @@ class ArtifactInspectionOperation:
 
     def inspection_checkpoint(self) -> None:
         self.require(self.inputs.config, self.guard)
+        if sys.platform == "win32" and isinstance(self.snapshot, _WindowsArtifactSnapshot):
+            self.snapshot.check_origin(self)
+            self.files.post()
+            self.snapshot.check_origin(self)
+            return
         require(self.snapshot is not None and self.snapshot_binding.active
                 and self.snapshot._owner is self.snapshot_binding.owner)
         self.files.post()
@@ -869,14 +1326,25 @@ class ArtifactInspectionOperation:
         return subprocess.CompletedProcess(result.args, result.returncode, stdout, stderr)
 
     def memory_preflight(self) -> None:
-        from .darwin_memory import DarwinMemoryCleanupUnknown, DarwinMemoryUnavailable, sampled_free_bytes
         self.checkpoint()
-        try:
-            available = sampled_free_bytes(check=self._tick)
-        except DarwinMemoryCleanupUnknown as error:
-            self.remember(error, fatal=True)
-            raise
-        except DarwinMemoryUnavailable:
+        if sys.platform == "darwin":
+            from .darwin_memory import DarwinMemoryCleanupUnknown, DarwinMemoryUnavailable, sampled_free_bytes
+            try:
+                available = sampled_free_bytes(check=self._tick)
+            except DarwinMemoryCleanupUnknown as error:
+                self.remember(error, fatal=True)
+                raise
+            except DarwinMemoryUnavailable:
+                self.fail("resources-unavailable")
+        elif sys.platform.startswith("linux"):
+            available = _linux_available_memory_bytes(check=self._tick)
+            if available is None:
+                self.fail("resources-unavailable")
+        elif sys.platform == "win32":
+            available = _windows_available_memory_bytes(check=self._tick)
+            if available is None:
+                self.fail("resources-unavailable")
+        else:
             self.fail("resources-unavailable")
         threshold = (4096 if self.request.context["format"] == "aab" else 1536) * MIB
         if available < threshold:
@@ -913,6 +1381,25 @@ class ArtifactInspectionOperation:
                 self.fail("input-limit")
             self._zip_controls[name] = value
 
+    def _win_inspect_file_fd(self, original) -> object:
+        from .ios_artifacts import _File
+        require(original.kind == "file")
+        expected_size = int(original.identity["bytes"])
+        with original.root() as number:
+            digest, count, magic = hashlib.sha256(), 0, b""
+            while count < expected_size:
+                self.inspection_deadline.check()
+                block = os.read(number, min(MIB, expected_size - count))
+                if not block:
+                    raise ArtifactInspectionRefused("selection-changed")
+                if len(magic) < 4:
+                    magic += block[: 4 - len(magic)]
+                digest.update(block)
+                count += len(block)
+            if os.read(number, 1):
+                raise ArtifactInspectionRefused("selection-changed")
+        return _File(count, digest.hexdigest(), magic)
+
     def preflight_originals(self) -> None:
         """Quote the real selected inputs before creating their private copy."""
         import zipfile
@@ -924,7 +1411,10 @@ class ArtifactInspectionOperation:
         bindings, rows, raw, expanded = {}, [], 0, 0
         for index, (name, path) in enumerate(self.artifact_paths().items()):
             original = self.files.selected[index]
-            binding = _input(path, deadline=self.inspection_deadline)
+            if sys.platform == "win32":
+                binding = self._win_inspect_file_fd(original)
+            else:
+                binding = _input(path, deadline=self.inspection_deadline)
             if isinstance(binding, _File):
                 size, entries, digest, method = binding.size, 1, binding.sha256, "sha256-file"
                 # Full source bytes are retained in bindings and rechecked
@@ -949,22 +1439,41 @@ class ArtifactInspectionOperation:
                 "identity": {"method": method, "sha256": digest}})
             if self.request.context["format"] == "ipa" and isinstance(binding, _File):
                 try:
-                    _zip_directory_bound(path, deadline=self.inspection_deadline)
-                    # Prelude bounds precede this existing stdlib directory.
-                    with _source_file(path, deadline=self.inspection_deadline) as stream:
-                        with zipfile.ZipFile(stream) as archive:
-                            total = 0
-                            for item in archive.infolist():
-                                self.checkpoint()
-                                maximum = GIB if name == "ios-ipa" else 4 * GIB
-                                if item.file_size > maximum or item.file_size < 0:
+                    if sys.platform == "win32":
+                        with original.root() as fd:
+                            stream = _OriginalFdStream(fd, binding.size, self.inspection_deadline.check)
+                            _zip_directory_bound(path, deadline=self.inspection_deadline, held_source=stream)
+                            stream.seek(0)
+                            with zipfile.ZipFile(stream) as archive:
+                                total = 0
+                                for item in archive.infolist():
+                                    self.checkpoint()
+                                    maximum = GIB if name == "ios-ipa" else 4 * GIB
+                                    if item.file_size > maximum or item.file_size < 0:
+                                        self.fail("input-limit")
+                                    total += item.file_size
+                                    if total > (4 * GIB if name == "ios-ipa" else 16 * GIB):
+                                        self.fail("input-limit")
+                                expanded += total
+                                if expanded > 16 * GIB:
                                     self.fail("input-limit")
-                                total += item.file_size
-                                if total > (4 * GIB if name == "ios-ipa" else 16 * GIB):
+                    else:
+                        _zip_directory_bound(path, deadline=self.inspection_deadline)
+                        # Prelude bounds precede this existing stdlib directory.
+                        with _source_file(path, deadline=self.inspection_deadline) as stream:
+                            with zipfile.ZipFile(stream) as archive:
+                                total = 0
+                                for item in archive.infolist():
+                                    self.checkpoint()
+                                    maximum = GIB if name == "ios-ipa" else 4 * GIB
+                                    if item.file_size > maximum or item.file_size < 0:
+                                        self.fail("input-limit")
+                                    total += item.file_size
+                                    if total > (4 * GIB if name == "ios-ipa" else 16 * GIB):
+                                        self.fail("input-limit")
+                                expanded += total
+                                if expanded > 16 * GIB:
                                     self.fail("input-limit")
-                            expanded += total
-                            if expanded > 16 * GIB:
-                                self.fail("input-limit")
                 except (ValidationError, zipfile.BadZipFile, NotImplementedError) as error:
                     self._content_failure(error)
                     # Known format refusal only: raw byte identity still has a
@@ -977,13 +1486,21 @@ class ArtifactInspectionOperation:
         self._scratch_parent = parent
         parent.acquire()
         parent.check()
-        available = os.fstatvfs(parent.fd)
-        require(type(available.f_bavail) is int and available.f_bavail >= 0
-                and type(available.f_frsize) is int and available.f_frsize > 0)
         generated = 8 * GIB if self.request.context["format"] == "ipa" else 0
         need = raw + expanded + generated + 256 * MIB
-        if available.f_bavail * available.f_frsize < need:
-            self.fail("resources-unavailable")
+        if sys.platform == "win32":
+            try:
+                avail_bytes = _windows_free_disk_bytes(parent.path)
+            except OSError:
+                self.fail("resources-unavailable")
+            if avail_bytes < need:
+                self.fail("resources-unavailable")
+        else:
+            available = os.fstatvfs(parent.fd)
+            require(type(available.f_bavail) is int and available.f_bavail >= 0
+                    and type(available.f_frsize) is int and available.f_frsize > 0)
+            if available.f_bavail * available.f_frsize < need:
+                self.fail("resources-unavailable")
         parent.check()
         self._disk_reserved = need
         self.original_bindings, self._artifact_rows = bindings, rows
@@ -1069,6 +1586,11 @@ class ArtifactInspectionOperation:
                     yield number
             return
         require(isinstance(path, Path))
+        if (sys.platform == "win32" and isinstance(self.snapshot, _WindowsArtifactSnapshot)
+                and path in self.snapshot._file_identities):
+            with self.snapshot.descriptor(path) as number:
+                yield number
+            return
         owner = self.snapshot_binding.owner
         if owner is not None and path.is_relative_to(owner._path):
             self.snapshot_binding.origin(owner, self.guard)
@@ -1097,8 +1619,12 @@ class ArtifactInspectionOperation:
 
     def check_private_file(self, path: Path, size: int, sha256: str, *, content: bool) -> None:
         with self.inspection_deadline.descriptor(path) as number:
-            value = os.fstat(number)
-            require(stat.S_ISREG(value.st_mode) and value.st_nlink == 1 and value.st_size == size)
+            if sys.platform == "win32":
+                ident = _identity_fd(number, directory=False)
+                require(stat.S_ISREG(ident["mode"]) and ident["nlink"] == "1" and int(ident["bytes"]) == size)
+            else:
+                value = os.fstat(number)
+                require(stat.S_ISREG(value.st_mode) and value.st_nlink == 1 and value.st_size == size)
             if content:
                 os.lseek(number, 0, os.SEEK_SET)
                 digest, count = hashlib.sha256(), 0
@@ -1391,16 +1917,27 @@ class ArtifactInspectionRun:
             operation.tools = AndroidValidationTools(operation, binding)
             operation.tools.acquire()
             operation.tools.require_signature_tools()
-            with _native_scratch(prefix="mobile-release-artifact-tools-", cancellation=self.guard) as (_, guard):
-                require(guard is self.guard)
-                try:
-                    observed = inspect_artifact_aab(artifact.path, artifact=artifact,
-                                                   cancellation=self.guard, tools=operation.tools)
-                except BaseException as error:
-                    self.remember(error)  # F precedes the original workspace cleanup.
-                    raise
-                finally:
-                    self._close_tools()
+            if sys.platform == "win32":
+                with _WindowsWorkScratch(operation, "mobile-release-artifact-tools-"):
+                    try:
+                        observed = inspect_artifact_aab(artifact.path, artifact=artifact,
+                                                       cancellation=self.guard, tools=operation.tools)
+                    except BaseException as error:
+                        self.remember(error)  # F precedes the original workspace cleanup.
+                        raise
+                    finally:
+                        self._close_tools()
+            else:
+                with _native_scratch(prefix="mobile-release-artifact-tools-", cancellation=self.guard) as (_, guard):
+                    require(guard is self.guard)
+                    try:
+                        observed = inspect_artifact_aab(artifact.path, artifact=artifact,
+                                                       cancellation=self.guard, tools=operation.tools)
+                    except BaseException as error:
+                        self.remember(error)  # F precedes the original workspace cleanup.
+                        raise
+                    finally:
+                        self._close_tools()
         operation.inspection_checkpoint()
         return _project_artifact_result(operation, aab=observed, structure_ok=observed.structure_ok)
 
@@ -1461,8 +1998,13 @@ class ArtifactInspectionRun:
         operation.inputs = operation.files.saved()
         operation.files.capture_selected()
         operation.preflight_originals()
-        with snapshot_ios_artifacts(operation.artifact_paths(), cancellation=self.guard,
-                                    artifact_operation=operation) as snapshot:
+        snapshot_ctx = (
+            _WindowsArtifactSnapshot(operation)
+            if sys.platform == "win32"
+            else snapshot_ios_artifacts(operation.artifact_paths(), cancellation=self.guard,
+                                        artifact_operation=operation)
+        )
+        with snapshot_ctx as snapshot:
             try:
                 require(snapshot is operation.snapshot)
                 result = self._aab() if self.request.context["format"] == "aab" else self._ipa()
@@ -1481,9 +2023,19 @@ class ArtifactInspectionRun:
 
     def run(self) -> None:
         self.guard.check()
-        require(sys.platform == "darwin" and os.getcwd() == self.request.native["cwd"]
-                and os.uname().machine == {"macos-arm64": "arm64", "macos-x86_64": "x86_64"}[
-                    self.request.native["profile"]])
+        profile = self.request.native["profile"]
+        if profile in ("macos-arm64", "macos-x86_64"):
+            require(sys.platform == "darwin" and os.getcwd() == self.request.native["cwd"]
+                    and os.uname().machine == {"macos-arm64": "arm64", "macos-x86_64": "x86_64"}[profile])
+        elif profile == "linux-gnu-x86_64":
+            require(sys.platform.startswith("linux") and os.getcwd() == self.request.native["cwd"]
+                    and os.uname().machine == "x86_64")
+        elif profile == "windows-msvc-x86_64":
+            require(sys.platform == "win32"
+                    and os.path.normcase(os.getcwd()) == os.path.normcase(self.request.native["cwd"])
+                    and host_platform.machine().lower() in ("amd64", "x86_64"))
+        else:
+            require(False)
         operation = self.operation
         operation.invocation_attempted = True
         with invocation_custody(self.root, mode="build", cancellation=self.guard) as invocation:

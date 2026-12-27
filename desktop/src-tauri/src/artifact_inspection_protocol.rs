@@ -26,6 +26,9 @@ fn native_path(p:&Path)->Option<&str> {
     let s=p.to_str()?;if s.len()>4096||!s.starts_with('/')||s.chars().any(|c|c.is_control()||matches!(c,'\\'|':')){return None;}
     if s!="/" {let mut n=0;for part in s[1..].split('/') {n+=1;if n>128||part.is_empty()||part=="."||part==".."||part.len()>255{return None;}}}Some(s)
 }
+fn profile_path(profile:Profile,p:&Path)->Option<&str> {
+    if profile.is_windows() { crate::android_build_protocol::windows_native_path(p) } else { native_path(p) }
+}
 #[derive(Clone,Copy,Debug,Deserialize,Serialize,PartialEq,Eq)]
 #[serde(rename_all="lowercase")]
 pub(crate) enum Format { Aab, Ipa }
@@ -93,8 +96,22 @@ pub(crate) fn discard(v:&Value)->Result<Discard,BridgeError>{
 pub(crate) fn status_request(v:&Value)->Result<(),BridgeError>{if keys(v,&[]){Ok(())}else{Err(invalid())}}
 
 #[derive(Clone,Copy,Debug,Serialize,PartialEq,Eq)]
-pub(crate) enum Profile {#[serde(rename="macos-arm64")] MacosArm64,#[serde(rename="macos-x86_64")] MacosX64}
-impl Profile {pub(crate) fn current()->Option<Self>{if cfg!(all(target_os="macos",target_arch="aarch64",target_pointer_width="64")){Some(Self::MacosArm64)}else if cfg!(all(target_os="macos",target_arch="x86_64",target_pointer_width="64")){Some(Self::MacosX64)}else{None}}}
+pub(crate) enum Profile {
+    #[serde(rename="macos-arm64")] MacosArm64,
+    #[serde(rename="macos-x86_64")] MacosX64,
+    #[serde(rename="linux-gnu-x86_64")] LinuxX64,
+    #[serde(rename="windows-msvc-x86_64")] WindowsX64,
+}
+impl Profile {
+    pub(crate) fn current()->Option<Self>{
+        if cfg!(all(target_os="macos",target_arch="aarch64",target_pointer_width="64")){Some(Self::MacosArm64)}
+        else if cfg!(all(target_os="macos",target_arch="x86_64",target_pointer_width="64")){Some(Self::MacosX64)}
+        else if cfg!(all(target_os="linux",target_arch="x86_64",target_env="gnu")){Some(Self::LinuxX64)}
+        else if cfg!(all(target_os="windows",target_arch="x86_64",target_env="msvc")){Some(Self::WindowsX64)}
+        else{None}
+    }
+    pub(crate) fn is_windows(self)->bool{matches!(self,Self::WindowsX64)}
+}
 /// Native-produced comparison only; never a deserializable renderer FD/capability.
 #[derive(Clone,Debug,Serialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
@@ -117,10 +134,11 @@ pub(crate) struct Original<'a> {pub(crate) selection_id:&'a str,pub(crate) role:
 pub(crate) fn request(operation:&str,generation:&str,context:&Context,profile:Profile,project:&RegisteredRoot,cwd:&Path,
     originals:&[Original<'_>],android:Option<&crate::android_build_protocol::ToolchainBinding>,ios:bool,parent_descriptors:u32)->Result<Vec<u8>,BridgeError>{
     if !token(operation)||!token(generation)||!context.valid()||parent_descriptors>=192||originals.is_empty()||originals.len()>3
-        ||(context.format==Format::Aab&&ios)||(context.format==Format::Ipa&&android.is_some()){return Err(invalid());}
+        ||(context.format==Format::Aab&&ios)||(context.format==Format::Ipa&&android.is_some())
+        ||(ios&&!matches!(profile,Profile::MacosArm64|Profile::MacosX64)){return Err(invalid());}
     let mut at=0;
     for role in ROLES {if let Some(id)=context.selections.get(role){let original=originals.get(at).ok_or_else(invalid)?;
-        if original.role!=role||original.selection_id!=id||native_path(Path::new(original.path)).is_none()||!original.identity.valid(original.kind)
+        if original.role!=role||original.selection_id!=id||profile_path(profile,Path::new(original.path)).is_none()||!original.identity.valid(original.kind)
             ||role==Role::Artifact&&original.kind!=Kind::File{return Err(invalid());}at+=1;}}
     if at!=originals.len(){return Err(invalid());}
     if let Some(binding)=android {
@@ -128,9 +146,20 @@ pub(crate) fn request(operation:&str,generation:&str,context:&Context,profile:Pr
         if value.get("schemaVersion").and_then(Value::as_u64)!=Some(2)
             ||!value.get("selection").is_some_and(Value::is_object){return Err(invalid());}
     }
-    let root=project.identity.posix().map_err(|_|invalid())?.preflight_identity();
+    let root=if profile.is_windows(){
+        match project.identity {
+            crate::asset_source::ProjectIdentity::Windows { .. } => {
+                let (device,inode)=project.identity.service_identity();
+                if inode==0 {return Err(invalid());}
+                crate::offline_preflight_protocol::RootIdentity{device:device.to_string(),inode:inode.to_string(),mode:0o040777,uid:0,gid:0}
+            },
+            crate::asset_source::ProjectIdentity::Posix(_) => return Err(invalid()),
+        }
+    } else {
+        project.identity.posix().map_err(|_|invalid())?.preflight_identity()
+    };
     let v=json!({"protocol":PROTOCOL,"operationId":operation,"ownerGeneration":generation,"context":context,
-        "native":{"profile":profile,"projectRoot":native_path(&project.path).ok_or_else(invalid)?,"rootIdentity":root,"cwd":native_path(cwd).ok_or_else(invalid)?,
+        "native":{"profile":profile,"projectRoot":profile_path(profile,&project.path).ok_or_else(invalid)?,"rootIdentity":root,"cwd":profile_path(profile,cwd).ok_or_else(invalid)?,
             "originals":originals,"tools":{"android":android,"ios":ios.then_some("macos-artifact-ios-system-v1")},"parentDescriptorReservation":parent_descriptors}});
     let mut raw=bounded(&v,REQUEST_LIMIT-1).map_err(|_|invalid())?;raw.push(b'\n');Ok(raw)
 }
@@ -479,5 +508,48 @@ pub(crate) mod tests {
         assert!(bounded_status(&status).is_ok());status.selection.project_id=Some("x".repeat(STATUS_LIMIT));assert!(bounded_status(&status).is_err());
         let mut v=terminal();v["payload"]["result"]["observed"].as_object_mut().unwrap().remove("teamId");assert!(decode_value(&v).is_err());
         let mut v=terminal();v["payload"]["result"]["usedVersion"]["build"]=json!("1");assert!(decode_value(&v).is_err());
+    }
+    #[test]
+    fn linux_and_windows_profiles_encode_native_paths_identities_and_refuse_macos_ios_tools() {
+        assert_eq!(serde_json::to_value(Profile::LinuxX64).unwrap(), json!("linux-gnu-x86_64"));
+        assert_eq!(serde_json::to_value(Profile::WindowsX64).unwrap(), json!("windows-msvc-x86_64"));
+        assert_eq!(Profile::current().is_some(), cfg!(any(
+            all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")),
+            all(target_os="linux",target_arch="x86_64",target_env="gnu"),
+            all(target_os="windows",target_arch="x86_64",target_env="msvc"),
+        )));
+        let mut aab = context();
+        aab.format = Format::Aab;
+        let orig_id = OriginalIdentity {
+            device: "1".into(), inode: "2".into(), mode: 0o100600, uid: 1000, gid: 0,
+            nlink: "1".into(), bytes: "128".into(), mtime_seconds: "100".into(), mtime_nanos: 0,
+            ctime_seconds: "100".into(), ctime_nanos: 0, flags: 0,
+        };
+        let linux_project = RegisteredRoot {
+            path: "/inert/project".into(),
+            identity: crate::asset_source::ProjectIdentity::Posix(crate::asset_source::DirectoryIdentity::synthetic_evidence_identity()),
+        };
+        let linux_orig = [Original { selection_id: &aab.selections.artifact, role: Role::Artifact, path: "/inert/app.aab", kind: Kind::File, identity: &orig_id }];
+        let raw = request(&"a".repeat(32), &"b".repeat(32), &aab, Profile::LinuxX64, &linux_project, Path::new("/inert/runtime"), &linux_orig, None, false, 24).unwrap();
+        let parsed: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(parsed["native"]["profile"], "linux-gnu-x86_64");
+        assert!(parsed["native"]["tools"]["ios"].is_null());
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &context(), Profile::LinuxX64, &linux_project, Path::new("/inert/runtime"), &linux_orig, None, true, 24).is_err());
+
+        let win_project = RegisteredRoot {
+            path: r"C:\Users\dev\project".into(),
+            identity: crate::asset_source::ProjectIdentity::Windows { volume: 7, file_id: [1; 16] },
+        };
+        let win_orig = [Original { selection_id: &aab.selections.artifact, role: Role::Artifact, path: r"C:\Users\dev\app.aab", kind: Kind::File, identity: &orig_id }];
+        let raw = request(&"a".repeat(32), &"b".repeat(32), &aab, Profile::WindowsX64, &win_project, Path::new(r"C:\Program Files\MRK\runtime"), &win_orig, None, false, 24).unwrap();
+        let parsed: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(parsed["native"]["profile"], "windows-msvc-x86_64");
+        assert_eq!(parsed["native"]["projectRoot"], r"C:\Users\dev\project");
+        assert_eq!(parsed["native"]["rootIdentity"]["mode"], 0o040777);
+        assert_eq!(parsed["native"]["rootIdentity"]["uid"], 0);
+        assert_eq!(parsed["native"]["rootIdentity"]["gid"], 0);
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &aab, Profile::WindowsX64, &linux_project, Path::new(r"C:\Program Files\MRK\runtime"), &win_orig, None, false, 24).is_err());
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &aab, Profile::WindowsX64, &win_project, Path::new("/inert/runtime"), &win_orig, None, false, 24).is_err());
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &context(), Profile::WindowsX64, &win_project, Path::new(r"C:\Program Files\MRK\runtime"), &win_orig, None, true, 24).is_err());
     }
 }

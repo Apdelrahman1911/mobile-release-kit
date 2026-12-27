@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import select
 import stat
+import sys
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -65,10 +66,16 @@ class EditInput:
         # descriptor. Claim it before the first fallible native inspection.
         self.fd = 0
         value = os.fstat(self.fd)
-        if not stat.S_ISFIFO(value.st_mode):
-            raise ProtocolError("Edit stdin must be the original pipe")
-        self.identity = (value.st_dev, value.st_ino, value.st_mode)
-        os.set_blocking(self.fd, False)
+        if sys.platform == "win32":
+            from ._windows_ntfs_custody import is_windows_pipe
+            if not (stat.S_ISFIFO(value.st_mode) or is_windows_pipe(self.fd)):
+                raise ProtocolError("Edit stdin must be the original pipe")
+            self.identity = (value.st_dev, value.st_ino, value.st_mode)
+        else:
+            if not stat.S_ISFIFO(value.st_mode):
+                raise ProtocolError("Edit stdin must be the original pipe")
+            self.identity = (value.st_dev, value.st_ino, value.st_mode)
+            os.set_blocking(self.fd, False)
         self.acquired = True
 
     def bind(self, guard: DefaultCancellation) -> None:
@@ -118,10 +125,20 @@ class EditInput:
             limit = 1 if self.active else min(64 * 1024, self.request_limit + 1 - len(self.buffer))
             if limit <= 0:
                 raise ProtocolError("Edit input exceeded its bound")
-            try:
-                chunk = os.read(self.fd, limit)
-            except BlockingIOError:
-                return
+            if sys.platform == "win32":
+                from ._windows_ntfs_custody import peek_named_pipe
+                avail, eof = peek_named_pipe(self.fd)
+                if eof and avail == 0:
+                    self._stop()
+                    return
+                if avail == 0:
+                    return
+                chunk = os.read(self.fd, min(limit, avail))
+            else:
+                try:
+                    chunk = os.read(self.fd, limit)
+                except BlockingIOError:
+                    return
             if not chunk or self.active:
                 self._stop()
                 return
@@ -168,10 +185,13 @@ class EditInput:
                 return request
             if self.fd is None:
                 raise ProtocolError("Original edit input is unavailable")
-            try:
-                select.select([self.fd], [], [], 0.2)
-            except (OSError, ValueError):
-                self._stop()
+            if sys.platform == "win32":
+                time.sleep(0.01)
+            else:
+                try:
+                    select.select([self.fd], [], [], 0.2)
+                except (OSError, ValueError):
+                    self._stop()
 
     def idle(self) -> None:
         self._owner()

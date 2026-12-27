@@ -6,9 +6,15 @@ import time
 
 def main() -> int:
     started = time.monotonic()
+    platform_ok = (
+        sys.platform.startswith("linux")
+        or sys.platform == "darwin"
+        or (sys.platform == "win32" and getattr(os, "name", None) == "nt")
+    )
     if (len(sys.argv) != 2 or not sys.flags.isolated or not sys.flags.no_site
             or not sys.dont_write_bytecode or sys.version_info < (3, 11)
-            or sys.platform != "darwin" or not os.path.isabs(sys.argv[1])
+            or not platform_ok
+            or not os.path.isabs(sys.argv[1])
             or not os.path.isabs(__file__)):
         return 78
     sys.path.insert(0, sys.argv[1])
