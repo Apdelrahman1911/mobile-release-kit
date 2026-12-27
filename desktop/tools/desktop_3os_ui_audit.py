@@ -1,4 +1,4 @@
-"""Unified 3-OS native desktop UI audit observer using ui-test-actions v5.9.1 (local loopback).
+"""Unified 3-OS native desktop UI audit observer using ui-test-actions v5.9.2 (local loopback).
 
 Runs on macOS (macos_ax), Windows (windows_uia_worker), and Linux (linux_atspi_worker),
 capturing launch timings, native accessibility trees, high-resolution screenshots across
@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 
-PINNED_UI_ACTION_SHA = "1be2c7f9f4daf04f7d323d9ab41616cc767810b9"  # v5.9.1
+PINNED_UI_ACTION_SHA = "293b7f7bb77a01f71385c9ea00350a412f3999c2"  # v5.9.2
 
 QUICK_JUMP_ROUTES = [
     ("project-settings", "Project settings"),
@@ -152,7 +152,7 @@ def find_app_window(client) -> dict | None:
 
 
 def try_click_named_control(client, label: str) -> tuple[bool, str | None]:
-    """Attempt to locate and click a named button/tab via native AX/UIA/AT-SPI (ui-test-actions v5.9.1)."""
+    """Attempt to locate and click a named button/tab via native AX/UIA/AT-SPI (ui-test-actions v5.9.2)."""
     # Map ARIA role="tab" across all 3 OS accessibility bridges:
     # Windows UIA -> tabitem, Linux AT-SPI -> page tab, macOS AX -> radiobutton,
     # plus a role-agnostic selector fallback for WebKit/AT-SPI variants.

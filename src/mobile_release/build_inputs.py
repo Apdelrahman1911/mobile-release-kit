@@ -51,6 +51,8 @@ _ENV_LOCK = threading.Lock()
 _ENV_OWNER: InvocationCustody | None = None
 _ENV_TAINTED = False
 _ENV_PID = os.getpid()
+_WIN_FD_PATHS: dict[int, str] = {}
+_WIN_FD_PATHS_LOCK = threading.Lock()
 # Identity anchors for recognizing only the direct builtin's bounded refusal.
 # Operations still fetch os.open/mkdir at dispatch; wrappers are not bypassed.
 _OS_OPEN, _OS_MKDIR, _OS_LINK = os.open, os.mkdir, os.link
@@ -130,6 +132,159 @@ def _is_reparse_point(value: os.stat_result) -> bool:
     return bool(stat.S_ISLNK(value.st_mode) or (getattr(value, "st_file_attributes", 0) & 0x0400))
 
 
+@dataclass(frozen=True, slots=True)
+class _WinStatResult:
+    st_dev: int
+    st_ino: int
+    st_mode: int
+    st_uid: int
+    st_gid: int
+    st_nlink: int
+    st_size: int
+    st_mtime_ns: int
+    st_ctime_ns: int
+    st_file_attributes: int = 0
+
+
+def _win_register_fd(fd: int, path: str) -> None:
+    with _WIN_FD_PATHS_LOCK:
+        _WIN_FD_PATHS[fd] = path
+
+
+def _win_unregister_fd(fd: int) -> None:
+    with _WIN_FD_PATHS_LOCK:
+        _WIN_FD_PATHS.pop(fd, None)
+
+
+def _win_fd_path(fd: int) -> str:
+    with _WIN_FD_PATHS_LOCK:
+        path = _WIN_FD_PATHS.get(fd)
+    _need(path is not None, "unknown Windows directory descriptor")
+    assert path is not None
+    return path
+
+
+def _win_child_path(parent_fd: int, name: str) -> str:
+    from . import _windows_ntfs_custody as win_ntfs
+    parent_path = _win_fd_path(parent_fd)
+    _need(win_ntfs.fd_dir_identity(parent_fd) == win_ntfs.path_dir_identity(parent_path),
+          "Windows parent directory changed during path resolution")
+    return win_ntfs.win_join_checked(parent_path, name)
+
+
+def _is_local_root(path: Path) -> bool:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        try:
+            win_ntfs.validate_windows_local_path(str(path))
+            return True
+        except OSError:
+            return False
+    return path.anchor == "/"
+
+
+def _dir_identity_fd(fd: int) -> dict[str, int]:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        return win_ntfs.fd_dir_identity(fd)
+    return _directory(os.fstat(fd))
+
+
+def _dir_identity_at(parent: int | None, name: str) -> dict[str, int]:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        path = name if parent is None else _win_child_path(parent, name)
+        return win_ntfs.path_dir_identity(path)
+    return _directory(os.stat(name, dir_fd=parent, follow_symlinks=False))
+
+
+def _file_identity_fd(fd: int) -> dict[str, int]:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        return win_ntfs.fd_file_identity(fd)
+    return _file(os.fstat(fd))
+
+
+def _file_identity_at(parent: int, name: str) -> dict[str, int]:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        return win_ntfs.path_file_identity(_win_child_path(parent, name))
+    return _file(os.stat(name, dir_fd=parent, follow_symlinks=False))
+
+
+def _is_private_dir_mode(mode: int) -> bool:
+    return mode == (0o777 if sys.platform == "win32" else 0o700)
+
+
+def _is_private_file_mode(mode: int) -> bool:
+    return mode == (0o666 if sys.platform == "win32" else 0o600)
+
+
+def _check_private_dir_fd(fd: int, identity: dict[str, int], *, device: int | None = None, message: str) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        _need(identity["uid"] == 0 and (device is None or identity["device"] == device)
+              and win_ntfs.verify_owner_only_dacl_fd(fd), message)
+    else:
+        _need(identity["uid"] == _current_uid() and identity["mode"] == 0o700
+              and (device is None or identity["device"] == device), message)
+
+
+def _check_private_file_fd(fd: int, identity: dict[str, int], *, device: int | None = None, message: str) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        _need(identity["uid"] == 0 and identity["links"] == 1
+              and (device is None or identity["device"] == device)
+              and win_ntfs.verify_owner_only_dacl_fd(fd), message)
+    else:
+        _need(identity["uid"] == _current_uid() and identity["mode"] == 0o600
+              and identity["links"] == 1
+              and (device is None or identity["device"] == device), message)
+
+
+def _fsync_dir(fd: int) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        win_ntfs.sync_fd(fd, directory=True)
+    else:
+        os.fsync(fd)
+
+
+def _fsync_file(fd: int) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        win_ntfs.sync_fd(fd, directory=False)
+    else:
+        os.fsync(fd)
+
+
+def _unlink_at(parent: int, name: str, *, expected_identity: tuple[int, int] | None = None) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        win_ntfs.delete_file_exact(_win_child_path(parent, name), expected_identity=expected_identity)
+    else:
+        os.unlink(name, dir_fd=parent)
+
+
+def _rmdir_at(parent: int, name: str, *, expected_identity: tuple[int, int] | None = None) -> None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        win_ntfs.remove_dir_exact(_win_child_path(parent, name), expected_identity=expected_identity)
+    else:
+        os.rmdir(name, dir_fd=parent)
+
+
+def _root_identity_wire(fd: int) -> dict[str, Any]:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        ident = win_ntfs.stat_identity_from_fd(fd, directory=True, stable_contents=False)
+        return {"device": str(ident[0]), "inode": str(ident[1]),
+                "mode": ident[2], "uid": 0, "gid": 0}
+    value = os.fstat(fd)
+    return {"device": str(value.st_dev), "inode": str(value.st_ino),
+            "mode": value.st_mode, "uid": value.st_uid, "gid": value.st_gid}
+
+
 def _json(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=True, allow_nan=False).encode("ascii")
@@ -166,7 +321,19 @@ def _file(value: os.stat_result) -> dict[str, int]:
                 size=value.st_size, mtime=value.st_mtime_ns, ctime=value.st_ctime_ns)
 
 
-def _stat(fd: int, name: str) -> os.stat_result | None:
+def _stat(fd: int, name: str) -> os.stat_result | _WinStatResult | None:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        entry = win_ntfs.path_entry_identity(_win_child_path(fd, name))
+        if entry is None:
+            return None
+        is_dir, data = entry
+        mode = (stat.S_IFDIR | data["mode"]) if is_dir else (stat.S_IFREG | data["mode"])
+        return _WinStatResult(
+            st_dev=data["device"], st_ino=data["inode"], st_mode=mode,
+            st_uid=0, st_gid=0, st_nlink=data.get("links", 1),
+            st_size=data.get("size", 0), st_mtime_ns=data["mtime"], st_ctime_ns=data["ctime"],
+        )
     try:
         return os.stat(name, dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError:
@@ -190,7 +357,21 @@ def _names(fd: int, limit: int = 4096, *, cancellation=None) -> set[str]:
         from ._desktop_preflight_budget import budget_for
         budget = budget_for(cancellation)
     if budget is None:
-        values = os.listdir(fd)
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            dir_path = _win_fd_path(fd)
+            before = win_ntfs.fd_dir_identity(fd)
+            _need(win_ntfs.path_dir_identity(dir_path) == before, "directory changed before listing")
+            values = []
+            with os.scandir(dir_path) as entries:
+                for entry in entries:
+                    _need(len(values) < limit, "directory inventory exceeds its bound")
+                    values.append(entry.name)
+            _need(win_ntfs.fd_dir_identity(fd) == before
+                  and win_ntfs.path_dir_identity(dir_path) == before,
+                  "directory changed during listing")
+        else:
+            values = os.listdir(fd)
     else:
         values, keys = set(), set()
         with budget.entries(fd) as entries:
@@ -321,6 +502,26 @@ def _direct_refusal(error: BaseException, attempted: Any, builtin: Any,
 
 def _mkdir_private(name: str, parent: int, guard: DefaultCancellation, record: dict[str, str]) -> None:
     _need(record["state"] == "NEW", "directory creation cannot be repeated")
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        target_path = _win_child_path(parent, name)
+        with guard.deferred(check_on_exit=False):
+            try:
+                record["state"] = "ATTEMPTED"
+                win_ntfs.create_private_dir(target_path)
+                record["state"] = "CREATED"
+            except BaseException as error:
+                record["state"] = (
+                    "NO_EFFECT"
+                    if isinstance(error, OSError) and type(error.errno) is int and error.errno in _MKDIR_REFUSALS
+                    else "UNKNOWN"
+                )
+                if guard.pid == os.getpid():
+                    guard.lifetime_ledger._remember(error)
+                    if record["state"] == "UNKNOWN":
+                        _cleanup_failure(guard, error)
+                raise
+        return
     operation = os.mkdir
     with guard.deferred(check_on_exit=False):
         try:
@@ -374,7 +575,8 @@ class _FD:
         _FORK_RESOURCES.add(self)
 
     def open(self, name: str | Path, flags: int, mode: int = 0o600,
-             *, dir_fd: int | None = None) -> int:
+             *, dir_fd: int | None = None, directory: bool = False,
+             private_dacl: bool = False, open_always: bool = False) -> int:
         _desktop_recovery_checkpoint(self.guard)
         _need(self.number is None and self.open_state == "NEW" and self.close_state == "NOT_ATTEMPTED"
               and self.pid == os.getpid(), "invalid descriptor acquisition")
@@ -388,10 +590,18 @@ class _FD:
             try:
                 self.open_state = "ATTEMPTED"
                 if sys.platform == "win32":
-                    _need(dir_fd is None, "dir_fd is unavailable on Windows")
-                    self.number = operation(
-                        name, flags | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0), mode
+                    from . import _windows_ntfs_custody as win_ntfs
+                    target = str(name) if dir_fd is None else _win_child_path(dir_fd, str(name))
+                    acc = flags & (os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
+                    read = acc in (os.O_RDONLY, os.O_RDWR)
+                    write = acc in (os.O_WRONLY, os.O_RDWR)
+                    create_new = bool((flags & os.O_CREAT) and (flags & os.O_EXCL))
+                    use_private = private_dacl or (create_new and mode == 0o600)
+                    self.number = win_ntfs.open_fd_nofollow(
+                        target, directory=directory, read=read, write=write,
+                        create_new=create_new, private_dacl=use_private, open_always=open_always,
                     )
+                    _win_register_fd(self.number, target)
                 else:
                     self.number = operation(name, flags | os.O_CLOEXEC, mode, dir_fd=dir_fd)
                 _need(type(self.number) is int and self.number >= 0, "descriptor result was not established")
@@ -403,8 +613,15 @@ class _FD:
                     self.open_state = "OPEN"  # Its positive result still grants one close.
                 else:
                     self.number = None
-                    self.open_state = ("NO_EFFECT" if _direct_refusal(
-                        error, operation, _OS_OPEN, _FD.open.__code__, _OPEN_REFUSALS) else "UNKNOWN")
+                    if sys.platform == "win32":
+                        self.open_state = (
+                            "NO_EFFECT"
+                            if isinstance(error, OSError) and type(error.errno) is int and error.errno in _OPEN_REFUSALS
+                            else "UNKNOWN"
+                        )
+                    else:
+                        self.open_state = ("NO_EFFECT" if _direct_refusal(
+                            error, operation, _OS_OPEN, _FD.open.__code__, _OPEN_REFUSALS) else "UNKNOWN")
                 if self.pid == os.getpid():
                     self.guard.lifetime_ledger._remember(error)
                     if self.open_state == "UNKNOWN":
@@ -441,6 +658,8 @@ class _FD:
             with (self.guard.deferred(check_on_exit=False) if parent else nullcontext()):
                 self.close_state = "ATTEMPTED"
                 number, self.number = self.number, None
+                if sys.platform == "win32":
+                    _win_unregister_fd(number)
                 os.close(number)
                 self.close_state = "CLOSED"
         except BaseException as error:
@@ -525,15 +744,22 @@ class _Directory:
         _need(bool(self.slots) and self.slots[-1].number is not None, "directory is not open")
         return self.slots[-1].number  # type: ignore[return-value]
 
-    def _open(self, name: str, parent: int | None) -> tuple[_FD, os.stat_result]:
+    def _open(self, name: str, parent: int | None) -> tuple[_FD, Any]:
         self._edit_checkpoint()
         slot = _FD(self.guard)
         self.slots.append(slot)
-        number = slot.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        observed = os.fstat(number)
-        binding = _directory(observed)
-        _need(_directory(os.stat(name, dir_fd=parent, follow_symlinks=False)) == binding,
-              "directory changed during acquisition")
+        if sys.platform == "win32":
+            number = slot.open(name, os.O_RDONLY, dir_fd=parent, directory=True)
+            binding = _dir_identity_fd(number)
+            _need(_dir_identity_at(parent, name) == binding,
+                  "directory changed during acquisition")
+            observed = None
+        else:
+            number = slot.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            observed = os.fstat(number)
+            binding = _directory(observed)
+            _need(_directory(os.stat(name, dir_fd=parent, follow_symlinks=False)) == binding,
+                  "directory changed during acquisition")
         self.bindings.append((parent, name, binding))
         self._edit_checkpoint()
         return slot, observed
@@ -569,6 +795,26 @@ class _Directory:
 
     def acquire(self) -> None:
         _supported()
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            _need(not self.slots, "directory acquisition cannot be repeated")
+            try:
+                validated = win_ntfs.validate_windows_local_path(str(self.lexical_path))
+            except OSError:
+                raise BuildInputError("build inputs: directory requires an absolute local Windows path") from None
+            anchor = validated[:3]
+            rest = validated[3:]
+            parts = () if not rest else tuple(rest.split("\\"))
+            root, _ = self._open(anchor, None)
+            assert root.number is not None
+            parent = root.number
+            for name in parts:
+                slot, _ = self._open(name, parent)
+                assert slot.number is not None
+                parent = slot.number
+            self.check()
+            self.path = Path(validated)
+            return
         _need(self.lexical_path.is_absolute() and ".." not in self.lexical_path.parts and not self.slots,
               "directory requires an absolute lexical path")
         root, observed = self._open("/", None)
@@ -609,13 +855,13 @@ class _Directory:
         _need(len(self.bindings) == len(self.slots), "directory acquisition is incomplete")
         for slot, (parent, name, binding) in zip(self.slots, self.bindings):
             self._edit_checkpoint()
-            _need(slot.number is not None and _directory(os.fstat(slot.number)) == binding
-                  and _directory(os.stat(name, dir_fd=parent, follow_symlinks=False)) == binding,
+            _need(slot.number is not None and _dir_identity_fd(slot.number) == binding
+                  and _dir_identity_at(parent, name) == binding,
                   "directory ancestry changed")
             self._edit_checkpoint()
         for slot, parent, name, binding in self.physical_bindings:
-            _need(slot.number is not None and _directory(os.fstat(slot.number)) == binding
-                  and _directory(os.stat(name, dir_fd=parent, follow_symlinks=False)) == binding,
+            _need(slot.number is not None and _dir_identity_fd(slot.number) == binding
+                  and _dir_identity_at(parent, name) == binding,
                   "physical system directory ancestry changed")
         if self.alias is not None:
             root = self.slots[0].number
@@ -643,13 +889,13 @@ def _read_file(fd: int, name: str, guard: DefaultCancellation, limit: int,
     slot = _FD(guard)
     result = None
     with _fd_cleanup(slot):
-        number = slot.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-        before = _file(os.fstat(number))
+        open_flags = os.O_RDONLY if sys.platform == "win32" else (os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        number = slot.open(name, open_flags, dir_fd=fd)
+        before = _file_identity_fd(number)
         _need(before == _file(before_named) and before["size"] <= limit
               and not before["mode"] & 0o7000, "unsafe or changed bounded file")
         if private:
-            _need(before["uid"] == _current_uid() and before["mode"] == 0o600 and before["links"] == 1,
-                  "private file permissions changed")
+            _check_private_file_fd(number, before, message="private file permissions changed")
         blocks, size, digest = [], 0, hashlib.sha256()
         while True:
             _desktop_recovery_checkpoint(guard)
@@ -661,12 +907,12 @@ def _read_file(fd: int, name: str, guard: DefaultCancellation, limit: int,
             digest.update(block)
             if not binding_only:
                 blocks.append(block)
-        _need(size == before["size"] and _file(os.fstat(number)) == before
-              and _file(os.stat(name, dir_fd=fd, follow_symlinks=False)) == before,
+        _need(size == before["size"] and _file_identity_fd(number) == before
+              and _file_identity_at(fd, name) == before,
               "file changed during observation")
         content = b"".join(blocks)
         result = ({**before, "sha256": digest.hexdigest()}, content)
-    _need(_file(os.stat(name, dir_fd=fd, follow_symlinks=False)) == before,
+    _need(_file_identity_at(fd, name) == before,
           "file changed at descriptor retirement")
     return result
 
@@ -733,6 +979,12 @@ def _default_scratch_parent() -> Path:
     message = "default scratch parent requires a bounded absolute lexical path"
     if sys.platform == "win32":
         selected = os.environ.get("TEMP") or os.environ.get("TMP")
+        if not selected:
+            from . import _windows_ntfs_custody as win_ntfs
+            try:
+                selected = win_ntfs.default_user_temp_dir()
+            except OSError:
+                raise BuildInputError("build inputs: " + message) from None
         _need(type(selected) is str and bool(selected), message)
         from ._desktop_android_build_protocol import ProtocolError, _windows_path
         try:
@@ -825,8 +1077,8 @@ class FiniteScratch:
             android.require_operation().signing.scratch_checkpoint(self)
         self.parent.check()
         _need(self.slot.number is not None and self.identity is not None
-              and _directory(os.fstat(self.slot.number)) == self.identity
-              and _directory(os.stat(self.name, dir_fd=self.parent.fd, follow_symlinks=False)) == self.identity,
+              and _dir_identity_fd(self.slot.number) == self.identity
+              and _dir_identity_at(self.parent.fd, self.name) == self.identity,
               "scratch directory changed")
 
     def acquire(self) -> None:
@@ -840,11 +1092,13 @@ class FiniteScratch:
         with self.cancellation.deferred(check_on_exit=False):
             _mkdir_private(self.name, self.parent.fd, self.cancellation, self.creation)
             self.created = True
-            number = self.slot.open(self.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                    dir_fd=self.parent.fd)
-            self.identity = _directory(os.fstat(number))
-        _need(self.identity["uid"] == _current_uid() and self.identity["mode"] == 0o700,
-              "scratch is not private")
+            if sys.platform == "win32":
+                number = self.slot.open(self.name, os.O_RDONLY, dir_fd=self.parent.fd, directory=True)
+            else:
+                number = self.slot.open(self.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                        dir_fd=self.parent.fd)
+            self.identity = _dir_identity_fd(number)
+        _check_private_dir_fd(number, self.identity, message="scratch is not private")
         self._check()
         self.active = True
 
@@ -872,12 +1126,15 @@ class FiniteScratch:
         self.records[role] = {"binding": None}
         digest, size = hashlib.sha256(), 0
         with _fd_cleanup(writer):
-            number = writer.open(spec.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                                 dir_fd=fd)
-            initial = _file(os.fstat(number))
+            if sys.platform == "win32":
+                number = writer.open(spec.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                     dir_fd=fd, private_dacl=True)
+            else:
+                number = writer.open(spec.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                     dir_fd=fd)
+            initial = _file_identity_fd(number)
             self.records[role]["created"] = initial
-            _need(initial["mode"] == 0o600 and initial["uid"] == _current_uid() and initial["links"] == 1,
-                  "input is not private")
+            _check_private_file_fd(number, initial, message="input is not private")
             for block in blocks:
                 _need(type(block) is bytes, "input chunk is not bytes")
                 size += len(block)
@@ -890,8 +1147,8 @@ class FiniteScratch:
                     view = view[written:]
             _need(size > 0 and (expected is None or digest.hexdigest() == expected),
                   "input is empty or has the wrong digest")
-            os.fsync(number)
-            final = _file(os.fstat(number))
+            _fsync_file(number)
+            final = _file_identity_fd(number)
             _need(all(final[key] == initial[key] for key in ("device", "inode", "uid", "gid", "mode", "links"))
                   and final["size"] == size,
                   "input identity changed while writing")
@@ -900,7 +1157,7 @@ class FiniteScratch:
         _need(observed is not None and observed[0] == self.records[role]["binding"],
               "input changed at publication")
         self._check()
-        os.fsync(fd)
+        _fsync_dir(fd)
         if self.journal is not None:
             self.journal._checkpoint()
         token = object()
@@ -1116,14 +1373,17 @@ class FiniteScratch:
                 _need(record.get("binding") is not None and found[0] == record["binding"],
                       "scratch file ownership changed or is unknown")
                 self._check()
-                os.unlink(spec.name, dir_fd=fd)
+                _unlink_at(fd, spec.name, expected_identity=(found[0]["device"], found[0]["inode"]))
             actions.append(remove)
         _attempt_all(self.cancellation, actions)
         _need(not _names(fd, cancellation=self.cancellation if self._desktop_binding is not None else None),
               "scratch is not empty")
         self._check()
-        os.rmdir(self.name, dir_fd=self.parent.fd)
-        os.fsync(self.parent.fd)
+        if sys.platform == "win32":
+            # Windows NTFS cannot remove a directory while an open handle remains.
+            self.slot.close()
+        _rmdir_at(self.parent.fd, self.name, expected_identity=(self.identity["device"], self.identity["inode"]))
+        _fsync_dir(self.parent.fd)
         self.creation["state"] = "RETIRED"
         self.created = False
 
@@ -1308,7 +1568,7 @@ class _StoreNamespace:
               and type(_descendants) is tuple and (not include_store or not _descendants),
               "invalid private namespace selection")
         self.components = (_PRIVATE, "store") if include_store else (_PRIVATE, *_descendants)
-        _need(root.anchor == "/" and ".." not in root.parts and "\0" not in str(root)
+        _need(_is_local_root(root) and ".." not in root.parts and "\0" not in str(root)
               and len(root.parts) + len(self.components) <= _MAX_COMPONENTS
               and len(os.fsencode(root.joinpath(*self.components))) <= _MAX_PATH_BYTES
               and all(type(name) is str and name not in ("", ".", "..")
@@ -1401,8 +1661,11 @@ class _StoreNamespace:
                 _mkdir_private(name, parent, self.cancellation, self.creations[index])
             slot = self.slots[index]
             try:
-                number = slot.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                   dir_fd=parent)
+                if sys.platform == "win32":
+                    number = slot.open(name, os.O_RDONLY, dir_fd=parent, directory=True)
+                else:
+                    number = slot.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                       dir_fd=parent)
             except OSError as error:
                 # Only the original builtin's proven no-effect refusal is an
                 # ordinary path diagnostic. Unknown acquisitions stay fatal.
@@ -1412,16 +1675,17 @@ class _StoreNamespace:
                         "without symbolic links"
                     ) from None
                 raise
-            identity = _directory(os.fstat(number))
+            identity = _dir_identity_fd(number)
             self.identities[index] = identity
-            _need(identity["uid"] == _current_uid() and identity["mode"] == 0o700
-                  and identity["device"] == os.fstat(parent).st_dev,
-                  "application-private directories require original-user0700 custody "
-                  "on the application filesystem; preserve an incompatible legacy layout and use "
-                  "a new clean checkout with authenticated original evidence, never automatic chmod or adoption")
-            _need(_directory(os.stat(name, dir_fd=parent, follow_symlinks=False)) == identity,
+            _check_private_dir_fd(
+                number, identity, device=_dir_identity_fd(parent)["device"],
+                message="application-private directories require original-user0700 custody "
+                        "on the application filesystem; preserve an incompatible legacy layout and use "
+                        "a new clean checkout with authenticated original evidence, never automatic chmod or adoption",
+            )
+            _need(_dir_identity_at(parent, name) == identity,
                   "Store namespace changed during acquisition")
-            os.fsync(parent)
+            _fsync_dir(parent)
             parent = number
         self.check()
 
@@ -1443,8 +1707,8 @@ class _StoreNamespace:
             if identity is None:
                 break
             _exact_reserved_names(parent, {name}, cancellation=self.cancellation)
-            _need(slot.number is not None and _directory(os.fstat(slot.number)) == identity
-                  and _directory(os.stat(name, dir_fd=parent, follow_symlinks=False)) == identity,
+            _need(slot.number is not None and _dir_identity_fd(slot.number) == identity
+                  and _dir_identity_at(parent, name) == identity,
                   "original Store application-private namespace changed")
             parent = slot.number
 
@@ -1532,7 +1796,7 @@ def _app_private_directory(directory: Path, *, app_root: Path | None = None,
         yield None
         return
     root, path = Path(app_root).expanduser(), Path(directory).expanduser()
-    _need(root.anchor == "/" and ".." not in root.parts and ".." not in path.parts
+    _need(_is_local_root(root) and ".." not in root.parts and ".." not in path.parts
           and "\0" not in str(root) and "\0" not in str(path),
           "explicit application output requires a lexical path without parent traversal")
     if not path.is_absolute():
@@ -2125,15 +2389,14 @@ class InvocationCustody:
         _need(self.mode == "build" and self.project_owner is self._original_project
               and self.project_owner is not None and self.child is None, "saved-command root is not admitted")
         fd = self.project_owner.fd
-        value = os.fstat(fd)
-        return fd, {"device": str(value.st_dev), "inode": str(value.st_ino),
-                    "mode": value.st_mode, "uid": value.st_uid, "gid": value.st_gid}
+        return fd, _root_identity_wire(fd)
 
     def _unsigned_build_closed(self, guard: DefaultCancellation) -> bool:
         self._owner(cleanup=True)
         project = self._original_project
         project_closed = ((not self.project_started and project is None) or project is not None
                           and project.claimed and project.meta.close_state == "CLOSED"
+                          and (project._win_lock_slot is None or project._win_lock_slot.close_state == "CLOSED")
                           and all(slot.close_state == "CLOSED" for slot in project.directory.slots))
         return (guard is self.cancellation and self.mode == "build" and self.signing_lease is None
                 and self.claimed and not self.active and self._cleanup_complete and not self.reserved
@@ -2151,6 +2414,7 @@ class InvocationCustody:
         project = self._original_project
         project_closed = ((not self.project_started and project is None) or project is not None
                           and project.claimed and project.meta.close_state == "CLOSED"
+                          and (project._win_lock_slot is None or project._win_lock_slot.close_state == "CLOSED")
                           and all(slot.close_state == "CLOSED" for slot in project.directory.slots))
         return (self.mode == "allocation-read" and self.signing_lease is None
                 and self.claimed and not self.active and self._cleanup_complete and not self.reserved
@@ -2204,9 +2468,7 @@ class InvocationCustody:
               and self.project_owner is not None
               and (self.child is None or self.child is operation.signing.materialization),
               "signed Android root requires its original project and child")
-        value = os.fstat(self.project_owner.fd)
-        return self.project_owner.fd, {"device": str(value.st_dev), "inode": str(value.st_ino),
-            "mode": value.st_mode, "uid": value.st_uid, "gid": value.st_gid}
+        return self.project_owner.fd, _root_identity_wire(self.project_owner.fd)
 
     def _android_build_cleanup_root(self, operation) -> tuple[int, dict[str, Any]]:
         """Check the same still-held project during original resource cleanup.
@@ -2234,9 +2496,7 @@ class InvocationCustody:
         # use cleanup_checkpoint rather than guard.check while deferred.
         self.project_owner.check()
         fd = self.project_owner.fd
-        value = os.fstat(fd)
-        return fd, {"device": str(value.st_dev), "inode": str(value.st_ino),
-                    "mode": value.st_mode, "uid": value.st_uid, "gid": value.st_gid}
+        return fd, _root_identity_wire(fd)
 
     def _android_build_closed(self, operation) -> bool:
         from .android_build_operation import AndroidBuildOperation
@@ -2333,6 +2593,7 @@ class _Project:
         self.expected_root = expected_root
         self.directory = _Directory(root, guard)
         self.meta = _FD(guard)
+        self._win_lock_slot: _FD | None = None
         self.meta_identity: dict[str, int] | None = None
         self.meta_creation = {"state": "NEW"}
         self.claimed = False
@@ -2344,7 +2605,7 @@ class _Project:
 
     @property
     def identity(self) -> dict[str, int]:
-        return _directory(os.fstat(self.fd))
+        return _dir_identity_fd(self.fd)
 
     def check(self) -> None:
         prepare=getattr(self.guard,"_local_store_source",None)
@@ -2365,9 +2626,65 @@ class _Project:
         self.directory.check()
         if self.meta.number is not None:
             _need(_PRIVATE in _exact_reserved_names(self.fd, {_PRIVATE}, cancellation=self.guard), "private project directory is absent")
-            _need(_directory(os.fstat(self.meta.number)) == self.meta_identity
-                  and _directory(os.stat(_PRIVATE, dir_fd=self.fd, follow_symlinks=False)) == self.meta_identity,
+            _need(_dir_identity_fd(self.meta.number) == self.meta_identity
+                  and _dir_identity_at(self.fd, _PRIVATE) == self.meta_identity,
                   "private project ancestry changed")
+
+    def _acquire_windows_project_lock(self) -> None:
+        import msvcrt
+        from . import _windows_ntfs_custody as win_ntfs
+        vol, _, raw_id = win_ntfs.file_id_info(int(msvcrt.get_osfhandle(self.fd)))
+        lock_key = hashlib.sha256(vol.to_bytes(8, "little") + raw_id).hexdigest()
+        lock_parent = _Directory(_default_scratch_parent(), self.guard)
+        lock_dir_slot = _FD(self.guard)
+        try:
+            lock_parent.acquire()
+            lock_dir_name = f"mrk-project-locks-{win_ntfs.current_user_sid_hash()}"
+            lock_dir_path = _win_child_path(lock_parent.fd, lock_dir_name)
+            try:
+                win_ntfs.create_private_dir(lock_dir_path)
+            except FileExistsError:
+                pass
+            lock_dir_fd = lock_dir_slot.open(
+                lock_dir_name, os.O_RDONLY, dir_fd=lock_parent.fd, directory=True
+            )
+            _need(win_ntfs.verify_owner_only_dacl_fd(lock_dir_fd),
+                  "Windows project lock directory is not owner-only")
+            lock_dir_id = _dir_identity_fd(lock_dir_fd)
+            _need(_dir_identity_at(lock_parent.fd, lock_dir_name) == lock_dir_id,
+                  "Windows project lock directory changed during acquisition")
+            slot = _FD(self.guard)
+            self._win_lock_slot = slot
+            lock_fd = slot.open(
+                f"{lock_key}.lock", os.O_RDWR, dir_fd=lock_dir_fd, directory=False,
+                private_dacl=True, open_always=True,
+            )
+            _need(win_ntfs.verify_owner_only_dacl_fd(lock_fd),
+                  "Windows project lock file is not owner-only")
+            lock_file_id = _file_identity_fd(lock_fd)
+            _need(lock_file_id["links"] == 1 and lock_file_id["device"] == lock_dir_id["device"],
+                  "Windows project lock file identity invalid")
+            _need(_dir_identity_fd(lock_dir_fd) == lock_dir_id
+                  and _dir_identity_at(lock_parent.fd, lock_dir_name) == lock_dir_id
+                  and win_ntfs.verify_owner_only_dacl_fd(lock_dir_fd),
+                  "Windows project lock directory changed after open")
+            if not win_ntfs.lock_exclusive_nonblocking(int(msvcrt.get_osfhandle(lock_fd))):
+                raise BlockingIOError("Windows project LockFileEx conflict")
+        finally:
+            _attempt_all(self.guard, [lock_dir_slot.close, lock_parent.close])
+
+    def _close_windows_project_lock(self) -> None:
+        slot = self._win_lock_slot
+        if slot is None:
+            return
+        if slot.number is not None and sys.platform == "win32":
+            import msvcrt
+            from . import _windows_ntfs_custody as win_ntfs
+            try:
+                win_ntfs.unlock_file(int(msvcrt.get_osfhandle(slot.number)))
+            except OSError:
+                pass
+        slot.close()
 
     def acquire(self) -> None:
         fcntl = None
@@ -2384,10 +2701,22 @@ class _Project:
                   and all(type(item) is int and item >= 0 for item in expected)
                   and expected[1] > 0 and stat.S_ISDIR(expected[2]),
                   "invalid registered project identity")
-            observed = os.fstat(self.fd)
-            if (observed.st_dev, observed.st_ino, observed.st_mode, observed.st_uid, observed.st_gid) != expected:
-                raise BuildInputRootChanged("build inputs: registered project identity changed")
-        self.rename = _rename_function()
+            if sys.platform == "win32":
+                from . import _windows_ntfs_custody as win_ntfs
+                observed_win = win_ntfs.stat_identity_from_fd(self.fd, directory=True, stable_contents=False)
+                if observed_win[:5] != expected:
+                    raise BuildInputRootChanged("build inputs: registered project identity changed")
+            else:
+                observed = os.fstat(self.fd)
+                if (observed.st_dev, observed.st_ino, observed.st_mode, observed.st_uid, observed.st_gid) != expected:
+                    raise BuildInputRootChanged("build inputs: registered project identity changed")
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            def _win_rename(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+                win_ntfs.atomic_publish_new(_win_child_path(src_fd, src), _win_child_path(dst_fd, dst))
+            self.rename = _win_rename
+        else:
+            self.rename = _rename_function()
         try:
             with self.guard.deferred(check_on_exit=False):
                 local = getattr(self.guard, "_local_history_source", None) or getattr(self.guard,"_local_store_source",None)
@@ -2399,7 +2728,9 @@ class _Project:
                           "candidate project lease is not original")
                     candidate.borrow_project(self)
                 elif local is None:
-                    if fcntl is not None:
+                    if sys.platform == "win32":
+                        self._acquire_windows_project_lock()
+                    elif fcntl is not None:
                         fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 else:
                     local.borrow_project(self)  # SAME native-parent lease; never renderer/Boolean.
@@ -2416,12 +2747,15 @@ class _Project:
     def _open_meta(self) -> None:
         _need(_PRIVATE in _exact_reserved_names(self.fd, {_PRIVATE}, cancellation=self.guard), "private project directory is absent")
         if self.meta.number is None:
-            number = self.meta.open(_PRIVATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd)
-            self.meta_identity = _directory(os.fstat(number))
-            _need(self.meta_identity["uid"] == _current_uid()
-                  and self.meta_identity["mode"] == 0o700
-                  and self.meta_identity["device"] == self.identity["device"],
-                  "project metadata is not private and on the same filesystem")
+            if sys.platform == "win32":
+                number = self.meta.open(_PRIVATE, os.O_RDONLY, dir_fd=self.fd, directory=True)
+            else:
+                number = self.meta.open(_PRIVATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd)
+            self.meta_identity = _dir_identity_fd(number)
+            _check_private_dir_fd(
+                number, self.meta_identity, device=self.identity["device"],
+                message="project metadata is not private and on the same filesystem",
+            )
         self.check()
 
     def ensure_meta(self) -> int:
@@ -2450,7 +2784,7 @@ class _Project:
             with self.guard.deferred(check_on_exit=False):
                 _mkdir_private(_PRIVATE, self.fd, self.guard, self.meta_creation)
                 self._open_meta()
-            os.fsync(self.fd)
+            _fsync_dir(self.fd)
         assert self.meta.number is not None
         return self.meta.number
 
@@ -2467,10 +2801,12 @@ class _Project:
         # Closing only our original description releases our lock; never LOCK_UN
         # an inherited/shared description or delete the persistent project root.
         _attempt_all(self.guard, [lambda: _check_creation(self.meta_creation, self.meta_identity),
-                                 self.meta.close, self.directory.close])
+                                 self.meta.close, self._close_windows_project_lock, self.directory.close])
 
     def fork_close(self) -> None:
         self.meta.close()
+        if self._win_lock_slot is not None:
+            self._win_lock_slot.close()
         self.directory.fork_close()
 
 
@@ -2556,8 +2892,8 @@ class BuildInputs:
         _need(meta is not None and _PENDING in _exact_reserved_names(meta, {_PENDING}),
               "transaction namespace is absent or aliased")
         _need(meta is not None and self.identity is not None
-              and _directory(os.fstat(self.fd)) == self.identity
-              and _directory(os.stat(_PENDING, dir_fd=meta, follow_symlinks=False)) == self.identity,
+              and _dir_identity_fd(self.fd) == self.identity
+              and _dir_identity_at(meta, _PENDING) == self.identity,
               "transaction namespace changed")
 
     def _write(self, fd: int, name: str, content: bytes, *, limit: int = _CONTROL) -> dict[str, Any]:
@@ -2567,18 +2903,20 @@ class BuildInputs:
         slot = _FD(self.cancellation)
         self.control_slots.append(slot)
         with _fd_cleanup(slot):
-            number = slot.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, dir_fd=fd)
-            before = _file(os.fstat(number))
-            _need(before["uid"] == _current_uid() and before["mode"] == 0o600 and before["links"] == 1,
-                  "control is not private")
+            if sys.platform == "win32":
+                number = slot.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, dir_fd=fd, private_dacl=True)
+            else:
+                number = slot.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, dir_fd=fd)
+            before = _file_identity_fd(number)
+            _check_private_file_fd(number, before, message="control is not private")
             view = memoryview(content)
             while view:
                 _desktop_recovery_checkpoint(self.cancellation)
                 amount = os.write(number, view)
                 _need(amount > 0, "control write made no progress")
                 view = view[amount:]
-            os.fsync(number)
-            after = _file(os.fstat(number))
+            _fsync_file(number)
+            after = _file_identity_fd(number)
             _need(all(after[key] == before[key] for key in ("device", "inode", "uid", "gid", "mode", "links"))
                   and after["size"] == len(content), "staged file changed while writing")
         found = _read_file(fd, name, self.cancellation, limit, private=True)
@@ -2599,7 +2937,7 @@ class BuildInputs:
               and _same_object(found[0], self.controls[stage], renamed=True), "control rename changed ownership")
         self.controls.pop(stage)
         self.controls[name] = found[0]
-        os.fsync(self.fd)
+        _fsync_dir(self.fd)
         return found[0]["sha256"]
 
     def _checkpoint(self) -> None:
@@ -2626,16 +2964,21 @@ class BuildInputs:
         with self.cancellation.deferred(check_on_exit=False):
             _mkdir_private(_PENDING, meta, self.cancellation, self.creation)
             self.created = True
-            number = self.slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
-            self.identity = _directory(os.fstat(number))
-        _need(self.identity["uid"] == _current_uid() and self.identity["mode"] == 0o700
-              and self.identity["device"] == self.project.identity["device"], "transaction is not private")
+            if sys.platform == "win32":
+                number = self.slot.open(_PENDING, os.O_RDONLY, dir_fd=meta, directory=True)
+            else:
+                number = self.slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
+            self.identity = _dir_identity_fd(number)
+        _check_private_dir_fd(
+            number, self.identity, device=self.project.identity["device"],
+            message="transaction is not private",
+        )
         self.scratch.acquire()
         self.header = dict(schemaVersion=1, session=self.token, root=self.project.identity,
             private=self.project.meta_identity, pending=self.identity, scratch=self.scratch.identity)
         self.header_digest = self._publish_control("header.json", self.header)
         self._checkpoint()
-        os.fsync(meta)
+        _fsync_dir(meta)
 
     def _probe_exclusive_move(self) -> None:
         # Exercise the selected filesystem before any application-target move.
@@ -2654,9 +2997,9 @@ class BuildInputs:
         moved = _read_file(self.fd, "probe-c", self.cancellation, _CONTROL, private=True)
         _need(moved is not None and _same_object(moved[0], bindings["probe-a"], renamed=True),
               "exclusive-rename probe has unknown ownership")
-        os.unlink("probe-c", dir_fd=self.fd)
-        os.unlink("probe-b", dir_fd=self.fd)
-        os.fsync(self.fd)
+        _unlink_at(self.fd, "probe-c", expected_identity=(moved[0]["device"], moved[0]["inode"]))
+        _unlink_at(self.fd, "probe-b", expected_identity=(bindings["probe-b"]["device"], bindings["probe-b"]["inode"]))
+        _fsync_dir(self.fd)
 
     def _parent(self, row: dict[str, Any], *, planning: bool = False) -> _Directory:
         role, path = row["role"], _target_path(row["role"], row["relative"])
@@ -2669,7 +3012,7 @@ class BuildInputs:
         bindings = [{"name": name, "identity": identity} for _, name, identity in parent.bindings]
         if planning:
             row["parents"] = bindings
-        _need(row["parents"] == bindings and _directory(os.fstat(parent.fd))["device"] == self.identity["device"],
+        _need(row["parents"] == bindings and _dir_identity_fd(parent.fd)["device"] == self.identity["device"],
               "target parent changed or is on another filesystem")
         return parent
 
@@ -2761,9 +3104,9 @@ class BuildInputs:
             _name_absent(destination_fd, destination_name)
             _desktop_recovery_checkpoint(self.cancellation)
             self.project.rename(source_fd, source_name, destination_fd, destination_name)
-            os.fsync(source_fd)
+            _fsync_dir(source_fd)
             if source_fd != destination_fd:
-                os.fsync(destination_fd)
+                _fsync_dir(destination_fd)
         except BaseException as caught:
             self.cancellation.lifetime_ledger._remember(caught)
             error = caught
@@ -2800,8 +3143,8 @@ class BuildInputs:
                 _need(value == row["new_current"], "retired publication changed")
                 fd, name = self._endpoint(row, endpoint)
                 _desktop_recovery_checkpoint(self.cancellation)
-                os.unlink(name, dir_fd=fd)
-                os.fsync(fd)
+                _unlink_at(fd, name, expected_identity=(value["device"], value["inode"]))
+                _fsync_dir(fd)
         row["restored"] = True
         self._checkpoint()
 
@@ -2859,7 +3202,12 @@ class BuildInputs:
         found = _read_file(meta, _TERMINAL, self.cancellation, _CONTROL, private=True)
         _need(found is not None and _same_object(found[0], stage_binding, renamed=True),
               "terminal publication changed")
-        os.fsync(meta)
+        _fsync_dir(meta)
+        if sys.platform == "win32":
+            # Release both handles on _PENDING (scratch.parent and self.slot) before
+            # _retire_terminal deletes _PENDING on NTFS.
+            self.scratch.parent.close()
+            self.slot.close()
         _retire_terminal(self.project, terminal, found[0])
         self.creation["state"] = "RETIRED"
         self.created = False
@@ -2911,7 +3259,8 @@ def _terminal_control(project: _Project) -> tuple[dict[str, Any], dict[str, Any]
               and (entry["name"] in ("header.json", "intent.json")
                    or re.fullmatch(r"checkpoint-\d{3}\.json", entry["name"]))
               and entry["name"] not in seen and _valid_binding(entry["binding"])
-              and entry["binding"]["uid"] == _current_uid() and entry["binding"]["mode"] == 0o600
+              and entry["binding"]["uid"] == _current_uid()
+              and _is_private_file_mode(entry["binding"]["mode"])
               and entry["binding"]["device"] == terminal["pending"]["device"]
               and entry["binding"]["size"] <= _CONTROL, "invalid terminal inventory")
         seen.add(entry["name"])
@@ -2936,8 +3285,11 @@ def _retire_terminal(project: _Project, terminal: dict[str, Any], binding: dict[
         pending = _stat(meta, _PENDING)
         if pending is not None:
             _need(_directory(pending) == terminal["pending"], "terminal pending directory changed")
-            number = slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
-            _need(_directory(os.fstat(number)) == terminal["pending"], "terminal directory changed while opening")
+            if sys.platform == "win32":
+                number = slot.open(_PENDING, os.O_RDONLY, dir_fd=meta, directory=True)
+            else:
+                number = slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
+            _need(_dir_identity_fd(number) == terminal["pending"], "terminal directory changed while opening")
             inventory = {item["name"]: item["binding"] for item in terminal["metadata"]}
             _need(_names(number) <= set(inventory), "unknown residual terminal metadata")
             actions = []
@@ -2947,19 +3299,21 @@ def _retire_terminal(project: _Project, terminal: dict[str, Any], binding: dict[
                     if found is not None:
                         _need(found[0] == expected, "terminal metadata changed")
                         _desktop_recovery_checkpoint(project.guard)
-                        os.unlink(name, dir_fd=number)
+                        _unlink_at(number, name, expected_identity=(found[0]["device"], found[0]["inode"]))
                 actions.append(remove)
             _attempt_all(project.guard, actions)
-            _need(not _names(number) and _directory(os.stat(_PENDING, dir_fd=meta, follow_symlinks=False))
+            _need(not _names(number) and _dir_identity_at(meta, _PENDING)
                   == terminal["pending"], "terminal directory did not settle")
             _desktop_recovery_checkpoint(project.guard)
-            os.rmdir(_PENDING, dir_fd=meta)
-            os.fsync(meta)
+            if sys.platform == "win32":
+                slot.close()
+            _rmdir_at(meta, _PENDING, expected_identity=(terminal["pending"]["device"], terminal["pending"]["inode"]))
+            _fsync_dir(meta)
     found = _read_file(meta, _TERMINAL, project.guard, _CONTROL, private=True)
     _need(found is not None and found[0] == binding, "terminal control changed before retirement")
     _desktop_recovery_checkpoint(project.guard)
-    os.unlink(_TERMINAL, dir_fd=meta)
-    os.fsync(meta)
+    _unlink_at(meta, _TERMINAL, expected_identity=(found[0]["device"], found[0]["inode"]))
+    _fsync_dir(meta)
 
 
 def _load_pending(owner: BuildInputs) -> None:
@@ -2967,11 +3321,13 @@ def _load_pending(owner: BuildInputs) -> None:
     project = owner.project
     meta = project.meta.number
     _need(meta is not None, "pending metadata is absent")
-    number = owner.slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
-    owner.identity = _directory(os.fstat(number))
+    if sys.platform == "win32":
+        number = owner.slot.open(_PENDING, os.O_RDONLY, dir_fd=meta, directory=True)
+    else:
+        number = owner.slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
+    owner.identity = _dir_identity_fd(number)
     owner.created = True
-    _need(owner.identity["uid"] == _current_uid() and owner.identity["mode"] == 0o700,
-          "pending directory is not private")
+    _check_private_dir_fd(number, owner.identity, message="pending directory is not private")
     header = _read_file(number, "header.json", project.guard, _CONTROL, private=True)
     _need(header is not None, "original header is missing")
     owner.header = _parse(header[1])
@@ -2982,7 +3338,7 @@ def _load_pending(owner: BuildInputs) -> None:
           and owner.header["pending"] == owner.identity
           and _valid_binding(owner.header["scratch"], directory=True)
           and owner.header["scratch"]["uid"] == _current_uid()
-          and owner.header["scratch"]["mode"] == 0o700
+          and _is_private_dir_mode(owner.header["scratch"]["mode"])
           and owner.header["scratch"]["device"] == owner.identity["device"], "invalid original header")
     owner.token, owner.header_digest = owner.header["session"], header[0]["sha256"]
     owner.controls["header.json"] = header[0]
@@ -3045,7 +3401,7 @@ def _load_pending(owner: BuildInputs) -> None:
                                                     "stage", "backup", "retired")}
         _need(original_fields == immutable["targets"][index], "target differs from immutable intent")
         _need(_valid_binding(row["new"]) and _valid_binding(row["new_current"])
-              and row["new"]["uid"] == _current_uid() and row["new"]["mode"] == 0o600
+              and row["new"]["uid"] == _current_uid() and _is_private_file_mode(row["new"]["mode"])
               and row["new"]["links"] == 1 and 0 < row["new"]["size"] <= _SMALL
               and row["new"]["device"] == owner.identity["device"]
               and _same_object(row["new"], row["new_current"], renamed=True)
@@ -3068,7 +3424,7 @@ def _load_pending(owner: BuildInputs) -> None:
         spec = owner.scratch._spec(role)
         _need(type(record) is dict and set(record) == {"binding", "created"}
               and _valid_binding(record["binding"]) and record["binding"]["size"] <= spec.limit
-              and record["binding"]["uid"] == _current_uid() and record["binding"]["mode"] == 0o600
+              and record["binding"]["uid"] == _current_uid() and _is_private_file_mode(record["binding"]["mode"])
               and record["binding"]["links"] == 1
               and type(record["created"]) is dict
               and set(record["created"]) == set(record["binding"]) - {"sha256"}
@@ -3083,8 +3439,11 @@ def _load_pending(owner: BuildInputs) -> None:
     scratch_entry = _stat(number, "scratch")
     if scratch_entry is not None:
         owner.scratch.parent.acquire()
-        owner.scratch.slot.open("scratch", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                               dir_fd=owner.scratch.parent.fd)
+        if sys.platform == "win32":
+            owner.scratch.slot.open("scratch", os.O_RDONLY, dir_fd=owner.scratch.parent.fd, directory=True)
+        else:
+            owner.scratch.slot.open("scratch", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                   dir_fd=owner.scratch.parent.fd)
         owner.scratch.identity = owner.header["scratch"]
         owner.scratch.created, owner.scratch.active = True, True
         owner.scratch._check()

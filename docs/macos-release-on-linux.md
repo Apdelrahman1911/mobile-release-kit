@@ -52,4 +52,4 @@ The stages chain inside one run. When a commit omits an earlier stage, a later s
 
 - `live-media` / `live-install` (`update` and `fresh-published`) fetch the immediate predecessor published release's `Install.dmg` (currently `desktop-v0.2.14`) directly from the immutable GitHub Release (`releaseTag` + pinned `imageSha256` + `packageSha256`) rather than expiring GitHub Actions build artifacts.
 - The 27 retired Mac-runner build, signing, packaging, and `verify/*` workflows (`desktop-macos-*.yml`, excluding the active Linux/macOS hybrid `desktop-macos-native-compatibility.yml`) have been removed and superseded by `.github/workflows/macos-release-linux.yml`.
-- Cross-platform 3-OS UI & visual geometry verification (`.github/workflows/desktop-ui-audit-3os.yml`, using `ui-test-actions@v5.9.1`) is gated to `workflow_dispatch` so routine PRs stay at zero automatic `macos-*` runners.
+- Cross-platform 3-OS UI & visual geometry verification (`.github/workflows/desktop-ui-audit-3os.yml`, using `ui-test-actions@v5.9.2`) is gated to `workflow_dispatch` so routine PRs stay at zero automatic `macos-*` runners.

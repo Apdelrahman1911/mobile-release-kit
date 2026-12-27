@@ -1,6 +1,6 @@
 """Interact with the Vite browser preview via ui-test-actions' loopback WebDriver transport.
 
-Run with --action /path/to/v5.9.1 --driver /path/to/chromedriver --browser /path/to/chrome.
+Run with --action /path/to/v5.9.2 --driver /path/to/chromedriver --browser /path/to/chrome.
 The browser and ChromeDriver must match. Install desktop's locked npm dependencies first.
 """
 import argparse
@@ -406,6 +406,8 @@ def disclosure(ui, page, selector, pattern, *tabs, section=None):
         require(ui.read("return !arguments[0].parentElement.open", summary), f"{section} started expanded")
         ui.click_element(summary)
         require(ui.read("return arguments[0].parentElement.open", summary), f"{section} stayed closed")
+        wait(lambda: ui.read("return document.querySelectorAll(arguments[0]).length > 0", selector),
+             f"{section} content did not mount")
     toggle = '.app-topbar .tech-toggle input[type=checkbox]'
     ui.element('.tech-toggle', 'Show technical details')
     for shown in (False, True, False):
@@ -806,7 +808,7 @@ def launch(stack, argv, pattern, **kwargs):
 @contextmanager
 def preview_browser(action, driver, browser):
     revision = subprocess.check_output(["git", "-C", action, "rev-parse", "HEAD"], text=True).strip()
-    require(revision == UI_TEST_ACTION_REVISION, "Expected pinned ui-test-actions v5.9.1")
+    require(revision == UI_TEST_ACTION_REVISION, "Expected pinned ui-test-actions v5.9.2")
     subprocess.run(["git", "-C", action, "diff", "--quiet", "HEAD", "--",
                     "webdriver_driver.py", "semantics.py", "snapshot_engine.py"], check=True)
     sys.path.insert(0, str(action.resolve()))

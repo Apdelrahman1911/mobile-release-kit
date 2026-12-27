@@ -95,6 +95,8 @@
 .rp-reference-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .rp-reference-heading h3 { margin: 0; }
 .rp-reference-card .rp-table { min-width: 620px; }
+.rp-reference-card .rp-table th:first-child,
+.rp-reference-card .rp-table td:first-child { min-width: 175px; }
 
 .rp-triage-card { margin-bottom: 22px; }
 .rp-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px; padding: 0; list-style: none; }

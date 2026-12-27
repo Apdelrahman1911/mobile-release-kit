@@ -9,6 +9,19 @@ use crate::protocol::{strict_android_tool_manifest_json, strict_json};
 const PROFILE: &str = "android-local-linux-gnu-x86_64-v1";
 const TARGET: &str = "linux-gnu-x86_64";
 const PREFIX: &str = "/opt/mobile-release-kit/android/";
+const WINDOWS_PREFIX: &str = r"C:\Program Files\MobileReleaseKit\android\";
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+const WINDOWS_PROFILE: &str = "android-local-windows-msvc-x86_64-v1";
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+const WINDOWS_TARGET: &str = "windows-msvc-x86_64";
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+const WINDOWS_LAUNCH_CONTRACT: &str = "gradle-windows-direct-jvm-v1";
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+const WINDOWS_AAPT2_PATH: &str = "gradle/native/aapt2/aapt2.exe";
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+const WINDOWS_JARSIGNER_PATH: &str = "jdk/bin/jarsigner.exe";
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+const WINDOWS_KEYTOOL_PATH: &str = "jdk/bin/keytool.exe";
 const MANIFEST: &str = "android-toolchain.json";
 pub(crate) const MANIFEST_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) const TOOL_ENTRY_COUNT: usize = 32_768;
@@ -31,7 +44,7 @@ include!(concat!(env!("OUT_DIR"), "/mrk-android-compile-data.rs"));
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct AndroidToolchainProfile {
-    instance: String, root: PathBuf, manifest_sha256: String, os: OsContract,
+    instance: String, root: PathBuf, manifest_sha256: String, os: Option<OsContract>,
 }
 
 impl AndroidToolchainProfile {
@@ -41,15 +54,26 @@ impl AndroidToolchainProfile {
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     pub(crate) fn installed_candidate_root(&self) -> &std::path::Path { &self.root }
     pub(crate) fn compiled() -> Option<Self> {
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")) { return None; }
-        Self::from_compile_data(INSTANCE, MANIFEST_ANCHOR, OS_CONTRACT_BYTES, OS_ANCHOR)
+        if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")) {
+            Self::from_compile_data(INSTANCE, MANIFEST_ANCHOR, OS_CONTRACT_BYTES, OS_ANCHOR)
+        } else if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) {
+            Self::from_windows_compile_data(INSTANCE, MANIFEST_ANCHOR)
+        } else {
+            None
+        }
     }
     fn from_compile_data(instance: Option<&str>, manifest: Option<&str>, raw: Option<&[u8]>, anchor: Option<&str>) -> Option<Self> {
         let instance = instance.filter(|v| instance_name(v))?;
         let manifest = manifest.filter(|v| sha(v))?;
         let os = parse_os_contract(raw?, anchor?)?;
         Some(Self { instance: instance.into(), root: PathBuf::from(PREFIX).join(instance),
-            manifest_sha256: manifest.into(), os })
+            manifest_sha256: manifest.into(), os: Some(os) })
+    }
+    fn from_windows_compile_data(instance: Option<&str>, manifest: Option<&str>) -> Option<Self> {
+        let instance = instance.filter(|v| instance_name(v))?;
+        let manifest = manifest.filter(|v| sha(v))?;
+        Some(Self { instance: instance.into(), root: PathBuf::from(format!("{WINDOWS_PREFIX}{instance}")),
+            manifest_sha256: manifest.into(), os: None })
     }
 }
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -86,6 +110,26 @@ struct ManifestData { schema_version: u32, profile: String, target: String, inst
     versions: Versions, gradle_distribution: Distribution, bundletool: Bundletool, roles: Roles,
     files: Vec<FileSpec>, os_profile: OsProfile }
 struct Inventory { data: ManifestData, directories: BTreeSet<String> }
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WindowsManifestData {
+    schema_version: u32,
+    profile: String,
+    target: String,
+    instance: String,
+    launch_contract: String,
+    versions: Versions,
+    gradle_distribution: Distribution,
+    bundletool: Bundletool,
+    roles: Roles,
+    files: Vec<FileSpec>,
+}
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+struct WindowsInventory {
+    data: WindowsManifestData,
+    directories: BTreeSet<String>,
+}
 fn sha(v: &str) -> bool { v.len() == 64 && v.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
 fn digest(bytes: &[u8]) -> String { Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect() }
 fn component(v: &str) -> bool {
@@ -215,9 +259,10 @@ fn parse_manifest(raw: &[u8], profile: &AndroidToolchainProfile) -> Option<Inven
     // AGP's local override must name the inventoried native member. An old
     // profile cannot fall back to project/cache-selected Maven extraction.
     if !d.files.iter().any(|f| f.path == "gradle/native/aapt2/aapt2" && f.size > 0 && f.mode & 0o111 != 0) { return None; }
+    let profile_os = profile.os.as_ref()?;
     let os = &d.os_profile;
-    if !d.files.iter().any(|f| f.path.starts_with("sdk/")) || os.id != profile.os.id || os.inventory_sha256 != profile.os.sha256
-        || os.files != profile.os.files || !files_valid(&os.files, true) || os.shell != "/usr/bin/dash" || os.executable_directory != "/usr/bin"
+    if !d.files.iter().any(|f| f.path.starts_with("sdk/")) || os.id != profile_os.id || os.inventory_sha256 != profile_os.sha256
+        || os.files != profile_os.files || !files_valid(&os.files, true) || os.shell != "/usr/bin/dash" || os.executable_directory != "/usr/bin"
         || os.helpers.is_empty() || os.helpers.len() > OS_HELPER_COUNT || !os.helpers.iter().all(|h| component(h))
         || !os.helpers.windows(2).all(|p| p[0] < p[1])
         || !["sed", "uname", "xargs"].iter().all(|name| os.helpers.iter().any(|h| h.as_str() == *name)) { return None; }
@@ -229,6 +274,207 @@ fn parse_manifest(raw: &[u8], profile: &AndroidToolchainProfile) -> Option<Inven
     let directories = directories(&d.files, false)?;
     Some(Inventory { data: d, directories })
 }
+
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+fn windows_component(v: &str) -> bool {
+    if v.is_empty()
+        || v.len() > 255
+        || matches!(v, "." | "..")
+        || v.ends_with('.')
+        || v.ends_with(' ')
+        || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+@.,= -".contains(&b))
+    {
+        return false;
+    }
+    let stem = v
+        .split('.')
+        .next()
+        .unwrap_or(v)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "CONIN$"
+            | "CONOUT$"
+            | "CLOCK$"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+fn windows_rel_path(v: &str) -> bool {
+    if v.is_empty() || v.len() > 512 || v.starts_with('/') || v.contains('\\') || v.contains(':') {
+        return false;
+    }
+    let parts: Vec<_> = v.split('/').collect();
+    parts.len() >= 2
+        && parts.len() <= 16
+        && matches!(parts[0], "jdk" | "gradle" | "sdk" | "bundletool")
+        && parts.iter().all(|p| windows_component(p))
+}
+
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+fn windows_gradle_launcher(v: &str) -> bool {
+    let Some(mid) = v
+        .strip_prefix("gradle/lib/gradle-launcher")
+        .and_then(|s| s.strip_suffix(".jar"))
+    else {
+        return false;
+    };
+    if mid.is_empty() {
+        return true;
+    }
+    let Some(ver) = mid.strip_prefix('-') else {
+        return false;
+    };
+    !ver.is_empty()
+        && ver.len() <= 64
+        && ver.as_bytes()[0].is_ascii_digit()
+        && ver
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.+-".contains(&b))
+}
+
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+fn windows_files_valid(files: &[FileSpec]) -> bool {
+    !files.is_empty()
+        && files.len() <= TOOL_FILE_COUNT
+        && files.windows(2).all(|p| p[0].path < p[1].path)
+        && files.iter().all(|f| {
+            f.size <= FILE_LIMIT
+                && sha(&f.sha256)
+                && f.mode <= 0o777
+                && windows_rel_path(&f.path)
+        })
+        && directories(files, false).is_some()
+}
+
+#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+fn parse_windows_manifest(raw: &[u8], profile: &AndroidToolchainProfile) -> Option<WindowsInventory> {
+    if raw.is_empty()
+        || raw.len() > MANIFEST_LIMIT
+        || raw.starts_with(&[0xEF, 0xBB, 0xBF])
+        || digest(raw) != profile.manifest_sha256
+    {
+        return None;
+    }
+    let d: WindowsManifestData =
+        serde_json::from_value(strict_android_tool_manifest_json(raw).ok()?).ok()?;
+    if d.schema_version != 1
+        || d.profile != WINDOWS_PROFILE
+        || d.target != WINDOWS_TARGET
+        || d.instance != profile.instance
+        || d.launch_contract != WINDOWS_LAUNCH_CONTRACT
+        || !label(&d.versions.jdk_vendor, false)
+        || [
+            &d.versions.jdk_version,
+            &d.versions.gradle_version,
+            &d.versions.agp_version,
+            &d.versions.sdk_platform_revision,
+            &d.versions.sdk_build_tools_version,
+        ]
+        .iter()
+        .any(|v| !label(v, true))
+    {
+        return None;
+    }
+    let platform = d.versions.sdk_platform.strip_prefix("android-")?;
+    if platform.is_empty()
+        || platform.len() > 3
+        || platform.starts_with('0')
+        || !platform.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    if !["services.gradle.org", "downloads.gradle.org"]
+        .iter()
+        .any(|host| {
+            d.gradle_distribution.url
+                == format!(
+                    "https://{host}/distributions/gradle-{}-bin.zip",
+                    d.versions.gradle_version
+                )
+        })
+        || !sha(&d.gradle_distribution.sha256)
+        || d.bundletool.version != "1.18.3"
+        || d.bundletool.sha256 != BUNDLETOOL_SHA256
+        || d.roles.java != "jdk/bin/java.exe"
+        || d.roles.javac != "jdk/bin/javac.exe"
+        || !windows_gradle_launcher(&d.roles.gradle)
+        || d.roles.bundletool != "bundletool/bundletool.jar"
+        || d.roles.sdk != "sdk"
+        || !windows_files_valid(&d.files)
+    {
+        return None;
+    }
+    for role in [&d.roles.java, &d.roles.javac] {
+        let f = d.files.iter().find(|f| &f.path == role)?;
+        if f.size == 0 || f.mode & 0o111 == 0 {
+            return None;
+        }
+    }
+    let launcher = d.files.iter().find(|f| f.path == d.roles.gradle)?;
+    if launcher.size == 0 {
+        return None;
+    }
+    let jar = d.files.iter().find(|f| f.path == d.roles.bundletool)?;
+    if jar.size == 0 || jar.size > BUNDLETOOL_MAX_BYTES || jar.sha256 != BUNDLETOOL_SHA256 {
+        return None;
+    }
+    if !d
+        .files
+        .iter()
+        .any(|f| f.path == WINDOWS_AAPT2_PATH && f.size > 0 && f.mode & 0o111 != 0)
+    {
+        return None;
+    }
+    for signing_tool in [WINDOWS_JARSIGNER_PATH, WINDOWS_KEYTOOL_PATH] {
+        if let Some(f) = d.files.iter().find(|f| f.path == signing_tool) {
+            if f.size == 0 || f.mode & 0o111 == 0 {
+                return None;
+            }
+        }
+    }
+    if !d.files.iter().any(|f| f.path.starts_with("sdk/")) {
+        return None;
+    }
+    let mut total = 0u64;
+    for f in &d.files {
+        total = total.checked_add(f.size)?;
+        if total > TOTAL_LIMIT {
+            return None;
+        }
+    }
+    let directories = directories(&d.files, false)?;
+    Some(WindowsInventory { data: d, directories })
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+#[path = "android_toolchain_windows.rs"]
+mod windows_native;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+pub(crate) use windows_native::AndroidToolchainCustody;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) use native::AndroidToolchainCustody;
@@ -297,7 +543,7 @@ mod native {
                 let slot = self.originals.payload(parent, name, f.size, f.mode, &f.sha256, end, stop)?;
                 if canonical.insert(f.path.clone(), slot).is_some() { return Err(Failure::Inventory); }
             }
-            for alias in &self.profile.os.aliases {
+            for alias in &self.profile.os.as_ref().ok_or(Failure::Manifest)?.aliases {
                 let destination = *canonical.get(&alias.canonical).ok_or(Failure::Manifest)?;
                 let (parent, name) = alias.path.rsplit_once('/').ok_or(Failure::Manifest)?;
                 let parent = os_directory(&mut self.originals, &mut canonical, system, if parent.is_empty() { "/" } else { parent }, end, stop)?;
@@ -380,7 +626,7 @@ mod pure_tests {
     fn profile(raw: &[u8]) -> AndroidToolchainProfile {
         let os = serde_json::to_vec(&os_data()).unwrap();
         AndroidToolchainProfile { instance: "inert-data-only".into(), root: PathBuf::from(PREFIX).join("inert-data-only"),
-            manifest_sha256: digest(raw), os: parse_os_contract(&os, &digest(&os)).unwrap() }
+            manifest_sha256: digest(raw), os: Some(parse_os_contract(&os, &digest(&os)).unwrap()) }
     }
     fn manifest_valid(value: &Value) -> bool {
         let raw = serde_json::to_vec(value).unwrap(); parse_manifest(&raw, &profile(&raw)).is_some()
@@ -390,7 +636,11 @@ mod pure_tests {
     }
     #[test]
     fn absent_compiled_profile_and_whole_manifest_binding_are_not_authority() {
-        if OS_CONTRACT_BYTES.is_none() { assert!(AndroidToolchainProfile::compiled().is_none()); }
+        if OS_CONTRACT_BYTES.is_none()
+            && (!cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) || INSTANCE.is_none())
+        {
+            assert!(AndroidToolchainProfile::compiled().is_none());
+        }
         let raw = serde_json::to_vec(&manifest_data()).unwrap(); let profile = profile(&raw);
         let parsed = parse_manifest(&raw, &profile).unwrap();
         assert_eq!(parsed.data.files.len(), 6);
@@ -440,7 +690,13 @@ mod pure_tests {
         let first = if changed.manifest_sha256.starts_with('a') { "b" } else { "a" };
         changed.manifest_sha256.replace_range(0..1, first);
         assert!(!changed.installed_candidate_matches_compiled());
-        let mut changed = profile; changed.os.id.push_str("-different");
+        let mut changed = profile;
+        if let Some(os) = changed.os.as_mut() {
+            os.id.push_str("-different");
+        } else {
+            let os = serde_json::to_vec(&os_data()).unwrap();
+            changed.os = Some(parse_os_contract(&os, &digest(&os)).unwrap());
+        }
         assert!(!changed.installed_candidate_matches_compiled());
     }
     #[test]
@@ -606,7 +862,7 @@ mod pure_tests {
         data["osProfile"]["helpers"] = json!(helpers);
         for expected in [false, true] {
             let raw = serde_json::to_vec(&data).unwrap(); let mut selected = profile(&raw);
-            selected.os = parse_os_contract(&os_raw, &digest(&os_raw)).unwrap();
+            selected.os = Some(parse_os_contract(&os_raw, &digest(&os_raw)).unwrap());
             assert_eq!(parse_manifest(&raw, &selected).is_some(), expected);
             data["osProfile"]["helpers"].as_array_mut().unwrap().remove(0);
         }
@@ -651,5 +907,134 @@ mod pure_tests {
         collision["aliases"][0]["target"] = json!("bin"); assert!(!os_valid(&collision));
         let raw = serde_json::to_vec(&os_data()).unwrap();
         assert!(parse_os_contract(&raw, &"b".repeat(64)).is_none());
+    }
+
+    fn windows_manifest_data() -> Value {
+        let files = [
+            ("bundletool/bundletool.jar", 0o644, BUNDLETOOL_SHA256.to_owned()),
+            ("gradle/lib/gradle-launcher-8.14.5.jar", 0o644, "a".repeat(64)),
+            ("gradle/native/aapt2/aapt2.exe", 0o755, "a".repeat(64)),
+            ("jdk/bin/jarsigner.exe", 0o755, "a".repeat(64)),
+            ("jdk/bin/java.exe", 0o755, "a".repeat(64)),
+            ("jdk/bin/javac.exe", 0o755, "a".repeat(64)),
+            ("jdk/bin/keytool.exe", 0o755, "a".repeat(64)),
+            ("sdk/licenses/android-sdk-license", 0o644, "a".repeat(64)),
+        ]
+        .map(|(path, mode, sha256)| json!({"path": path, "size": 1, "mode": mode, "sha256": sha256}));
+        json!({
+            "schemaVersion": 1,
+            "profile": WINDOWS_PROFILE,
+            "target": WINDOWS_TARGET,
+            "instance": "inert-win-only",
+            "launchContract": WINDOWS_LAUNCH_CONTRACT,
+            "versions": {
+                "jdkVendor": "temurin",
+                "jdkVersion": "17.0.15",
+                "gradleVersion": "8.14.5",
+                "agpVersion": "8.9.2",
+                "sdkPlatform": "android-35",
+                "sdkPlatformRevision": "1",
+                "sdkBuildToolsVersion": "35.0.0"
+            },
+            "gradleDistribution": {
+                "url": "https://services.gradle.org/distributions/gradle-8.14.5-bin.zip",
+                "sha256": "a".repeat(64)
+            },
+            "bundletool": {
+                "version": "1.18.3",
+                "sha256": BUNDLETOOL_SHA256
+            },
+            "roles": {
+                "java": "jdk/bin/java.exe",
+                "javac": "jdk/bin/javac.exe",
+                "gradle": "gradle/lib/gradle-launcher-8.14.5.jar",
+                "bundletool": "bundletool/bundletool.jar",
+                "sdk": "sdk"
+            },
+            "files": files
+        })
+    }
+
+    fn windows_profile(raw: &[u8]) -> AndroidToolchainProfile {
+        AndroidToolchainProfile::from_windows_compile_data(Some("inert-win-only"), Some(&digest(raw))).unwrap()
+    }
+
+    fn windows_manifest_valid(value: &Value) -> bool {
+        let raw = serde_json::to_vec(value).unwrap();
+        parse_windows_manifest(&raw, &windows_profile(&raw)).is_some()
+    }
+
+    #[test]
+    fn windows_compile_data_requires_both_instance_and_manifest_anchor_without_os_contract() {
+        let sha = "a".repeat(64);
+        let profile = AndroidToolchainProfile::from_windows_compile_data(Some("win-inst-1"), Some(&sha)).unwrap();
+        assert_eq!(profile.root, PathBuf::from(r"C:\Program Files\MobileReleaseKit\android\win-inst-1"));
+        assert!(profile.os.is_none());
+        assert!(AndroidToolchainProfile::from_windows_compile_data(None, Some(&sha)).is_none());
+        assert!(AndroidToolchainProfile::from_windows_compile_data(Some("win-inst-1"), None).is_none());
+        assert!(AndroidToolchainProfile::from_windows_compile_data(Some("../escape"), Some(&sha)).is_none());
+        assert!(AndroidToolchainProfile::from_windows_compile_data(Some("win-inst-1"), Some("bad")).is_none());
+    }
+
+    #[test]
+    fn windows_manifest_accepts_direct_jvm_v1_and_refuses_bat_cmd_bad_schema_and_unsafe_paths() {
+        let raw = serde_json::to_vec(&windows_manifest_data()).unwrap();
+        let prof = windows_profile(&raw);
+        let parsed = parse_windows_manifest(&raw, &prof).unwrap();
+        assert_eq!(parsed.data.files.len(), 8);
+
+        // Reject BOM and hash mismatch and duplicate keys and oversize manifest.
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(&raw);
+        assert!(parse_windows_manifest(&with_bom, &windows_profile(&with_bom)).is_none());
+        let mut changed = raw.clone();
+        changed.push(b' ');
+        assert!(parse_windows_manifest(&changed, &prof).is_none());
+        let duplicate = String::from_utf8(raw)
+            .unwrap()
+            .replacen("\"schemaVersion\":1", "\"schemaVersion\":1,\"schemaVersion\":1", 1)
+            .into_bytes();
+        assert!(parse_windows_manifest(&duplicate, &windows_profile(&duplicate)).is_none());
+        let oversized = vec![b' '; MANIFEST_LIMIT + 1];
+        assert!(parse_windows_manifest(&oversized, &windows_profile(&oversized)).is_none());
+
+        // Reject .bat / cmd.exe, wrong profile/target/launchContract, bad bundletool SHA-256, unknown fields.
+        for (pointer, replacement) in [
+            ("/roles/gradle", json!("gradle/bin/gradle.bat")),
+            ("/roles/gradle", json!("cmd.exe")),
+            ("/roles/java", json!("jdk/bin/java")),
+            ("/profile", json!(PROFILE)),
+            ("/target", json!(TARGET)),
+            ("/launchContract", json!("gradle-posix-private-jvm-v1")),
+            ("/instance", json!("other-instance")),
+            ("/bundletool/sha256", json!("b".repeat(64))),
+            ("/gradleDistribution/url", json!("https://untrusted.invalid/gradle-8.14.5-bin.zip")),
+        ] {
+            let mut val = windows_manifest_data();
+            *val.pointer_mut(pointer).unwrap() = replacement;
+            assert!(!windows_manifest_valid(&val), "{pointer}");
+        }
+        let mut unknown = windows_manifest_data();
+        unknown["osProfile"] = json!({});
+        assert!(!windows_manifest_valid(&unknown));
+
+        // Reject traversal, colons/ADS, backslashes, DOS reserved names, and case-folded collisions.
+        for bad_path in [
+            "sdk/../outside",
+            "sdk/file:stream",
+            "sdk\\nested",
+            "sdk/CON",
+            "sdk/NUL.txt",
+            "sdk/COM1.jar",
+            "sdk/trailing.",
+            "sdk/trailing ",
+            "jdk/bin/Java.exe",
+        ] {
+            let mut val = windows_manifest_data();
+            let files = val["files"].as_array_mut().unwrap();
+            files.push(json!({"path": bad_path, "size": 1, "mode": 0o644, "sha256": "a".repeat(64)}));
+            files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+            assert!(!windows_manifest_valid(&val), "{bad_path}");
+        }
     }
 }

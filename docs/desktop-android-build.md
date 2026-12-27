@@ -25,7 +25,7 @@ running the CLI or parsing console output.
   local Android build and upload-key signing profiles:
   - **Linux (`#201`):** `linux-gnu-x86_64` / `android-local-linux-gnu-x86_64-v1` (schema v1, with local upload-key signing parity).
   - **macOS:** `macos-arm64` (`android-registered-macos-arm64-v1`) and `macos-x86_64` (`android-registered-macos-x86_64-v1`) (schema v2, registered protected tool copies).
-  - **Windows (`#202`):** `windows-msvc-x86_64` / `android-local-windows-msvc-x86_64-v1` (schema v1, launching Gradle via direct JVM `gradle-launcher` invocation with **zero `cmd.exe` shell execution**, and local upload-key signing parity).
+  - **Windows (`#202`, `#208`):** `windows-msvc-x86_64` / `android-local-windows-msvc-x86_64-v1` (schema v1, launching Gradle via direct JVM `gradle-launcher` invocation with **zero `cmd.exe` shell execution**, native NTFS toolchain custody, Win32 execution-engine custody, local upload-key signing parity, and live `windows-2025` E2E CI proof).
 - **Optional upload-signature inspection:** **Also verify upload signature** is
   off by default. Turn it on before reviewing saved inputs to check signature
   integrity and compare the captured bundle's signer with the saved upload
@@ -135,15 +135,33 @@ bundle itself. Without the optional checkbox, its signature and signer are
 explicitly **not inspected**. Offline checks remain a separate build-free action
 and never implicitly start this build.
 
-### Windows MSVC x86_64 profile (`android-local-windows-msvc-x86_64-v1`, `#202`)
+### Windows MSVC x86_64 profile (`android-local-windows-msvc-x86_64-v1`, `#202`, `#208`)
 
-The Windows x64 profile brings full local Android AAB build and upload-key
-signing parity to Windows without relaxing any execution or credential boundary:
+The Windows x64 profile (`Profile::WindowsX64`, `android-local-windows-msvc-x86_64-v1`,
+`gradle-windows-direct-jvm-v1`) provides full native NTFS toolchain custody,
+Win32 execution-engine custody, local Android AAB build and upload-key signing
+parity, and live `windows-2025` E2E CI proof (closing `#208`) without relaxing
+any execution or credential boundary:
 
 - **Direct JVM launch (zero `cmd.exe` shell execution):** Gradle runs by
   invoking the admitted `java.exe` directly against the pinned
   `gradle-launcher` JAR (`org.gradle.launcher.GradleMain`), never through
   `cmd.exe /c` or `gradlew.bat`.
+- **Native NTFS toolchain custody:** `AndroidToolchainProfile::compiled()` anchors
+  the Windows instance under `C:\Program Files\MobileReleaseKit\android\<instance>`
+  using explicit compile-time `MRK_ANDROID_TOOL_INSTANCE` and
+  `MRK_ANDROID_TOOL_MANIFEST_SHA256` bindings (absent by default; zero ambient
+  `PATH` or environment discovery). `AndroidToolchainCustody` opens the full
+  ancestor chain, root, manifest, and launch-critical executables via
+  `FILE_FLAG_OPEN_REPARSE_POINT`, enforces owner-only NTFS DACLs, verifies exact
+  64-bit `VolumeSerialNumber` + 128-bit `FileId` (`FileIdInfo`) and SHA-256
+  digests before spawn and after use, and explicitly settles every handle via
+  `CloseHandle`.
+- **Win32 execution-engine custody:** The Windows execution engine enforces
+  non-blocking pipe inspection (`PeekNamedPipe`), exclusive file locks
+  (`LockFileEx`), immutable `FileIdInfo` identity tracking, and Win32 Job Object
+  process-tree containment, with live `windows-2025` CI proof in
+  `tests/desktop/test_android_windows_live_e2e.py`.
 - **Upload-key signing parity:** Local upload-key signing uses the Windows
   DPAPI-backed encrypted credential vault (`CryptProtectData` with
   `CRYPTPROTECT_UI_FORBIDDEN` and NTFS owner-only ACLs) or an admitted
@@ -151,8 +169,9 @@ signing parity to Windows without relaxing any execution or credential boundary:
   signing passwords to Gradle, and verifies both signature integrity and the
   saved `android.uploadCertificateSha256` fingerprint.
 - **No reduced Windows edition (`#19`):** Local Android build and signing
-  controls are enabled on Windows alongside macOS and Linux; physical Windows 11
-  x64 hardware acceptance (`#24`, `#58`) remains a separate release gate.
+  controls are enabled on Windows alongside macOS and Linux (local iOS Xcode
+  archive/export remains strictly macOS-only); physical Windows 11 x64 hardware
+  acceptance (`#24`, `#58`) remains a separate release gate.
 
 ### Optional local upload-key signing (macOS, Linux, and Windows parity)
 

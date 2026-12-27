@@ -120,9 +120,15 @@ class _SavedCommandEngine:
         self._require(not slot.owned and not slot.close_claimed)
         slot.owned = True  # Fixed inherited endpoint, registered before effects.
         value = os.fstat(slot.number)
-        self._require(stat.S_ISFIFO(value.st_mode))
-        slot.identity = (value.st_dev, value.st_ino, value.st_mode)
-        os.set_blocking(slot.number, False)
+        if sys.platform == "win32":
+            from ._windows_ntfs_custody import is_windows_pipe, set_pipe_nowait
+            self._require(stat.S_ISFIFO(value.st_mode) or is_windows_pipe(slot.number))
+            slot.identity = (value.st_dev, value.st_ino, value.st_mode)
+            set_pipe_nowait(slot.number)
+        else:
+            self._require(stat.S_ISFIFO(value.st_mode))
+            slot.identity = (value.st_dev, value.st_ino, value.st_mode)
+            os.set_blocking(slot.number, False)
 
     def remember(self, error: BaseException) -> None:
         self.input.failure_observed()
@@ -216,11 +222,18 @@ class _SavedCommandEngine:
             value = os.fstat(1)
             self._require((value.st_dev, value.st_ino, value.st_mode) == self.output.identity)
             try:
-                count = os.write(1, remaining[:4096])
+                if sys.platform == "win32":
+                    from ._windows_ntfs_custody import write_pipe_nonblocking
+                    count = write_pipe_nonblocking(1, bytes(remaining[:4096]))
+                else:
+                    count = os.write(1, remaining[:4096])
                 self._require(type(count) is int and 0 < count <= min(4096, len(remaining)))
                 remaining = remaining[count:]
             except BlockingIOError:
-                select.select([], [1], [], 0.05)
+                if sys.platform == "win32":
+                    time.sleep(0.01)
+                else:
+                    select.select([], [1], [], 0.05)
 
     def _response(self, kind: str, payload: dict) -> bytes:
         wire = _protocol(self.domain)

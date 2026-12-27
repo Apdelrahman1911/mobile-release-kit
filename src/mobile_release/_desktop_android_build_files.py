@@ -21,8 +21,10 @@ from pathlib import Path, PurePosixPath
 from typing import Iterator
 
 from .build_inputs import (
-    BuildInputError, _FD, _StoreNamespace, _check_creation, _cleanup_failure, _direct_refusal,
-    _directory, _file, _mkdir_private, _name_key,
+    BuildInputError, _FD, _StoreNamespace, _check_creation, _cleanup_failure,
+    _dir_identity_at, _dir_identity_fd, _direct_refusal, _directory, _file,
+    _file_identity_at, _file_identity_fd, _fsync_dir, _fsync_file, _mkdir_private,
+    _name_key, _win_child_path, _win_fd_path,
 )
 from .config import MAX_CONFIG_BYTES, MAX_VERSION_BYTES
 from .errors import ValidationError
@@ -107,10 +109,18 @@ class _DirectoryIterator:
         self.files._point(cleanup=self.cleanup)
         self.files._require(self.state == "NEW", "project-admission-refused")
         operation = os.scandir
+        target: int | str = number
+        if sys.platform == "win32":
+            dir_path = _win_fd_path(number)
+            self.files._require(
+                _dir_identity_fd(number) == _dir_identity_at(None, dir_path),
+                "work-retained" if self.cleanup else "project-admission-refused",
+            )
+            target = dir_path
         with self.files.guard.deferred(check_on_exit=False):
             try:
                 self.state = "ATTEMPTED"
-                self.value = operation(number)
+                self.value = operation(target)
                 if (self.value is None or not callable(getattr(type(self.value), "__next__", None))
                         or not callable(getattr(type(self.value), "close", None))):
                     raise AndroidFileError("cleanup-unknown")
@@ -167,6 +177,40 @@ class _DeleteRecord:
         files._require_consumers()
         files._require(self.state == "NEW", "cleanup-unknown")
         files._check_record(original, cleanup=True)
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            files._require(original.identity is not None, "cleanup-unknown")
+            assert original.identity is not None
+            full_path = _win_child_path(original.parent, original.name)
+            expected = (original.identity["device"], original.identity["inode"])
+            files._close_slot(original.slot)
+            with files.guard.deferred(check_on_exit=False):
+                self.state = "ATTEMPTED"
+                try:
+                    if self.directory:
+                        win_ntfs.remove_dir_exact(full_path, expected_identity=expected)
+                    else:
+                        win_ntfs.delete_file_exact(full_path, expected_identity=expected)
+                except BaseException as error:
+                    self.state = (
+                        "NO_EFFECT"
+                        if isinstance(error, OSError) and type(error.errno) is int and error.errno in _DELETE_REFUSALS
+                        else "UNKNOWN"
+                    )
+                    files._remember(error)
+                    if self.state == "NO_EFFECT":
+                        raise _RetainWork() from None
+                    files._unknown(error)
+                try:
+                    if win_ntfs.path_entry_identity(full_path) is not None:
+                        raise AndroidFileError("cleanup-unknown")
+                    original.deleted = True
+                    self.state = "DELETED"
+                except BaseException as error:
+                    self.state = "UNKNOWN"
+                    files._remember(error)
+                    files._unknown(error)
+            return
         operation = os.rmdir if self.directory else os.unlink
         builtin = _OS_RMDIR if self.directory else _OS_UNLINK
         with files.guard.deferred(check_on_exit=False):
@@ -386,6 +430,13 @@ class AndroidSigningCandidate:
         self.verify_bytes()  # Recheck after progress publication, before mutation.
         files._require(files.names(self.directory.slot.number) == {"app-release.aab"}, "artifact-unsafe")
         before = self._snapshot
+        win_original_identity: dict[str, int] | None = None
+        if sys.platform == "win32":
+            assert before.identity is not None
+            win_original_identity = dict(before.identity)
+            # Release our open handle before jarsigner.exe replaces app-release.aab on NTFS.
+            files._close_slot(before.slot)
+            before.deleted = True
         self._native, self.handover_known = True, False
         primary = None
         try:
@@ -413,19 +464,33 @@ class AndroidSigningCandidate:
                     files._check_record(self._source)
                     files._require(files.names(self.directory.slot.number) == {"app-release.aab"}, "artifact-unsafe")
                     current = files._file_at(self.directory.slot.number, "app-release.aab", self.directory)
-                    old = _file(os.fstat(before.slot.number))
-                    original = before.identity
-                    files._require(all(old[key] == original[key] for key in ("device", "inode", "uid", "gid", "mode"))
-                                   and current.identity["mode"] == 0o600
-                                   and 0 < current.identity["size"] <= MAX_AAB_BYTES, "artifact-unsafe")
-                    same = (old["device"], old["inode"]) == (current.identity["device"], current.identity["inode"])
-                    files._require(old["links"] == (1 if same else 0), "artifact-changed")
-                    if "aab-sign" not in files.operation._returned:
-                        # Only a genuinely undispatched signer can lend its
-                        # unchanged input back. A lost/failed original return
-                        # cannot be replaced by a later pathname observation.
-                        files._require(current.identity == original
-                                       and files._digest(current, self.size, phase="signing-hash") == self.sha256, "artifact-changed")
+                    if sys.platform == "win32":
+                        from . import _windows_ntfs_custody as win_ntfs
+                        assert win_original_identity is not None and current.slot.number is not None and current.identity is not None
+                        files._require(
+                            current.identity["device"] == win_original_identity["device"]
+                            and win_ntfs.verify_owner_only_dacl_fd(current.slot.number)
+                            and 0 < current.identity["size"] <= MAX_AAB_BYTES,
+                            "artifact-unsafe",
+                        )
+                        if "aab-sign" not in files.operation._returned:
+                            files._require(current.identity == win_original_identity
+                                           and files._digest(current, self.size, phase="signing-hash") == self.sha256,
+                                           "artifact-changed")
+                    else:
+                        old = _file(os.fstat(before.slot.number))
+                        original = before.identity
+                        files._require(all(old[key] == original[key] for key in ("device", "inode", "uid", "gid", "mode"))
+                                       and current.identity["mode"] == 0o600
+                                       and 0 < current.identity["size"] <= MAX_AAB_BYTES, "artifact-unsafe")
+                        same = (old["device"], old["inode"]) == (current.identity["device"], current.identity["inode"])
+                        files._require(old["links"] == (1 if same else 0), "artifact-changed")
+                        if "aab-sign" not in files.operation._returned:
+                            # Only a genuinely undispatched signer can lend its
+                            # unchanged input back. A lost/failed original return
+                            # cannot be replaced by a later pathname observation.
+                            files._require(current.identity == original
+                                           and files._digest(current, self.size, phase="signing-hash") == self.sha256, "artifact-changed")
                     self._snapshot, self.size = current, current.identity["size"]
                     files._charge("signed-candidate-bytes", self.size, MAX_AAB_BYTES)
                     self.sha256 = files._digest(current, self.size, phase="signing-hash")
@@ -773,7 +838,7 @@ class AndroidBuildFiles:
         number, binding = invocation._android_build_root(self.operation)
         self._require(binding == self.operation.request.native["rootIdentity"],
                       "project-admission-refused")
-        identity = _directory(os.fstat(number))
+        identity = _dir_identity_fd(number)
         if self._root_number is None:
             self._invocation, self._project = invocation, invocation._original_project
             self._root_number, self._root_identity = number, identity
@@ -798,7 +863,7 @@ class AndroidBuildFiles:
         invocation._owner()
         project.directory.check()
         self._require(project.fd == self._root_number
-                      and _directory(os.fstat(self._root_number)) == self._root_identity,
+                      and _dir_identity_fd(self._root_number) == self._root_identity,
                       "project-admission-refused")
 
     def _namespace_metadata(self) -> None:
@@ -811,8 +876,8 @@ class AndroidBuildFiles:
         parent = self._root_number
         for name, slot, identity in zip(namespace.components, namespace.slots, namespace.identities):
             self._require(identity is not None and slot.number is not None
-                          and _directory(os.fstat(slot.number)) == identity
-                          and _directory(os.stat(name, dir_fd=parent, follow_symlinks=False)) == identity,
+                          and _dir_identity_fd(slot.number) == identity
+                          and _dir_identity_at(parent, name) == identity,
                           "project-admission-refused")
             parent = slot.number
 
@@ -839,11 +904,15 @@ class AndroidBuildFiles:
         self.slots.append(slot)
         return slot
 
-    def _open(self, slot: _FD, name: str, flags: int, parent: int) -> int:
+    def _open(self, slot: _FD, name: str, flags: int, parent: int,
+              *, directory: bool = False, private_dacl: bool = False) -> int:
         self._known_number(parent)
         try:
             if sys.platform == "win32":
-                return slot.open(name, flags | getattr(os, "O_BINARY", 0), dir_fd=parent)
+                return slot.open(
+                    name, flags | getattr(os, "O_BINARY", 0), dir_fd=parent,
+                    directory=directory, private_dacl=private_dacl,
+                )
             return slot.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         finally:
             if slot.number is not None:
@@ -900,8 +969,13 @@ class AndroidBuildFiles:
         self._require(type(limit) is int and 0 <= limit <= MAX_OUTPUT_ENTRIES,
                       "input-limit")
         self._known_number(fd)
-        before = os.fstat(fd)
-        self._require(stat.S_ISDIR(before.st_mode), "project-admission-refused")
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            before_dir = _dir_identity_fd(fd)
+            before_ts = win_ntfs.fd_dir_timestamps(fd)
+        else:
+            before = os.fstat(fd)
+            self._require(stat.S_ISDIR(before.st_mode), "project-admission-refused")
         iterator = self._new_iterator(fd, cleanup=bool(self.guard.depth))
         result, keys = set(), set()
         primary = None
@@ -916,10 +990,16 @@ class AndroidBuildFiles:
                 self._require(key not in keys, "project-admission-refused")
                 keys.add(key)
                 result.add(entry.name)
-            after = os.fstat(fd)
-            self._require(_directory(before) == _directory(after)
-                          and (before.st_mtime_ns, before.st_ctime_ns)
-                          == (after.st_mtime_ns, after.st_ctime_ns), "project-admission-refused")
+            if sys.platform == "win32":
+                after_dir = _dir_identity_fd(fd)
+                after_ts = win_ntfs.fd_dir_timestamps(fd)
+                self._require(before_dir == after_dir and before_ts == after_ts,
+                              "project-admission-refused")
+            else:
+                after = os.fstat(fd)
+                self._require(_directory(before) == _directory(after)
+                              and (before.st_mtime_ns, before.st_ctime_ns)
+                              == (after.st_mtime_ns, after.st_ctime_ns), "project-admission-refused")
             return result
         except BaseException as error:
             primary = error
@@ -964,10 +1044,14 @@ class AndroidBuildFiles:
             self._require(item.identity is not None and item.slot.number is not None and not item.deleted,
                           reason)
             self._require(self._numbers.get(item.slot.number) is item.slot, "cleanup-unknown")
-            identity = _directory if type(item) is _DirectoryRecord else _file
-            self._require(identity(os.fstat(item.slot.number)) == item.identity
-                          and identity(os.stat(item.name, dir_fd=item.parent, follow_symlinks=False)) == item.identity,
-                          reason)
+            if type(item) is _DirectoryRecord:
+                self._require(_dir_identity_fd(item.slot.number) == item.identity
+                              and _dir_identity_at(item.parent, item.name) == item.identity,
+                              reason)
+            else:
+                self._require(_file_identity_fd(item.slot.number) == item.identity
+                              and _file_identity_at(item.parent, item.name) == item.identity,
+                              reason)
 
     def _directory_at(self, parent: int, name: str, parent_record=None,
                       *, cleanup: bool = False, reason: str = "artifact-unsafe") -> _DirectoryRecord:
@@ -975,12 +1059,27 @@ class AndroidBuildFiles:
         record = _DirectoryRecord(parent, name, self._new_slot(cleanup=cleanup),
                                   parent_record=parent_record)
         self.directories.append(record)
-        number = self._open(record.slot, name, os.O_RDONLY | os.O_DIRECTORY, parent)
-        record.identity = _directory(os.fstat(number))
-        identity = record.identity
-        self._require(identity["uid"] == self.uid and identity["device"] == os.fstat(parent).st_dev
-                      and not identity["mode"] & 0o7022,
-                      "work-retained" if cleanup else reason)
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            number = self._open(record.slot, name, os.O_RDONLY, parent, directory=True)
+            record.identity = _dir_identity_fd(number)
+            identity = record.identity
+            dacl_ok = (
+                win_ntfs.verify_immutable_or_owner_only_dacl_fd(number, require_current_user_owner=True)
+                if cleanup
+                else win_ntfs.verify_immutable_or_owner_only_dacl_fd(number)
+            )
+            self._require(dacl_ok
+                          and identity["uid"] == self.uid
+                          and identity["device"] == _dir_identity_fd(parent)["device"],
+                          "work-retained" if cleanup else reason)
+        else:
+            number = self._open(record.slot, name, os.O_RDONLY | os.O_DIRECTORY, parent)
+            record.identity = _directory(os.fstat(number))
+            identity = record.identity
+            self._require(identity["uid"] == self.uid and identity["device"] == os.fstat(parent).st_dev
+                          and not identity["mode"] & 0o7022,
+                          "work-retained" if cleanup else reason)
         self._check_record(record, cleanup=cleanup, reason=reason)
         return record
 
@@ -989,15 +1088,31 @@ class AndroidBuildFiles:
         self._point(cleanup=cleanup)
         record = _FileRecord(parent, name, self._new_slot(cleanup=cleanup), parent_record=parent_record)
         self.file_records.append(record)
-        before = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        self._require(stat.S_ISREG(before.st_mode), "work-retained" if cleanup else reason)
-        number = self._open(record.slot, name, os.O_RDONLY, parent)
-        record.identity = _file(os.fstat(number))
-        identity = record.identity
-        self._require(identity == _file(before) and identity["uid"] == self.uid
-                      and identity["device"] == os.fstat(parent).st_dev
-                      and identity["links"] == 1 and not identity["mode"] & 0o7022,
-                      "work-retained" if cleanup else reason)
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            before = _file_identity_at(parent, name)
+            number = self._open(record.slot, name, os.O_RDONLY, parent, directory=False)
+            record.identity = _file_identity_fd(number)
+            identity = record.identity
+            dacl_ok = (
+                win_ntfs.verify_immutable_or_owner_only_dacl_fd(number, require_current_user_owner=True)
+                if cleanup
+                else win_ntfs.verify_immutable_or_owner_only_dacl_fd(number)
+            )
+            self._require(dacl_ok and identity == before and identity["uid"] == self.uid
+                          and identity["device"] == _dir_identity_fd(parent)["device"]
+                          and identity["links"] == 1,
+                          "work-retained" if cleanup else reason)
+        else:
+            before = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            self._require(stat.S_ISREG(before.st_mode), "work-retained" if cleanup else reason)
+            number = self._open(record.slot, name, os.O_RDONLY, parent)
+            record.identity = _file(os.fstat(number))
+            identity = record.identity
+            self._require(identity == _file(before) and identity["uid"] == self.uid
+                          and identity["device"] == os.fstat(parent).st_dev
+                          and identity["links"] == 1 and not identity["mode"] & 0o7022,
+                          "work-retained" if cleanup else reason)
         self._check_record(record, cleanup=cleanup, reason=reason)
         return record
 
@@ -1148,13 +1263,22 @@ class AndroidBuildFiles:
             self._require(all(_name_key(name) != record.name for name in names),
                           "project-admission-refused")
             _mkdir_private(record.name, parent, self.guard, record.creation)
-            number = self._open(record.slot, record.name, os.O_RDONLY | os.O_DIRECTORY, parent)
-            record.identity = _directory(os.fstat(number))
-            self._require(record.identity["uid"] == self.uid and record.identity["mode"] == 0o700
-                          and record.identity["device"] == os.fstat(parent).st_dev,
-                          "project-admission-refused")
+            if sys.platform == "win32":
+                from . import _windows_ntfs_custody as win_ntfs
+                number = self._open(record.slot, record.name, os.O_RDONLY, parent, directory=True)
+                record.identity = _dir_identity_fd(number)
+                self._require(record.identity["uid"] == self.uid
+                              and win_ntfs.verify_owner_only_dacl_fd(number)
+                              and record.identity["device"] == _dir_identity_fd(parent)["device"],
+                              "project-admission-refused")
+            else:
+                number = self._open(record.slot, record.name, os.O_RDONLY | os.O_DIRECTORY, parent)
+                record.identity = _directory(os.fstat(number))
+                self._require(record.identity["uid"] == self.uid and record.identity["mode"] == 0o700
+                              and record.identity["device"] == os.fstat(parent).st_dev,
+                              "project-admission-refused")
             self._check_record(record, reason="project-admission-refused")
-            os.fsync(parent)
+            _fsync_dir(parent)
         self._namespace_metadata()
 
     @property
@@ -1220,24 +1344,41 @@ class AndroidBuildFiles:
         # project wrapper execution or normalized-output fallback is available.
         # Discovery depth inside this allowed subtree is zero (maximum eight);
         # the preceding ancestors are the fixed bounded configured path only.
-        observed_scope = os.fstat(parent)
         self._output_scope = parent_record
-        self._output_epoch = observed_scope.st_mtime_ns, observed_scope.st_ctime_ns
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            self._output_epoch = win_ntfs.fd_dir_timestamps(parent)
+            parent_dev = _dir_identity_fd(parent)["device"]
+        else:
+            observed_scope = os.fstat(parent)
+            self._output_epoch = observed_scope.st_mtime_ns, observed_scope.st_ctime_ns
         candidates = []
         for name in self.names(parent):
             self._charge("output-entries", 1, MAX_OUTPUT_ENTRIES)
             self._require(len((relative + "/" + name).encode("utf-8")) <= MAX_RELATIVE_BYTES,
                           "input-limit")
-            observed = os.stat(name, dir_fd=parent, follow_symlinks=False)
-            self._require((stat.S_ISREG(observed.st_mode) or stat.S_ISDIR(observed.st_mode))
-                          and observed.st_uid == self.uid and observed.st_dev == os.fstat(parent).st_dev
-                          and (not stat.S_ISREG(observed.st_mode) or observed.st_nlink == 1)
-                          and not stat.S_IMODE(observed.st_mode) & 0o7022,
-                          "artifact-unsafe")
-            if name.casefold().endswith(".aab"):
-                self._charge("output-candidates", 1, MAX_OUTPUT_CANDIDATES)
-                self._require(name.endswith(".aab") and stat.S_ISREG(observed.st_mode), "artifact-unsafe")
-                candidates.append(name)
+            if sys.platform == "win32":
+                entry = win_ntfs.path_entry_identity(_win_child_path(parent, name))
+                self._require(entry is not None, "artifact-unsafe")
+                assert entry is not None
+                is_dir, data = entry
+                self._require(data["device"] == parent_dev and (is_dir or data["links"] == 1),
+                              "artifact-unsafe")
+                if name.casefold().endswith(".aab"):
+                    self._charge("output-candidates", 1, MAX_OUTPUT_CANDIDATES)
+                    self._require(name.endswith(".aab") and not is_dir, "artifact-unsafe")
+                    candidates.append(name)
+            else:
+                observed = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                self._require((stat.S_ISREG(observed.st_mode) or stat.S_ISDIR(observed.st_mode))
+                              and observed.st_uid == self.uid and observed.st_dev == os.fstat(parent).st_dev
+                              and (not stat.S_ISREG(observed.st_mode) or observed.st_nlink == 1)
+                              and not stat.S_IMODE(observed.st_mode) & 0o7022,
+                              "artifact-unsafe")
+                if name.casefold().endswith(".aab"):
+                    self._charge("output-candidates", 1, MAX_OUTPUT_CANDIDATES)
+                    self._require(name.endswith(".aab") and stat.S_ISREG(observed.st_mode), "artifact-unsafe")
+                    candidates.append(name)
         self._check_record(parent_record)
         self._check_output_scope()
         self._require(bool(candidates), "artifact-missing")
@@ -1264,10 +1405,21 @@ class AndroidBuildFiles:
             self._require(self._snapshot is None, "artifact-unsafe")
             self._snapshot = snapshot
         self.file_records.append(snapshot)
-        number = self._open(snapshot.slot, snapshot.name, os.O_RDWR | os.O_CREAT | os.O_EXCL, destination)
-        initial = _file(os.fstat(number))
-        self._require(initial["uid"] == self.uid and initial["mode"] == 0o600 and initial["links"] == 1
-                      and initial["size"] == 0 and initial["device"] == directory.identity["device"], "artifact-unsafe")
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            number = self._open(
+                snapshot.slot, snapshot.name, os.O_RDWR | os.O_CREAT | os.O_EXCL,
+                destination, directory=False, private_dacl=True,
+            )
+            initial = _file_identity_fd(number)
+            self._require(initial["uid"] == self.uid and win_ntfs.verify_owner_only_dacl_fd(number)
+                          and initial["links"] == 1 and initial["size"] == 0
+                          and initial["device"] == directory.identity["device"], "artifact-unsafe")
+        else:
+            number = self._open(snapshot.slot, snapshot.name, os.O_RDWR | os.O_CREAT | os.O_EXCL, destination)
+            initial = _file(os.fstat(number))
+            self._require(initial["uid"] == self.uid and initial["mode"] == 0o600 and initial["links"] == 1
+                          and initial["size"] == 0 and initial["device"] == directory.identity["device"], "artifact-unsafe")
         snapshot.identity = initial
         self._seek(original.slot.number, 0)
         digest, consumed = hashlib.sha256(), 0
@@ -1288,13 +1440,13 @@ class AndroidBuildFiles:
                 view = view[written:]
         self._require(not self._read(original.slot.number, 1, phase=None if phase == "capture" else phase), "artifact-changed")
         self._check_record(original)
-        os.fsync(number)
-        final = _file(os.fstat(number))
+        _fsync_file(number)
+        final = _file_identity_fd(number)
         self._require(all(final[key] == initial[key] for key in ("device", "inode", "uid", "gid", "mode", "links"))
                       and final["size"] == size, "artifact-changed")
         snapshot.identity = final
         self._check_record(snapshot)
-        os.fsync(destination)
+        _fsync_dir(destination)
         return snapshot, size, digest.hexdigest()
 
     def capture_aab(self, module: str, variant: str) -> OriginalAndroidArtifact:
@@ -1318,12 +1470,20 @@ class AndroidBuildFiles:
         self._signing_directory = directory
         self.directories.append(directory)
         _mkdir_private("signing", parent, self.guard, directory.creation)
-        number = self._open(directory.slot, "signing", os.O_RDONLY | os.O_DIRECTORY, parent)
-        directory.identity = _directory(os.fstat(number))
-        self._require(directory.identity["uid"] == self.uid and directory.identity["mode"] == 0o700
-                      and directory.identity["device"] == self._work.identity["device"], "artifact-unsafe")
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            number = self._open(directory.slot, "signing", os.O_RDONLY, parent, directory=True)
+            directory.identity = _dir_identity_fd(number)
+            self._require(directory.identity["uid"] == self.uid
+                          and win_ntfs.verify_owner_only_dacl_fd(number)
+                          and directory.identity["device"] == self._work.identity["device"], "artifact-unsafe")
+        else:
+            number = self._open(directory.slot, "signing", os.O_RDONLY | os.O_DIRECTORY, parent)
+            directory.identity = _directory(os.fstat(number))
+            self._require(directory.identity["uid"] == self.uid and directory.identity["mode"] == 0o700
+                          and directory.identity["device"] == self._work.identity["device"], "artifact-unsafe")
         self._check_record(directory)
-        os.fsync(parent)
+        _fsync_dir(parent)
         snapshot, size, sha256 = self._copy_aab(original, directory, phase="signing-capture")
         candidate = AndroidSigningCandidate(self, original, snapshot, directory, size=size, sha256=sha256)
         self.signing_candidate = candidate
@@ -1352,9 +1512,14 @@ class AndroidBuildFiles:
         self._require(self._output_scope is not None and self._output_epoch is not None,
                       "artifact-changed")
         self._check_record(self._output_scope)
-        observed = os.fstat(self._output_scope.slot.number)
-        self._require((observed.st_mtime_ns, observed.st_ctime_ns) == self._output_epoch,
-                      "artifact-changed")
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            self._require(win_ntfs.fd_dir_timestamps(self._output_scope.slot.number) == self._output_epoch,
+                          "artifact-changed")
+        else:
+            observed = os.fstat(self._output_scope.slot.number)
+            self._require((observed.st_mtime_ns, observed.st_ctime_ns) == self._output_epoch,
+                          "artifact-changed")
 
     def _work_delete(self, original: _DirectoryRecord | _FileRecord) -> None:
         self._charge("work-deletions", 1, MAX_WORK_ENTRIES + 1, cleanup=True)
@@ -1379,6 +1544,26 @@ class AndroidBuildFiles:
             self._unknown(AndroidFileError("cleanup-unknown"))
         self._namespace_metadata()
         self._check_record(work, cleanup=True)
+        if sys.platform == "win32":
+            # Windows NTFS cannot delete files/subdirectories under work while
+            # earlier signing handles remain open. Close our own settled work
+            # descendant handles before walking and deleting work bottom-up.
+            def _under_work(item: _DirectoryRecord | _FileRecord) -> bool:
+                parent = item.parent_record
+                depth = 0
+                while parent is not None and depth <= 64:
+                    if parent is work:
+                        return True
+                    parent = parent.parent_record
+                    depth += 1
+                return False
+
+            for record in self.file_records:
+                if _under_work(record) and record.slot.number is not None:
+                    self._close_slot(record.slot)
+            for record in reversed(self.directories):
+                if _under_work(record) and record.slot.number is not None:
+                    self._close_slot(record.slot)
         stack: list[_WorkFrame] = []
         primary = None
         try:
@@ -1404,21 +1589,41 @@ class AndroidBuildFiles:
                     raise _RetainWork() from None
                 frame.keys.add(key)
                 number = frame.directory.slot.number
-                observed = os.stat(entry.name, dir_fd=number, follow_symlinks=False)
-                if (observed.st_uid != self.uid or observed.st_dev != frame.directory.identity["device"]
-                        or stat.S_IMODE(observed.st_mode) & 0o7022):
-                    raise _RetainWork() from None
-                if stat.S_ISDIR(observed.st_mode):
-                    if frame.depth >= MAX_WORK_DEPTH:
+                if sys.platform == "win32":
+                    from . import _windows_ntfs_custody as win_ntfs
+                    observed_win = win_ntfs.path_entry_identity(_win_child_path(number, entry.name))
+                    if observed_win is None:
                         raise _RetainWork() from None
-                    child = self._directory_at(number, entry.name, frame.directory, cleanup=True)
-                    iterator = self._new_iterator(child.slot.number, cleanup=True)
-                    stack.append(_WorkFrame(child, iterator, frame.depth + 1))
-                elif stat.S_ISREG(observed.st_mode) and observed.st_nlink == 1:
-                    child = self._file_at(number, entry.name, frame.directory, cleanup=True)
-                    self._work_delete(child)
+                    is_dir, data = observed_win
+                    if data["device"] != frame.directory.identity["device"]:
+                        raise _RetainWork() from None
+                    if is_dir:
+                        if frame.depth >= MAX_WORK_DEPTH:
+                            raise _RetainWork() from None
+                        child = self._directory_at(number, entry.name, frame.directory, cleanup=True)
+                        iterator = self._new_iterator(child.slot.number, cleanup=True)
+                        stack.append(_WorkFrame(child, iterator, frame.depth + 1))
+                    elif data["links"] == 1:
+                        child = self._file_at(number, entry.name, frame.directory, cleanup=True)
+                        self._work_delete(child)
+                    else:
+                        raise _RetainWork() from None
                 else:
-                    raise _RetainWork() from None
+                    observed = os.stat(entry.name, dir_fd=number, follow_symlinks=False)
+                    if (observed.st_uid != self.uid or observed.st_dev != frame.directory.identity["device"]
+                            or stat.S_IMODE(observed.st_mode) & 0o7022):
+                        raise _RetainWork() from None
+                    if stat.S_ISDIR(observed.st_mode):
+                        if frame.depth >= MAX_WORK_DEPTH:
+                            raise _RetainWork() from None
+                        child = self._directory_at(number, entry.name, frame.directory, cleanup=True)
+                        iterator = self._new_iterator(child.slot.number, cleanup=True)
+                        stack.append(_WorkFrame(child, iterator, frame.depth + 1))
+                    elif stat.S_ISREG(observed.st_mode) and observed.st_nlink == 1:
+                        child = self._file_at(number, entry.name, frame.directory, cleanup=True)
+                        self._work_delete(child)
+                    else:
+                        raise _RetainWork() from None
             self._namespace_metadata()
         except BaseException as error:
             primary = error

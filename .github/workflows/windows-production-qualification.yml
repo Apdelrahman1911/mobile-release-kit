@@ -41,7 +41,7 @@ jobs:
   real-msix-build-and-sideload:
     name: Build, validate, and sideload-test real Windows MSIX
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
       id-token: write

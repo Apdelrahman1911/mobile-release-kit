@@ -6,8 +6,11 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Platform { Android, Ios }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Host { MacArm64, MacX64, LinuxX64, Other }
-impl Host { pub(crate) fn mac(self) -> bool { matches!(self, Self::MacArm64 | Self::MacX64) } }
+pub(crate) enum Host { MacArm64, MacX64, LinuxX64, WindowsX64, Other }
+impl Host {
+    pub(crate) fn mac(self) -> bool { matches!(self, Self::MacArm64 | Self::MacX64) }
+    pub(crate) fn android_supported(self) -> bool { matches!(self, Self::MacArm64 | Self::MacX64 | Self::LinuxX64 | Self::WindowsX64) }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Context {
@@ -220,8 +223,11 @@ pub(crate) fn prepare(context: Context, requirements: &Requirements, observation
         decision(State::RecoveryRequired, Action::ReconcileSetup, Reason::OriginalUnsettled);
     } else if observation.activity == Activity::Busy {
         decision(State::Busy, Action::WaitForSetup, Reason::OriginalBusy);
-    } else if observation.activity == Activity::Unavailable || !observation.host.mac() {
-        // Portable guidance never promotes an unqualified Linux/Intel/other host.
+    } else if observation.activity == Activity::Unavailable
+        || (requirements.platform == Platform::Ios && !observation.host.mac())
+        || (requirements.platform == Platform::Android && !observation.host.android_supported()) {
+        // Local iOS Xcode archive remains macOS-only; Android requires an
+        // admitted desktop host profile and matching supplier policy.
         decision(State::Unsupported, Action::UnsupportedHost, Reason::HostUnavailable);
     } else if !requirements.complete {
         decision(State::NeedsReview, Action::CheckProjectRequirements, Reason::RequirementsUnknown);
@@ -439,6 +445,33 @@ mod tests {
         assert!(matches!(prepare(context.clone(), &requirements, &observation), Err(Error::InvalidObservation)));
         context.host = Host::LinuxX64; observation.host = Host::LinuxX64; observation.policies.clear();
         assert_eq!(prepare(context, &requirements, &observation).unwrap().action, Action::UnsupportedHost);
+    }
+    #[test]
+    fn windows_x64_supports_android_preparation_while_keeping_ios_macos_only() {
+        let (mut context, requirements, mut observation) = fixture();
+        context.host = Host::WindowsX64;
+        observation.host = Host::WindowsX64;
+        observation.policies[0].host = Host::WindowsX64;
+        assert!(Host::WindowsX64.android_supported());
+        assert!(!Host::WindowsX64.mac());
+        // With a matching Windows policy, Android preparation proceeds cleanly.
+        let plan = prepare(context.clone(), &requirements, &observation).unwrap();
+        assert_eq!((plan.state, plan.action), (State::NeedsPreparation, Action::ChooseJdk));
+        let selected = registered(&mut observation);
+        observation.selected = Some(selected);
+        let reuse = prepare(context.clone(), &requirements, &observation).unwrap();
+        assert_eq!((reuse.state, reuse.action), (State::CanReuse, Action::UseSelectedCopy));
+        // Without a policy, Windows Android falls closed to UnsupportedHost.
+        let mut no_policy = observation.clone();
+        no_policy.policies.clear();
+        assert_eq!(prepare(context.clone(), &requirements, &no_policy).unwrap().action, Action::UnsupportedHost);
+        // iOS Xcode archive remains strictly macOS-only on Windows.
+        let mut ios_req = requirements;
+        ios_req.platform = Platform::Ios;
+        ios_req.android = None;
+        let ios_plan = prepare(context, &ios_req, &observation).unwrap();
+        assert_eq!((ios_plan.state, ios_plan.action, ios_plan.reason),
+            (State::Unsupported, Action::UnsupportedHost, Reason::HostUnavailable));
     }
     #[test]
     fn uninspected_catalog_published_copy_and_invalid_selection_require_fresh_check() {

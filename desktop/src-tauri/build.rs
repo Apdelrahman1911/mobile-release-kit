@@ -100,6 +100,24 @@ fn android_compile_data(target: &str) {
             .expect("Android absent-profile declaration write failed");
         return;
     }
+    if target == "x86_64-pc-windows-msvc" {
+        if selected[0].is_none() || selected[1].is_none() || selected[2].is_some() || input.is_some() {
+            panic!("Android Windows compile requires only MRK_ANDROID_TOOL_INSTANCE and MRK_ANDROID_TOOL_MANIFEST_SHA256");
+        }
+        let instance = selected[0].as_ref().and_then(|v| v.to_str())
+            .expect("Android compile selector must be UTF-8");
+        let manifest = selected[1].as_ref().and_then(|v| v.to_str())
+            .expect("Android compile selector must be UTF-8");
+        if instance.is_empty() || instance.len() > 64
+            || !instance.bytes().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            || !instance.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
+            || !digest(manifest) { panic!("Android Windows compile selector shape differs"); }
+        fs::write(declaration, "const OS_CONTRACT_BYTES: Option<&[u8]> = None;\n")
+            .expect("Android Windows declaration write failed");
+        println!("cargo:rustc-env=MRK_ANDROID_TOOL_INSTANCE={instance}");
+        println!("cargo:rustc-env=MRK_ANDROID_TOOL_MANIFEST_SHA256={manifest}");
+        return;
+    }
     if target != "x86_64-unknown-linux-gnu" || selected.iter().any(Option::is_none) || input.is_none() {
         panic!("Android same-VM compile requires the complete explicit tuple on its one target");
     }
