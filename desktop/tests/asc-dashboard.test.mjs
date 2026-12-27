@@ -985,11 +985,14 @@ test('cold-mount ASC unavailable state shows one calm setup status and neutral b
   assert.equal(portfolioStatus({ id: '1' }, []), 'Not loaded');
   assert.equal(statusTone(portfolioStatus({ id: '1' }, [])), 'neutral');
 
-  for (const code of ['asc_dashboard_unavailable', 'runtime-unavailable']) {
-    const coldHarness = harness(() => failure(code, 'The App Store Connect dashboard runtime or credential is unavailable.'));
+  for (const [label, responder] of [
+    ['asc_dashboard_unavailable', () => failure('asc_dashboard_unavailable', 'The App Store Connect dashboard runtime or credential is unavailable.')],
+    ['runtime-unavailable', () => Promise.reject(new Error('runtime unavailable'))],
+  ]) {
+    const coldHarness = harness(responder);
     await coldHarness.controller.load('apps');
     const html = render(coldHarness.controller);
-    assert.equal((html.match(/role="alert"/g) ?? []).length, 0, `${code} must not render role="alert" on cold mount`);
+    assert.equal((html.match(/role="alert"/g) ?? []).length, 0, `${label} must not render role="alert" on cold mount`);
     assert.match(html, /role="status"/);
     assert.match(html, /Signing &amp; accounts/);
     assert.match(html, /\.p8/);

@@ -2912,8 +2912,11 @@ impl ArtifactInspectionRuntimeSlots {
             native::no_xattrs(book.fd(root)?.as_fd()).map_err(native_error)?;
             book.check_name(root,end,stop)?;
             if !source.current(){return Err(AdmissionFailure::Identity);}
-            let profile=match profile{crate::artifact_inspection_protocol::Profile::MacosArm64=>crate::android_build_protocol::Profile::MacArm64,
-                crate::artifact_inspection_protocol::Profile::MacosX64=>crate::android_build_protocol::Profile::MacX64};
+            let profile=match profile{
+                crate::artifact_inspection_protocol::Profile::MacosArm64=>crate::android_build_protocol::Profile::MacArm64,
+                crate::artifact_inspection_protocol::Profile::MacosX64=>crate::android_build_protocol::Profile::MacX64,
+                crate::artifact_inspection_protocol::Profile::LinuxX64|crate::artifact_inspection_protocol::Profile::WindowsX64=>return Err(AdmissionFailure::Identity),
+            };
             crate::android_build_protocol::ToolchainBinding::new_macos_data(profile,&selected_root,crate::android_build_protocol::RootIdentity{
                 device:u64::try_from(id.dev).map_err(native_error)?.to_string(),inode:id.ino.to_string(),mode:u32::from(id.mode),uid:id.uid,gid:id.gid},selected).map_err(native_error)
         })();

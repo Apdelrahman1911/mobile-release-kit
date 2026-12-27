@@ -1428,10 +1428,19 @@ mod tests {
         let posix = DirectoryIdentity::synthetic_evidence_identity();
         assert!(ProjectIdentity::Posix(posix).posix().is_ok_and(|actual| actual == posix));
         assert!(original != ProjectIdentity::Posix(posix));
-        let mut root = RegisteredRoot { path: PathBuf::from(if cfg!(windows) { r"C:\inert-project" } else { "/inert-project" }),
+        let posix_root = RegisteredRoot { path: PathBuf::from(if cfg!(windows) { r"C:\inert-project" } else { "/inert-project" }),
             identity: ProjectIdentity::Posix(posix) };
-        assert!(crate::candidate_evidence_protocol::params(&root).is_ok());
-        root.identity = original;
-        assert!(crate::candidate_evidence_protocol::params(&root).is_err());
+        assert!(crate::candidate_evidence_protocol::params(&posix_root).is_ok());
+        let win_root = RegisteredRoot { path: PathBuf::from(r"C:\inert-project"), identity: original.clone() };
+        let win_params = crate::candidate_evidence_protocol::params(&win_root).unwrap();
+        assert_eq!(win_params["expectedRoot"]["mode"], 0o040777);
+        assert_eq!(win_params["expectedRoot"]["uid"], 0);
+        assert_eq!(win_params["expectedRoot"]["gid"], 0);
+        // Cross-platform POSIX path with Windows identity and zero Windows file_id are refused.
+        let mismatched = RegisteredRoot { path: PathBuf::from("/inert-project"), identity: original };
+        assert!(crate::candidate_evidence_protocol::params(&mismatched).is_err());
+        let zero_id = RegisteredRoot { path: PathBuf::from(r"C:\inert-project"),
+            identity: ProjectIdentity::Windows { volume: 1, file_id: [0; 16] } };
+        assert!(crate::candidate_evidence_protocol::params(&zero_id).is_err());
     }
 }
