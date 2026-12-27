@@ -2671,8 +2671,7 @@ class _Project:
             if not win_ntfs.lock_exclusive_nonblocking(int(msvcrt.get_osfhandle(lock_fd))):
                 raise BlockingIOError("Windows project LockFileEx conflict")
         finally:
-            lock_dir_slot.close()
-            lock_parent.close()
+            _attempt_all(self.guard, [lock_dir_slot.close, lock_parent.close])
 
     def _close_windows_project_lock(self) -> None:
         slot = self._win_lock_slot

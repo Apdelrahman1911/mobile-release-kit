@@ -285,6 +285,7 @@ def _run_owned_windows(
     job: _WindowsJobObject | None = None
     job_assigned = False
     dispatched = False
+    already_terminated = False
     threads: list[threading.Thread] = []
 
     def _terminate_tree() -> bool:
@@ -331,6 +332,7 @@ def _run_owned_windows(
         elif proc.poll() is None:
             # Fail closed if a live child could not be bound to the Job Object.
             contained = _terminate_tree()
+            already_terminated = True
             if not contained and cancellation is not None:
                 cancellation.lifetime_ledger._command_contained = False
             raise ProcessError(
@@ -369,7 +371,6 @@ def _run_owned_windows(
                 stopped_reason = "timeout"
                 break
             time.sleep(0.02)
-        already_terminated = False
         if stopped_reason is not None or proc.poll() is None:
             if stopped_reason is None:
                 if cancellation is not None and cancellation.cancelled:
@@ -392,18 +393,22 @@ def _run_owned_windows(
                        else "owned command exceeded its original deadline")
             raise ProcessError(message, dispatched=True, contained=contained, cleanup_complete=contained)
         # Ensure any lingering descendants in the Job Object are terminated once the root exits.
-        if job_assigned:
-            job.terminate(0)
+        job_contained = True
+        if job_assigned and not job.terminate(0):
+            job_contained = False
         already_terminated = True
         threads_contained = True
         for thread in threads:
             thread.join(timeout=5)
             if thread.is_alive():
                 threads_contained = False
-        if not threads_contained:
+        if not job_contained or not threads_contained:
             if cancellation is not None:
                 cancellation.lifetime_ledger._command_contained = False
-            raise ProcessError("owned command output drain did not settle", dispatched=True, contained=False, cleanup_complete=False)
+            raise ProcessError(
+                "owned command descendants or output drain did not settle",
+                dispatched=True, contained=False, cleanup_complete=False,
+            )
         if exceeded[0]:
             raise ProcessError("owned command exceeded output limit", dispatched=True, contained=True)
         raw_out = b"".join(out_chunks) if capture else None
@@ -426,12 +431,23 @@ def _run_owned_windows(
                     contained = False
         if not contained and cancellation is not None:
             cancellation.lifetime_ledger._command_contained = False
-        if isinstance(error, (ProcessError, ProcessInterrupted)):
+        if isinstance(error, ProcessError):
+            if dispatched:
+                error.dispatched = True
+            if not contained:
+                error.contained = False
+                error.cleanup_complete = False
+            raise
+        if isinstance(error, ProcessInterrupted):
+            if dispatched:
+                error.dispatched = True
+            if not contained:
+                error.contained = False
             raise
         if isinstance(error, OSError):
             raise ProcessError(
                 f"owned command failed to execute: {error.strerror or type(error).__name__}",
-                dispatched=dispatched, contained=contained,
+                dispatched=dispatched, contained=contained, cleanup_complete=contained,
             ) from None
         raise
     finally:

@@ -707,9 +707,15 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        import secrets
+
         cls.jdk_root = _find_windows_jdk()
-        cls.temp_dir_obj = tempfile.TemporaryDirectory(prefix="mrk-win-live-e2e-")
-        cls.base = Path(cls.temp_dir_obj.name)
+        # Stage inside canonical LocalAppData\Temp with a protected owner-only OICI DACL
+        # (matching Rust android_toolchain_windows.rs::Scratch::new) so runner temp ACLs on D:\
+        # cannot contaminate project or toolchain custody.
+        temp_parent = Path(win_ntfs.default_user_temp_dir())
+        cls.base = temp_parent / f"mrk-win-live-e2e-{os.getpid()}-{secrets.token_hex(6)}"
+        win_ntfs.create_private_dir(str(cls.base))
         cls.neutral_cwd = cls.base / "neutral-cwd"
         cls.neutral_cwd.mkdir()
 
@@ -738,8 +744,8 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
-        if hasattr(cls, "temp_dir_obj"):
-            cls.temp_dir_obj.cleanup()
+        if hasattr(cls, "base") and cls.base.exists():
+            shutil.rmtree(cls.base, ignore_errors=True)
 
     @classmethod
     def _prepare_bundletool(cls) -> tuple[Path, str, bool]:
@@ -1199,8 +1205,8 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
 
         terminal = frames[-1]["payload"]
         wire.validate_terminal(terminal, parsed)
-        self.assertEqual(terminal["outcome"], "complete")
-        self.assertEqual(terminal["reason"], "none")
+        self.assertEqual(terminal["outcome"], "complete", f"terminal={terminal!r} frames={frames!r}")
+        self.assertEqual(terminal["reason"], "none", f"terminal={terminal!r}")
         self.assertEqual(terminal["disposition"], {"work": "removed", "artifacts": "retained-local-result"})
         self.assertTrue(terminal["lifetime"]["complete"])
         self.assertFalse(terminal["lifetime"]["fatal"])
@@ -1227,12 +1233,12 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
         self.assertEqual(frames[0]["kind"], "accepted")
         self.assertEqual(frames[-1]["kind"], "terminal")
         stages_seen = [f["payload"]["stage"] for f in frames if f["kind"] == "progress"]
-        self.assertEqual(stages_seen, list(wire.SIGNED_STAGES))
+        self.assertEqual(stages_seen, list(wire.SIGNED_STAGES), f"frames={frames!r}")
 
         terminal = frames[-1]["payload"]
         wire.validate_terminal(terminal, parsed)
-        self.assertEqual(terminal["outcome"], "complete")
-        self.assertEqual(terminal["reason"], "none")
+        self.assertEqual(terminal["outcome"], "complete", f"terminal={terminal!r} frames={frames!r}")
+        self.assertEqual(terminal["reason"], "none", f"terminal={terminal!r}")
         self.assertEqual(terminal["disposition"], {"work": "removed", "artifacts": "retained-local-result"})
         self.assertTrue(terminal["lifetime"]["buildInputsClosed"])
         self.assertTrue(terminal["lifetime"]["materialRetired"])
@@ -1345,12 +1351,193 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
             self.assertEqual(code, 0, f"stderr={raw_err!r}, frames={frames!r}")
             self.assertEqual(frames[-1]["kind"], "terminal")
             terminal = frames[-1]["payload"]
-            self.assertEqual(terminal["outcome"], "refused")
-            self.assertIn(terminal["reason"], {"toolchain-unavailable", "toolchain-mismatch"})
+            self.assertEqual(terminal["outcome"], "refused", f"terminal={terminal!r}")
+            self.assertIn(terminal["reason"], {"toolchain-unavailable", "toolchain-mismatch"}, f"terminal={terminal!r}")
             self.assertEqual(terminal["activity"]["command"]["outcome"], "not-dispatched")
             self.assertEqual(terminal["lifetime"]["commands"], 0)
         finally:
             os.rmdir(tc_junction)
+
+
+class WindowsOwnedProcessContainmentTests(unittest.TestCase):
+    """Cross-platform unit tests for _run_owned_windows containment & run_owned fail-closed guards."""
+
+    def _fake_proc(self, *, exit_after_polls: int | None = None, returncode: int = 0, hang_stdout: bool = False):
+        import io
+
+        class FakeStream:
+            def __init__(self, hang: bool):
+                self.hang = hang
+                self.closed = False
+                self._released = threading.Event()
+                self._buf = io.BytesIO(b"hello\n")
+
+            def read(self, n: int = -1) -> bytes:
+                if self.hang:
+                    self._released.wait(timeout=3.0)
+                    return b""
+                return self._buf.read(n)
+
+            def close(self) -> None:
+                self.closed = True
+
+        class FakeProc:
+            def __init__(self):
+                self.pid = 4242
+                self._handle = 999
+                self.returncode: int | None = None
+                self._polls = 0
+                self.terminated = 0
+                self.killed = 0
+                self.stdout = FakeStream(hang_stdout)
+                self.stderr = FakeStream(False)
+
+            def poll(self):
+                if self.returncode is not None:
+                    return self.returncode
+                self._polls += 1
+                if exit_after_polls is not None and self._polls >= exit_after_polls:
+                    self.returncode = returncode
+                return self.returncode
+
+            def terminate(self):
+                self.terminated += 1
+                self.returncode = 1
+
+            def kill(self):
+                self.killed += 1
+                self.returncode = 1
+
+            def wait(self, timeout=None):
+                if self.returncode is None:
+                    self.returncode = 1
+                return self.returncode
+
+        return FakeProc()
+
+    def _fake_job_cls(self, *, assign_ok: bool = True, terminate_ok: bool = True):
+        events: list[tuple[str, object]] = []
+
+        class FakeJob:
+            def __init__(self):
+                events.append(("init", None))
+
+            def assign(self, handle: int) -> bool:
+                events.append(("assign", handle))
+                return assign_ok
+
+            def terminate(self, code: int = 1) -> bool:
+                events.append(("terminate", code))
+                return terminate_ok
+
+            def close(self) -> None:
+                events.append(("close", None))
+
+        return FakeJob, events
+
+    def _call_win(self, guard, *, on_start=None):
+        return owned_process._run_owned_windows(
+            ["tool.exe"],
+            environ=None,
+            cwd=None,
+            timeout=5,
+            capture=True,
+            text=True,
+            output_limit=4096,
+            cancellation=guard,
+            on_start=on_start,
+        )
+
+    def test_cancellation_process_cleanup_error_terminates_tree_without_unbound_local(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "stdin abort")
+        proc = self._fake_proc(exit_after_polls=None)
+        job_cls, events = self._fake_job_cls(assign_ok=True, terminate_ok=True)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc), \
+             patch.object(guard, "check", side_effect=[None, owned_process.ProcessCleanupError("stdin identity changed")]):
+            with self.assertRaises(owned_process.ProcessCleanupError) as caught:
+                self._call_win(guard)
+        self.assertTrue(caught.exception.dispatched)
+        self.assertTrue(caught.exception.contained)
+        self.assertIn(("terminate", 1), events)
+        self.assertIn(("close", None), events)
+        self.assertTrue(proc.stdout.closed and proc.stderr.closed)
+
+    def test_job_assign_failure_terminates_once_and_does_not_unbound_local(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "job assign")
+        proc = self._fake_proc(exit_after_polls=None)
+        job_cls, events = self._fake_job_cls(assign_ok=False)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(owned_process.ProcessError) as caught:
+                self._call_win(guard)
+        self.assertTrue(caught.exception.dispatched)
+        self.assertEqual(proc.terminated, 1)
+        self.assertIn(("close", None), events)
+
+    def test_on_start_exception_terminates_job_tree_and_marks_uncontained_on_terminate_failure(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "on_start boom")
+        proc = self._fake_proc(exit_after_polls=None)
+        job_cls, events = self._fake_job_cls(assign_ok=True, terminate_ok=False)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc):
+            with self.assertRaisesRegex(RuntimeError, "on_start failed"):
+                self._call_win(
+                    guard,
+                    on_start=lambda _pid: (_ for _ in ()).throw(RuntimeError("on_start failed")),
+                )
+        self.assertIn(("terminate", 1), events)
+        self.assertFalse(guard.lifetime_ledger._command_contained)
+        self.assertIn(("close", None), events)
+
+    def test_job_terminate_failure_after_normal_exit_fails_closed(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "exit desc")
+        proc = self._fake_proc(exit_after_polls=1, returncode=0)
+        job_cls, events = self._fake_job_cls(assign_ok=True, terminate_ok=False)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(owned_process.ProcessError) as caught:
+                self._call_win(guard)
+        self.assertTrue(caught.exception.dispatched)
+        self.assertFalse(caught.exception.contained)
+        self.assertFalse(caught.exception.cleanup_complete)
+        self.assertFalse(guard.lifetime_ledger._command_contained)
+        self.assertIn(("terminate", 0), events)
+
+    def test_stuck_drain_thread_marks_uncontained_and_fails_closed(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "stuck drain")
+        proc = self._fake_proc(exit_after_polls=1, returncode=0, hang_stdout=True)
+        job_cls, _ = self._fake_job_cls(assign_ok=True, terminate_ok=True)
+        orig_thread = owned_process.threading.Thread
+
+        class FastJoinThread(orig_thread):
+            def join(self, timeout=None):
+                super().join(timeout=0.05)
+
+        try:
+            with patch.object(owned_process, "_WindowsJobObject", job_cls), \
+                 patch.object(owned_process.subprocess, "Popen", return_value=proc), \
+                 patch.object(owned_process.threading, "Thread", FastJoinThread):
+                with self.assertRaises(owned_process.ProcessError) as caught:
+                    self._call_win(guard)
+            self.assertTrue(caught.exception.dispatched)
+            self.assertFalse(caught.exception.contained)
+            self.assertFalse(caught.exception.cleanup_complete)
+            self.assertFalse(guard.lifetime_ledger._command_contained)
+        finally:
+            proc.stdout._released.set()
+
+    def test_run_owned_on_win32_fails_closed_on_unsupported_scope_or_cleanup_args(self) -> None:
+        with patch.object(owned_process.sys, "platform", "win32"):
+            for kwargs in (
+                {"cleanup": True},
+                {"execution_scope": object()},
+                {"journal_binding": object()},
+                {"_evidence": object()},
+            ):
+                with self.subTest(kwargs=kwargs), self.assertRaises(owned_process.ProcessError) as caught:
+                    owned_process.run_owned(["tool.exe"], **kwargs)
+                self.assertFalse(caught.exception.dispatched)
 
 
 if __name__ == "__main__":

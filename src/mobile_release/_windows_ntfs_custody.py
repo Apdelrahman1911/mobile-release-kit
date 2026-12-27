@@ -1075,12 +1075,13 @@ def default_user_temp_dir() -> str:
     )
     path_ptr = ctypes.c_void_p(0)
     hr = int(api.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(path_ptr)))
-    if hr != 0 or not path_ptr.value:
-        raise OSError(errno.ENOENT, f"SHGetKnownFolderPath(LocalAppData) failed: {hr:#x}")
     try:
+        if hr != 0 or not path_ptr.value:
+            raise OSError(errno.ENOENT, f"SHGetKnownFolderPath(LocalAppData) failed: {hr:#x}")
         local_app_data = ctypes.wstring_at(path_ptr.value)
     finally:
-        api.ole32.CoTaskMemFree(path_ptr)
+        if path_ptr.value:
+            api.ole32.CoTaskMemFree(path_ptr)
     temp_dir = validate_windows_local_path(local_app_data.rstrip("\\") + "\\Temp")
     try:
         create_private_dir(temp_dir)
