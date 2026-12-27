@@ -40,10 +40,15 @@ def draft() -> dict:
 
 
 def request_data(platform="android", profile="linux-gnu-x86_64") -> dict:
+    windows = profile == wire.WINDOWS_PROFILE
     return {"protocol": wire.PROTOCOL, "runId": "a" * 32, "ownerGeneration": "b" * 32,
         "context": {"projectId": "opaque_project", "draftRevision": 2, "baselineGeneration": 3,
                     "platform": platform, "operation": "build"},
-        "draft": draft(), "native": {"profile": profile, "projectRoot": "/inert/project", "cwd": "/inert/runtime"}}
+        "draft": draft(), "native": {
+            "profile": profile,
+            "projectRoot": r"C:\inert\project" if windows else "/inert/project",
+            "cwd": r"C:\inert\runtime" if windows else "/inert/runtime",
+        }}
 
 
 def encoded(value: object) -> bytes:
@@ -95,6 +100,32 @@ def elf(architecture="x86_64") -> bytes:
     value[20:24] = (1).to_bytes(4, "little")
     value[52:54] = (64).to_bytes(2, "little")
     return bytes(value)
+
+
+def pe64(*, pe_offset: int = 0x80, machine: int = 0x8664, characteristics: int = 0x0022,
+         optional_magic: int = 0x020B, optional_size: int = 240) -> bytes:
+    value = bytearray(pe_offset + 64)
+    value[:2] = b"MZ"
+    value[60:64] = pe_offset.to_bytes(4, "little")
+    value[pe_offset:pe_offset + 4] = b"PE\x00\x00"
+    value[pe_offset + 4:pe_offset + 6] = machine.to_bytes(2, "little")
+    value[pe_offset + 20:pe_offset + 22] = optional_size.to_bytes(2, "little")
+    value[pe_offset + 22:pe_offset + 24] = characteristics.to_bytes(2, "little")
+    value[pe_offset + 24:pe_offset + 26] = optional_magic.to_bytes(2, "little")
+    return bytes(value)
+
+
+def win_metadata_table(files=(), dirs=()) -> dict:
+    table = {"C:\\": metadata(stat.S_IFDIR | 0o777, inode=1)}
+    for path in (*files, *dirs):
+        parts = path[3:].split("\\")
+        current = path[:2]
+        for length in range(1, len(parts)):
+            current = current + "\\" + parts[length - 1]
+            table.setdefault(current, metadata(stat.S_IFDIR | 0o777, inode=len(table) + 1))
+        mode = (stat.S_IFDIR | 0o777) if path in dirs else (stat.S_IFREG | 0o666)
+        table[path] = metadata(mode, inode=len(table) + 1)
+    return table
 
 
 class EnvironmentDiagnosticsProtocolTests(unittest.TestCase):
@@ -200,7 +231,10 @@ class EnvironmentDiagnosticsProtocolTests(unittest.TestCase):
     def test_result_roster_reason_and_scope_joins_reject_forged_linux_xcode(self):
         for context in wire.ROSTERS:
             host, platform = context
-            req = request(platform, "macos-arm64" if host == "macos" else "linux-gnu-x86_64")
+            profile = ("macos-arm64" if host == "macos"
+                       else wire.WINDOWS_PROFILE if host == "windows"
+                       else "linux-gnu-x86_64")
+            req = request(platform, profile)
             value = terminal_fixture(req)
             wire.validate_terminal(value, req)
             for mutation in ("duplicate", "counter", "extra", "readiness", "lifetime"):
@@ -251,10 +285,48 @@ class EnvironmentDiagnosticsProtocolTests(unittest.TestCase):
             with self.subTest(unsupported_completed=(commands, dispatched)), self.assertRaises(wire.ProtocolError):
                 wire.validate_terminal(bad, req)
 
+    def test_windows_profile_paths_crlf_versions_and_rosters(self):
+        req = request("android", wire.WINDOWS_PROFILE)
+        self.assertEqual(req.native["profile"], "windows-msvc-x86_64")
+        accepted = wire.response(req, "accepted", {"schemaVersion": 1, "context": req.context, "hostPlatform": "windows"})
+        self.assertEqual(json.loads(accepted)["result"]["hostPlatform"], "windows")
+        for bad_path in ("/inert/project", r"\\server\share", r"C:\a\..\b", r"C:\CON", r"C:\NUL.txt",
+                         r"C:\COM1", r"C:\foo.", r"C:\foo ", "C:/inert/project", r"C:\a\\b"):
+            data = request_data("android", wire.WINDOWS_PROFILE)
+            data["native"]["projectRoot"] = bad_path
+            with self.subTest(bad_path=bad_path), self.assertRaises(wire.ProtocolError):
+                wire.parse_request(encoded(data))
+        linux_bad = request_data("android", "linux-gnu-x86_64")
+        linux_bad["native"]["projectRoot"] = r"C:\inert\project"
+        with self.assertRaises(wire.ProtocolError):
+            wire.parse_request(encoded(linux_bad))
+        java_crlf = (b'openjdk version "21.0.5" 2024-10-15 LTS\r\n'
+                     b'OpenJDK Runtime Environment Microsoft-10377968 (build 21.0.5+11-LTS)\r\n'
+                     b'OpenJDK 64-Bit Server VM Microsoft-10377968 (build 21.0.5+11-LTS, mixed mode, sharing)\r\n')
+        self.assertEqual(wire.parse_version("git", b"git version 2.47.1.windows.2\r\n", b"", host="windows"), ("2.47.1.windows.2", None))
+        self.assertEqual(wire.parse_version("java", b"", java_crlf, host="windows"), ("21.0.5", None))
+        self.assertEqual(wire.parse_version("javac", b"javac 21.0.5\r\n", b"", host="windows"), ("21.0.5", None))
+        self.assertIsNone(wire.parse_version("javac", b"javac 21.0.5\r", b"", host="windows"))
+        self.assertIsNone(wire.parse_version("javac", b"javac 21.0.5\r\n", b"", host="linux"))
+        ios_req = request("ios", wire.WINDOWS_PROFILE)
+        ios_term = terminal_fixture(ios_req)
+        ios_term["checks"] = [wire.row(role, reason="host-mismatch") for role in ("git", "xcode")]
+        wire.validate_terminal(ios_term, ios_req)
+        forged = copy.deepcopy(ios_term)
+        forged["checks"][0] = wire.row("git", "completed", "observed", version="2.47.1.windows.2", returncode=0)
+        forged.update(outcome="complete", commandsAttempted=1, assurance=wire.assurance(1))
+        forged["lifetime"].update(commands=1, commandDispatched=True)
+        with self.assertRaises(wire.ProtocolError):
+            wire.validate_terminal(forged, ios_req)
+        bad_android_mismatch = terminal_fixture(req)
+        bad_android_mismatch["checks"] = [wire.row(role, reason="host-mismatch") for role in ("git", "java", "javac")]
+        with self.assertRaises(wire.ProtocolError):
+            wire.validate_terminal(bad_android_mismatch, req)
+
 
 class EnvironmentDiagnosticsLookupTests(unittest.TestCase):
     def test_directory_file_owner_write_link_and_script_policy(self):
-        for profile in wire.PROFILES:
+        for profile in (p for p in wire.PROFILES if p != wire.WINDOWS_PROFILE):
             with self.subTest(profile=profile):
                 self.assertTrue(tools.directory_allowed(metadata(), profile))
                 self.assertFalse(tools.directory_allowed(metadata(uid=1000), profile))
@@ -271,6 +343,145 @@ class EnvironmentDiagnosticsLookupTests(unittest.TestCase):
         self.assertTrue(tools.binary_header_allowed(elf("aarch64"), "linux-gnu-aarch64", 4096))
         for content in (b"#!/bin/sh\n", b"MZ" + b"\0" * 100, b"\x7fELF\x01" + b"\0" * 100, b""):
             self.assertFalse(tools.binary_header_allowed(content, "linux-gnu-x86_64", 4096))
+
+    def test_windows_pe32_plus_binary_header_overlaps_and_empty_origin_environment(self):
+        self.assertTrue(tools.binary_header_allowed(pe64(), wire.WINDOWS_PROFILE, 4096))
+        self.assertTrue(tools.binary_header_allowed(pe64(pe_offset=0x120), wire.WINDOWS_PROFILE, 4096))
+        for bad in (
+            pe64(characteristics=0x2022),  # DLL rejected
+            pe64(characteristics=0x0000),  # Not executable
+            pe64(machine=0x014C),          # 32-bit x86 rejected
+            pe64(machine=0xAA64),          # ARM64 rejected
+            pe64(optional_magic=0x010B),   # PE32 (non-64-bit) rejected
+            pe64(optional_size=16),
+            elf(),
+            b"@echo off\r\necho git version 2.47.1\r\n",
+            b"MZ" + b"\0" * 100,
+            b"",
+        ):
+            self.assertFalse(tools.binary_header_allowed(bad, wire.WINDOWS_PROFILE, 4096))
+        self.assertTrue(tools.overlaps(r"C:\Program Files", r"c:\program files\Git\cmd\git.exe"))
+        self.assertTrue(tools.overlaps("C:\\", r"C:\Users\dev"))
+        self.assertFalse(tools.overlaps("C:\\", r"D:\Users\dev"))
+        self.assertFalse(tools.overlaps(r"C:\Program Files", r"C:\Program Files (x86)\Git"))
+        inherited = {"HOME": "PRIVATE_HOME", "JAVA_HOME": "PRIVATE_JDK", "JAVA_TOOL_OPTIONS": "PRIVATE_OPTION",
+                     "GIT_CONFIG_COUNT": "1", "HTTPS_PROXY": "PRIVATE_PROXY", "PATH": r"C:\evil"}
+        with patch.dict(os.environ, inherited):
+            env = tools.tool_environment(wire.WINDOWS_PROFILE, "java")
+            self.assertEqual(env, {
+                "LANG": "C", "LC_ALL": "C",
+                "PATH": r"C:\Windows\System32;C:\Windows",
+                "SystemRoot": r"C:\Windows", "WINDIR": r"C:\Windows",
+            })
+            custom = tools.tool_environment(wire.WINDOWS_PROFILE, "git", system_root=r"D:\Windows")
+            self.assertEqual(custom["PATH"], r"D:\Windows\System32;D:\Windows")
+            self.assertEqual(custom["SystemRoot"], r"D:\Windows")
+            self.assertNotIn("PRIVATE_", json.dumps(env))
+        for role, kwargs in (("xcode", {}), ("developer-selection", {}), ("git", {"developer_root": "/Applications/Xcode.app/Contents/Developer"}),
+                             ("git", {"system_root": "/not-windows"})):
+            with self.assertRaises(wire.ProtocolError):
+                tools.tool_environment(wire.WINDOWS_PROFILE, role, **kwargs)
+
+    def test_windows_git_and_jdk_lookup_enforces_no_reparse_and_unambiguous_selection(self):
+        git_direct = r"C:\Program Files\Git\mingw64\bin\git.exe"
+        git_cmd = r"C:\Program Files\Git\cmd\git.exe"
+        owner = guard()
+        overlap_lookup = tools.ToolLookup(wire.WINDOWS_PROFILE, r"C:\Program Files\Git", owner)
+        with patch.object(owner, "check"), patch.object(os, "lstat", side_effect=AssertionError("project access")):
+            with self.assertRaises(tools.ToolUnavailable):
+                overlap_lookup.windows_git()
+
+        lookup = tools.ToolLookup(wire.WINDOWS_PROFILE, r"C:\Users\dev\project", owner)
+        table = win_metadata_table(files=(git_cmd,))
+        def stat_only_cmd(path):
+            if path in table:
+                return table[path]
+            raise FileNotFoundError(path)
+        with patch.object(owner, "check"), patch.object(os, "lstat", side_effect=stat_only_cmd), \
+             patch.object(lookup, "_header") as header:
+            binding = lookup.windows_git()
+            self.assertEqual(binding.path, git_cmd)
+            self.assertEqual(header.call_count, 1)
+
+        # Reparse point on direct git.exe must fail closed without falling back to cmd\git.exe.
+        reparse_table = win_metadata_table(files=(git_direct, git_cmd))
+        reparse_table[git_direct] = types.SimpleNamespace(
+            st_dev=1, st_ino=99, st_mode=stat.S_IFREG | 0o666, st_uid=0, st_gid=0,
+            st_nlink=1, st_size=4096, st_mtime_ns=100, st_ctime_ns=100, st_file_attributes=0x0400,
+        )
+        with patch.object(owner, "check"), patch.object(os, "lstat", side_effect=reparse_table.__getitem__), \
+             patch.object(lookup, "_header", side_effect=AssertionError("no header on reparse")):
+            with self.assertRaises(tools.ToolUnavailable) as caught:
+                lookup.windows_git()
+            self.assertEqual(caught.exception.reason, "unsupported-installation")
+
+        # Unique JDK under C:\Program Files\Eclipse Adoptium, ignoring incomplete JRE sibling.
+        jdk_root = r"C:\Program Files\Eclipse Adoptium"
+        jdk21 = jdk_root + r"\jdk-21.0.5.11-hotspot"
+        jre21 = jdk_root + r"\jre-21.0.5.11-hotspot"
+        jdk_files = (jdk21 + r"\bin\java.exe", jdk21 + r"\bin\javac.exe", jre21 + r"\bin\java.exe")
+        jdk_table = win_metadata_table(files=jdk_files)
+        def jdk_lstat(path):
+            if path in jdk_table:
+                return jdk_table[path]
+            raise FileNotFoundError(path)
+        with patch.object(owner, "check"), patch.object(os, "lstat", side_effect=jdk_lstat), \
+             patch.object(lookup, "_names", return_value=("jdk-21.0.5.11-hotspot", "jre-21.0.5.11-hotspot")), \
+             patch.object(lookup, "_header") as header:
+            java, javac = lookup.windows_jdk()
+            self.assertEqual((java.path, javac.path), (jdk21 + r"\bin\java.exe", jdk21 + r"\bin\javac.exe"))
+            self.assertEqual(header.call_count, 3)  # jdk java, jdk javac, jre java (then jre javac missing).
+
+        # Two complete JDKs without HKLM JAVA_HOME -> unselected-installation.
+        jdk17 = jdk_root + r"\jdk-17.0.13.11-hotspot"
+        multi_table = win_metadata_table(files=(
+            jdk21 + r"\bin\java.exe", jdk21 + r"\bin\javac.exe",
+            jdk17 + r"\bin\java.exe", jdk17 + r"\bin\javac.exe",
+        ))
+        def multi_lstat(path):
+            if path in multi_table:
+                return multi_table[path]
+            raise FileNotFoundError(path)
+        with patch.object(owner, "check"), patch.object(os, "lstat", side_effect=multi_lstat), \
+             patch.object(lookup, "_names", return_value=("jdk-17.0.13.11-hotspot", "jdk-21.0.5.11-hotspot")), \
+             patch.object(lookup, "_header"):
+            with self.assertRaises(tools.ToolUnavailable) as caught:
+                lookup.windows_jdk()
+            self.assertEqual(caught.exception.reason, "unselected-installation")
+
+        # HKLM JAVA_HOME inside Program Files unambiguously resolves multi-JDK host; outside Program Files is ignored.
+        with patch.object(owner, "check"), patch.object(os, "lstat", side_effect=multi_lstat), \
+             patch.object(lookup, "_windows_hklm_java_homes", return_value=(r"C:\Users\attacker\jdk", jdk21)), \
+             patch.object(lookup, "_header"):
+            java, javac = lookup.windows_jdk()
+            self.assertEqual((java.path, javac.path), (jdk21 + r"\bin\java.exe", jdk21 + r"\bin\javac.exe"))
+
+        # Android Studio JBR fallback when zero standalone vendor JDKs exist.
+        jbr = r"C:\Program Files\Android\Android Studio\jbr"
+        jbr_table = win_metadata_table(files=(jbr + r"\bin\java.exe", jbr + r"\bin\javac.exe"))
+        def jbr_lstat(path):
+            if path in jbr_table:
+                return jbr_table[path]
+            raise FileNotFoundError(path)
+        with patch.object(owner, "check"), patch.object(os, "lstat", side_effect=jbr_lstat), \
+             patch.object(lookup, "_header"):
+            java, javac = lookup.windows_jdk()
+            self.assertEqual((java.path, javac.path), (jbr + r"\bin\java.exe", jbr + r"\bin\javac.exe"))
+
+        # Windows _header reads 4096 bytes and checks PE32+ and closes once.
+        value = metadata(stat.S_IFREG | 0o666)
+        binding = tools.ToolBinding(git_direct, (tools._Node(git_direct, "win-file", (*tools._file_facts(value), 0)),))
+        with patch.object(owner, "check"), patch.object(lookup, "recheck"), \
+             patch.object(os, "open", return_value=234567) as opened, \
+             patch.object(os, "fstat", return_value=value), \
+             patch.object(os, "read", return_value=pe64(pe_offset=0x120)) as read, \
+             patch.object(os, "close") as close:
+            lookup._header(binding)
+            lookup.close()
+            self.assertEqual(opened.call_args.args, (git_direct, os.O_RDONLY | getattr(os, "O_BINARY", 0)))
+            self.assertEqual(read.call_args.args, (234567, 4096))
+            close.assert_called_once_with(234567)
+            self.assertTrue(lookup.closed)
 
     def test_macho_native_and_bounded_universal_architecture_headers(self):
         thin = bytearray(32)
@@ -535,6 +746,8 @@ class InertLookup:
     def mac_developer(self, _raw): return tools.ToolBinding("/Applications/Xcode.app/Contents/Developer", ())
     def mac_developer_tool(self, developer, role): return tools.ToolBinding(developer.path + "/usr/bin/" + ("xcodebuild" if role == "xcode" else role), ())
     def mac_jdk(self): return tuple(tools.ToolBinding("/Library/Java/JavaVirtualMachines/jdk.jdk/Contents/Home/bin/" + role, ()) for role in ("java", "javac"))
+    def windows_git(self): return tools.ToolBinding(r"C:\Program Files\Git\mingw64\bin\git.exe", ())
+    def windows_jdk(self): return tuple(tools.ToolBinding(r"C:\Program Files\Eclipse Adoptium\jdk-21\bin\\" + role + ".exe", ()) for role in ("java", "javac"))
 
 
 class EnvironmentDiagnosticsServiceTests(unittest.TestCase):
@@ -545,12 +758,18 @@ class EnvironmentDiagnosticsServiceTests(unittest.TestCase):
         source.acquired = True  # Inert admission DATA, no fd0 acquisition.
         owner._install_environment_source(source)
         lookup = InertLookup()
+        windows = profile == wire.WINDOWS_PROFILE
         stack.enter_context(patch.object(diagnostics, "ToolLookup", return_value=lookup))
         stack.enter_context(patch.object(diagnostics.time, "monotonic", return_value=100.0))
         stack.enter_context(patch.object(owner, "check", side_effect=lambda: (_ for _ in ()).throw(KeyboardInterrupt()) if owner.cancelled else None))
-        stack.enter_context(patch.object(diagnostics.sys, "platform", "darwin" if profile.startswith("macos") else "linux"))
-        stack.enter_context(patch.object(os, "uname", return_value=types.SimpleNamespace(machine=wire.PROFILES[profile][1])))
-        stack.enter_context(patch.object(os, "getcwd", return_value="/inert/runtime"))
+        stack.enter_context(patch.object(diagnostics.sys, "platform", "win32" if windows else ("darwin" if profile.startswith("macos") else "linux")))
+        if windows:
+            stack.enter_context(patch.object(diagnostics.os, "name", "nt"))
+            stack.enter_context(patch.object(diagnostics.host_platform, "machine", return_value="AMD64"))
+            stack.enter_context(patch.object(os, "getcwd", return_value=r"c:\inert\runtime"))
+        else:
+            stack.enter_context(patch.object(os, "uname", return_value=types.SimpleNamespace(machine=wire.PROFILES[profile][1])))
+            stack.enter_context(patch.object(os, "getcwd", return_value="/inert/runtime"))
         req = request(platform, profile) if data is None else wire.parse_request(encoded(data))
         return diagnostics.DiagnosticsRun(req, owner, source), lookup
 
@@ -701,6 +920,42 @@ class EnvironmentDiagnosticsServiceTests(unittest.TestCase):
         self.assertEqual(called.call_count, 0)
         self.assertEqual((service.commands_attempted, service.source.work_end, service.source.stop_reason), (1, 106.0, "timed-out"))
 
+    def test_windows_android_and_ios_service_run_and_crlf_parsing(self):
+        service, _lookup = self.service(platform="android", profile=wire.WINDOWS_PROFILE)
+        def win_result(argv, **_kwargs):
+            exe = argv[0].rsplit("\\", 1)[-1].lower()
+            java = (b'openjdk version "21.0.5" 2024-10-15 LTS\r\n'
+                    b'OpenJDK Runtime Environment Temurin-21.0.5+11 (build 21.0.5+11-LTS)\r\n'
+                    b'OpenJDK 64-Bit Server VM Temurin-21.0.5+11 (build 21.0.5+11-LTS, mixed mode, sharing)\r\n')
+            if exe == "git.exe":
+                return subprocess.CompletedProcess(argv, 0, b"git version 2.47.1.windows.2\r\n", b"")
+            if exe == "java.exe":
+                return subprocess.CompletedProcess(argv, 0, b"", java)
+            return subprocess.CompletedProcess(argv, 0, b"javac 21.0.5\r\n", b"")
+        with patch.object(diagnostics, "run_owned", side_effect=win_result) as called:
+            service.run()
+        self.assertEqual(called.call_count, 3)
+        self.assertTrue(service.roster_finished)
+        self.assertEqual(service.checks["git"]["version"], "2.47.1.windows.2")
+        self.assertEqual(service.checks["java"]["version"], "21.0.5")
+        self.assertEqual(service.checks["javac"]["version"], "21.0.5")
+        for call in called.call_args_list:
+            self.assertEqual(call.kwargs["environ"]["SystemRoot"], r"C:\Windows")
+            self.assertEqual(call.kwargs["environ"]["PATH"], r"C:\Windows\System32;C:\Windows")
+
+        ios_service, ios_lookup = self.service(platform="ios", profile=wire.WINDOWS_PROFILE)
+        with patch.object(diagnostics, "run_owned", side_effect=AssertionError("no iOS command on Windows")), \
+             patch.object(ios_lookup, "windows_git", side_effect=AssertionError("no git lookup on iOS mismatch")):
+            ios_service.run()
+        self.assertEqual(ios_service.commands_attempted, 0)
+        self.assertEqual({row["reason"] for row in ios_service.checks.values()}, {"host-mismatch"})
+
+        wrong_arch, _ = self.service(platform="android", profile=wire.WINDOWS_PROFILE)
+        with patch.object(diagnostics.host_platform, "machine", return_value="ARM64"), \
+             patch.object(diagnostics, "run_owned", side_effect=AssertionError("wrong arch")):
+            wrong_arch.run()
+        self.assertEqual({row["reason"] for row in wrong_arch.checks.values()}, {"unsupported-host"})
+
 
 class EnvironmentDiagnosticsControlTests(unittest.TestCase):
     def input(self):
@@ -788,6 +1043,78 @@ class EnvironmentDiagnosticsControlTests(unittest.TestCase):
         self.assertEqual((wire.WORK_SECONDS, wire.FINALITY_SECONDS, wire.CALL_SECONDS), (6.0, 10.0, 3))
         for hidden_failure in (100.0, 100.001, 105.999, 109.0):
             self.assertLessEqual(100.0 + wire.FINALITY_SECONDS, hidden_failure + 10.0)
+
+    def test_windows_pipe_acquire_poll_request_and_write_dispatch(self):
+        from mobile_release import _windows_ntfs_custody as win_ntfs
+
+        owner, source = guard(), control.EnvironmentInput(100.0)
+        pipe_meta = metadata(stat.S_IFREG | 0o600, inode=7)  # Non-FIFO st_mode, accepted via is_windows_pipe.
+        with patch.object(control.sys, "platform", "win32"), \
+             patch.object(os, "fstat", return_value=pipe_meta), \
+             patch.object(win_ntfs, "is_windows_pipe", return_value=True) as is_pipe, \
+             patch.object(os, "set_blocking", side_effect=AssertionError("POSIX set_blocking on Windows")):
+            source.acquire()
+            is_pipe.assert_called_once_with(0)
+        owner._install_environment_source(source)
+
+        raw = encoded(request_data("android", wire.WINDOWS_PROFILE))
+        with patch.object(control.sys, "platform", "win32"), \
+             patch.object(control.time, "monotonic", return_value=100.0), \
+             patch.object(os, "fstat", return_value=pipe_meta), \
+             patch.object(win_ntfs, "peek_named_pipe", side_effect=[(0, False), (0, False), (len(raw), False), (0, False), (0, False)]), \
+             patch.object(control.time, "sleep") as slept, \
+             patch.object(control.select, "select", side_effect=AssertionError("Winsock select on pipe")), \
+             patch.object(os, "read", return_value=raw):
+            parsed = source.request()
+            self.assertEqual(parsed.native["profile"], wire.WINDOWS_PROFILE)
+            self.assertGreaterEqual(slept.call_count, 1)
+
+        with patch.object(control.sys, "platform", "win32"), \
+             patch.object(control.time, "monotonic", return_value=100.0), \
+             patch.object(os, "fstat", return_value=pipe_meta), \
+             patch.object(win_ntfs, "peek_named_pipe", return_value=(0, True)):
+            owner._poll_edit_stop()
+        self.assertTrue(owner.cancelled)
+        self.assertEqual(source.stop_reason, "cancelled")
+
+        original = engine._Engine(100.0)
+        with patch.object(engine.sys, "platform", "win32"), \
+             patch.object(os, "fstat", return_value=pipe_meta), \
+             patch.object(win_ntfs, "is_windows_pipe", return_value=True), \
+             patch.object(win_ntfs, "set_pipe_nowait") as nowait, \
+             patch.object(os, "set_blocking", side_effect=AssertionError("POSIX set_blocking on Windows")):
+            original._acquire_output(original.output)
+            nowait.assert_called_once_with(1)
+        with patch.object(engine.sys, "platform", "win32"), \
+             patch.object(original.guard, "check"), \
+             patch.object(engine.time, "monotonic", return_value=101.0), \
+             patch.object(os, "fstat", return_value=pipe_meta), \
+             patch.object(win_ntfs, "write_pipe_nonblocking", side_effect=[BlockingIOError(), 9]) as write_pipe, \
+             patch.object(engine.time, "sleep") as slept, \
+             patch.object(engine.select, "select", side_effect=AssertionError("Winsock select on pipe")):
+            original.write(b"accepted\n")
+            self.assertEqual(write_pipe.call_count, 2)
+            slept.assert_called_once_with(0.01)
+
+    def test_environment_bootstrap_admits_linux_darwin_and_64bit_win32(self):
+        import importlib.util
+        from pathlib import Path
+        bootstrap_path = Path(__file__).resolve().parents[2] / "desktop" / "environment_bootstrap.py"
+        spec = importlib.util.spec_from_file_location("test_env_bootstrap_mod", bootstrap_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for plat, maxsize, expected in (
+            ("linux", 2**63 - 1, True),
+            ("darwin", 2**63 - 1, True),
+            ("win32", 2**63 - 1, True),
+            ("win32", 2**31 - 1, False),
+            ("freebsd", 2**63 - 1, False),
+        ):
+            with self.subTest(platform=plat, maxsize=maxsize), \
+                 patch.object(module.sys, "platform", plat), \
+                 patch.object(module.sys, "maxsize", maxsize):
+                self.assertEqual(module._supported_host(), expected)
 
 
 if __name__ == "__main__":

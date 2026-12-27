@@ -25,18 +25,29 @@ FINALITY_SECONDS = 10.0
 CALL_SECONDS = 3
 TOKEN = re.compile(r"[0-9a-f]{32}\Z", re.ASCII)
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z", re.ASCII)
+WINDOWS_PROFILE = "windows-msvc-x86_64"
 PROFILES = {
     "linux-gnu-x86_64": ("linux", "x86_64"),
     "linux-gnu-aarch64": ("linux", "aarch64"),
     "macos-x86_64": ("macos", "x86_64"),
     "macos-arm64": ("macos", "arm64"),
+    WINDOWS_PROFILE: ("windows", "x86_64"),
 }
 ROSTERS = {
     ("linux", "android"): ("git", "java", "javac"),
     ("linux", "ios"): ("git", "xcode"),
     ("macos", "android"): ("developer-selection", "git", "java", "javac"),
     ("macos", "ios"): ("developer-selection", "git", "xcode"),
+    ("windows", "android"): ("git", "java", "javac"),
+    ("windows", "ios"): ("git", "xcode"),
 }
+_WINDOWS_RESERVED_NAMES = frozenset((
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$",
+    *(f"COM{index}" for index in range(1, 10)),
+    "COM\u00b9", "COM\u00b2", "COM\u00b3",
+    *(f"LPT{index}" for index in range(1, 10)),
+    "LPT\u00b9", "LPT\u00b2", "LPT\u00b3",
+))
 NOT_RUN = frozenset({"invalid-draft", "platform-disabled", "host-mismatch", "unsupported-host",
     "missing-in-supported-lookup", "unsupported-installation", "unselected-installation",
     "full-xcode-not-selected", "stopped"})
@@ -105,6 +116,37 @@ def absolute_path(value: object) -> str:
     return value
 
 
+def windows_absolute_path(value: object) -> str:
+    """Validate Windows native DATA without normalizing, resolving or opening a path."""
+    require(type(value) is str)
+    assert isinstance(value, str)
+    try:
+        valid = (3 <= len(value) <= 4096 and len(value.encode("utf-8")) <= 4096
+                 and value[0].isascii() and value[0].isalpha() and value[1:3] == ":\\"
+                 and not any(ord(char) < 32 or ord(char) == 127 or char == "/" for char in value))
+        if valid and len(value) > 3:
+            rest = value[3:]
+            parts = rest.split("\\")
+            valid = (not rest.endswith("\\") and "\\\\" not in rest and len(parts) <= 128
+                     and all(
+                         part not in {"", ".", ".."}
+                         and len(part.encode("utf-8")) <= 255
+                         and not part.endswith((".", " "))
+                         and not any(char in ':<>"|?*' for char in part)
+                         and part.split(".", 1)[0].rstrip(" ").upper() not in _WINDOWS_RESERVED_NAMES
+                         for part in parts
+                     ))
+    except UnicodeError:
+        valid = False
+    require(valid)
+    return value
+
+
+def native_path(value: object, profile: str) -> str:
+    require(type(profile) is str and profile in PROFILES)
+    return windows_absolute_path(value) if PROFILES[profile][0] == "windows" else absolute_path(value)
+
+
 def context_value(value: object) -> dict[str, Any]:
     require(type(value) is dict and set(value) == {
         "projectId", "draftRevision", "baselineGeneration", "platform", "operation"})
@@ -155,8 +197,8 @@ def parse_request(raw: bytes) -> EnvironmentRequest:
     native = value["native"]
     require(type(native) is dict and set(native) == {"profile", "projectRoot", "cwd"}
         and type(native["profile"]) is str and native["profile"] in PROFILES)
-    absolute_path(native["projectRoot"])
-    absolute_path(native["cwd"])
+    native_path(native["projectRoot"], native["profile"])
+    native_path(native["cwd"], native["profile"])
     return EnvironmentRequest(value["runId"], value["ownerGeneration"], context, value["draft"], dict(native))
 
 
@@ -233,9 +275,10 @@ def validate_row(value: object) -> None:
             and build is None and value["assessment"] == "no-local-policy")
 
 
-def parse_version(role: str, stdout: bytes, stderr: bytes) -> tuple[str, str | None] | None:
+def parse_version(role: str, stdout: bytes, stderr: bytes, *, host: str | None = None) -> tuple[str, str | None] | None:
     """Complete bounded bytes only; no stripping, replacement decoding or substring match."""
     require(type(role) is str and role in {"git", "java", "javac", "xcode"})
+    require(host is None or (type(host) is str and host in {"linux", "macos", "windows"}))
     require(type(stdout) is bytes and type(stderr) is bytes and len(stdout) + len(stderr) <= OUTPUT_LIMIT)
     if role in {"java", "javac"}:
         if bool(stdout) == bool(stderr):
@@ -245,6 +288,12 @@ def parse_version(role: str, stdout: bytes, stderr: bytes) -> tuple[str, str | N
         if stderr:
             return None
         content = stdout
+    if host == "windows" and b"\r" in content:
+        # Windows console tools emit CRLF; reject bare CR bytes before fullmatch.
+        normalized = content.replace(b"\r\n", b"\n")
+        if b"\r" in normalized:
+            return None
+        content = normalized
     match = {"git": _GIT, "java": _JAVA, "javac": _JAVAC, "xcode": _XCODE}[role].fullmatch(content)
     if match is None:
         return None
@@ -270,7 +319,7 @@ def validate_terminal(value: object, request: EnvironmentRequest) -> None:
         and type(value["policyVersion"]) is str and value["policyVersion"] == POLICY
         and value["context"] == request.context and context_value(value["context"]) == request.context)
     host = value["hostPlatform"]
-    require(type(host) is str and host in {"linux", "macos"})
+    require(type(host) is str and host in {"linux", "macos", "windows"})
     require(host == PROFILES[request.native["profile"]][0])
     require(type(value["outcome"]) is str and value["outcome"] in OUTCOMES)
     checks = value["checks"]
@@ -280,14 +329,14 @@ def validate_terminal(value: object, request: EnvironmentRequest) -> None:
         require(check["id"] == expected)
     attempts = value["commandsAttempted"]
     require(integer(attempts, 4) and attempts == sum(check["state"] != "not-run" for check in checks))
-    if host == "linux" and request.context["platform"] == "ios":
+    if host in {"linux", "windows"} and request.context["platform"] == "ios":
         require(attempts == 0 and all(check["state"] == "not-run" for check in checks))
     global_reasons = {"invalid-draft", "platform-disabled", "host-mismatch", "unsupported-host"}
     for check in checks:
         if check["reason"] in global_reasons:
             require(attempts == 0 and all(other["reason"] == check["reason"] for other in checks))
         if check["reason"] == "host-mismatch":
-            require(host == "linux" and request.context["platform"] == "ios")
+            require(host in {"linux", "windows"} and request.context["platform"] == "ios")
     expected_assurance = assurance(attempts)
     require(value["assurance"] == expected_assurance)
     require(all(type(value["assurance"][key]) is type(expected) for key, expected in expected_assurance.items()))
