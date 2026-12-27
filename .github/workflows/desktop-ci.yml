@@ -478,14 +478,14 @@ jobs:
         if: runner.os == 'Windows' && matrix.mode == 'libtest'
         working-directory: .
         env:
-          PYTHONPATH: src:tests:tests/desktop
+          PYTHONPATH: src;tests;tests/desktop
         run: python -B -Werror::SyntaxWarning -m unittest tests/desktop/test_retained_data_cleanup.py
       - name: Run Windows local Android build and live keytool/jarsigner signing E2E tests
         if: runner.os == 'Windows' && matrix.mode == 'libtest'
         working-directory: .
         env:
-          PYTHONPATH: src:tests:tests/desktop
-        run: python -B -Werror::SyntaxWarning -m unittest tests/desktop/test_android_build_protocol.py tests/desktop/test_android_signed.py tests/desktop/test_android_build_tools.py
+          PYTHONPATH: src;tests;tests/desktop
+        run: python -B -Werror::SyntaxWarning -m unittest test_android_build_protocol test_android_signed.WindowsRealAndroidSigningE2ETests test_android_build_tools.WindowsAndroidToolsDataTests
       - name: Typecheck the distinct development-runtime configuration without a second link
         if: matrix.mode == 'dev-check'
         run: cargo check --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,development-runtime
