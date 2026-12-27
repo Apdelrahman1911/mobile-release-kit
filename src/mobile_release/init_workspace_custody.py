@@ -6,6 +6,7 @@ to InitWorkspace. All handles are original accepted _FD slots.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import sys
@@ -270,6 +271,7 @@ class LockedInitScope:
         self.lease = lease
         self.lock = _FD(lease.guard)
         self.meta = _FD(lease.guard)
+        self._win_lock_slot: _FD | None = None
         self.identity: dict[str, int] | None = None
         self.meta_identity: dict[str, int] | None = None
         self.workspace: InitWorkspace | None = None
@@ -284,16 +286,85 @@ class LockedInitScope:
             raise _failure("custody_unknown", unknown=True)
         return self.lock.number
 
+    def _acquire_windows_project_lock(self, number: int) -> None:
+        import msvcrt
+        from . import _windows_ntfs_custody as win_ntfs
+        from .build_inputs import (_default_scratch_parent, _dir_identity_at,
+                                   _dir_identity_fd, _file_identity_fd, _win_child_path)
+        guard = self.lease.guard
+        vol, _, raw_id = win_ntfs.file_id_info(int(msvcrt.get_osfhandle(number)))
+        lock_key = hashlib.sha256(vol.to_bytes(8, "little") + raw_id).hexdigest()
+        lock_parent = _Directory(_default_scratch_parent(), guard)
+        lock_dir_slot = _FD(guard)
+        try:
+            lock_parent.acquire()
+            lock_dir_name = f"mrk-project-locks-{win_ntfs.current_user_sid_hash()}"
+            lock_dir_path = _win_child_path(lock_parent.fd, lock_dir_name)
+            try:
+                win_ntfs.create_private_dir(lock_dir_path)
+            except FileExistsError:
+                pass
+            lock_dir_fd = lock_dir_slot.open(
+                lock_dir_name, os.O_RDONLY, dir_fd=lock_parent.fd, directory=True
+            )
+            if not win_ntfs.verify_owner_only_dacl_fd(lock_dir_fd):
+                raise _failure("filesystem_error")
+            lock_dir_id = _dir_identity_fd(lock_dir_fd)
+            if _dir_identity_at(lock_parent.fd, lock_dir_name) != lock_dir_id:
+                raise _failure("stale_revision")
+            slot = _FD(guard)
+            self._win_lock_slot = slot
+            lock_fd = slot.open(
+                f"{lock_key}.lock", os.O_RDWR, dir_fd=lock_dir_fd, directory=False,
+                private_dacl=True, open_always=True,
+            )
+            if not win_ntfs.verify_owner_only_dacl_fd(lock_fd):
+                raise _failure("filesystem_error")
+            lock_file_id = _file_identity_fd(lock_fd)
+            if lock_file_id["links"] != 1 or lock_file_id["device"] != lock_dir_id["device"]:
+                raise _failure("filesystem_error")
+            if (_dir_identity_fd(lock_dir_fd) != lock_dir_id
+                    or _dir_identity_at(lock_parent.fd, lock_dir_name) != lock_dir_id
+                    or not win_ntfs.verify_owner_only_dacl_fd(lock_dir_fd)):
+                raise _failure("stale_revision")
+            if not win_ntfs.lock_exclusive_nonblocking(int(msvcrt.get_osfhandle(lock_fd))):
+                raise BlockingIOError("Windows project LockFileEx conflict")
+        finally:
+            _attempt_all(guard, [lock_dir_slot.close, lock_parent.close])
+
+    def _close_windows_project_lock(self) -> None:
+        slot = self._win_lock_slot
+        if slot is None:
+            return
+        if slot.number is not None and sys.platform == "win32":
+            import msvcrt
+            from . import _windows_ntfs_custody as win_ntfs
+            try:
+                win_ntfs.unlock_file(int(msvcrt.get_osfhandle(slot.number)))
+            except OSError:
+                pass
+        slot.close()
+
     def acquire(self) -> None:
-        import fcntl
+        fcntl = None
+        if sys.platform != "win32":
+            import fcntl as _fcntl
+            fcntl = _fcntl
         guard = self.lease.guard
         guard.check()
         self.lease.check()
-        number = self.lock.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                dir_fd=self.lease.directory.fd)
-        self.identity = _directory(os.fstat(number))
-        if self.identity != _directory(os.fstat(self.lease.directory.fd)):
-            raise _failure("stale_revision")
+        if sys.platform == "win32":
+            from .build_inputs import _dir_identity_fd
+            number = self.lock.open(self.lease.directory.path, os.O_RDONLY, directory=True)
+            self.identity = _dir_identity_fd(number)
+            if self.identity != _dir_identity_fd(self.lease.directory.fd):
+                raise _failure("stale_revision")
+        else:
+            number = self.lock.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                    dir_fd=self.lease.directory.fd)
+            self.identity = _directory(os.fstat(number))
+            if self.identity != _directory(os.fstat(self.lease.directory.fd)):
+                raise _failure("stale_revision")
         try:
             with guard.deferred(check_on_exit=False):
                 from .reserved_version_edit import BorrowedReservedVersionInput
@@ -301,7 +372,10 @@ class LockedInitScope:
                 if type(reserved) is BorrowedReservedVersionInput:
                     reserved.borrow_workspace(self)
                     self.reserved_version = reserved
+                elif sys.platform == "win32":
+                    self._acquire_windows_project_lock(number)
                 else:
+                    assert fcntl is not None
                     fcntl.flock(number, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.locked = True
         except BlockingIOError as error:
@@ -325,13 +399,20 @@ class LockedInitScope:
             else:
                 names = _init_pending_names_locked(number)
             if ".mobile-release" in names:
-                meta = self.meta.open(".mobile-release", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                      dir_fd=number)
-                self.meta_identity = _directory(os.fstat(meta))
-                if (self.meta_identity["uid"] != os.geteuid()
-                        or self.meta_identity["mode"] != 0o700
-                        or self.meta_identity["device"] != self.identity["device"]):
-                    raise _failure("pending_state")
+                if sys.platform == "win32":
+                    from .build_inputs import _check_private_dir_fd, _dir_identity_fd
+                    meta = self.meta.open(".mobile-release", os.O_RDONLY, dir_fd=number, directory=True)
+                    self.meta_identity = _dir_identity_fd(meta)
+                    _check_private_dir_fd(meta, self.meta_identity, device=self.identity["device"],
+                                          message="private project directory is unsafe")
+                else:
+                    meta = self.meta.open(".mobile-release", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                          dir_fd=number)
+                    self.meta_identity = _directory(os.fstat(meta))
+                    if (self.meta_identity["uid"] != os.geteuid()
+                            or self.meta_identity["mode"] != 0o700
+                            or self.meta_identity["device"] != self.identity["device"]):
+                        raise _failure("pending_state")
                 self.check()
                 _build_pending_names_locked(meta)
         except BuildInputError as error:
@@ -343,13 +424,22 @@ class LockedInitScope:
         if self.reserved_version is not None:
             self.reserved_version.check_workspace(self)
         number = self.fd
-        if _directory(os.fstat(number)) != self.identity:
-            raise _failure("stale_revision")
-        if self.meta.number is not None:
-            if (_directory(os.fstat(self.meta.number)) != self.meta_identity
-                    or _directory(os.stat(".mobile-release", dir_fd=number,
-                                          follow_symlinks=False)) != self.meta_identity):
-                raise _failure("pending_state")
+        if sys.platform == "win32":
+            from .build_inputs import _dir_identity_at, _dir_identity_fd
+            if _dir_identity_fd(number) != self.identity:
+                raise _failure("stale_revision")
+            if self.meta.number is not None:
+                if (_dir_identity_fd(self.meta.number) != self.meta_identity
+                        or _dir_identity_at(number, ".mobile-release") != self.meta_identity):
+                    raise _failure("pending_state")
+        else:
+            if _directory(os.fstat(number)) != self.identity:
+                raise _failure("stale_revision")
+            if self.meta.number is not None:
+                if (_directory(os.fstat(self.meta.number)) != self.meta_identity
+                        or _directory(os.stat(".mobile-release", dir_fd=number,
+                                              follow_symlinks=False)) != self.meta_identity):
+                    raise _failure("pending_state")
 
     def claim_workspace(self, workspace: InitWorkspace) -> None:
         self.check()
@@ -389,7 +479,7 @@ class LockedInitScope:
             return
         self.claimed = True
         actions = ([self.workspace.settle_slots] if self.workspace is not None else [])
-        actions += [self.meta.close, self.lock.close]
+        actions += [self.meta.close, self._close_windows_project_lock, self.lock.close]
         _attempt_all(self.lease.guard, actions)
         self.closed = True
 
@@ -491,23 +581,27 @@ class InitRootLease:
             self.guard._borrowable()
         except BaseException as error:
             raise _failure("custody_unknown", error, unknown=True) from None
-        if not (sys.platform == "darwin" or sys.platform.startswith("linux")):
-            raise _failure("unsupported_platform")
-        # Mac typed edits, including public images, use the same registered
-        # original lease. A different edit domain never supplies its authority.
-        if (self._profile is TypedEditProfile.METADATA_IMAGES
-                and not (sys.platform.startswith("linux") or sys.platform == "darwin")):
+        if not (sys.platform == "darwin" or sys.platform.startswith("linux")
+                or (sys.platform == "win32" and os.name == "nt")):
             raise _failure("unsupported_platform")
         try:
             value = str(self.root)
             parts = self.root.parts
             valid = (type(self.root) is Path or isinstance(self.root, Path)) and self.root.is_absolute()
-            valid = (valid and not value.startswith("//") and len(value.encode("utf-8")) <= 4096
-                     and len(parts) <= 128 and all(
-                         part not in {"", ".", ".."} and len(part.encode("utf-8")) <= 255
-                         and not part.endswith((" ", "."))
-                         and not any(ord(c) < 32 or ord(c) == 127 or c in "\\:" for c in part)
-                         for part in parts[1:]))
+            if sys.platform == "win32":
+                from . import _windows_ntfs_custody as win_ntfs
+                try:
+                    valid = (valid and len(value.encode("utf-8")) <= 4096 and len(parts) <= 128
+                             and win_ntfs.validate_windows_local_path(value) == value)
+                except OSError:
+                    valid = False
+            else:
+                valid = (valid and not value.startswith("//") and len(value.encode("utf-8")) <= 4096
+                         and len(parts) <= 128 and all(
+                             part not in {"", ".", ".."} and len(part.encode("utf-8")) <= 255
+                             and not part.endswith((" ", "."))
+                             and not any(ord(c) < 32 or ord(c) == 127 or c in "\\:" for c in part)
+                             for part in parts[1:]))
         except (AttributeError, UnicodeError):
             valid = False
         if not valid:
@@ -536,11 +630,18 @@ class InitRootLease:
                 # Rust registration carries full st_mode, not S_IMODE. Read the
                 # original retained root descriptor before any target capture;
                 # a new pathname observation is not registration authority.
-                value = os.fstat(self.directory.fd)
-                facts = dict(device=value.st_dev, inode=value.st_ino, mode=value.st_mode,
-                             uid=value.st_uid, gid=value.st_gid)
-                if not stat.S_ISDIR(value.st_mode) or tuple(sorted(facts.items())) != self._registered_identity:
-                    raise _failure("stale_revision")
+                if sys.platform == "win32":
+                    from . import _windows_ntfs_custody as win_ntfs
+                    ident = win_ntfs.stat_identity_from_fd(self.directory.fd, directory=True, stable_contents=False)
+                    facts = dict(device=ident[0], inode=ident[1], mode=ident[2], uid=0, gid=0)
+                    if not stat.S_ISDIR(ident[2]) or tuple(sorted(facts.items())) != self._registered_identity:
+                        raise _failure("stale_revision")
+                else:
+                    value = os.fstat(self.directory.fd)
+                    facts = dict(device=value.st_dev, inode=value.st_ino, mode=value.st_mode,
+                                 uid=value.st_uid, gid=value.st_gid)
+                    if not stat.S_ISDIR(value.st_mode) or tuple(sorted(facts.items())) != self._registered_identity:
+                        raise _failure("stale_revision")
         except KeyboardInterrupt:
             raise
         except InitOperationFailure:

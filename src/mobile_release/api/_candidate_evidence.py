@@ -6,12 +6,13 @@ provenance validators; this adapter owns only admission, custody and projection.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import re
 import sys
 import unicodedata
-from typing import Any, Callable, NoReturn, cast
+from typing import Any, Callable, Iterator, NoReturn, cast
 
 from ..errors import ValidationError
 from ..provenance import (validate_evidence_document, validate_operation_intent,
@@ -84,8 +85,11 @@ def _refuse(code: str) -> NoReturn:
 
 
 def candidate_evidence_observation_available() -> bool:
-    # Original named POSIX reader only; native selection/runtime admission is separate.
-    return (sys.platform.startswith("linux") or sys.platform == "darwin") and _snapshot.posix_snapshot_available()
+    # Original named POSIX or Windows NTFS no-reparse reader; native selection/runtime admission is separate.
+    return (
+        ((sys.platform.startswith("linux") or sys.platform == "darwin") and _snapshot.posix_snapshot_available())
+        or _snapshot.windows_snapshot_available()
+    )
 
 
 def _params(params: object) -> tuple[str, tuple[int, ...]]:
@@ -347,6 +351,202 @@ def observe_candidate_evidence(params: object) -> CandidateEvidenceResult:
     return cast(CandidateEvidenceResult, _observe_selected_evidence(root, expected, _read_outcome))
 
 
+def _win_ancestors(root: str) -> list[str]:
+    prefix = root[:3]
+    rest = root[3:]
+    if not rest:
+        return [prefix]
+    parts = rest.split("\\")
+    out = [prefix]
+    cur = prefix.rstrip("\\")
+    for part in parts:
+        cur = cur + "\\" + part
+        out.append(cur)
+    return out
+
+
+def _close_win_handles(handles: list[int]) -> None:
+    from .. import _windows_ntfs_custody as win_ntfs
+    first_error: BaseException | None = None
+    failures = 0
+    while handles:
+        handle = handles.pop()
+        try:
+            win_ntfs.close_handle(handle)
+        except BaseException as error:
+            failures += 1
+            if first_error is None:
+                first_error = error
+    if first_error is not None:
+        first_error.add_note(f"Windows evidence handle cleanup had {failures} unproven close outcome(s).")
+        raise _snapshot._DescriptorCleanupError("Windows evidence handle cleanup did not settle") from first_error
+
+
+@contextmanager
+def _win_root_handles(root: str, inventory: _snapshot._Inventory) -> Iterator[tuple[str, int]]:
+    from .. import _windows_ntfs_custody as win_ntfs
+    try:
+        validated = win_ntfs.validate_windows_local_path(root)
+    except OSError:
+        raise ApiError("unsafe_path", "Selected Windows evidence root is invalid") from None
+    handles: list[int] = []
+    chain: list[tuple[str, int, tuple[int, ...]]] = []
+    rechecked = False
+    try:
+        for step in _win_ancestors(validated):
+            _tick(inventory)
+            try:
+                handle = win_ntfs.open_handle_nofollow(
+                    step, directory=True, read=True, write=False, create_new=False
+                )
+            except PermissionError:
+                raise ApiError("unsafe_path", "Selected Windows evidence path refused reparse point or unsafe entry") from None
+            except OSError as error:
+                raise ApiError("artifacts_unreadable", "Selected Windows evidence folder could not be opened") from error
+            handles.append(handle)
+            ident = win_ntfs.stat_identity_from_handle(handle, directory=True, stable_contents=False)
+            chain.append((step, handle, ident))
+        yield validated, handles[-1]
+        rechecked = True
+        for step, handle, before in chain:
+            try:
+                cur_handle = win_ntfs.stat_identity_from_handle(handle, directory=True, stable_contents=False)
+                cur_path = win_ntfs.stat_path_nofollow_identity(step, directory=True, stable_contents=False)
+                if cur_handle[:2] != before[:2] or cur_path[:2] != before[:2]:
+                    rechecked = False
+                    inventory.note("snapshot.changed", "Selected Windows evidence folder or ancestor changed.")
+            except OSError:
+                rechecked = False
+                inventory.note("snapshot.changed", "Selected Windows evidence folder or ancestor is no longer observable.")
+    finally:
+        _close_win_handles(handles)
+    inventory.root_settled = rechecked
+
+
+class _WindowsNamedTextReads:
+    """Bounded NTFS no-reparse named text reader matching _snapshot._NamedTextReads."""
+
+    def __init__(self, root_path: str, root_handle: int, root_ident: tuple[int, ...],
+                 inventory: _snapshot._Inventory) -> None:
+        self._root_path = root_path
+        self._root_handle = root_handle
+        self._root_ident = root_ident
+        self._inventory = inventory
+        self._receipts: list[tuple[str, bool, tuple[int, ...]]] = []
+
+    def read(self, relative: str, *, limit: int = MAX_DOCUMENT_BYTES) -> str | None:
+        from .. import _windows_ntfs_custody as win_ntfs
+        _tick(self._inventory)
+        parts = relative.split("/")
+        if not parts or any(not part for part in parts):
+            raise _Refusal("artifacts_unsafe")
+        cur_path = self._root_path
+        dir_handles: list[int] = []
+        dir_records: list[tuple[str, int, tuple[int, ...]]] = []
+        file_fd: int | None = None
+        try:
+            for part in parts[:-1]:
+                _tick(self._inventory)
+                try:
+                    cur_path = win_ntfs.win_join_checked(cur_path, part)
+                except OSError:
+                    raise _Refusal("artifacts_unsafe") from None
+                try:
+                    handle = win_ntfs.open_handle_nofollow(
+                        cur_path, directory=True, read=True, write=False, create_new=False
+                    )
+                except FileNotFoundError:
+                    return None
+                except PermissionError:
+                    raise _Refusal("artifacts_unsafe") from None
+                except OSError:
+                    raise _Refusal("artifacts_unreadable") from None
+                dir_handles.append(handle)
+                ident = win_ntfs.stat_identity_from_handle(handle, directory=True, stable_contents=False)
+                dir_records.append((cur_path, handle, ident))
+                self._receipts.append((cur_path, True, ident))
+            try:
+                leaf_path = win_ntfs.win_join_checked(cur_path, parts[-1])
+            except OSError:
+                raise _Refusal("artifacts_unsafe") from None
+            try:
+                file_fd = win_ntfs.open_fd_nofollow(
+                    leaf_path, directory=False, read=True, write=False, create_new=False
+                )
+            except FileNotFoundError:
+                return None
+            except PermissionError:
+                raise _Refusal("artifacts_unsafe") from None
+            except OSError:
+                raise _Refusal("artifacts_unreadable") from None
+            try:
+                before = win_ntfs.stat_identity_from_fd(file_fd, directory=False, stable_contents=True)
+            except PermissionError:
+                raise _Refusal("artifacts_unsafe") from None
+            size = before[6]
+            if size > limit or self._inventory.counts["sourceBytes"] + size > MAX_TOTAL_BYTES:
+                raise _Refusal("artifacts_limit")
+            chunks: list[bytes] = []
+            consumed = 0
+            while consumed < size:
+                _tick(self._inventory)
+                block = os.read(file_fd, min(64 * 1024, size - consumed))
+                if not block:
+                    raise _Refusal("artifacts_changed")
+                consumed += len(block)
+                self._inventory.counts["sourceBytes"] += len(block)
+                if consumed > limit or self._inventory.counts["sourceBytes"] > MAX_TOTAL_BYTES:
+                    raise _Refusal("artifacts_limit")
+                chunks.append(block)
+            if os.read(file_fd, 1):
+                raise _Refusal("artifacts_changed")
+            after = win_ntfs.stat_identity_from_fd(file_fd, directory=False, stable_contents=True)
+            named_after = win_ntfs.stat_path_nofollow_identity(leaf_path, directory=False, stable_contents=True)
+            if after != before or named_after != before:
+                raise _Refusal("artifacts_changed")
+            for step_path, handle, before_dir in dir_records:
+                cur_h = win_ntfs.stat_identity_from_handle(handle, directory=True, stable_contents=False)
+                cur_p = win_ntfs.stat_path_nofollow_identity(step_path, directory=True, stable_contents=False)
+                if cur_h[:2] != before_dir[:2] or cur_p[:2] != before_dir[:2]:
+                    raise _Refusal("artifacts_changed")
+            self._receipts.append((leaf_path, False, before))
+            try:
+                return b"".join(chunks).decode("utf-8", errors="strict")
+            except UnicodeError:
+                raise _Refusal("artifacts_encoding") from None
+        finally:
+            close_err: BaseException | None = None
+            if file_fd is not None:
+                try:
+                    os.close(file_fd)
+                except BaseException as error:
+                    close_err = error
+            try:
+                _close_win_handles(dir_handles)
+            except BaseException as error:
+                if close_err is None:
+                    close_err = error
+            if close_err is not None:
+                if isinstance(close_err, _snapshot._DescriptorCleanupError):
+                    raise close_err
+                raise _snapshot._DescriptorCleanupError("Windows evidence descriptor cleanup failed") from close_err
+
+    def recheck_all(self) -> None:
+        from .. import _windows_ntfs_custody as win_ntfs
+        try:
+            cur_root = win_ntfs.stat_identity_from_handle(self._root_handle, directory=True, stable_contents=False)
+            if cur_root[:2] != self._root_ident[:2]:
+                self._inventory.note("snapshot.changed", "Selected Windows evidence root changed during observation.")
+            for target_path, is_dir, before in self._receipts:
+                cur = win_ntfs.stat_path_nofollow_identity(
+                    target_path, directory=is_dir, stable_contents=not is_dir
+                )
+                if (cur[:2] != before[:2]) if is_dir else (cur != before):
+                    self._inventory.note("snapshot.changed", "Selected Windows evidence entry changed during observation.")
+        except OSError:
+            self._inventory.note("snapshot.changed", "Selected Windows evidence entry disappeared during observation.")
+
+
 def _observe_selected_evidence(root: str, expected: tuple[int, ...],
                                read_outcome: Callable[..., dict[str, Any]]) -> dict[str, Any]:
     """Shared original named-reader lifetime, not a public callable bridge."""
@@ -356,23 +556,44 @@ def _observe_selected_evidence(root: str, expected: tuple[int, ...],
     result: dict[str, Any] | None = None
     failure: str | None = None
     try:
-        root = _snapshot.validate_root(root)
-        with _snapshot._root_handles(root, inventory) as descriptor:
-            try:
-                observed = os.fstat(descriptor)
-                if (observed.st_dev, observed.st_ino, observed.st_mode, observed.st_uid, observed.st_gid) != expected:
-                    raise _Refusal("artifacts_changed")
-                with _snapshot._named_text_reads(descriptor, inventory) as reader:
+        if _snapshot.windows_snapshot_available():
+            from .. import _windows_ntfs_custody as win_ntfs
+            with _win_root_handles(root, inventory) as (validated_root, root_handle):
+                try:
+                    root_ident = win_ntfs.stat_identity_from_handle(
+                        root_handle, directory=True, stable_contents=False
+                    )
+                    if root_ident[:5] != expected:
+                        raise _Refusal("artifacts_changed")
+                    reader = _WindowsNamedTextReads(validated_root, root_handle, root_ident, inventory)
                     try:
                         result = read_outcome(reader, inventory)
                     except Exception as error:
-                        # Even ordinary invalid/limit/refusal paths finish the
-                        # original context's normal-return checks before output.
                         failure = _failure(error, inventory)
-            except Exception as error:
-                code = _failure(error, inventory)
-                if failure != "artifacts_cleanup_unknown":
-                    failure = code
+                    finally:
+                        reader.recheck_all()
+                except Exception as error:
+                    code = _failure(error, inventory)
+                    if failure != "artifacts_cleanup_unknown":
+                        failure = code
+        else:
+            root = _snapshot.validate_root(root)
+            with _snapshot._root_handles(root, inventory) as descriptor:
+                try:
+                    observed = os.fstat(descriptor)
+                    if (observed.st_dev, observed.st_ino, observed.st_mode, observed.st_uid, observed.st_gid) != expected:
+                        raise _Refusal("artifacts_changed")
+                    with _snapshot._named_text_reads(descriptor, inventory) as reader:
+                        try:
+                            result = read_outcome(reader, inventory)
+                        except Exception as error:
+                            # Even ordinary invalid/limit/refusal paths finish the
+                            # original context's normal-return checks before output.
+                            failure = _failure(error, inventory)
+                except Exception as error:
+                    code = _failure(error, inventory)
+                    if failure != "artifacts_cleanup_unknown":
+                        failure = code
         if failure != "artifacts_cleanup_unknown":
             if any(item["code"] == "snapshot.changed" for item in inventory.issues):
                 failure = "artifacts_changed"

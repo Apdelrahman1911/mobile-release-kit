@@ -65,7 +65,9 @@ def candidate_evidence_observation_available() -> bool:
     loaded = sys.modules.get("mobile_release.api._candidate_evidence")
     if loaded is not None:
         return bool(loaded.candidate_evidence_observation_available())
-    return (sys.platform.startswith("linux") or sys.platform == "darwin") and _posix_snapshot_supported()
+    return ((sys.platform.startswith("linux") or sys.platform == "darwin") and _posix_snapshot_supported()) or (
+        sys.platform == "win32" and os.name == "nt"
+    )
 
 
 def capabilities() -> CapabilitiesResult:

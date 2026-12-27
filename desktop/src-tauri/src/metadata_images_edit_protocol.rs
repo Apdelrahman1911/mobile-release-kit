@@ -558,8 +558,13 @@ fn frame_exact(value: &Value, limit: usize) -> Result<Vec<u8>, BridgeError> {
     if bytes.len() != count.length { return Err(BridgeError::invalid()); }
     bytes.push(b'\n'); Ok(bytes)
 }
+fn valid_root_path(root: &str) -> bool {
+    safe_text(root, 4096)
+        && (root.starts_with('/')
+            || crate::android_build_protocol::windows_native_path(std::path::Path::new(root)).is_some())
+}
 pub(crate) fn import_params(root: &str, registered: RegisteredIdentity, data: ImportData) -> Result<Value, BridgeError> {
-    if !data.valid() || !registered.valid() || !safe_text(root, 4096) || !root.starts_with('/') { return Err(BridgeError::invalid()); }
+    if !data.valid() || !registered.valid() || !valid_root_path(root) { return Err(BridgeError::invalid()); }
     let mut images = Vec::new(); images.try_reserve_exact(data.images.len()).map_err(|_| BridgeError::invalid())?;
     for image in data.images {
         let encoded = base64(&image.bytes)?;
@@ -583,7 +588,7 @@ pub(crate) fn request(session: &str, seq: u32, op: &str, params: Value) -> Resul
             let roster = if import { &["root", "registeredIdentity", "intent", "platform", "locale", "assetType", "images", "protectedSources", "protectedObjects"][..] }
                 else { &["root", "registeredIdentity", "intent"][..] };
             keys(&params, roster) && (import || params["intent"] == "recover")
-                && params["root"].as_str().is_some_and(|root| root.starts_with('/') && safe_text(root, 4096))
+                && params["root"].as_str().is_some_and(valid_root_path)
                 && RegisteredIdentity::deserialize(&params["registeredIdentity"]).is_ok_and(|identity| identity.valid())
                 && (!import || import_wire_valid(&params))
         },

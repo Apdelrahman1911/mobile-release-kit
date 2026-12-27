@@ -196,8 +196,10 @@ fn document_prepared_saved_domains_exclude_peers_and_retire_before_configuration
         };
         original.inner.lock().prepared = Some(Prepared { agent_history_preparation:None, agent_history:None, agent_store_preparation:None, agent_store:None, store_witness:None, agent_build: None, agent_local_check: None, upload_key_preparation:None, upload_key:None, apple:None, tools:None, local_history:None, projection: projection(domain),
             expires: Instant::now() + INTENT, registration: bridge.registry_generation(), project: project(), recovery_stamp: None, material: None, recovery: None, android_selection: None, artifact_selection: None, artifact_tools: None });
-        assert_eq!(original.inner.qualified(None), domain == SavedCommandDomain::OfflinePreflight && cfg!(feature = "custom-protocol")
-            && original.inner.runtime.offline_preflight_installed_profile_available());
+        assert_eq!(original.inner.qualified(None),
+            (domain == SavedCommandDomain::OfflinePreflight && cfg!(feature = "custom-protocol")
+                && original.inner.runtime.offline_preflight_installed_profile_available())
+            || (domain == SavedCommandDomain::ArtifactInspection && original.inner.artifact_installed_selected()));
         assert_eq!(document.offline_preflight_status().unwrap().availability, wire::Availability::Busy);
         assert_eq!(document.android_build_status().unwrap().availability, android_wire::Availability::Busy);
         assert_eq!(document.project_recovery_status().unwrap().availability, recovery_wire::Availability::Busy);
@@ -246,8 +248,10 @@ fn document_active_saved_domains_stop_before_writes_and_unknown_retains_status_a
         };
         let (application, owner) = active_in(original.clone());
         assert!(Arc::ptr_eq(&application.inner, &original.inner));
-        assert_eq!(application.inner.qualified(None), domain == SavedCommandDomain::OfflinePreflight && cfg!(feature = "custom-protocol")
-            && application.inner.runtime.offline_preflight_installed_profile_available());
+        assert_eq!(application.inner.qualified(None),
+            (domain == SavedCommandDomain::OfflinePreflight && cfg!(feature = "custom-protocol")
+                && application.inner.runtime.offline_preflight_installed_profile_available())
+            || (domain == SavedCommandDomain::ArtifactInspection && application.inner.artifact_installed_selected()));
         // Real mutex contention keeps reconciliation observation-only while
         // exercising Active. There is NO synthetic JoinHandle/return receipt.
         // Once released, the real missing-original path must become Unknown.
@@ -1313,7 +1317,8 @@ fn artifact_original_closure_distinguishes_unentered_from_claimed_and_unreturned
     drop(r);
     let mut book = Resources::default();
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     assert!(!offline_consumers_returned(&book, &Startup::default(), true));
     book.artifact_selected = true;
     assert!(!artifact_installed_final(&book));

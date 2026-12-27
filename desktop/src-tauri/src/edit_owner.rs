@@ -1,8 +1,9 @@
 //! One retained finite native owner, separate from disposable passive queries.
 //!
-//! Installed Configuration, workflow, metadata and saved-version edits on Linux/macOS
-//! have separate fixed profiles inside this SAME original owner and custody/settlement route.
-//! General edit qualification stays closed; no Windows edit backend is admitted.
+//! Installed Configuration, workflow, metadata, saved-version, image,
+//! initialization and identity edits on Linux/macOS/Windows have separate fixed
+//! profiles inside this SAME original owner and custody/settlement route.
+//! General edit qualification stays closed.
 use std::{collections::{BTreeMap, BTreeSet}, future::{Future, pending}, path::PathBuf, pin::Pin, process::ExitStatus,
     sync::{Arc, Mutex, MutexGuard, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 use serde_json::{json, Value};
@@ -10,15 +11,18 @@ use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWriteExt}, process::{Child, Child
     sync::{Mutex as AsyncMutex, Notify, mpsc, oneshot, watch}, task::JoinHandle};
 #[cfg(any(all(unix, feature = "development-runtime", debug_assertions),
     all(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))), feature = "desktop-shell",
-        not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"))))]
+        not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+        not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer"))))]
 use {std::process::Stdio, tokio::process::Command};
 #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-use crate::installed_runtime::{CloseOutcome, ConfigurationRuntimeSlots, GitHubWorkflowRuntimeSlots,
-    MetadataTextRuntimeSlots, ReleaseVersionRuntimeSlots};
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-use crate::installed_runtime::MetadataImagesRuntimeSlots;
-#[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-use crate::installed_runtime::{ProjectInitializationRuntimeSlots, ProjectIdentityRuntimeSlots};
+use crate::installed_runtime::{AdmissionFailure, CloseOutcome, ConfigurationRuntimeSlots, GitHubWorkflowRuntimeSlots,
+    MetadataImagesRuntimeSlots, MetadataTextRuntimeSlots, ProjectIdentityRuntimeSlots,
+    ProjectInitializationRuntimeSlots, ReleaseVersionRuntimeSlots};
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+use crate::installed_runtime_windows::{CloseOutcome, ConfigurationRuntimeSlots, GitHubWorkflowRuntimeSlots,
+    InspectionFailure as AdmissionFailure, MetadataImagesRuntimeSlots, MetadataTextRuntimeSlots,
+    ProjectIdentityRuntimeSlots, ProjectInitializationRuntimeSlots, ReleaseVersionRuntimeSlots};
 use crate::{edit_protocol::{self as wire, Capability, Checkout, ChildFrame, ConfigEditStatus, CoreReason,
     EditAvailability, EditDomain, EditProjection, Effect, Journal, NativeEditReason as Reason, NativeFinality, Phase,
     PrepareConfigEdit, Prepared, ResourceState}, github_workflow_edit_protocol::{self as workflow_wire, PrepareWorkflowEdit, WorkflowEditStatus},
@@ -173,59 +177,42 @@ fn installed_domains_match(session: EditDomain, projection: EditDomain, slots: E
         && session == projection && session == slots
 }
 
-// One closed adapter in Resources, not another owner/ledger/closer. Mac has
-// distinct Configuration, Workflow, MetadataText and ReleaseVersion arms. Every borrow
-// checks exact session/slot equality; an installed edit domain is not interchangeable.
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+// One closed adapter in Resources, not another owner/ledger/closer. Linux,
+// macOS, and Windows each have distinct domain arms. Every borrow checks exact
+// session/slot equality; an installed edit domain is not interchangeable.
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 enum InstalledEditSlots {
     Configuration(ConfigurationRuntimeSlots),
     GitHubWorkflows(GitHubWorkflowRuntimeSlots),
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     ProjectInitialization(ProjectInitializationRuntimeSlots),
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     ProjectIdentity(ProjectIdentityRuntimeSlots),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     MetadataText(MetadataTextRuntimeSlots),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     ReleaseVersion(ReleaseVersionRuntimeSlots),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     MetadataImages(MetadataImagesRuntimeSlots),
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 enum InstalledPrepareFailure { CapabilityUnknown, Unavailable }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 impl InstalledEditSlots {
     fn new(domain: EditDomain, runtime: &RuntimeConfig) -> Option<Self> {
         if !installed_edit_selected(domain, runtime) { return None; }
         match domain {
             EditDomain::Configuration => Some(Self::Configuration(ConfigurationRuntimeSlots::new())),
             EditDomain::GitHubWorkflows => Some(Self::GitHubWorkflows(GitHubWorkflowRuntimeSlots::new())),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             EditDomain::ProjectInitialization => Some(Self::ProjectInitialization(ProjectInitializationRuntimeSlots::new())),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             EditDomain::ProjectIdentity => Some(Self::ProjectIdentity(ProjectIdentityRuntimeSlots::new())),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             EditDomain::MetadataText => Some(Self::MetadataText(MetadataTextRuntimeSlots::new())),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             EditDomain::ReleaseVersion => Some(Self::ReleaseVersion(ReleaseVersionRuntimeSlots::new())),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             EditDomain::MetadataImages => Some(Self::MetadataImages(MetadataImagesRuntimeSlots::new())),
-            #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
-            _ => None,
         }
     }
     fn domain(&self) -> EditDomain { match self {
         Self::Configuration(_) => EditDomain::Configuration,
         Self::GitHubWorkflows(_) => EditDomain::GitHubWorkflows,
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         Self::ProjectInitialization(_) => EditDomain::ProjectInitialization,
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         Self::ProjectIdentity(_) => EditDomain::ProjectIdentity,
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         Self::MetadataText(_) => EditDomain::MetadataText,
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         Self::ReleaseVersion(_) => EditDomain::ReleaseVersion,
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         Self::MetadataImages(_) => EditDomain::MetadataImages,
     } }
     fn require_domain(&self, domain: EditDomain) -> Result<(), BridgeError> {
@@ -233,7 +220,7 @@ impl InstalledEditSlots {
     }
     fn inspect_once(&mut self, domain: EditDomain, runtime: &RuntimeConfig,
         end: Instant, stop: &watch::Receiver<bool>,
-        _publish: &mut dyn FnMut(Option<(crate::installed_runtime::AdmissionFailure, Instant)>)) -> Result<VerifiedRuntime, BridgeError> {
+        _publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>)) -> Result<VerifiedRuntime, BridgeError> {
         self.require_domain(domain)?;
         match self {
             Self::Configuration(slots) => {
@@ -246,7 +233,7 @@ impl InstalledEditSlots {
                 }
                 let result = runtime.resolve_configuration_installed(slots, end, stop);
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-                publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+                publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
                     || slots.first_failure(), _publish);
                 result
             },
@@ -260,11 +247,10 @@ impl InstalledEditSlots {
                 }
                 let result = runtime.resolve_github_workflow_installed(slots, end, stop);
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-                publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+                publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
                     || slots.first_failure(), _publish);
                 result
             },
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectInitialization(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 {
@@ -275,21 +261,23 @@ impl InstalledEditSlots {
                 }
                 let result = runtime.resolve_project_initialization_installed(slots, end, stop);
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-                publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+                publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
                     || slots.first_failure(), _publish);
                 result
             },
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectIdentity(slots) => {
-                let armed = slots.arm_acl_once(end, stop);
-                publish_macos_returned_failure(armed.as_ref().err().copied(), || slots.first_failure(), _publish);
-                armed.map_err(|_| edit_unknown())?;
+                #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+                {
+                    let armed = slots.arm_acl_once(end, stop);
+                    publish_macos_returned_failure(armed.as_ref().err().copied(), || slots.first_failure(), _publish);
+                    armed.map_err(|_| edit_unknown())?;
+                }
                 let result = runtime.resolve_project_identity_installed(slots, end, stop);
-                publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+                #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+                publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
                     || slots.first_failure(), _publish);
                 result
             },
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataText(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 {
@@ -300,11 +288,10 @@ impl InstalledEditSlots {
                 }
                 let result = runtime.resolve_metadata_text_installed(slots, end, stop);
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-                publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+                publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
                     || slots.first_failure(), _publish);
                 result
             },
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::ReleaseVersion(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 {
@@ -315,11 +302,10 @@ impl InstalledEditSlots {
                 }
                 let result = runtime.resolve_release_version_installed(slots, end, stop);
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-                publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+                publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
                     || slots.first_failure(), _publish);
                 result
             },
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataImages(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 {
@@ -330,7 +316,7 @@ impl InstalledEditSlots {
                 }
                 let result = runtime.resolve_metadata_images_installed(slots, end, stop);
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-                publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+                publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
                     || slots.first_failure(), _publish);
                 result
             },
@@ -341,20 +327,15 @@ impl InstalledEditSlots {
         match self {
             Self::Configuration(slots) => slots.transfer_once().map_err(|_| edit_unknown()),
             Self::GitHubWorkflows(slots) => slots.transfer_once().map_err(|_| edit_unknown()),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectInitialization(slots) => slots.transfer_once().map_err(|_| edit_unknown()),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectIdentity(slots) => slots.transfer_once().map_err(|_| edit_unknown()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataText(slots) => slots.transfer_once().map_err(|_| edit_unknown()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::ReleaseVersion(slots) => slots.transfer_once().map_err(|_| edit_unknown()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataImages(slots) => slots.transfer_once().map_err(|_| edit_unknown()),
         }
     }
     fn prepare_once(&mut self, domain: EditDomain, end: Instant, stop: &watch::Receiver<bool>,
-        _publish: &mut dyn FnMut(Option<(crate::installed_runtime::AdmissionFailure, Instant)>))
+        _publish: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>))
         -> Result<&VerifiedRuntime, InstalledPrepareFailure> {
         self.require_domain(domain).map_err(|_| InstalledPrepareFailure::CapabilityUnknown)?;
         match self {
@@ -372,7 +353,6 @@ impl InstalledEditSlots {
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { capability.prepare_once(end, stop).map_err(|_| InstalledPrepareFailure::Unavailable) }
             },
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectInitialization(slots) => {
                 let capability = slots.capability().map_err(|_| InstalledPrepareFailure::CapabilityUnknown)?;
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -380,10 +360,13 @@ impl InstalledEditSlots {
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { capability.prepare_once(end, stop).map_err(|_| InstalledPrepareFailure::Unavailable) }
             },
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-            Self::ProjectIdentity(slots) => slots.capability().map_err(|_| InstalledPrepareFailure::CapabilityUnknown)?
-                .prepare_once_observed(end, stop, _publish).map_err(|_| InstalledPrepareFailure::Unavailable),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            Self::ProjectIdentity(slots) => {
+                let capability = slots.capability().map_err(|_| InstalledPrepareFailure::CapabilityUnknown)?;
+                #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+                { capability.prepare_once_observed(end, stop, _publish).map_err(|_| InstalledPrepareFailure::Unavailable) }
+                #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                { capability.prepare_once(end, stop).map_err(|_| InstalledPrepareFailure::Unavailable) }
+            },
             Self::MetadataText(slots) => {
                 let capability = slots.capability().map_err(|_| InstalledPrepareFailure::CapabilityUnknown)?;
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -391,7 +374,6 @@ impl InstalledEditSlots {
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { capability.prepare_once(end, stop).map_err(|_| InstalledPrepareFailure::Unavailable) }
             },
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::ReleaseVersion(slots) => {
                 let capability = slots.capability().map_err(|_| InstalledPrepareFailure::CapabilityUnknown)?;
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -399,7 +381,6 @@ impl InstalledEditSlots {
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { capability.prepare_once(end, stop).map_err(|_| InstalledPrepareFailure::Unavailable) }
             },
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataImages(slots) => {
                 let capability = slots.capability().map_err(|_| InstalledPrepareFailure::CapabilityUnknown)?;
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -409,20 +390,44 @@ impl InstalledEditSlots {
             },
         }
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc",
+        any(test, all(feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"),
+            not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))))]
+    fn system_root(&self, domain: EditDomain) -> Option<&std::path::Path> {
+        if self.domain() != domain { return None; }
+        match self {
+            Self::Configuration(slots) => slots.system_root(),
+            Self::GitHubWorkflows(slots) => slots.system_root(),
+            Self::ProjectInitialization(slots) => slots.system_root(),
+            Self::ProjectIdentity(slots) => slots.system_root(),
+            Self::MetadataText(slots) => slots.system_root(),
+            Self::ReleaseVersion(slots) => slots.system_root(),
+            Self::MetadataImages(slots) => slots.system_root(),
+        }
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    fn check_after_use(&mut self, domain: EditDomain, end: Instant) -> bool {
+        if self.domain() != domain { return false; }
+        match self {
+            Self::Configuration(slots) => slots.check_after_use(end).is_ok(),
+            Self::GitHubWorkflows(slots) => slots.check_after_use(end).is_ok(),
+            Self::ProjectInitialization(slots) => slots.check_after_use(end).is_ok(),
+            Self::ProjectIdentity(slots) => slots.check_after_use(end).is_ok(),
+            Self::MetadataText(slots) => slots.check_after_use(end).is_ok(),
+            Self::ReleaseVersion(slots) => slots.check_after_use(end).is_ok(),
+            Self::MetadataImages(slots) => slots.check_after_use(end).is_ok(),
+        }
+    }
     fn claim_once(&mut self, domain: EditDomain) -> Result<(), BridgeError> {
         self.require_domain(domain)?;
         match self {
             Self::Configuration(slots) => slots.capability().map_err(|_| edit_unknown())?.claim_once().map_err(|_| edit_unknown()),
             Self::GitHubWorkflows(slots) => slots.capability().map_err(|_| edit_unknown())?.claim_once().map_err(|_| edit_unknown()),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectInitialization(slots) => slots.capability().map_err(|_| edit_unknown())?.claim_once().map_err(|_| edit_unknown()),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectIdentity(slots) => slots.capability().map_err(|_| edit_unknown())?.claim_once().map_err(|_| edit_unknown()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataText(slots) => slots.capability().map_err(|_| edit_unknown())?.claim_once().map_err(|_| edit_unknown()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::ReleaseVersion(slots) => slots.capability().map_err(|_| edit_unknown())?.claim_once().map_err(|_| edit_unknown()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataImages(slots) => slots.capability().map_err(|_| edit_unknown())?.claim_once().map_err(|_| edit_unknown()),
         }
     }
@@ -430,34 +435,24 @@ impl InstalledEditSlots {
         self.domain() == domain && match self {
             Self::Configuration(slots) => slots.no_child_effect(),
             Self::GitHubWorkflows(slots) => slots.no_child_effect(),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectInitialization(slots) => slots.no_child_effect(),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectIdentity(slots) => slots.no_child_effect(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataText(slots) => slots.no_child_effect(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::ReleaseVersion(slots) => slots.no_child_effect(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataImages(slots) => slots.no_child_effect(),
         }
     }
     fn mark_interrupted(&mut self) { match self {
         Self::Configuration(slots) => slots.mark_interrupted(),
         Self::GitHubWorkflows(slots) => slots.mark_interrupted(),
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         Self::ProjectInitialization(slots) => slots.mark_interrupted(),
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         Self::ProjectIdentity(slots) => slots.mark_interrupted(),
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         Self::MetadataText(slots) => slots.mark_interrupted(),
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         Self::ReleaseVersion(slots) => slots.mark_interrupted(),
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         Self::MetadataImages(slots) => slots.mark_interrupted(),
     } }
     fn settle_originals(&mut self, domain: EditDomain,
-        _expired: &mut dyn FnMut(Option<(crate::installed_runtime::AdmissionFailure, Instant)>) -> bool) -> CloseOutcome {
+        _expired: &mut dyn FnMut(Option<(AdmissionFailure, Instant)>) -> bool) -> CloseOutcome {
         if self.domain() != domain { self.mark_interrupted(); return CloseOutcome::Unknown; }
         match self {
             Self::Configuration(slots) => {
@@ -472,30 +467,30 @@ impl InstalledEditSlots {
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { slots.settle_originals() }
             },
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectInitialization(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 { slots.settle_originals(_expired) }
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { slots.settle_originals() }
             },
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-            Self::ProjectIdentity(slots) => slots.settle_originals(_expired),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            Self::ProjectIdentity(slots) => {
+                #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+                { slots.settle_originals(_expired) }
+                #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                { slots.settle_originals() }
+            },
             Self::MetadataText(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 { slots.settle_originals(_expired) }
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { slots.settle_originals() }
             },
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::ReleaseVersion(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 { slots.settle_originals(_expired) }
                 #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 { slots.settle_originals() }
             },
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataImages(slots) => {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 { slots.settle_originals(_expired) }
@@ -508,15 +503,10 @@ impl InstalledEditSlots {
         self.domain() == domain && match self {
             Self::Configuration(slots) => slots.settled(),
             Self::GitHubWorkflows(slots) => slots.settled(),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectInitialization(slots) => slots.settled(),
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             Self::ProjectIdentity(slots) => slots.settled(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataText(slots) => slots.settled(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::ReleaseVersion(slots) => slots.settled(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
             Self::MetadataImages(slots) => slots.settled(),
         }
     }
@@ -529,13 +519,15 @@ fn capability_reason(domain: EditDomain, active: Option<EditDomain>, stopping: b
     else if stopping { EditAvailability::Shutdown }
     else if disabled { EditAvailability::CleanupUnknown }
     else if match domain {
-        EditDomain::ProjectInitialization => !cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))),
-        EditDomain::ProjectIdentity => !cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))),
-        EditDomain::Configuration => !(cfg!(target_os = "linux") || cfg!(target_os = "macos")),
-        EditDomain::GitHubWorkflows => !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))),
-        EditDomain::MetadataText => !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))),
-        EditDomain::ReleaseVersion => !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))),
-        EditDomain::MetadataImages => !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))),
+        EditDomain::Configuration => !(cfg!(target_os = "linux") || cfg!(target_os = "macos")
+            || cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))),
+        EditDomain::ProjectInitialization | EditDomain::ProjectIdentity
+        | EditDomain::GitHubWorkflows | EditDomain::MetadataText
+        | EditDomain::ReleaseVersion | EditDomain::MetadataImages => !cfg!(any(
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
+        )),
     } { EditAvailability::UnsupportedPlatform }
     else if !domain_qualified || !document_live { EditAvailability::RuntimeUnqualified }
     else { EditAvailability::Available }
@@ -1121,17 +1113,17 @@ struct Resources {
     acquisition: Option<JoinHandle<()>>, acquisition_joined: bool, child: Option<Child>,
     inspection_started: bool, acquisition_started: bool,
     inspection_join_failed: bool, acquisition_join_failed: bool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     installed: Option<Arc<Mutex<InstalledEditSlots>>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     installed_settlement: Option<JoinHandle<CloseOutcome>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     installed_settlement_started: bool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     installed_settlement_joined: bool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     installed_settlement_failed: bool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     installed_settlement_outcome: Option<CloseOutcome>,
     writer: Option<JoinHandle<WriteEnd>>, stdout: Option<JoinHandle<ReadEnd>>, stderr: Option<JoinHandle<ReadEnd>>,
     write_end: Option<WriteEnd>, out_end: Option<ReadEnd>, err_end: Option<ReadEnd>,
@@ -1739,7 +1731,7 @@ impl Inner {
         publication.finish();
         result
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn installed_claim_clear(&self, r: &Registry, owner: &Arc<Session>, slots: &InstalledEditSlots, now: Instant) -> bool {
         let Some(a) = r.active.as_ref() else { return false; };
         InstalledEditClaim {
@@ -2425,23 +2417,39 @@ impl EditOwner {
         let initialization_recovery = initialization_details.as_ref().is_some_and(|detail| detail.intent == initialization_wire::Intent::Recover);
         let identity_details = identity.as_ref().map(identity_wire::BoundOpen::details);
         let identity_recovery = identity_details.as_ref().is_some_and(|detail| detail.intent == identity_wire::Intent::Recover);
+        let registered_identity = |binding: &RegisteredEditRoot| -> Result<workflow_wire::RegisteredIdentity, BridgeError> {
+            match binding.root.identity {
+                crate::asset_source::ProjectIdentity::Posix(posix) => Ok(posix.workflow_identity()),
+                #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                crate::asset_source::ProjectIdentity::Windows { .. } => {
+                    let (device, inode) = binding.root.identity.service_identity();
+                    let value = workflow_wire::RegisteredIdentity {
+                        device: device.to_string(), inode: inode.to_string(),
+                        mode: 0o040777, uid: 0, gid: 0,
+                    };
+                    if value.valid() { Ok(value) } else { Err(invalid_owner()) }
+                },
+                #[cfg(not(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+                crate::asset_source::ProjectIdentity::Windows { .. } => Err(invalid_owner()),
+            }
+        };
         let mut params = match (domain, registration.as_ref(), metadata.as_ref(), images) {
             (EditDomain::ProjectIdentity, Some(binding), None, None) => identity.ok_or_else(invalid_owner)?
-                .params(std::path::Path::new(root), binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity()),
+                .params(std::path::Path::new(root), registered_identity(binding)?),
             (EditDomain::ProjectInitialization, Some(binding), None, None) => initialization.ok_or_else(invalid_owner)?
-                .params(std::path::Path::new(root), binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity()),
+                .params(std::path::Path::new(root), registered_identity(binding)?),
             (EditDomain::Configuration, None, None, None) if !configuration_recovery => json!({"root": root}),
             (EditDomain::Configuration, Some(binding), None, None) if configuration_recovery => json!({"root":root,
-                "registeredIdentity":binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity()}),
-            (EditDomain::GitHubWorkflows | EditDomain::ReleaseVersion, Some(binding), None, None) => json!({"root":root,"registeredIdentity":binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity()}),
+                "registeredIdentity":registered_identity(binding)?}),
+            (EditDomain::GitHubWorkflows | EditDomain::ReleaseVersion, Some(binding), None, None) => json!({"root":root,"registeredIdentity":registered_identity(binding)?}),
             (EditDomain::MetadataText, Some(binding), None, None) if saved_text_recovery => json!({"root":root,
-                "registeredIdentity":binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity()}),
+                "registeredIdentity":registered_identity(binding)?}),
             (EditDomain::MetadataText, Some(binding), Some(context), None) if context.valid() && !saved_text_recovery => json!({"root":root,
-                "registeredIdentity":binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity(),"platform":context.platform,"locale":context.locale}),
+                "registeredIdentity":registered_identity(binding)?,"platform":context.platform,"locale":context.locale}),
             (EditDomain::MetadataImages, Some(binding), None, Some(ImageOpen::Import(data))) =>
-                images_wire::import_params(root, binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity(), data)?,
+                images_wire::import_params(root, registered_identity(binding)?, data)?,
             (EditDomain::MetadataImages, Some(binding), None, Some(ImageOpen::Recover)) => json!({"root":root,
-                "registeredIdentity":binding.root.identity.posix().map_err(|_| invalid_owner())?.workflow_identity(),"intent":"recover"}),
+                "registeredIdentity":registered_identity(binding)?,"intent":"recover"}),
             _ => return Err(invalid_owner()),
         };
         if workflow_recovery || saved_text_recovery || configuration_recovery { params["intent"] = json!("recover"); }
@@ -2454,7 +2462,7 @@ impl EditOwner {
         let (frames, frame_rx) = mpsc::channel(3);
         // Allocate once before Session admission; every reference below names
         // this same installed adapter, never a replacement or another owner.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let installed = InstalledEditSlots::new(domain, &self.inner.runtime).map(|slots| Arc::new(Mutex::new(slots)));
         // Only this real linked Initialization admission opts the SAME original
         // runtime into its separately reserved code census, BEFORE arm/inspect
@@ -2519,7 +2527,7 @@ impl EditOwner {
             startup: Mutex::new(Startup::default()), resources: AsyncMutex::new(Resources { frames: Some(frame_rx),
                 // Pure allocation BEFORE this Session is admitted or any
                 // original worker is registered/released. No passive custody.
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 installed,
                 ..Resources::default() }),
             input: Arc::new(AsyncMutex::new(Pipe::default())), output: Arc::new(AsyncMutex::new(Pipe::default())),
@@ -3172,8 +3180,13 @@ macro_rules! close_pipe {
                     // Tokio shutdown()/Drop is never positive close evidence.
                     nix::unistd::close(owned).map_err(|_| ())
                 }
-                #[cfg(not(unix))]
-                { let _ = self; Err(()) } // No admitted Windows edit backend.
+                #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                {
+                    let owned = self.into_owned_handle().map_err(|_| ())?;
+                    mrk_windows_installed_native::ntfs_private::close_file(std::fs::File::from(owned)).map_err(|_| ())
+                }
+                #[cfg(not(any(unix, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
+                { let _ = self; Err(()) }
             }
         }
     };
@@ -3924,7 +3937,7 @@ async fn watchdog(inner: Arc<Inner>, owner: Arc<Session>) {
     }
 }
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn installed_worker_lost(book: &Resources) {
     // ONLY after this original worker returned JoinError. A watchdog endpoint
     // never borrows/closes the ledger out from under inspection/acquisition.
@@ -3936,7 +3949,7 @@ fn installed_worker_lost(book: &Resources) {
     }
 }
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn transfer_installed_edit(book: &Resources, inner: &Inner, owner: &Arc<Session>) -> Result<(), BridgeError> {
     let mut publication = inner.publication(None, true)?;
     let result = (|| {
@@ -3958,7 +3971,7 @@ fn transfer_installed_edit(book: &Resources, inner: &Inner, owner: &Arc<Session>
     result
 }
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn acquire_installed_edit(inner: &Inner, owner: &Arc<Session>, native: &Arc<Mutex<InstalledEditSlots>>, end: Instant) {
     let mut publication = inner.mandatory_publication();
     let result = (|| {
@@ -3968,13 +3981,23 @@ fn acquire_installed_edit(inner: &Inner, owner: &Arc<Session>, native: &Arc<Mute
         inner.trigger_published(&mut publication, &owner.id, Reason::RuntimeUnavailable, Instant::now());
         return;
     }
-    #[cfg(not(all(feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"))))]
+    #[cfg(not(any(
+        all(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))),
+            feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer"))
+    )))]
     {
         let _ = (native, end);
         inner.trigger_published(&mut publication, &owner.id, Reason::RuntimeUnavailable, Instant::now());
         return; // No feature-off/development/publisher path even prepares or claims.
     }
-    #[cfg(all(feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))]
+    #[cfg(any(
+        all(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))),
+            feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer"))
+    ))]
     {
         let mut slots = match native.lock() {
             Ok(slots) => slots,
@@ -4002,6 +4025,13 @@ fn acquire_installed_edit(inner: &Inner, owner: &Arc<Session>, native: &Arc<Mute
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         if crate::runtime::macos_installed_environment(&mut command).is_err() {
             inner.trigger_published(&mut publication, &owner.id, Reason::RuntimeUnavailable, Instant::now()); return;
+        }
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        {
+            let Some(system_root) = slots.system_root(owner.domain) else {
+                inner.trigger_published(&mut publication, &owner.id, Reason::RuntimeUnavailable, Instant::now()); return;
+            };
+            command.env("SystemRoot", system_root);
         }
         let mut startup = match owner.startup.lock() {
             Ok(startup) => startup,
@@ -4176,7 +4206,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     }
     let endpoint = match endpoint { Some(end) => end, None => return };
     let runtime = inner.runtime.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let installed = {
         let selected = installed_edit_selected(owner.domain, &runtime);
         if selected != book.installed.is_some() {
@@ -4194,10 +4224,10 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     book.inspection = Some(tokio::task::spawn_blocking(move || {
         if enter.blocking_recv().is_err() {
             #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-            inspection_owner.observe_native_failure(Some((crate::installed_runtime::AdmissionFailure::Native, Instant::now())));
+            inspection_owner.observe_native_failure(Some((AdmissionFailure::Native, Instant::now())));
             return Err(edit_unknown());
         }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let result = if let Some(native) = installed {
             match native.lock() {
                 Ok(mut originals) => originals.inspect_once(domain, &runtime, endpoint, &stop, &mut |_first| {
@@ -4208,17 +4238,17 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                 }),
                 Err(_) => {
                     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-                    inspection_owner.observe_native_failure(Some((crate::installed_runtime::AdmissionFailure::Unknown, Instant::now())));
+                    inspection_owner.observe_native_failure(Some((AdmissionFailure::Unknown, Instant::now())));
                     Err(edit_unknown())
                 },
             }
         } else { runtime.resolve_edit(endpoint) };
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let result = { let _ = (stop, domain, &inspection_owner); runtime.resolve_edit(endpoint) };
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         let result=result.and_then(|runtime|version_reserve::inspect(&inspection_owner).map(|()|runtime));
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
-        publish_macos_returned_failure(result.as_ref().err().map(|_| crate::installed_runtime::AdmissionFailure::Native),
+        publish_macos_returned_failure(result.as_ref().err().map(|_| AdmissionFailure::Native),
             || None, &mut |first| inspection_owner.observe_native_failure(first));
         #[cfg(all(test, feature = "development-runtime", any(target_os = "linux", target_os = "macos")))]
         schedule.inspected(result.is_ok());
@@ -4235,7 +4265,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
         }
         Err(_) => {
             book.inspection_join_failed = true;
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             installed_worker_lost(&book);
             owner.resource_unknown.store(true, Ordering::SeqCst); inner.unknown(&owner.id); return;
         }
@@ -4253,9 +4283,9 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     // The caller supplies the original registry Arc; there is only this one
     // acquisition site. Survivors never call start_original or resolve/spawn.
     let startup_inner = inner.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let installed = book.installed.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if installed.is_some() && transfer_installed_edit(&book, inner, owner).is_err() {
         inner.trigger(&owner.id, Reason::RuntimeUnavailable, Instant::now());
         return;
@@ -4264,7 +4294,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     book.acquisition_started = true;
     book.acquisition = Some(tokio::task::spawn_blocking(move || {
         if enter.blocking_recv().is_err() { return; }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if let Some(native) = installed {
             // The worker's inspection return is DATA only. The original slots,
             // not these paths, supply the separately prepared one-use claim.
@@ -4290,9 +4320,9 @@ fn installed_edit_settled(book: &Resources, inner: &Inner, owner: &Session) -> b
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     if !version_reserve::settled(owner){return false;}
     let selected = installed_edit_selected(owner.domain, &inner.runtime);
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = book; !selected }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         if !selected {
             return book.installed.is_none() && !book.installed_settlement_started
@@ -4307,9 +4337,9 @@ fn installed_edit_settled(book: &Resources, inner: &Inner, owner: &Session) -> b
 }
 
 async fn settle_installed_edit_originals(book: &mut Resources, inner: &Inner, owner: &Arc<Session>) {
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = (book, inner, owner); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         let selected = installed_edit_selected(owner.domain, &inner.runtime);
         let Some(native) = book.installed.clone() else {
@@ -4368,7 +4398,15 @@ async fn settle_installed_edit_originals(book: &mut Resources, inner: &Inner, ow
                     { let _ = &closing_owner; false }
                 };
                 let runtime_close=match closing.lock() {
-                    Ok(mut slots) => slots.settle_originals(domain, &mut expired),
+                    Ok(mut slots) => {
+                        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                        let audit_ok = slots.no_child_effect(domain)
+                            || slots.check_after_use(domain, Instant::now() + FINALIZATION);
+                        let outcome = slots.settle_originals(domain, &mut expired);
+                        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                        if !audit_ok { return CloseOutcome::Unknown; }
+                        outcome
+                    },
                     Err(error) => { let mut slots = error.into_inner(); slots.mark_interrupted(); slots.settle_originals(domain, &mut expired) },
                 };
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -4418,7 +4456,7 @@ async fn continue_original(inner: Arc<Inner>, owner: Arc<Session>, _original_dri
             Ok(_) => { book.inspection_joined = true; book.inspection.take(); },
             Err(_) => {
                 book.inspection_join_failed = true;
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 installed_worker_lost(&book);
                 owner.resource_unknown.store(true, Ordering::SeqCst); inner.unknown(&owner.id);
             },
@@ -4430,7 +4468,7 @@ async fn continue_original(inner: Arc<Inner>, owner: Arc<Session>, _original_dri
             Ok(()) => { book.acquisition_joined = true; book.acquisition.take(); },
             Err(_) => {
                 book.acquisition_join_failed = true;
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 installed_worker_lost(&book);
                 owner.resource_unknown.store(true, Ordering::SeqCst);
                 inner.unknown(&owner.id);
@@ -5078,7 +5116,7 @@ mod installed_configuration_data_tests {
         only_actual_returned_original_borrowers_permit_settlement_and_loss_never_qualifies();
         no_child_after_an_attempt_or_consumed_claim_is_never_inferred_from_an_empty_slot();
         installed_finality_requires_the_original_settlement_join_and_same_ledger_close();
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         workflow_adapter_cannot_borrow_or_close_another_domain();
     }
     pub(super) fn metadata_contract() {
@@ -5089,7 +5127,7 @@ mod installed_configuration_data_tests {
         only_actual_returned_original_borrowers_permit_settlement_and_loss_never_qualifies();
         no_child_after_an_attempt_or_consumed_claim_is_never_inferred_from_an_empty_slot();
         installed_finality_requires_the_original_settlement_join_and_same_ledger_close();
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         metadata_adapter_cannot_borrow_or_close_another_domain();
     }
     pub(super) fn version_contract() {
@@ -5099,7 +5137,7 @@ mod installed_configuration_data_tests {
         only_actual_returned_original_borrowers_permit_settlement_and_loss_never_qualifies();
         no_child_after_an_attempt_or_consumed_claim_is_never_inferred_from_an_empty_slot();
         installed_finality_requires_the_original_settlement_join_and_same_ledger_close();
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         version_adapter_cannot_borrow_or_close_another_domain();
     }
 
@@ -5107,7 +5145,7 @@ mod installed_configuration_data_tests {
         saved_text_version_capability_requires_supported_platform_profile_and_document_data_check();
         registered_edit_claim_and_bootstrap_domains_cannot_fall_back_to_configuration();
         installed_finality_requires_the_original_settlement_join_and_same_ledger_close();
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         images_adapter_cannot_borrow_or_close_another_domain();
     }
 
@@ -5115,8 +5153,8 @@ mod installed_configuration_data_tests {
     fn saved_text_version_capability_requires_supported_platform_profile_and_document() { saved_text_version_capability_requires_supported_platform_profile_and_document_data_check(); }
 
     fn saved_text_version_capability_requires_supported_platform_profile_and_document_data_check() {
-        let supported = cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))));
-        let domains = [EditDomain::MetadataText, EditDomain::ReleaseVersion, EditDomain::MetadataImages];
+        let supported = cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")));
+        let domains = [EditDomain::MetadataText, EditDomain::ReleaseVersion, EditDomain::MetadataImages, EditDomain::ProjectInitialization, EditDomain::ProjectIdentity];
         for domain in domains {
             assert_eq!(capability_reason(domain, None, false, false, true, true),
                 if supported { EditAvailability::Available } else { EditAvailability::UnsupportedPlatform });
@@ -5169,7 +5207,7 @@ mod installed_configuration_data_tests {
         // Production predicate with supplied facts only, never an owner or a
         // fabricated installed capability. Earlier closures remain stronger.
         let domain = EditDomain::GitHubWorkflows;
-        let supported = cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))));
+        let supported = cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")));
         for active in [None, Some(domain), Some(EditDomain::Configuration), Some(EditDomain::MetadataText),
             Some(EditDomain::ReleaseVersion), Some(EditDomain::MetadataImages)] {
             for stopping in [false, true] { for disabled in [false, true] {
@@ -5185,7 +5223,7 @@ mod installed_configuration_data_tests {
             } }
         }
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn workflow_adapter_cannot_borrow_or_close_another_domain() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-wrong-domain-must-not-be-opened"));
         let (_sender, stop) = watch::channel(false);
@@ -5194,10 +5232,12 @@ mod installed_configuration_data_tests {
         if let Some(mut original) = original {
             assert_eq!(original.domain(), EditDomain::GitHubWorkflows);
             assert!(original.no_child_effect(EditDomain::GitHubWorkflows));
+            #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+            assert!(original.system_root(EditDomain::GitHubWorkflows).is_none());
             assert_eq!(original.settle_originals(EditDomain::GitHubWorkflows, &mut |_| false), CloseOutcome::Settled);
             assert!(original.settled(EditDomain::GitHubWorkflows)); // EMPTY original only.
         }
-        for wrong in [EditDomain::Configuration, EditDomain::MetadataText, EditDomain::ReleaseVersion, EditDomain::MetadataImages] {
+        for wrong in [EditDomain::Configuration, EditDomain::MetadataText, EditDomain::ReleaseVersion, EditDomain::MetadataImages, EditDomain::ProjectInitialization, EditDomain::ProjectIdentity] {
             let mut slots = InstalledEditSlots::GitHubWorkflows(GitHubWorkflowRuntimeSlots::new());
             assert_eq!(slots.domain(), EditDomain::GitHubWorkflows);
             assert!(slots.inspect_once(wrong, &runtime, Instant::now(), &stop, &mut |_| {}).is_err());
@@ -5212,12 +5252,11 @@ mod installed_configuration_data_tests {
         }
         for mut peer in [
             InstalledEditSlots::Configuration(ConfigurationRuntimeSlots::new()),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             InstalledEditSlots::MetadataText(MetadataTextRuntimeSlots::new()),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             InstalledEditSlots::ReleaseVersion(ReleaseVersionRuntimeSlots::new()),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             InstalledEditSlots::MetadataImages(MetadataImagesRuntimeSlots::new()),
+            InstalledEditSlots::ProjectInitialization(ProjectInitializationRuntimeSlots::new()),
+            InstalledEditSlots::ProjectIdentity(ProjectIdentityRuntimeSlots::new()),
         ] {
             let original = peer.domain();
             let wrong = EditDomain::GitHubWorkflows;
@@ -5241,13 +5280,14 @@ mod installed_configuration_data_tests {
 
     fn registered_edit_claim_and_bootstrap_domains_cannot_fall_back_to_configuration() {
         for (domain, argument) in [(EditDomain::Configuration, None), (EditDomain::GitHubWorkflows, Some("github_workflows")),
-            (EditDomain::MetadataText, Some("metadata_text")), (EditDomain::ReleaseVersion, Some("release_version")), (EditDomain::MetadataImages, Some("metadata_images"))] {
+            (EditDomain::MetadataText, Some("metadata_text")), (EditDomain::ReleaseVersion, Some("release_version")), (EditDomain::MetadataImages, Some("metadata_images")),
+            (EditDomain::ProjectInitialization, Some("project_initialization")), (EditDomain::ProjectIdentity, Some("project_identity"))] {
             assert_eq!(installed_bootstrap_argument(domain), argument);
             assert!(installed_registration_matches(domain, true));
             assert_eq!(installed_registration_matches(domain, false), domain == EditDomain::Configuration);
         }
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn metadata_adapter_cannot_borrow_or_close_another_domain() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-metadata-domain-must-not-be-opened"));
         let (_sender, stop) = watch::channel(false);
@@ -5270,7 +5310,7 @@ mod installed_configuration_data_tests {
         assert!(!config.settled(EditDomain::Configuration));
     }
 
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn version_adapter_cannot_borrow_or_close_another_domain() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-version-domain-must-not-be-opened"));
         let (_sender, stop) = watch::channel(false);
@@ -5301,7 +5341,7 @@ mod installed_configuration_data_tests {
         }
     }
 
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn images_adapter_cannot_borrow_or_close_another_domain() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-images-domain-must-not-be-opened"));
         let (_sender, stop) = watch::channel(false);
@@ -5522,13 +5562,13 @@ mod workflow_domain_tests {
             assert_eq!(capability_reason(domain,Some(other),true,true,false,false),EditAvailability::OtherEditActive);
             assert!(!configuration_recovery_admitted(domain,true,true));
         }
-        let supported=cfg!(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")));
+        let supported=cfg!(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")),all(target_os="windows",target_arch="x86_64",target_env="msvc")));
         assert_eq!(capability_reason(domain,None,false,false,true,true),if supported{EditAvailability::Available}else{EditAvailability::UnsupportedPlatform});
         assert_eq!(capability_reason(domain,None,true,false,true,true),EditAvailability::Shutdown);
         assert_eq!(capability_reason(domain,None,false,true,true,true),EditAvailability::CleanupUnknown);
         let runtime=RuntimeConfig::packaged(PathBuf::from("/inert-initialization-never-opened"));
         if !supported {assert!(!runtime.project_initialization_edit_profile_available());}
-        #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
+        #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")),all(target_os="windows",target_arch="x86_64",target_env="msvc")))]
         {
             let mut original=InstalledEditSlots::ProjectInitialization(ProjectInitializationRuntimeSlots::new());
             assert_eq!(original.domain(),domain);assert!(original.no_child_effect(domain));assert!(!original.settled(domain));
@@ -5537,6 +5577,9 @@ mod workflow_domain_tests {
             let mut wrong=InstalledEditSlots::ProjectInitialization(ProjectInitializationRuntimeSlots::new());
             assert!(wrong.claim_once(EditDomain::Configuration).is_err());
             assert_eq!(wrong.settle_originals(EditDomain::Configuration,&mut |_|false),CloseOutcome::Unknown);assert!(!wrong.settled(domain));
+            let mut identity_slots=InstalledEditSlots::ProjectIdentity(ProjectIdentityRuntimeSlots::new());
+            assert_eq!(identity_slots.domain(),EditDomain::ProjectIdentity);assert!(identity_slots.no_child_effect(EditDomain::ProjectIdentity));
+            assert_eq!(identity_slots.settle_originals(EditDomain::ProjectIdentity,&mut |_|false),CloseOutcome::Settled);assert!(identity_slots.settled(EditDomain::ProjectIdentity));
         }
         for action in [initialization_wire::RecoveryAction::Rollback,initialization_wire::RecoveryAction::PreparingCleanup,
             initialization_wire::RecoveryAction::CommittedCleanup,initialization_wire::RecoveryAction::RolledBackCleanup] {
@@ -6007,9 +6050,10 @@ mod workflow_domain_tests {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-image-domain-only"));
         let selected = runtime.metadata_images_edit_profile_available();
         assert_eq!(installed_edit_selected(EditDomain::MetadataImages,&runtime), selected);
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        assert!(!selected); // Linux's independent image source binding stays closed.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(not(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
+            not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer"))))]
+        assert!(!selected); // Non-packaged builds keep the independent image source binding closed.
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         assert_eq!(InstalledEditSlots::new(EditDomain::MetadataImages,&runtime).is_some(), selected);
         assert_eq!(installed_bootstrap_argument(EditDomain::MetadataImages),Some("metadata_images"));
         assert!(request_bytes(EditDomain::MetadataImages,SESSION,0,"open",json!({"root":"/inert/project"})).is_err());
@@ -6102,7 +6146,7 @@ mod workflow_domain_tests {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-version-selector-data-only"));
         let selected = runtime.release_version_edit_profile_available();
         assert_eq!(installed_edit_selected(EditDomain::ReleaseVersion,&runtime),selected);
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             let slots = InstalledEditSlots::new(EditDomain::ReleaseVersion,&runtime);
             assert_eq!(slots.is_some(),selected);
