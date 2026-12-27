@@ -224,13 +224,30 @@ pub(crate) struct NativeScope {
 }
 impl NativeScope {
     fn valid(&self) -> bool {
-        !self.runtime_id.is_empty()
-            && self.runtime_id.len() <= 64
-            && self
-                .runtime_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-            && self.root.is_absolute()
+        #[cfg(target_os = "windows")]
+        let root_ok = self.root.is_absolute()
+            && self.root.to_str().is_some_and(|s| {
+                let bytes = s.as_bytes();
+                bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'\\' | b'/')
+                    && s.len() <= 4096
+                    && !s.chars().any(|ch| ch.is_control())
+                    && !s.contains("//")
+                    && !s.contains("\\\\")
+                    && !s.contains("/\\")
+                    && !s.contains("\\/")
+                    && !s[2..].contains(':')
+                    && s.split(['/', '\\']).all(|p| p != "." && p != "..")
+            })
+            && self.root.components().all(|c| match c {
+                Component::Prefix(prefix) => matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+                Component::RootDir | Component::Normal(_) => true,
+                _ => false,
+            });
+        #[cfg(not(target_os = "windows"))]
+        let root_ok = self.root.is_absolute()
             && self.root.to_str().is_some_and(|s| {
                 s.len() <= 4096
                     && !s.contains('\0')
@@ -240,7 +257,14 @@ impl NativeScope {
             && self
                 .root
                 .components()
-                .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+                .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        !self.runtime_id.is_empty()
+            && self.runtime_id.len() <= 64
+            && self
+                .runtime_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            && root_ok
             && self.inode != 0
             && self.registration != 0
             && self.document.strong_count() != 0

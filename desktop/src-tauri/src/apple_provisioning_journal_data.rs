@@ -165,6 +165,8 @@ impl NativeProvenance {
                 && !root.path[2..].contains(':')
                 && !root.path.contains("//")
                 && !root.path.contains("\\\\")
+                && !root.path.contains("/\\")
+                && !root.path.contains("\\/")
                 && !root.path.ends_with('/')
                 && !root.path.ends_with('\\')
                 && root.path.split(['/', '\\']).all(|part| part != "." && part != "..")

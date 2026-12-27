@@ -72,9 +72,7 @@ impl ProjectBinding {
         let path = Path::new(&self.canonical_root);
         if self.canonical_root.is_empty() || self.canonical_root.len() > 4096
             || self.canonical_root.contains('\0') || self.inode == 0 || !path.is_absolute()
-            || self.canonical_root.split(['/', '\\']).any(|part| matches!(part, "." | ".."))
-            || self.canonical_root.ends_with('/') || self.canonical_root.ends_with('\\')
-            || self.canonical_root.contains("//") || self.canonical_root.contains("\\\\") {
+        {
             return Err(Error::Shape);
         }
         #[cfg(target_os = "windows")]
@@ -84,12 +82,29 @@ impl ProjectBinding {
                 || !bytes[0].is_ascii_alphabetic()
                 || bytes[1] != b':'
                 || !matches!(bytes[2], b'\\' | b'/')
+                || self.canonical_root.chars().any(|ch| ch.is_control())
+                || self.canonical_root.split(['/', '\\']).any(|part| matches!(part, "." | ".."))
+                || self.canonical_root.ends_with('/')
+                || self.canonical_root.ends_with('\\')
+                || self.canonical_root.contains("//")
+                || self.canonical_root.contains("\\\\")
+                || self.canonical_root.contains("/\\")
+                || self.canonical_root.contains("\\/")
                 || self.canonical_root[2..].contains(':')
                 || path.components().any(|part| match part {
                     std::path::Component::Prefix(prefix) => !matches!(prefix.kind(), std::path::Prefix::Disk(_)),
                     std::path::Component::RootDir | std::path::Component::Normal(_) => false,
                     _ => true,
                 })
+            {
+                return Err(Error::Shape);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if self.canonical_root.split('/').any(|part| matches!(part, "." | ".."))
+                || self.canonical_root.ends_with('/')
+                || self.canonical_root.contains("//")
             {
                 return Err(Error::Shape);
             }

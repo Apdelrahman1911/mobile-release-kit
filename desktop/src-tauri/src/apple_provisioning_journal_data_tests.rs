@@ -144,6 +144,9 @@ fn native_provisioning_journal_accepts_drive_qualified_and_refuses_unrooted_or_u
         r"\\server\share\reference-only",
         r"\\?\C:\synthetic\reference-only",
         r"C:\synthetic\..\escape",
+        r"C:\synthetic/\escape",
+        r"C:\synthetic\/escape",
+        r"C:\/synthetic",
         r"C:\synthetic\ads:stream",
     ] {
         intent.provenance.registered_root.path = bad.into();

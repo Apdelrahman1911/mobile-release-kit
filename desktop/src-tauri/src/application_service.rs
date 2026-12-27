@@ -664,8 +664,11 @@ fn valid_root(path: &Path) -> Result<&str, Error> {
             || !bytes[0].is_ascii_alphabetic()
             || bytes[1] != b':'
             || !matches!(bytes[2], b'\\' | b'/')
+            || text.chars().any(|ch| ch.is_control())
             || text.contains("//")
             || text.contains("\\\\")
+            || text.contains("/\\")
+            || text.contains("\\/")
             || text[2..].contains(':')
             || text.split(['/', '\\']).any(|s| s == "." || s == "..")
             || path.components().any(|p| match p {

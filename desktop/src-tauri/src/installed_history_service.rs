@@ -35,7 +35,31 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, Error> {
     }
     let path = words[1].to_str().ok_or(Error::InvalidRequest)?;
     let project = Path::new(path);
-    if path.is_empty()
+    #[cfg(target_os = "windows")]
+    let path_invalid = {
+        let bytes = path.as_bytes();
+        path.is_empty()
+            || path.len() > 4096
+            || bytes.len() < 3
+            || !bytes[0].is_ascii_alphabetic()
+            || bytes[1] != b':'
+            || !matches!(bytes[2], b'\\' | b'/')
+            || path.chars().any(|ch| ch.is_control())
+            || path.contains("//")
+            || path.contains("\\\\")
+            || path.contains("/\\")
+            || path.contains("\\/")
+            || path[2..].contains(':')
+            || path.split(['/', '\\']).any(|part| matches!(part, "." | ".."))
+            || !project.is_absolute()
+            || project.components().any(|part| match part {
+                Component::Prefix(prefix) => !matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+                Component::RootDir | Component::Normal(_) => false,
+                _ => true,
+            })
+    };
+    #[cfg(not(target_os = "windows"))]
+    let path_invalid = path.is_empty()
         || path.len() > 4096
         || path.contains('\0')
         || path.contains("//")
@@ -43,8 +67,8 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, Error> {
         || !project.is_absolute()
         || project
             .components()
-            .any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
-    {
+            .any(|part| !matches!(part, Component::RootDir | Component::Normal(_)));
+    if path_invalid {
         return Err(Error::InvalidRequest);
     }
     let seconds = words[3].to_str().ok_or(Error::InvalidRequest)?;

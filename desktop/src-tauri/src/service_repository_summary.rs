@@ -149,13 +149,27 @@ impl Source {
     fn valid(&self) -> bool {
         #[cfg(target_os = "windows")]
         let root_ok = {
+            let path = std::path::Path::new(&self.canonical_root);
             let bytes = self.canonical_root.as_bytes();
             bytes.len() >= 3
                 && bytes[0].is_ascii_alphabetic()
                 && bytes[1] == b':'
                 && matches!(bytes[2], b'\\' | b'/')
+                && !self.canonical_root.chars().any(|ch| ch.is_control())
+                && !self.canonical_root.contains("//")
+                && !self.canonical_root.contains("\\\\")
+                && !self.canonical_root.contains("/\\")
+                && !self.canonical_root.contains("\\/")
                 && !self.canonical_root[2..].contains(':')
-                && std::path::Path::new(&self.canonical_root).is_absolute()
+                && self.canonical_root.split(['/', '\\']).all(|s| s != "." && s != "..")
+                && path.is_absolute()
+                && path.components().all(|p| match p {
+                    std::path::Component::Prefix(prefix) => {
+                        matches!(prefix.kind(), std::path::Prefix::Disk(_))
+                    }
+                    std::path::Component::RootDir | std::path::Component::Normal(_) => true,
+                    _ => false,
+                })
         };
         #[cfg(not(target_os = "windows"))]
         let root_ok = self.canonical_root.starts_with('/');
@@ -369,7 +383,7 @@ pub(crate) mod tests {
     pub(crate) fn source() -> Source {
         Source {
             runtime_id: "project-1".into(),
-            canonical_root: "/private/root-sentinel".into(),
+            canonical_root: crate::test_absolute_path!("/private/root-sentinel").into(),
             device: 11,
             inode: 12,
             registration_generation: 1,
