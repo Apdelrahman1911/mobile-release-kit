@@ -773,6 +773,174 @@ pub fn verify_owner_only_dacl(file: &File) -> io::Result<bool> {
     verify_owner_only_dacl_raw(file.as_raw_handle() as F::HANDLE, SA::SE_FILE_OBJECT)
 }
 
+/// Verify that an open file/directory handle is protected against modification by
+/// non-trusted principals: owned by `SYSTEM`, Builtin Administrators, `TrustedInstaller`,
+/// or the current user, with a non-null DACL where any allow ACE for a non-trusted
+/// principal grants strictly read/execute rights (zero write, append, delete, or
+/// ACL/owner-modification bits, failing closed on unknown mask bits or ACE types).
+pub fn verify_immutable_or_owner_only_dacl(file: &File) -> io::Result<bool> {
+    let handle = file.as_raw_handle() as F::HANDLE;
+    if handle.is_null() || handle == F::INVALID_HANDLE_VALUE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid handle",
+        ));
+    }
+    let user_sid = current_process_user_sid()?;
+    let alt_owner_sid = current_process_owner_sid().ok();
+    let system_sid = string_sid_to_owned_sid("S-1-5-18")?;
+    let admins_sid = string_sid_to_owned_sid("S-1-5-32-544")?;
+    let trusted_installer_sid =
+        string_sid_to_owned_sid("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")?;
+
+    let mut owner_sid: S::PSID = null_mut();
+    let mut dacl: *mut S::ACL = null_mut();
+    let mut sd: S::PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: `handle` is borrowed from a live `File`; GetSecurityInfo writes `sd` (freed below).
+    let status = unsafe {
+        SA::GetSecurityInfo(
+            handle,
+            SA::SE_FILE_OBJECT,
+            S::OWNER_SECURITY_INFORMATION | S::DACL_SECURITY_INFORMATION,
+            &mut owner_sid,
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    if status != F::ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    if sd.is_null() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "null security descriptor returned by GetSecurityInfo",
+        ));
+    }
+    let _sd_guard = LocalAllocGuard(sd);
+    if owner_sid.is_null() || dacl.is_null() {
+        return Ok(false);
+    }
+
+    // SAFETY: `owner_sid` points inside live `sd`; all comparison SIDs are live validated SIDs.
+    let owner_trusted = unsafe {
+        S::EqualSid(owner_sid, user_sid.as_psid()) != 0
+            || S::EqualSid(owner_sid, system_sid.as_ptr()) != 0
+            || S::EqualSid(owner_sid, admins_sid.as_ptr()) != 0
+            || S::EqualSid(owner_sid, trusted_installer_sid.as_ptr()) != 0
+            || alt_owner_sid
+                .as_ref()
+                .is_some_and(|tok| S::EqualSid(owner_sid, tok.as_psid()) != 0)
+    };
+    if !owner_trusted {
+        return Ok(false);
+    }
+
+    // SAFETY: ACL_SIZE_INFORMATION is a plain C struct initialized by GetAclInformation.
+    let mut acl_info: S::ACL_SIZE_INFORMATION = unsafe { zeroed() };
+    // SAFETY: `dacl` is a non-null ACL inside live `sd`.
+    if unsafe {
+        S::GetAclInformation(
+            dacl,
+            (&mut acl_info as *mut S::ACL_SIZE_INFORMATION).cast(),
+            size_of::<S::ACL_SIZE_INFORMATION>() as u32,
+            S::AclSizeInformation,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    if acl_info.AceCount == 0 || acl_info.AceCount > MAX_ACE_COUNT {
+        return Ok(false);
+    }
+
+    let allowed_flags = S::OBJECT_INHERIT_ACE
+        | S::CONTAINER_INHERIT_ACE
+        | S::NO_PROPAGATE_INHERIT_ACE
+        | S::INHERIT_ONLY_ACE
+        | S::INHERITED_ACE;
+    let generic = F::GENERIC_READ | F::GENERIC_WRITE | F::GENERIC_EXECUTE | F::GENERIC_ALL;
+    let dangerous = FS::DELETE
+        | FS::FILE_DELETE_CHILD
+        | FS::WRITE_DAC
+        | FS::WRITE_OWNER
+        | FS::FILE_WRITE_EA
+        | FS::FILE_WRITE_ATTRIBUTES
+        | FS::FILE_WRITE_DATA
+        | FS::FILE_APPEND_DATA;
+
+    for idx in 0..acl_info.AceCount {
+        let mut ace_ptr: *mut c_void = null_mut();
+        // SAFETY: `dacl` is valid and `idx < acl_info.AceCount`.
+        if unsafe { S::GetAce(dacl, idx, &mut ace_ptr) } == 0 || ace_ptr.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: Every ACE begins with an `ACE_HEADER` within the validated ACL.
+        let header = unsafe { *ace_ptr.cast::<S::ACE_HEADER>() };
+        let flags = u32::from(header.AceFlags);
+        if flags & !allowed_flags != 0 {
+            return Ok(false);
+        }
+        if flags & (S::NO_PROPAGATE_INHERIT_ACE | S::INHERIT_ONLY_ACE) != 0
+            && flags & (S::OBJECT_INHERIT_ACE | S::CONTAINER_INHERIT_ACE) == 0
+        {
+            return Ok(false);
+        }
+        match u32::from(header.AceType) {
+            SS::ACCESS_ALLOWED_ACE_TYPE => {
+                // SAFETY: AceType == ACCESS_ALLOWED_ACE_TYPE guarantees ACCESS_ALLOWED_ACE layout.
+                let (mask, trustee_sid) = unsafe {
+                    let allow = ace_ptr.cast::<S::ACCESS_ALLOWED_ACE>();
+                    ((*allow).Mask, addr_of!((*allow).SidStart) as S::PSID)
+                };
+                if mask & !(generic | FS::FILE_ALL_ACCESS) != 0 {
+                    return Ok(false);
+                }
+                if flags & S::INHERIT_ONLY_ACE != 0 {
+                    continue;
+                }
+                // SAFETY: `trustee_sid` points inside the validated ACE; comparison SIDs are live.
+                let trusted = unsafe {
+                    S::EqualSid(trustee_sid, user_sid.as_psid()) != 0
+                        || S::EqualSid(trustee_sid, system_sid.as_ptr()) != 0
+                        || S::EqualSid(trustee_sid, admins_sid.as_ptr()) != 0
+                        || S::EqualSid(trustee_sid, trusted_installer_sid.as_ptr()) != 0
+                };
+                if trusted {
+                    continue;
+                }
+                let mut effective = mask & !generic;
+                for (flag, rights) in [
+                    (F::GENERIC_READ, FS::FILE_GENERIC_READ),
+                    (F::GENERIC_WRITE, FS::FILE_GENERIC_WRITE),
+                    (F::GENERIC_EXECUTE, FS::FILE_GENERIC_EXECUTE),
+                    (F::GENERIC_ALL, FS::FILE_ALL_ACCESS),
+                ] {
+                    if mask & flag != 0 {
+                        effective |= rights;
+                    }
+                }
+                if effective & dangerous != 0 {
+                    return Ok(false);
+                }
+            }
+            SS::ACCESS_DENIED_ACE_TYPE => {
+                // SAFETY: AceType == ACCESS_DENIED_ACE_TYPE guarantees ACCESS_DENIED_ACE layout.
+                let mask = unsafe { (*ace_ptr.cast::<S::ACCESS_DENIED_ACE>()).Mask };
+                if mask & !(generic | FS::FILE_ALL_ACCESS) != 0 {
+                    return Ok(false);
+                }
+            }
+            _ => {
+                return Ok(false);
+            }
+        }
+    }
+
+    Ok(true)
+}
+
 /// Inspect a single direct child entry under `dir` without following reparse points.
 /// Returns `Ok(None)` when the entry does not exist.
 pub fn named_key(dir: &Path, name: &str) -> io::Result<Option<NtfsFileKey>> {

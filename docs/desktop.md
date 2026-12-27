@@ -5,7 +5,7 @@
 Mobile Release Kit Desktop `0.2.15` implements **Full 3-OS Feature Parity**
 across **macOS** (Apple Silicon `arm64`, built/signed/notarized on `ubuntu-24.04`
 with `ios-linux/darwinkit@v1.2.6` and live-verified on `macos-26` with
-`ui-test-actions@v5.9.1`, plus macOS 15.0 & Intel `x86_64` compatibility
+`ui-test-actions@v5.9.2`, plus macOS 15.0 & Intel `x86_64` compatibility
 cross-builds), **Windows x64** (`.msi` + unsigned `.msix`, per-user DPAPI vault
 with `CRYPTPROTECT_UI_FORBIDDEN` and NTFS owner-only ACLs, NTFS-private
 application state, authenticated Named-Pipe `mrk` CLI / Application Service /
@@ -815,7 +815,7 @@ local Android build and upload-key signing on macOS, Linux, and Windows `#201`/`
 CLI/Agent bridges over Unix domain sockets on macOS/Linux and authenticated
 Windows Named Pipes on Windows; GitHub sign-in; Direct Store Delivery `#79`;
 capability restrictions `#82`; retained-data removal `#83`; installed `mrk` CLI
-`#80`; pinned `darwinkit@v1.2.6` and `ui-test-actions@v5.9.1` `#204`; and 3-OS
+`#80`; pinned `darwinkit@v1.2.6` and `ui-test-actions@v5.9.2` `#204`; and 3-OS
 packaging with GitHub build-provenance attestations) is implemented in source.
 Only local `xcodebuild` iOS Archive/Export remains macOS-only. Remaining
 owner-gated and physical-hardware items before public release publication are:

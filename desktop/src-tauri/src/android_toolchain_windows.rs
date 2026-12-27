@@ -150,7 +150,7 @@ fn verify_open_file_unchanged(path: &Path, file: &File, expected: &NtfsFileKey) 
     {
         return Err(Failure::Identity);
     }
-    if !ntfs_private::verify_owner_only_dacl(file).map_err(|_| Failure::Unsafe)? {
+    if !ntfs_private::verify_immutable_or_owner_only_dacl(file).map_err(|_| Failure::Unsafe)? {
         return Err(Failure::Unsafe);
     }
     check_named_file(path, expected)
@@ -226,7 +226,7 @@ impl AndroidToolchainCustody {
             let _ = ntfs_private::close_file(root_file);
             return Err(Failure::Unsafe);
         }
-        if !ntfs_private::verify_owner_only_dacl(&root_file).map_err(|_| Failure::Unsafe)? {
+        if !ntfs_private::verify_immutable_or_owner_only_dacl(&root_file).map_err(|_| Failure::Unsafe)? {
             let _ = ntfs_private::close_file(root_file);
             return Err(Failure::Unsafe);
         }
@@ -248,7 +248,7 @@ impl AndroidToolchainCustody {
             let _ = ntfs_private::close_file(manifest_file);
             return Err(Failure::Manifest);
         }
-        if !ntfs_private::verify_owner_only_dacl(&manifest_file).map_err(|_| Failure::Unsafe)? {
+        if !ntfs_private::verify_immutable_or_owner_only_dacl(&manifest_file).map_err(|_| Failure::Unsafe)? {
             let _ = ntfs_private::close_file(manifest_file);
             return Err(Failure::Unsafe);
         }
@@ -300,7 +300,7 @@ impl AndroidToolchainCustody {
                         return Err(Failure::NativeUnavailable);
                     }
                 };
-                let dacl_ok = ntfs_private::verify_owner_only_dacl(&handle).unwrap_or(false);
+                let dacl_ok = ntfs_private::verify_immutable_or_owner_only_dacl(&handle).unwrap_or(false);
                 if !key.is_dir() || key.is_reparse() || key.volume != root_key.volume || !dacl_ok {
                     let _ = ntfs_private::close_file(handle);
                     return Err(Failure::Unsafe);
@@ -369,7 +369,7 @@ impl AndroidToolchainCustody {
                             {
                                 return Err(Failure::Identity);
                             }
-                            if !ntfs_private::verify_owner_only_dacl(&file)
+                            if !ntfs_private::verify_immutable_or_owner_only_dacl(&file)
                                 .map_err(|_| Failure::Unsafe)?
                             {
                                 return Err(Failure::Unsafe);
@@ -477,7 +477,7 @@ impl AndroidToolchainCustody {
         {
             return Err(Failure::Identity);
         }
-        if !ntfs_private::verify_owner_only_dacl(root_file).map_err(|_| Failure::Unsafe)? {
+        if !ntfs_private::verify_immutable_or_owner_only_dacl(root_file).map_err(|_| Failure::Unsafe)? {
             return Err(Failure::Unsafe);
         }
         check_named_dir(&self.profile.root, root_key)?;
@@ -767,19 +767,19 @@ mod windows_custody_tests {
         }
         let root_file = ntfs_private::open_dir_nofollow(&profile.root).unwrap();
         let root_key = ntfs_private::file_key(&root_file).unwrap();
-        assert!(ntfs_private::verify_owner_only_dacl(&root_file).unwrap());
+        assert!(ntfs_private::verify_immutable_or_owner_only_dacl(&root_file).unwrap());
         custody.root = Some((root_file, root_key));
 
         let manifest_path = profile.root.join(MANIFEST);
         let manifest_file = ntfs_private::open_file_nofollow(&manifest_path, true, false, false).unwrap();
         let manifest_key = ntfs_private::file_key(&manifest_file).unwrap();
-        assert!(ntfs_private::verify_owner_only_dacl(&manifest_file).unwrap());
+        assert!(ntfs_private::verify_immutable_or_owner_only_dacl(&manifest_file).unwrap());
         custody.manifest = Some((manifest_path, manifest_file, manifest_key));
 
         let java_path = profile.root.join("jdk").join("bin").join("java.exe");
         let java_file = ntfs_private::open_file_nofollow(&java_path, true, false, false).unwrap();
         let java_key = ntfs_private::file_key(&java_file).unwrap();
-        assert!(ntfs_private::verify_owner_only_dacl(&java_file).unwrap());
+        assert!(ntfs_private::verify_immutable_or_owner_only_dacl(&java_file).unwrap());
         custody.launch_handles.push((java_path.clone(), java_file, java_key, digest(b"java")));
         custody.attempted = true;
         custody.inspected = true;
