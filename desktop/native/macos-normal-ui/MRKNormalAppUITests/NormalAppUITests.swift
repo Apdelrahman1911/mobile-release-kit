@@ -5935,7 +5935,7 @@ final class NormalAppUITests: XCTestCase {
         let consent = try waitElement(named(storage, "Confirm private-input lock"), in: storage,
                                       failures: Self.privateInputFailures)
         try press(consent, "Lock vault", renderer: renderer, failures: Self.privateInputFailures)
-        _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
+        _ = try waitElement(storage.staticTexts.matching(identifier: "Not opened yet"), in: storage,
                             timeout: 48, failures: Self.privateInputFailures)
         try privateStatus(storage, action: preservedMutation ? "commit" : "lock", mutation: preservedMutation)
         try privateRecordCount(storage, count: 0, assigned: 0)
@@ -6190,7 +6190,7 @@ final class NormalAppUITests: XCTestCase {
                 replacement: "Replace item \(index) · \(PrivateInput.p12.initialLabel) · revision 1", cancel: true)
             // The cancelled original owns a vault lease. Its STOP deliberately
             // retires the entire session, not just the selected assignment.
-            _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
+            _ = try waitElement(storage.staticTexts.matching(identifier: "Not opened yet"), in: storage,
                                 timeout: 48, failures: Self.privateInputFailures)
             try privateStatus(storage, action: "choose-file")
             try privateRecordCount(storage, count: 0, assigned: 0)
@@ -6247,7 +6247,7 @@ final class NormalAppUITests: XCTestCase {
             try selectOriginalProject(restartedWindow, renderer: restartedRenderer)
             let storage = try waitElement(named(restartedRenderer, "Private-input storage controls"), in: restartedRenderer)
             restartedStorage = storage
-            _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
+            _ = try waitElement(storage.staticTexts.matching(identifier: "Not opened yet"), in: storage,
                                 failures: Self.privateInputFailures)
             try privateRecordCount(storage, count: 0, assigned: 0)
             try select(storage, label: "Platform", value: "iOS", renderer: restartedRenderer)
@@ -9668,7 +9668,7 @@ final class NormalAppUITests: XCTestCase {
             let discard = try waitElement(named(storage, "Confirm private-input lock"), in: storage, failures: Self.privateInputFailures)
             try press(discard, "Discard session copies", renderer: renderer, failures: Self.privateInputFailures)
             try privateStatus(storage, action: "lock")
-            _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage, failures: Self.privateInputFailures)
+            _ = try waitElement(storage.staticTexts.matching(identifier: "Not opened yet"), in: storage, failures: Self.privateInputFailures)
             try privateRecordCount(storage, count: 0, assigned: 0)
         }
         guard let artifact else { throw Refusal.condition("Android native artifact observation missing") }
