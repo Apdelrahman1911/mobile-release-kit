@@ -92,12 +92,13 @@ class AndroidSignedMaterialTests(unittest.TestCase):
         canonical = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         version = bound.saved.version_raw
         compare = lambda value: {"bytes": len(value), "sha256": hashlib.sha256(value).hexdigest()}
-        for native, toolchain, opposite in (
-            ("macos-arm64", wire.MAC_TOOLCHAIN_PROFILE, wire.MAC_X64_TOOLCHAIN_PROFILE),
-            ("macos-x86_64", wire.MAC_X64_TOOLCHAIN_PROFILE, wire.MAC_TOOLCHAIN_PROFILE),
+        for native, toolchain, opposite, builder in (
+            ("macos-arm64", wire.MAC_TOOLCHAIN_PROFILE, wire.MAC_X64_TOOLCHAIN_PROFILE, protocol.signed_request_data),
+            ("macos-x86_64", wire.MAC_X64_TOOLCHAIN_PROFILE, wire.MAC_TOOLCHAIN_PROFILE, protocol.signed_request_data),
+            ("linux-gnu-x86_64", wire.TOOLCHAIN_PROFILE, wire.MAC_TOOLCHAIN_PROFILE, protocol.linux_signed_request_data),
         ):
             for changed in (False, True):
-                request = protocol.signed_request_data()
+                request = builder()
                 request["native"]["profile"] = native
                 request["native"]["toolchain"]["profile"] = toolchain
                 request["context"]["artifactValidation"]["uploadCertificateSha256"] = data["android"]["uploadCertificateSha256"]
@@ -120,9 +121,10 @@ class AndroidSignedMaterialTests(unittest.TestCase):
                         self.assertEqual(result.config.data["metadata"]["root"], "release/Café 日本語")
                         self.assertEqual(result.saved.configuration.raw, raw)
                     received.assert_not_called()
-            for field, value in (("profile", "macos-unknown"), ("profile", "linux-gnu-x86_64"),
+            cross_profile = "linux-gnu-x86_64" if native.startswith("macos-") else "macos-arm64"
+            for field, value in (("profile", "macos-unknown"), ("profile", cross_profile),
                                  ("toolchain", opposite), ("toolchain", "android-registered-macos-unknown-v1")):
-                bad = protocol.signed_request_data()
+                bad = builder()
                 bad["native"]["profile"] = native
                 bad["native"]["toolchain"]["profile"] = toolchain
                 if field == "toolchain": bad["native"]["toolchain"]["profile"] = value
@@ -546,3 +548,184 @@ class AndroidSignedServiceTests(service_data._InertCase):
                 if result == "post-sign-corruption":
                     self.assertEqual(subject.run.primary.reason, "signing-validation-failed")
                     subject.artifact.native_input.assert_not_called()
+
+
+class LinuxRealAndroidSigningE2ETests(unittest.TestCase):
+    """End-to-end Linux local Android upload-key signing with real keytool & jarsigner."""
+
+    def test_linux_local_upload_key_signing_and_verification_end_to_end(self):
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        import zipfile
+        from mobile_release.config import ReleaseConfig
+
+        if sys.platform != "linux":
+            self.skipTest("Linux-specific local Android upload-key signing E2E test")
+        keytool = shutil.which("keytool")
+        jarsigner = shutil.which("jarsigner")
+        if not keytool or not jarsigner:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                self.fail("Expected keytool and jarsigner on Linux GitHub Actions runner")
+            self.skipTest("keytool/jarsigner not installed in local slim environment")
+
+        store_pass = "mrk-e2e-store-pass-2026"
+        key_pass = "mrk-e2e-key-pass-2026"
+        alias = "mrk-upload"
+
+        with tempfile.TemporaryDirectory(prefix="mrk-linux-sign-e2e-") as tmp:
+            root = Path(tmp)
+            keystore = root / "upload.jks"
+            aab = root / "app-release.aab"
+
+            # 1. Generate a real RSA 2048 JKS upload keystore using real keytool.
+            gen = subprocess.run(
+                [
+                    keytool, "-genkeypair", "-noprompt",
+                    "-keystore", str(keystore), "-storetype", "JKS",
+                    "-alias", alias, "-keyalg", "RSA", "-keysize", "2048", "-validity", "365",
+                    "-dname", "CN=MRK Linux E2E, OU=CI, O=MobileReleaseKit, C=US",
+                    "-storepass:env", "MRK_E2E_STOREPASS",
+                    "-keypass:env", "MRK_E2E_KEYPASS",
+                ],
+                env={**os.environ, "MRK_E2E_STOREPASS": store_pass, "MRK_E2E_KEYPASS": key_pass},
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            self.assertEqual(gen.returncode, 0, gen.stderr or gen.stdout)
+
+            # 2. Extract real SHA-256 fingerprint from the generated keystore via keytool.
+            listed = subprocess.run(
+                [
+                    keytool, "-list", "-v",
+                    "-keystore", str(keystore), "-alias", alias,
+                    "-storepass:env", "MRK_E2E_STOREPASS",
+                ],
+                env={**os.environ, "MRK_E2E_STOREPASS": store_pass},
+                capture_output=True, text=True, check=False, timeout=30,
+            )
+            self.assertEqual(listed.returncode, 0, listed.stderr or listed.stdout)
+            fingerprint = None
+            for line in listed.stdout.splitlines():
+                if "SHA256:" in line:
+                    fingerprint = line.split("SHA256:", 1)[1].strip().replace(":", "").lower()
+                    break
+            self.assertIsNotNone(fingerprint, listed.stdout)
+            self.assertEqual(len(fingerprint), 64)
+
+            # 3. Validate upload keystore through shared android_material_finding policy.
+            config = ReleaseConfig(
+                path=root / "release/mobile-release.json",
+                root=root,
+                data={"android": {"uploadCertificateSha256": fingerprint}},
+            )
+            good_finding = credentials.android_material_finding(config, listed.returncode, listed.stdout, listed.stderr)
+            self.assertEqual(good_finding.status, Status.PASS)
+            wrong_config = ReleaseConfig(
+                path=root / "release/mobile-release.json",
+                root=root,
+                data={"android": {"uploadCertificateSha256": "0" * 64}},
+            )
+            bad_finding = credentials.android_material_finding(wrong_config, listed.returncode, listed.stdout, listed.stderr)
+            self.assertNotEqual(bad_finding.status, Status.PASS)
+
+            # 4. Stream real JKS bytes + secrets through MRK-ANDROID-MATERIAL/1 on linux-gnu-x86_64.
+            req_data = protocol.linux_signed_request_data()
+            req_data["context"]["artifactValidation"]["uploadCertificateSha256"] = fingerprint
+            req = wire.parse_request(protocol.encoded(req_data))
+            self.assertEqual(req.native["profile"], "linux-gnu-x86_64")
+            self.assertEqual(req.native["toolchain"]["profile"], wire.TOOLCHAIN_PROFILE)
+            material_frame = frame(req, (keystore.read_bytes(), store_pass.encode(), alias.encode(), key_pass.encode()))
+            with original(req) as operation, patch.object(operation, "checkpoint"), \
+                 memory_input(operation, material_frame, chunk=4096) as source:
+                private.read_material(source, req)
+                operation.signing.bind_values()
+                self.assertEqual(operation.signing.values[private.SCALARS["key-alias"]], alias)
+                self.assertEqual(
+                    operation.signing.values.material(private.FILES["android-keystore"], root=operation.root, cancellation=operation.guard),
+                    keystore.read_bytes(),
+                )
+
+            # 5. Build a minimal real ZIP/AAB and sign with real jarsigner using the exact
+            # production _jvm_arguments/locale/env flags under umask 0077 (matching android_build_bootstrap.py),
+            # proving in-place signing preserves 0600 mode even if the parent process had umask 0022.
+            from mobile_release.android_build_tools import _jvm_arguments
+            with zipfile.ZipFile(aab, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("BundleConfig.pb", b"mrk-linux-e2e-bundle-config")
+                zf.writestr("base/manifest/AndroidManifest.xml", b"<manifest package='org.example.app'/>")
+                zf.writestr("base/dex/classes.dex", b"dex\n035\x00" + b"\x00" * 32)
+            os.chmod(aab, 0o600)
+            tmp_jvm = root / "jvm-work"
+            tmp_jvm.mkdir(mode=0o700)
+            (tmp_jvm / "home").mkdir(mode=0o700)
+            (tmp_jvm / "tmp").mkdir(mode=0o700)
+            sign_argv = [
+                jarsigner,
+                *("-J" + option for option in _jvm_arguments(tmp_jvm, bundletool=True)),
+                "-keystore", str(keystore),
+                "-storepass:env", "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD",
+                "-keypass:env", "MOBILE_RELEASE_ANDROID_KEY_PASSWORD",
+                str(aab), alias,
+            ]
+            self.assertNotIn(store_pass, sign_argv)
+            self.assertNotIn(key_pass, sign_argv)
+            old_umask = os.umask(0o022)
+            try:
+                signed = subprocess.run(
+                    sign_argv,
+                    env={
+                        **os.environ,
+                        "LANG": "C.UTF-8",
+                        "LC_ALL": "C.UTF-8",
+                        "TZ": "UTC",
+                        "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD": store_pass,
+                        "MOBILE_RELEASE_ANDROID_KEY_PASSWORD": key_pass,
+                    },
+                    umask=0o077,
+                    capture_output=True, text=True, check=False, timeout=60,
+                )
+            finally:
+                os.umask(old_umask)
+            self.assertEqual(signed.returncode, 0, signed.stderr or signed.stdout)
+            import stat as _stat
+            self.assertEqual(_stat.S_IMODE(aab.stat().st_mode), 0o600)
+
+            # 6. Verify real signature integrity and signer SHA-256 via jarsigner & keytool + shared parsers.
+            verified = subprocess.run(
+                [jarsigner, "-verify", "-strict", str(aab)],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            self.assertIn(verified.returncode, (0, 4), verified.stderr or verified.stdout)
+            self.assertTrue(android._jar_signature_policy(verified.returncode, verified.stdout, verified.stderr))
+
+            cert = subprocess.run(
+                [keytool, "-printcert", "-jarfile", str(aab)],
+                capture_output=True, text=True, check=False, timeout=30,
+            )
+            self.assertEqual(cert.returncode, 0, cert.stderr or cert.stdout)
+            observed_fp = android._keytool_fingerprint(cert.returncode, cert.stdout)
+            self.assertEqual(observed_fp, fingerprint)
+
+            # 7. Confirm Linux signed terminal frame validates cleanly under wire protocol.
+            rows = [("android.aab.structure", Status.PASS), ("android.aab.manifest", Status.PASS),
+                    ("android.aab.signature", Status.PASS), ("android.aab.signer", Status.PASS)]
+            terminal = protocol.complete(req, protocol.report(rows))
+            terminal["lifetime"].update(commands=6, buildInputsClosed=True, materialRetired=True)
+            wire.validate_terminal(terminal, req)
+            self.assertEqual(terminal["result"]["toolchainProfile"], wire.TOOLCHAIN_PROFILE)
+            self.assertEqual(terminal["result"]["assurances"]["toolkitSigning"], "local-upload-key-verified")
+            self.assertEqual(terminal["result"]["assurances"]["signer"], "matches-saved-upload-certificate")
+
+            # 8. Tampering with a signed entry MUST fail real jarsigner verification.
+            tampered_aab = root / "app-release-tampered.aab"
+            with zipfile.ZipFile(aab, "r") as src_zip, zipfile.ZipFile(tampered_aab, "w", compression=zipfile.ZIP_DEFLATED) as dst_zip:
+                for info in src_zip.infolist():
+                    payload = b"tampered-dex" if info.filename == "base/dex/classes.dex" else src_zip.read(info.filename)
+                    dst_zip.writestr(info, payload)
+            tampered = subprocess.run(
+                [jarsigner, "-verify", "-strict", str(tampered_aab)],
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            from mobile_release.errors import ValidationError
+            with self.assertRaises(ValidationError):
+                android._jar_signature_policy(tampered.returncode, tampered.stdout, tampered.stderr)

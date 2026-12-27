@@ -578,7 +578,7 @@ test('explicit local signing has closed current-assignment DATA and separate con
     context: input, sourceGeneration: 1, registrationGeneration: 0 }), null);
 });
 
-test('signed results require Mac selection and every final verification, not signature-only completion', () => {
+test('signed results require valid profile parity and every final verification, not signature-only completion', () => {
   for (const toolchainProfile of ['android-registered-macos-arm64-v1', 'android-registered-macos-x86_64-v1']) {
     const signed = { ...uploadReport(), schemaVersion: 2, toolchainProfile, signing: 'local-upload-key',
       toolchainSelection: { instance: OTHER, ownerUid: 501, catalogGeneration: 1, recordSha256: 'a'.repeat(64), inventorySha256: 'b'.repeat(64), osProviderSha256: 'c'.repeat(64) } };
@@ -589,7 +589,8 @@ test('signed results require Mac selection and every final verification, not sig
     assert.ok(parseAndroidBuildStatus(status(done)));
     const inspectionOnly = clone(done); delete inspectionOnly.context.signing; inspectionOnly.context.operation = 'android-build-inspect';
     assert.equal(parseAndroidBuildStatus(status(inspectionOnly)), null);
-    for (const mutate of [x => { x.schemaVersion = 1; x.toolchainProfile = ANDROID_BUILD_TOOLCHAIN_PROFILE; delete x.toolchainSelection; },
+    for (const mutate of [x => { x.schemaVersion = 1; delete x.toolchainSelection; },
+      x => { x.toolchainProfile = ANDROID_BUILD_TOOLCHAIN_PROFILE; },
       x => { x.signing = null; }, x => { x.assurances.toolkitSigning = 'not-requested'; },
       x => { x.limitations = uploadReport().limitations; }, x => { x.findings[3].status = 'FAIL'; x.summary.counts.PASS--; x.summary.counts.FAIL++; x.assurances.signer = 'failed'; },
       x => { x.findings[2].status = 'FAIL'; x.summary.counts.PASS--; x.summary.counts.FAIL++; x.assurances.signature = 'failed'; }]) {
@@ -601,6 +602,17 @@ test('signed results require Mac selection and every final verification, not sig
       assert.equal(parseAndroidBuildResult(bad), null, unknown);
       assert.equal(parseAndroidBuildStatus(status(badDone)), null, unknown);
     }
+  }
+  const signedLinux = { ...uploadReport(), schemaVersion: 1, toolchainProfile: ANDROID_BUILD_TOOLCHAIN_PROFILE, signing: 'local-upload-key' };
+  signedLinux.assurances.toolkitSigning = 'local-upload-key-verified';
+  signedLinux.limitations = signedLinux.limitations.map(item => item === 'toolkit-signing-not-requested' ? 'local-signing-not-store-enrollment' : item);
+  assert.ok(parseAndroidBuildResult(signedLinux));
+  const doneLinux = completed(signedLinux); doneLinux.context = { ...signedRequest(), platform: 'android', operation: 'android-build-sign' };
+  assert.ok(parseAndroidBuildStatus(status(doneLinux)));
+  for (const mutate of [x => { x.schemaVersion = 2; },
+    x => { x.toolchainSelection = { instance: OTHER, ownerUid: 501, catalogGeneration: 1, recordSha256: 'a'.repeat(64), inventorySha256: 'b'.repeat(64), osProviderSha256: 'c'.repeat(64) }; },
+    x => { x.signing = 'other'; }, x => { x.assurances.toolkitSigning = 'not-requested'; }]) {
+    const bad = clone(signedLinux); mutate(bad); assert.equal(parseAndroidBuildResult(bad), null);
   }
 });
 

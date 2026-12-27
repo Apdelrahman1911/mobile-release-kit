@@ -1534,7 +1534,7 @@ export function useDesktopControllers({
   const preview = mode === 'preview';
   const showIOS = showsLocalBuild('ios', info, preview, iosArchiveState.status);
   const showAndroid = showsLocalBuild('android', info, preview, androidBuildState.status);
-  const showAndroidSigning = showAndroid && (preview || (info?.localBuildPlatforms?.androidSigning ?? info?.capabilities?.hostPlatform === 'macos'));
+  const showAndroidSigning = showAndroid && (preview || (info?.localBuildPlatforms?.androidSigning ?? showIOS));
   const session = workspace.selectedId ? workspace.projects[workspace.selectedId] ?? null : null;
   const nativeSaveAvailable = mode === 'native' && saveState.status?.capability.available === true &&
     !saveState.observationIssue && !saveState.integrityFailed && !saveState.generationLost && !saveState.nativeBlocked;

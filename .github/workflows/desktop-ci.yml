@@ -148,7 +148,7 @@ jobs:
             test_github_setup test_github_setup_variables test_github_workflow_edit \
             test_metadata_text test_metadata_text_protocol test_metadata_text_edit \
             test_metadata_images test_metadata_images_protocol test_release_version test_release_version_edit \
-            test_saved_text_recovery_engine test_android_build_operation test_ios_archive \
+            test_saved_text_recovery_engine test_android_build_operation test_android_build_protocol test_android_signed test_ios_archive \
             test_workflow_edit_protocol test_workflow_recovery_engine \
             test_offline_preflight test_project_recovery test_macos_workflow_admission \
             test_local_release_intent test_local_store_intent test_local_ios_store_data test_local_ios_prepared_intent_data test_local_store_receipt test_local_release_source test_local_release_candidate \
@@ -257,14 +257,14 @@ jobs:
           path: desktop/dist
           merge-multiple: true
       - name: Set up darwinkit cross-compilation toolchain
-        uses: ios-linux/darwinkit/actions/setup-toolchain@d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
+        uses: ios-linux/darwinkit/actions/setup-toolchain@9456453101830392c7bc4e34aca87b1c9e09414c # v1.2.6
         with:
           install_xtool: 'false'
           install_x86sim: 'false'
           install_rcodesign: ${{ matrix.mode == 'libtest' && github.event_name == 'workflow_dispatch' && (inputs.platform == 'macos' || inputs.platform == 'macos-arm' || inputs.platform == 'macos-intel' || inputs.platform == 'all-with-macos') }}
           install_packaging_tools: 'false'
       - name: Set up Apple MacOSX SDK (apple-clt)
-        uses: ios-linux/darwinkit/actions/setup-apple-sdk@d2a54a0b2b9c3f6f09b22bc6617dc8d45e6e9a79 # v1.2.5
+        uses: ios-linux/darwinkit/actions/setup-apple-sdk@9456453101830392c7bc4e34aca87b1c9e09414c # v1.2.6
         with:
           platform: macos
           sdk_mode: apple-clt

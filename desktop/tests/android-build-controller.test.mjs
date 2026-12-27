@@ -1413,3 +1413,19 @@ test('a malformed idle build status can be replaced by an explicit clean read', 
   assert.equal(h.controller.prepareReason(), null);
   await reviewed(h);
 });
+
+test('local upload-key signing works on Linux profile without a Mac tool catalog selection', async (t) => {
+  const h = harness(t, { initialAssets: signingAssets() });
+  await savedSigningPolicy(h);
+  assert.equal(h.state.catalogStatus.availability, 'unsupported-platform');
+  assert.equal(h.state.catalogStatus.selected, null);
+  h.controller.setBuildMode('signed');
+  assert.equal(h.controller.prepareReason(), null);
+  const op = await reviewed(h);
+  assert.equal(op.context.operation, 'android-build-sign');
+  assert.equal(op.context.artifactValidation.mode, 'upload-signature');
+  const { call, done } = start(h, op);
+  assert.equal(call.input.consentVersion, ANDROID_BUILD_SIGNED_CONSENT);
+  h.reply(call, status(2, terminal(op))); await done;
+  assert.equal(h.state.consent, null);
+});

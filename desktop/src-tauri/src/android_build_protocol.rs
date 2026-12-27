@@ -511,9 +511,8 @@ pub(crate) fn request_candidate(operation:&str,generation:&str,context:&Context,
 fn request_selected(operation: &str, generation: &str, context: &Context, profile: Profile,
     project: &RegisteredRoot, cwd: &Path, toolchain: &ToolchainBinding, signing: Option<&Content>, candidate:Option<&CandidateNative>) -> Result<Vec<u8>, BridgeError> {
     if !token(operation) || !token(generation) || !context.valid() || !toolchain.matches_profile(profile)
-        || context.candidate()!=candidate.is_some() || candidate.is_some_and(|v|!v.valid()||!candidate_id(operation))
-        || context.signed() != signing.is_some() || signing.is_some_and(|s|
-            !matches!(profile, Profile::MacArm64 | Profile::MacX64) || !s.valid(CONFIG_LIMIT)) {
+        || context.candidate()!=candidate.is_some() || candidate.is_some_and(|v| !matches!(profile, Profile::MacArm64 | Profile::MacX64) || !v.valid()||!candidate_id(operation))
+        || context.signed() != signing.is_some() || signing.is_some_and(|s| !s.valid(CONFIG_LIMIT)) {
         return Err(invalid());
     }
     // Existing native identity projection is DATA; no offline permit is reused.
@@ -827,7 +826,7 @@ impl ResultData {
         }
     }
     fn valid(&self) -> bool {
-        self.toolchain_valid() && (self.signing.is_none() || matches!(self.toolchain_profile.as_str(), MAC_TOOLCHAIN_PROFILE | MAC_X64_TOOLCHAIN_PROFILE)
+        self.toolchain_valid() && (self.signing.is_none() || matches!(self.toolchain_profile.as_str(), TOOLCHAIN_PROFILE | MAC_TOOLCHAIN_PROFILE | MAC_X64_TOOLCHAIN_PROFILE)
             && self.artifact_validation.mode == ValidationMode::UploadSignature
             && self.assurances.structure == InspectionAssurance::Passed && self.assurances.native_manifest == InspectionAssurance::Passed
             && self.assurances.signature == "passed" && self.assurances.signer == "matches-saved-upload-certificate"
@@ -2329,6 +2328,56 @@ pub(crate) mod tests {
             }
             assert!(request(&"a".repeat(32), &"b".repeat(32), &context, profile, &project, &project.path, &binding).is_err());
         }
+    }
+
+    #[test]
+    fn linux_signed_request_and_decoder_match_linux_toolchain_profile_and_reject_candidate() {
+        let context = signed_context();
+        let project = crate::asset_source::RegisteredRoot { path: "/inert/project".into(),
+            identity: crate::asset_source::ProjectIdentity::Posix(crate::asset_source::DirectoryIdentity::synthetic_evidence_identity()) };
+        let canonical = Content { bytes: 17, sha256: "a".repeat(64) };
+        let binding = ToolchainBinding::new_data(
+            Path::new("/opt/mobile-release-kit/android/existing"),
+            RootIdentity { device: "1".into(), inode: "2".into(), mode: 0o040700, uid: 1000, gid: 1000 },
+            &"e".repeat(64),
+        ).unwrap();
+        let encoded = request_signed(&"a".repeat(32), &"b".repeat(32), &context, Profile::LinuxX64,
+            &project, &project.path, &binding, &canonical).unwrap();
+        let value: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(value["native"]["profile"], json!("linux-gnu-x86_64"));
+        assert_eq!(value["native"]["toolchain"]["schemaVersion"], json!(1));
+        assert_eq!(value["native"]["toolchain"]["profile"], json!(TOOLCHAIN_PROFILE));
+        assert!(value["native"]["toolchain"].get("selection").is_none());
+        assert_eq!(value["native"]["signingContext"], json!(canonical));
+        let mut candidate_ctx = context.clone();
+        candidate_ctx.operation = Operation::AndroidCandidateInputs;
+        candidate_ctx.action = Some(CreateAction::Create);
+        let candidate_native = CandidateNative {
+            home: "/inert/home".into(),
+            lease_fd: 3,
+            nonce: "c".repeat(32),
+            clock: CandidateClock { work_end_ns: "1000".into(), hard_end_ns: "2000".into() },
+        };
+        assert!(request_candidate(&format!("{}4{}8{}", "a".repeat(12), "a".repeat(3), "a".repeat(15)),
+            &"b".repeat(32), &candidate_ctx, Profile::LinuxX64, &project, &project.path, &binding,
+            &canonical, &candidate_native).is_err());
+
+        let mut complete = signed_complete();
+        complete["result"]["schemaVersion"] = json!(1);
+        complete["result"]["toolchainProfile"] = json!(TOOLCHAIN_PROFILE);
+        complete["result"].as_object_mut().unwrap().remove("toolchainSelection");
+        let mut decoder = FrameDecoder::new(&"a".repeat(32), &"b".repeat(32), &context).unwrap();
+        decoder.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":context}))).unwrap();
+        for (index, stage) in [Stage::InputsBound, Stage::ValidatingSigning, Stage::Building, Stage::Capturing,
+            Stage::Signing, Stage::RestoringInputs, Stage::Inspecting, Stage::DisposingWork].into_iter().enumerate() {
+            decoder.push(&frame(index as u32 + 1, "progress", json!({"schemaVersion":1,"stage":stage}))).unwrap();
+        }
+        decoder.push(&frame(9, "terminal", complete.clone())).unwrap();
+        decoder.finish().unwrap();
+
+        let mut wrong_profile = FrameDecoder::new(&"a".repeat(32), &"b".repeat(32), &context).unwrap();
+        wrong_profile.push(&frame(0, "accepted", json!({"schemaVersion":1,"context":context}))).unwrap();
+        assert!(wrong_profile.push(&frame(1, "terminal", signed_complete())).is_err());
     }
 }
 

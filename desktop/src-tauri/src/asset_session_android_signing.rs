@@ -171,7 +171,8 @@ impl DocumentBinding {
         registration: u32, project: &asset_source::RegisteredRoot) -> Result<Arc<AndroidSigningMaterial>, BridgeError> {
         // Same actual document mutex. The existing saved-owner busy/disabled/
         // stopping gates exclude new asset allocation through its real finality.
-        if !cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) || !self.native_qualified() || encrypted_mode(state) && !self.persistence_qualified() { return Err(invalid()); }
+        if !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))) || !self.native_qualified() || encrypted_mode(state) && !self.persistence_qualified() { return Err(invalid()); }
+        if context.candidate() && !cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) { return Err(invalid()); }
         let mut original=borrow_material(state, context, registration, project)?;
         if context.candidate(){
             Arc::get_mut(&mut original).ok_or_else(invalid)?.candidate_document=Some(Arc::downgrade(&self.inner));
@@ -181,7 +182,8 @@ impl DocumentBinding {
 
     pub(super) fn recheck_android_material(&self, state: &DocumentState, original: &Arc<AndroidSigningMaterial>,
         registration: u32, project: &asset_source::RegisteredRoot) -> Result<(), BridgeError> {
-        if !cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) || !self.native_qualified() || encrypted_mode(state) && !self.persistence_qualified() || !original.current(state, registration, project) { return Err(invalid()); }
+        if !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))) || !self.native_qualified() || encrypted_mode(state) && !self.persistence_qualified() || !original.current(state, registration, project) { return Err(invalid()); }
+        if original.context.candidate() && !cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) { return Err(invalid()); }
         if original.context.candidate() && !original.candidate_matches(&self.inner,state,&original.context,registration,project){return Err(invalid());}
         original.parts()?; Ok(())
     }
