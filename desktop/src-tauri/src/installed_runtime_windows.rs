@@ -9,7 +9,7 @@
 //! Normal Windows Desktop, project snapshot, edits and MSI/session remain closed.
 #![forbid(unsafe_code)]
 
-use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, time::Instant};
+use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, time::Instant};
 pub(crate) use mrk_windows_installed_native::CloseOutcome;
 use mrk_windows_installed_native as native;
 use sha2::{Digest, Sha256};
@@ -789,6 +789,284 @@ impl WindowsVersionBook {
     }
 }
 
+/// Resolves the compile-bound installed Windows runtime root from OS-verified
+/// Program Files / MSIX package locations without reading ambient environment
+/// variables. Settles the temporary NativeBook token handle before returning.
+#[cfg_attr(not(any(test, feature = "desktop-shell")), allow(dead_code))]
+pub(crate) fn installed_runtime_root() -> PathBuf {
+    let Ok(spec) = VersionSpec::compiled() else {
+        return PathBuf::new();
+    };
+    let mut book = native::NativeBook::new();
+    let resolved = (|| -> std::result::Result<PathBuf, ()> {
+        book.observe_user_once().map_err(|_| ())?;
+        let locations = book.known_locations_once().map_err(|_| ())?;
+        let msix = book.msix_package_location().map_err(|_| ())?;
+        let layout = if let Some(msix_loc) = msix.as_ref() {
+            let pf = locations.program_files.components();
+            let mc = msix_loc.components();
+            if !msix_loc.same_volume(&locations.program_files)
+                || mc.len() != pf.len().checked_add(2).ok_or(())?
+                || !mc.iter().zip(pf).all(|(a, b)| a.eq_ignore_ascii_case(b))
+                || !mc[pf.len()].eq_ignore_ascii_case("WindowsApps")
+            {
+                return Err(());
+            }
+            windows_version::launch_layout_at(msix_loc.path(), &spec.msix_components())
+                .map_err(|_| ())?
+        } else {
+            windows_version::launch_layout(locations.program_files.path(), &spec)
+                .map_err(|_| ())?
+        };
+        Ok(PathBuf::from(layout.root))
+    })();
+    let settled = book.settle_once();
+    match (resolved, settled) {
+        (Ok(root), CloseOutcome::Settled) => root,
+        _ => {
+            let mut fallback = PathBuf::from(r"C:\Program Files");
+            for component in spec.components() {
+                fallback.push(component);
+            }
+            fallback
+        }
+    }
+}
+
+/// Shared retained Windows NTFS runtime custody backing typed Wave 4.1 domain
+/// slots (`config_edit_bootstrap.py`, `environment_bootstrap.py`, etc.).
+#[allow(dead_code)] // Wired in Wave 4.1
+pub(crate) struct WindowsBootstrapInstalledRuntime {
+    original: WindowsVersionBook,
+    _profile: crate::runtime::PassiveInstalledProfile,
+    claimed: bool,
+}
+#[allow(dead_code)] // Wired in Wave 4.1
+impl WindowsBootstrapInstalledRuntime {
+    pub(crate) fn prepare_once(&mut self, end: Instant, stop: &watch::Receiver<bool>) -> Result<&crate::runtime::VerifiedRuntime> {
+        if self.claimed { return Err(InspectionFailure::AlreadyUsed); }
+        self.original.prepare_once(end, stop)?;
+        self.original.loader.as_ref().map(|loader| &loader.selection).ok_or(InspectionFailure::Unknown)
+    }
+    pub(crate) fn system_root(&self) -> Result<&str> {
+        if !self.ready() { return Err(InspectionFailure::AlreadyUsed); }
+        self.original.loader.as_ref().map(|loader| loader.system_root.as_str()).ok_or(InspectionFailure::Unknown)
+    }
+    fn ready(&self) -> bool {
+        self.original.phase == Phase::Prepared && self.original.loader_ready
+            && self.original.loader.is_some() && !self.original.native.is_unknown()
+            && !self.original.call_pending && !self.original.settlement_attempted
+            && !self.claimed
+    }
+    pub(crate) fn claim_once(&mut self) -> Result<()> {
+        if !self.ready() { return Err(InspectionFailure::AlreadyUsed); }
+        self.claimed = true; Ok(())
+    }
+    pub(crate) fn check_after_use(&mut self, end: Instant) -> Result<()> {
+        self.original.audit_after_use(end)
+    }
+}
+
+#[allow(dead_code)] // Wired in Wave 4.1
+pub(crate) struct WindowsBootstrapRuntimeSlots {
+    bootstrap: &'static str,
+    inspection: Option<WindowsVersionBook>,
+    profile: Option<crate::runtime::PassiveInstalledProfile>,
+    acquisition: Option<WindowsBootstrapInstalledRuntime>,
+    inspection_started: bool,
+    settlement_started: bool,
+}
+#[allow(dead_code)] // Wired in Wave 4.1
+impl WindowsBootstrapRuntimeSlots {
+    pub(crate) fn new(bootstrap: &'static str) -> Self {
+        Self {
+            bootstrap,
+            inspection: Some(WindowsVersionBook::new_with_bootstrap(bootstrap)),
+            profile: None,
+            acquisition: None,
+            inspection_started: false,
+            settlement_started: false,
+        }
+    }
+    pub(crate) fn never_started(&self) -> bool {
+        !self.inspection_started && !self.settlement_started && self.profile.is_none()
+            && self.acquisition.is_none()
+            && self.inspection.as_ref().is_some_and(WindowsVersionBook::never_started)
+    }
+    pub(crate) fn inspect_once(
+        &mut self,
+        profile: crate::runtime::PassiveInstalledProfile,
+        end: Instant,
+        stop: &watch::Receiver<bool>,
+    ) -> std::result::Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> {
+        use crate::error::BridgeError;
+        if !self.never_started() { return Err(BridgeError::cleanup_unknown()); }
+        if !profile.is_normal() {
+            return Err(BridgeError::unavailable("This Windows installed-runtime domain requires the normal desktop profile."));
+        }
+        profile.compiled()?;
+        self.profile = Some(profile);
+        self.inspection_started = true;
+        let original = self.inspection.as_mut().ok_or_else(BridgeError::cleanup_unknown)?;
+        match original.inspect_kind(true, end, stop) {
+            Ok(_) => {
+                let loader = original.loader.as_ref().ok_or_else(BridgeError::cleanup_unknown)?;
+                let data = &loader.selection;
+                Ok(crate::runtime::VerifiedRuntime {
+                    python: data.python.clone(),
+                    bootstrap: data.bootstrap.clone(),
+                    core: data.core.clone(),
+                    cwd: data.cwd.clone(),
+                })
+            }
+            Err(InspectionFailure::Unknown) => Err(BridgeError::cleanup_unknown()),
+            Err(InspectionFailure::Deadline) => Err(BridgeError::timeout()),
+            Err(_) => Err(BridgeError::unavailable("The Windows installed runtime originals failed admission.")),
+        }
+    }
+    pub(crate) fn transfer_once(&mut self) -> Result<()> {
+        if self.acquisition.is_some() || !self.inspection_started || self.settlement_started
+            || self.profile.is_none()
+            || !self.inspection.as_ref().is_some_and(WindowsVersionBook::transfer_ready)
+        {
+            return Err(InspectionFailure::AlreadyUsed);
+        }
+        let profile = self.profile.take().ok_or(InspectionFailure::AlreadyUsed)?;
+        let Some(mut original) = self.inspection.take() else {
+            self.profile = Some(profile);
+            return Err(InspectionFailure::AlreadyUsed);
+        };
+        original.phase = Phase::Transferred;
+        self.acquisition = Some(WindowsBootstrapInstalledRuntime {
+            original,
+            _profile: profile,
+            claimed: false,
+        });
+        Ok(())
+    }
+    pub(crate) fn capability(&mut self) -> Result<&mut WindowsBootstrapInstalledRuntime> {
+        if self.settlement_started { return Err(InspectionFailure::AlreadyUsed); }
+        self.acquisition.as_mut().ok_or(InspectionFailure::AlreadyUsed)
+    }
+    pub(crate) fn system_root(&self) -> Option<&Path> {
+        if self.settlement_started { return None; }
+        let book = match (&self.inspection, &self.acquisition) {
+            (Some(original), None) if matches!(original.phase, Phase::Inspected | Phase::Prepared)
+                && original.loader_ready && !original.native.is_unknown() => original,
+            (None, Some(runtime)) if runtime.original.loader_ready && !runtime.original.native.is_unknown() => &runtime.original,
+            _ => return None,
+        };
+        book.loader.as_ref().map(|loader| Path::new(loader.system_root.as_str()))
+    }
+    pub(crate) fn check_before_spawn(&mut self, end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
+        if self.settlement_started { return Err(InspectionFailure::AlreadyUsed); }
+        if let Some(runtime) = self.acquisition.as_mut() {
+            runtime.prepare_once(end, stop).map(|_| ())
+        } else if let Some(original) = self.inspection.as_mut() {
+            if !self.inspection_started || !original.transfer_ready() {
+                return Err(InspectionFailure::AlreadyUsed);
+            }
+            original.phase = Phase::Transferred;
+            original.prepare_once(end, stop)
+        } else {
+            Err(InspectionFailure::AlreadyUsed)
+        }
+    }
+    pub(crate) fn check_after_use(&mut self, end: Instant) -> Result<()> {
+        if self.settlement_started { return Err(InspectionFailure::AlreadyUsed); }
+        if let Some(runtime) = self.acquisition.as_mut() {
+            runtime.original.audit_after_use(end)
+        } else if let Some(original) = self.inspection.as_mut() {
+            original.audit_after_use(end)
+        } else {
+            Err(InspectionFailure::AlreadyUsed)
+        }
+    }
+    pub(crate) fn no_child_effect(&self) -> bool {
+        match (&self.inspection, &self.acquisition) {
+            (Some(_), None) => true,
+            (None, Some(runtime)) => !runtime.claimed,
+            _ => false,
+        }
+    }
+    pub(crate) fn mark_interrupted(&mut self) {
+        if let Some(original) = &mut self.inspection { original.mark_interrupted(); }
+        if let Some(runtime) = &mut self.acquisition { runtime.original.mark_interrupted(); }
+    }
+    pub(crate) fn settle_originals(&mut self) -> CloseOutcome {
+        if self.settlement_started { self.mark_interrupted(); return CloseOutcome::Unknown; }
+        self.settlement_started = true;
+        let mut count = 0; let mut positive = true;
+        if let Some(original) = &mut self.inspection { count += 1; positive &= original.settle_originals() == CloseOutcome::Settled; }
+        if let Some(runtime) = &mut self.acquisition { count += 1; positive &= runtime.original.settle_originals() == CloseOutcome::Settled; }
+        if count == 1 && positive && self.settled() { CloseOutcome::Settled } else { CloseOutcome::Unknown }
+    }
+    pub(crate) fn settle(&mut self) -> std::result::Result<(), crate::error::BridgeError> {
+        if self.settle_originals() == CloseOutcome::Settled && self.settled() {
+            Ok(())
+        } else {
+            Err(crate::error::BridgeError::cleanup_unknown())
+        }
+    }
+    pub(crate) fn settled(&self) -> bool {
+        self.settlement_started && match (&self.inspection, &self.acquisition) {
+            (Some(original), None) => original.settled(),
+            (None, Some(runtime)) => runtime.original.settled(),
+            _ => false,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn bootstrap(&self) -> &'static str { self.bootstrap }
+}
+
+macro_rules! windows_bootstrap_runtime_slots {
+    ($(($name:ident, $bootstrap:literal)),* $(,)?) => {
+        $(
+            #[allow(dead_code)] // Wired in Wave 4.1
+            pub(crate) struct $name { inner: WindowsBootstrapRuntimeSlots }
+            #[allow(dead_code)] // Wired in Wave 4.1
+            impl $name {
+                pub(crate) fn new() -> Self { Self { inner: WindowsBootstrapRuntimeSlots::new($bootstrap) } }
+                pub(crate) fn never_started(&self) -> bool { self.inner.never_started() }
+                pub(crate) fn inspect_once(
+                    &mut self,
+                    profile: crate::runtime::PassiveInstalledProfile,
+                    end: Instant,
+                    stop: &watch::Receiver<bool>,
+                ) -> std::result::Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> {
+                    self.inner.inspect_once(profile, end, stop)
+                }
+                pub(crate) fn transfer_once(&mut self) -> Result<()> { self.inner.transfer_once() }
+                pub(crate) fn capability(&mut self) -> Result<&mut WindowsBootstrapInstalledRuntime> { self.inner.capability() }
+                pub(crate) fn system_root(&self) -> Option<&Path> { self.inner.system_root() }
+                pub(crate) fn check_before_spawn(&mut self, end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
+                    self.inner.check_before_spawn(end, stop)
+                }
+                pub(crate) fn check_after_use(&mut self, end: Instant) -> Result<()> { self.inner.check_after_use(end) }
+                pub(crate) fn no_child_effect(&self) -> bool { self.inner.no_child_effect() }
+                pub(crate) fn mark_interrupted(&mut self) { self.inner.mark_interrupted(); }
+                pub(crate) fn settle_originals(&mut self) -> CloseOutcome { self.inner.settle_originals() }
+                pub(crate) fn settle(&mut self) -> std::result::Result<(), crate::error::BridgeError> { self.inner.settle() }
+                pub(crate) fn settled(&self) -> bool { self.inner.settled() }
+            }
+        )*
+    };
+}
+
+windows_bootstrap_runtime_slots!(
+    (EnvironmentDiagnosticsRuntimeSlots, "environment_bootstrap.py"),
+    (ArtifactInspectionRuntimeSlots, "artifact_inspection_bootstrap.py"),
+    (ConfigurationRuntimeSlots, "config_edit_bootstrap.py"),
+    (GitHubWorkflowRuntimeSlots, "config_edit_bootstrap.py"),
+    (MetadataTextRuntimeSlots, "config_edit_bootstrap.py"),
+    (ReleaseVersionRuntimeSlots, "config_edit_bootstrap.py"),
+    (MetadataImagesRuntimeSlots, "config_edit_bootstrap.py"),
+    (ProjectInitializationRuntimeSlots, "config_edit_bootstrap.py"),
+    (ProjectIdentityRuntimeSlots, "config_edit_bootstrap.py"),
+    (OfflinePreflightRuntimeSlots, "offline_preflight_bootstrap.py"),
+    (ProjectRecoveryRuntimeSlots, "project_recovery_bootstrap.py"),
+);
+
 /// Retained Windows Python runtime custody for local Android builds, binding
 /// `android_build_bootstrap.py` alongside `python/python.exe` and `core.zip`.
 pub(crate) struct AndroidBuildRuntimeCustody {
@@ -1176,5 +1454,32 @@ mod tests {
         for path in ["py", "python/python", "python/python.exe/child", "python/pythonw.exe", "other"] {
             assert!(!retained_path(path));
         }
+    }
+
+    #[test]
+    fn typed_windows_bootstrap_slots_keep_distinct_bootstraps_and_one_shot_settlement() {
+        let mut env_slots = EnvironmentDiagnosticsRuntimeSlots::new();
+        assert_eq!(env_slots.inner.bootstrap(), "environment_bootstrap.py");
+        assert!(env_slots.never_started() && env_slots.no_child_effect() && env_slots.system_root().is_none());
+        assert!(env_slots.transfer_once().is_err() && env_slots.capability().is_err());
+        assert!(env_slots.settle().is_ok() && env_slots.settled());
+        assert!(env_slots.settle().is_err() && !env_slots.settled());
+
+        let mut artifact_slots = ArtifactInspectionRuntimeSlots::new();
+        assert_eq!(artifact_slots.inner.bootstrap(), "artifact_inspection_bootstrap.py");
+        assert!(artifact_slots.never_started() && artifact_slots.settle().is_ok());
+
+        let mut config_slots = ConfigurationRuntimeSlots::new();
+        assert_eq!(config_slots.inner.bootstrap(), "config_edit_bootstrap.py");
+        config_slots.mark_interrupted();
+        assert!(config_slots.settle().is_err() && !config_slots.settled());
+
+        let mut offline_slots = OfflinePreflightRuntimeSlots::new();
+        assert_eq!(offline_slots.inner.bootstrap(), "offline_preflight_bootstrap.py");
+        assert!(offline_slots.settle().is_ok());
+
+        let mut recovery_slots = ProjectRecoveryRuntimeSlots::new();
+        assert_eq!(recovery_slots.inner.bootstrap(), "project_recovery_bootstrap.py");
+        assert!(recovery_slots.settle().is_ok());
     }
 }

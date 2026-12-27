@@ -3997,14 +3997,14 @@ async fn vault_open(webview: Webview, app: tauri::AppHandle, request: tauri::ipc
         match asset_commands::open(asset_body(&request)?)? {
             asset_commands::OpenMode::Session => state.document.open_session(),
             asset_commands::OpenMode::Encrypted => {
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 {
                     // Native application-data resolution only. No renderer
                     // filename/path or project location chooses the vault root.
                     let location = app.path().app_local_data_dir().map_err(|_| AssetError::new(Reason::ExclusionUnconfirmed))?;
                     state.document.open_encrypted(&location)
                 }
-                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 { let _ = &app; Err(AssetError::new(Reason::UnsupportedPlatform)) }
             },
         }
@@ -4016,17 +4016,17 @@ async fn vault_open(webview: Webview, app: tauri::AppHandle, request: tauri::ipc
 #[tauri::command]
 async fn vault_prepare_initialize(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<AssetStatus, AssetError> {
     asset_window(&webview)?; asset_commands::status(asset_body(&request)?)?;
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { state.document.prepare_vault_initialize() }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = &state; Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
 async fn vault_unlock(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<AssetStatus, AssetError> {
     asset_window(&webview)?; asset_commands::status(asset_body(&request)?)?;
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { state.document.unlock_vault() }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = &state; Err(AssetError::new(Reason::UnsupportedPlatform)) }
 }
 #[tauri::command]
@@ -5237,18 +5237,23 @@ pub(crate) enum DialogChoice { File(crate::credential_format::FileKind), PublicI
     GitHubAuthExecutable,
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     AndroidToolSource(crate::android_tool_sources::Role),
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     ArtifactInput { format: crate::artifact_inspection_protocol::Format, role: crate::artifact_inspection_protocol::Role },
 }
 
 #[cfg(target_os = "linux")]
 fn requires_recent_files_suppression(choice: DialogChoice) -> bool {
-    matches!(choice, DialogChoice::File(_) | DialogChoice::PublicImages | DialogChoice::Project | DialogChoice::EvidenceFolder | DialogChoice::ProjectPath(_))
+    match choice {
+        DialogChoice::File(_) | DialogChoice::PublicImages | DialogChoice::Project | DialogChoice::EvidenceFolder | DialogChoice::ProjectPath(_) => true,
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        DialogChoice::ArtifactInput { .. } => true,
+        DialogChoice::Quit => false,
+    }
 }
 
 // Public-image selection is separately qualified. The existing private-file
 // or project chooser capability is never an image adapter receipt.
-#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 pub(crate) async fn run_owned_images_dialog(_: &tauri::AppHandle, owner: &Arc<OriginalWork>) -> Result<Option<Vec<std::path::PathBuf>>, Reason> {
     owner.gui.not_created(Reason::UnsupportedPlatform); Err(Reason::UnsupportedPlatform)
 }
@@ -5268,7 +5273,7 @@ pub(crate) use owned_macos::{run_owned_dialog, run_owned_images_dialog, run_owne
 #[path = "shell_windows.rs"]
 mod owned_windows;
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-pub(crate) use owned_windows::run_owned_dialog;
+pub(crate) use owned_windows::{run_owned_dialog, run_owned_images_dialog};
 
 #[cfg(target_os = "linux")]
 pub(crate) use owned_gtk::{run_owned_dialog, run_owned_images_dialog};
@@ -5357,11 +5362,29 @@ mod owned_gtk {
         if owner.interrupted() { not_created(&call, Reason::UserCancelled); return; }
         let object = match choice {
             DialogChoice::File(kind) => {
-                let title = match kind { FileKind::AndroidKeystore => "Choose an Android JKS keystore", FileKind::AndroidFirebase => "Choose Android Firebase JSON",
+                let title = match kind {
+                    FileKind::AndroidKeystore => "Choose an Android JKS keystore",
+                    FileKind::AndroidFirebase => "Choose Android Firebase JSON",
                     FileKind::IosFirebase => "Choose iOS Firebase XML plist",
                     FileKind::AscP8 => "Choose an original App Store Connect P8",
-                    FileKind::AppleP12 | FileKind::AppleProfile | FileKind::GoogleServiceAccount => { not_created(&call, Reason::UnsupportedPlatform); return; } };
+                    FileKind::GoogleServiceAccount => "Choose a Google Play service account JSON",
+                    FileKind::AppleP12 => "Choose an Apple signing certificate (.p12 / .pfx)",
+                    FileKind::AppleProfile => "Choose an Apple provisioning profile (.mobileprovision)",
+                };
                 Object::File(gtk::FileChooserDialog::with_buttons(Some(title), Some(&parent), gtk::FileChooserAction::Open,
+                    &[("Cancel", gtk::ResponseType::Cancel), ("Select", gtk::ResponseType::Accept)]))
+            }
+            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            DialogChoice::ArtifactInput { format, role } => {
+                use crate::artifact_inspection_protocol::{Format, Role};
+                let (title, action) = match (format, role) {
+                    (Format::Aab, Role::Artifact) => ("Choose an Android build artifact (.aab / .apk)", gtk::FileChooserAction::Open),
+                    (Format::Ipa, Role::Artifact) => ("Choose an iOS app archive (.ipa)", gtk::FileChooserAction::Open),
+                    (Format::Ipa, Role::Archive) => ("Choose an Xcode archive folder (.xcarchive)", gtk::FileChooserAction::SelectFolder),
+                    (Format::Ipa, Role::Dsyms) => ("Choose a dSYMs folder", gtk::FileChooserAction::SelectFolder),
+                    _ => { not_created(&call, Reason::UnsupportedPlatform); return; }
+                };
+                Object::File(gtk::FileChooserDialog::with_buttons(Some(title), Some(&parent), action,
                     &[("Cancel", gtk::ResponseType::Cancel), ("Select", gtk::ResponseType::Accept)]))
             }
             DialogChoice::Project => Object::File(gtk::FileChooserDialog::with_buttons(Some("Choose a mobile project folder"), Some(&parent), gtk::FileChooserAction::SelectFolder,
@@ -5436,11 +5459,38 @@ mod owned_gtk {
                                 filter.set_name(Some("App Store Connect private key (.p8)"));
                                 for pattern in ["*.p8", "*.P8"] { filter.add_pattern(pattern); }
                             }
-                            // Refused before object construction above. Keep the
-                            // closed match fail-safe if this path ever changes.
-                            FileKind::AppleP12 | FileKind::AppleProfile | FileKind::GoogleServiceAccount => { call.failed(Reason::UnsupportedPlatform); return; }
+                            FileKind::GoogleServiceAccount => {
+                                filter.set_name(Some("Google Play service account JSON (.json)"));
+                                for pattern in ["*.json", "*.JSON"] { filter.add_pattern(pattern); }
+                            }
+                            FileKind::AppleP12 => {
+                                filter.set_name(Some("Apple signing certificate (.p12, .pfx)"));
+                                for pattern in ["*.p12", "*.P12", "*.pfx", "*.PFX"] { filter.add_pattern(pattern); }
+                            }
+                            FileKind::AppleProfile => {
+                                filter.set_name(Some("Apple provisioning profile (.mobileprovision)"));
+                                for pattern in ["*.mobileprovision", "*.MOBILEPROVISION"] { filter.add_pattern(pattern); }
+                            }
                         }
                         dialog.add_filter(filter.clone()); dialog.set_filter(&filter); entry.filter = Some(filter);
+                    }
+                    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+                    if let DialogChoice::ArtifactInput { format, role } = choice {
+                        use crate::artifact_inspection_protocol::{Format, Role};
+                        if role == Role::Artifact {
+                            let filter = gtk::FileFilter::new();
+                            match format {
+                                Format::Aab => {
+                                    filter.set_name(Some("Android build artifact (.aab, .apk)"));
+                                    for pattern in ["*.aab", "*.AAB", "*.apk", "*.APK"] { filter.add_pattern(pattern); }
+                                }
+                                Format::Ipa => {
+                                    filter.set_name(Some("iOS app package (.ipa)"));
+                                    for pattern in ["*.ipa", "*.IPA"] { filter.add_pattern(pattern); }
+                                }
+                            }
+                            dialog.add_filter(filter.clone()); dialog.set_filter(&filter); entry.filter = Some(filter);
+                        }
                     }
                     if matches!(choice, DialogChoice::PublicImages) {
                         let filter = gtk::FileFilter::new(); filter.set_name(Some("PNG and JPEG listing images"));

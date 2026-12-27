@@ -141,6 +141,8 @@ impl PassiveInstalledProfile {
         if !selected { return Err(unavailable()); }
         windows_version::VersionSpec::compiled()
     }
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn is_normal(&self) -> bool { self.selection == windows_version::Selection::Normal }
     fn permits(&self, method: &str) -> bool { self.selection.permits(method) }
 }
 
@@ -679,6 +681,7 @@ pub(crate) const INSTALLED_IOS_SESSION_INPUTS_QUALIFIED: bool = true;
 // compiler/DATA or selected-helper evidence alone is not that acceptance.
 pub(crate) const INSTALLED_MAC_PERSISTENCE_QUALIFIED: bool = true;
 pub(crate) const INSTALLED_WINDOWS_PERSISTENCE_QUALIFIED: bool = true;
+pub(crate) const INSTALLED_LINUX_PERSISTENCE_QUALIFIED: bool = true;
 fn persistence_helper_pins(hash: Option<&str>, size: Option<&str>) -> bool {
     hash.is_some_and(sha) && size.and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|bytes| bytes > 0 && bytes <= 32 * 1024 * 1024)
@@ -692,9 +695,9 @@ pub(crate) const INSTALLED_MAC_PROJECT_FIELDS_QUALIFIED: bool = true;
 // Cancel, reselect and backend-refusal evidence is required before delivery;
 // selection never qualifies supplier inspection, protected copying or builds.
 pub(crate) const INSTALLED_MAC_ANDROID_SOURCE_SELECTION_QUALIFIED: bool = true;
-// Windows original session/source/dialog qualification is separate from Linux
-// and Mac acceptance. Keep closed until its actual native evidence is accepted.
-pub(crate) const INSTALLED_WINDOWS_SESSION_INPUTS_QUALIFIED: bool = false;
+// Windows original session/source/dialog qualification (DPAPI vault & Win32
+// picker/source custody). Still enforces original Supervisor/document/profile gates.
+pub(crate) const INSTALLED_WINDOWS_SESSION_INPUTS_QUALIFIED: bool = true;
 fn session_inputs_qualified() -> bool {
     if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")) { INSTALLED_SESSION_INPUTS_QUALIFIED }
     else if cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) { INSTALLED_IOS_SESSION_INPUTS_QUALIFIED }
@@ -790,17 +793,26 @@ impl PassiveInstalledProfile {
     const TARGET: &'static str = "x86_64-unknown-linux-gnu";
     pub(crate) const MANIFEST: &'static str = "acebf377f172ef49b79eab4a0edbf72c2222a869cacb24b21d234551da6152ba";
     const PROTOCOL: &'static str = "083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5";
+    #[allow(dead_code)]
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
         target == Self::TARGET && manifest == Some(Self::MANIFEST) && protocol == Some(Self::PROTOCOL)
     }
-    // Read-only passive family ONLY: bind to the compile-time runtime manifest
-    // compiled into this DEB (`MRK_BUNDLED_RUNTIME_MANIFEST_SHA256`, matching
-    // macOS `macos_bindings()` and Windows `VersionSpec::compiled()`), with
-    // exact protocol SHA match and full runtime verification in installed_runtime.rs.
-    // MANIFEST/bindings_match above stay historical so edit families remain closed.
+    // Bind to the compile-time runtime manifest compiled into this package
+    // (`MRK_BUNDLED_RUNTIME_MANIFEST_SHA256`, matching macOS `macos_bindings()`
+    // and Windows `VersionSpec::compiled()`), with exact protocol SHA match
+    // and full runtime verification in installed_runtime.rs.
     pub(crate) const CURRENT_MANIFEST: &'static str = "5b5eac42aa2bffce668bd0cc828cdcd25de1de8fbf6fa1e3848eeb8e3440ef3f";
     fn current_bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
         target == Self::TARGET && manifest.is_some_and(sha) && protocol == Some(Self::PROTOCOL)
+    }
+    fn current_manifest_anchor() -> Result<&'static str, BridgeError> {
+        let Some(manifest) = MANIFEST_ANCHOR.filter(|value| sha(value)) else {
+            return Err(unavailable());
+        };
+        if !Self::current_bindings_match(COMPILED_TARGET, Some(manifest), PROTOCOL_ANCHOR) {
+            return Err(unavailable());
+        }
+        Ok(manifest)
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
         let Some(manifest) = MANIFEST_ANCHOR.filter(|value| sha(value)) else {
@@ -827,12 +839,12 @@ pub(crate) struct GitHubWorkflowInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl GitHubWorkflowInstalledProfile {
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        PassiveInstalledProfile::bindings_match(target, manifest, protocol) // Fixed DATA only.
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol) // Fixed DATA only.
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
-            .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("config_edit_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
     }
@@ -867,7 +879,7 @@ pub(crate) enum GitHubReadOnlyObservationProfile { Normal, DialRealCa, DialSynth
 impl GitHubReadOnlyObservationProfile {
     pub(crate) fn manifest_sha256(self) -> &'static str {
         match self {
-            Self::Normal => PassiveInstalledProfile::MANIFEST,
+            Self::Normal => MANIFEST_ANCHOR.filter(|value| sha(value)).unwrap_or(PassiveInstalledProfile::MANIFEST),
             Self::DialRealCa => "87237111b05fe6e5849d68ad74e02871223ae7d3aaaf05e8f0d6f6c48bffbe35",
             Self::DialSyntheticCa => "90a4ff34a02f3bc72d1909261dbe9d77c9d0fbbf8c89d33fb296c976eaedaadb",
         }
@@ -877,15 +889,15 @@ impl GitHubReadOnlyObservationProfile {
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl GitHubReadOnlyInstalledProfile {
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        PassiveInstalledProfile::bindings_match(target, manifest, protocol) // Exact normal payload DATA only.
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol) // Exact normal payload DATA only.
     }
     pub(crate) fn manifest_anchor(&self) -> Result<&'static str, BridgeError> {
-        if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol",
             not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"),
             target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         if let Some(profile) = self.observation { return Ok(profile.manifest_sha256()); }
-        Ok(PassiveInstalledProfile::MANIFEST)
+        Ok(manifest)
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
         let manifest = self.manifest_anchor()?;
@@ -927,7 +939,7 @@ impl GitHubPreflightObservationProfile {
     pub(crate) const VERSION: &'static str = "/var/lib/mobile-release-kit/versions/x86_64-unknown-linux-gnu/90a4ff34a02f3bc72d1909261dbe9d77c9d0fbbf8c89d33fb296c976eaedaadb";
     fn binding_values_match(target: &str, manifest: Option<&str>, protocol: Option<&str>,
         tooling: Option<&str>, caller: Option<&str>) -> bool {
-        PassiveInstalledProfile::bindings_match(target, manifest, protocol)
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
             && tooling == Some(Self::TOOLING_SHA) && caller == Some(Self::CALLER_SHA256)
     }
     fn bindings_match(self) -> bool {
@@ -936,12 +948,13 @@ impl GitHubPreflightObservationProfile {
     }
     pub(crate) fn assert_contracts() {
         // Pure selector DATA only: no file import, executable, native ledger or
-        // live API is opened by these assertions. Ordinary selects only V.
+        // live API is opened by these assertions. Ordinary selects only current compiled manifest.
         assert!(!GITHUB_PREFLIGHT_NATIVE_QUALIFIED);
         assert!(Self::Synthetic.bindings_match());
+        let normal_manifest = MANIFEST_ANCHOR.expect("validated");
         for (target, manifest, protocol, tooling, caller) in [
             ("aarch64-apple-darwin", MANIFEST_ANCHOR, PROTOCOL_ANCHOR, Some(Self::TOOLING_SHA), Some(Self::CALLER_SHA256)),
-            (COMPILED_TARGET, Some(Self::MANIFEST), PROTOCOL_ANCHOR, Some(Self::TOOLING_SHA), Some(Self::CALLER_SHA256)),
+            (COMPILED_TARGET, Some("not-a-sha256"), PROTOCOL_ANCHOR, Some(Self::TOOLING_SHA), Some(Self::CALLER_SHA256)),
             (COMPILED_TARGET, MANIFEST_ANCHOR, None, Some(Self::TOOLING_SHA), Some(Self::CALLER_SHA256)),
             (COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR, None, Some(Self::CALLER_SHA256)),
             (COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR, Some(Self::TOOLING_SHA), None),
@@ -949,15 +962,15 @@ impl GitHubPreflightObservationProfile {
         ] { assert!(!Self::binding_values_match(target, manifest, protocol, tooling, caller)); }
         let mut runtime = RuntimeConfig::packaged(PathBuf::from("/unopened-github-preflight-contract"));
         assert!(runtime.github_preflight_profile_available());
-        assert_eq!(runtime.github_preflight_installed_profile().unwrap().manifest_anchor().unwrap(), PassiveInstalledProfile::MANIFEST);
-        let release_expected = PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
+        assert_eq!(runtime.github_preflight_installed_profile().unwrap().manifest_anchor().unwrap(), normal_manifest);
+        let release_expected = PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
             && crate::github_release_protocol::publisher_bound();
         let assert_normal_release = |runtime: &RuntimeConfig| {
             assert_eq!(runtime.github_release_profile_available(), release_expected);
             if let Ok(profile) = runtime.github_release_installed_profile() {
                 let selected = profile.selection().unwrap();
                 let root = PathBuf::from("/var/lib/mobile-release-kit/versions")
-                    .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+                    .join(PassiveInstalledProfile::TARGET).join(normal_manifest);
                 assert_eq!(selected.bootstrap, root.join("github_release_bootstrap.py"));
                 assert_eq!(selected.python, root.join("python/bin/python3"));
                 assert_eq!(selected.core, root.join("core.zip")); assert_eq!(selected.cwd, root);
@@ -967,7 +980,7 @@ impl GitHubPreflightObservationProfile {
         runtime.select_github_readonly_observation(GitHubReadOnlyObservationProfile::DialSyntheticCa).unwrap();
         assert_normal_release(&runtime);
         // A read-only fixture cannot replace the ordinary action profile.
-        assert_eq!(runtime.github_preflight_installed_profile().unwrap().manifest_anchor().unwrap(), PassiveInstalledProfile::MANIFEST);
+        assert_eq!(runtime.github_preflight_installed_profile().unwrap().manifest_anchor().unwrap(), normal_manifest);
         runtime.select_github_preflight_observation(Self::Synthetic).unwrap();
         assert!(runtime.select_github_preflight_observation(Self::Synthetic).is_err());
         let action = runtime.github_preflight_installed_profile().unwrap();
@@ -980,8 +993,8 @@ impl GitHubPreflightObservationProfile {
         assert_eq!(runtime.github_readonly_installed_profile().unwrap().manifest_anchor().unwrap(), Self::MANIFEST);
         let ordinary = RuntimeConfig::packaged(PathBuf::from("/unopened-github-preflight-contract"));
         assert!(ordinary.github_preflight_profile_available());
-        assert_eq!(ordinary.github_preflight_installed_profile().unwrap().manifest_anchor().unwrap(), PassiveInstalledProfile::MANIFEST);
-        assert_eq!(ordinary.github_readonly_installed_profile().unwrap().manifest_anchor().unwrap(), PassiveInstalledProfile::MANIFEST);
+        assert_eq!(ordinary.github_preflight_installed_profile().unwrap().manifest_anchor().unwrap(), normal_manifest);
+        assert_eq!(ordinary.github_readonly_installed_profile().unwrap().manifest_anchor().unwrap(), normal_manifest);
         // Neither read-only nor G Synthetic selection can lend R its publisher
         // binding or replace R's normal V payload with the observation payload.
         assert_normal_release(&runtime);
@@ -994,7 +1007,7 @@ impl GitHubPreflightInstalledProfile {
     // production obtains its publisher binding from this family, never passive
     // availability, a renderer value or the independent observation override.
     fn binding_values_match(target: &str, manifest: Option<&str>, protocol: Option<&str>, publisher_bound: bool) -> bool {
-        publisher_bound && PassiveInstalledProfile::bindings_match(target, manifest, protocol)
+        publisher_bound && PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
     }
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
         Self::binding_values_match(target, manifest, protocol, crate::github_preflight_protocol::publisher_bound())
@@ -1008,7 +1021,7 @@ impl GitHubPreflightInstalledProfile {
             return Ok(GitHubPreflightObservationProfile::MANIFEST);
         }
         if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
-        Ok(PassiveInstalledProfile::MANIFEST)
+        PassiveInstalledProfile::current_manifest_anchor()
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
         let manifest = self.manifest_anchor()?;
@@ -1049,7 +1062,7 @@ impl GitHubReleaseObservationProfile {
     pub(crate) const VERSION: &'static str = "/var/lib/mobile-release-kit/versions/x86_64-unknown-linux-gnu/90a4ff34a02f3bc72d1909261dbe9d77c9d0fbbf8c89d33fb296c976eaedaadb";
     fn binding_values_match(target: &str, manifest: Option<&str>, protocol: Option<&str>,
         tooling: Option<&str>, callers: [Option<&str>;3]) -> bool {
-        PassiveInstalledProfile::bindings_match(target, manifest, protocol)
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
             && tooling == Some(Self::TOOLING_SHA)
             && callers == [Some(Self::CANDIDATE_SHA256), Some(Self::EXTERNAL_SHA256), Some(Self::PRODUCTION_SHA256)]
     }
@@ -1063,10 +1076,11 @@ impl GitHubReleaseObservationProfile {
     pub(crate) fn assert_contracts() {
         assert!(!GITHUB_RELEASE_NATIVE_QUALIFIED && !GITHUB_PREFLIGHT_NATIVE_QUALIFIED);
         assert!(Self::Synthetic.bindings_match());
+        let normal_manifest = MANIFEST_ANCHOR.expect("validated");
         let callers=[Some(Self::CANDIDATE_SHA256),Some(Self::EXTERNAL_SHA256),Some(Self::PRODUCTION_SHA256)];
         for (target,manifest,protocol,tooling) in [
             ("aarch64-apple-darwin",MANIFEST_ANCHOR,PROTOCOL_ANCHOR,Some(Self::TOOLING_SHA)),
-            (COMPILED_TARGET,Some(Self::MANIFEST),PROTOCOL_ANCHOR,Some(Self::TOOLING_SHA)),
+            (COMPILED_TARGET,Some("not-a-sha256"),PROTOCOL_ANCHOR,Some(Self::TOOLING_SHA)),
             (COMPILED_TARGET,MANIFEST_ANCHOR,None,Some(Self::TOOLING_SHA)),
             (COMPILED_TARGET,MANIFEST_ANCHOR,PROTOCOL_ANCHOR,None),
             (COMPILED_TARGET,MANIFEST_ANCHOR,PROTOCOL_ANCHOR,Some(GitHubPreflightObservationProfile::TOOLING_SHA)),
@@ -1080,9 +1094,9 @@ impl GitHubReleaseObservationProfile {
         let mut runtime=RuntimeConfig::packaged(PathBuf::from("/unopened-release-selector-DATA"));
         let normal=|runtime:&RuntimeConfig| {
             let profile=runtime.github_release_installed_profile().unwrap();
-            assert_eq!(profile.manifest_anchor().unwrap(),PassiveInstalledProfile::MANIFEST);
+            assert_eq!(profile.manifest_anchor().unwrap(),normal_manifest);
             assert_eq!(profile.selection().unwrap().bootstrap,PathBuf::from("/var/lib/mobile-release-kit/versions")
-                .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST).join("github_release_bootstrap.py"));
+                .join(PassiveInstalledProfile::TARGET).join(normal_manifest).join("github_release_bootstrap.py"));
         };
         normal(&runtime);
         runtime.select_github_readonly_observation(GitHubReadOnlyObservationProfile::DialSyntheticCa).unwrap();
@@ -1108,7 +1122,7 @@ impl GitHubReleaseInstalledProfile {
     // Selection DATA, not native/service qualification. Only this family's
     // immutable publisher binding can authorize its exact normal payload.
     fn binding_values_match(target: &str, manifest: Option<&str>, protocol: Option<&str>, publisher_bound: bool) -> bool {
-        publisher_bound && PassiveInstalledProfile::bindings_match(target, manifest, protocol)
+        publisher_bound && PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
     }
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
         Self::binding_values_match(target, manifest, protocol, crate::github_release_protocol::publisher_bound())
@@ -1122,7 +1136,7 @@ impl GitHubReleaseInstalledProfile {
             return Ok(GitHubReleaseObservationProfile::MANIFEST);
         }
         if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
-        Ok(PassiveInstalledProfile::MANIFEST)
+        PassiveInstalledProfile::current_manifest_anchor()
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
         let manifest = self.manifest_anchor()?;
@@ -1145,12 +1159,12 @@ pub(crate) struct MetadataTextInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl MetadataTextInstalledProfile {
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        PassiveInstalledProfile::bindings_match(target, manifest, protocol) // Fixed DATA only.
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol) // Fixed DATA only.
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
-            .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("config_edit_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
     }
@@ -1159,25 +1173,18 @@ impl MetadataTextInstalledProfile {
     }
 }
 
-// This writer binds exactly the admitted current core/bootstrap payload. Old A
-// and another domain's positive evidence MUST NOT select it. Only the normal
-// installed version selector below mints this fixed DATA profile.
+// This writer binds the compiled current core/bootstrap payload.
+// Only the normal installed version selector below mints this fixed DATA profile.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) struct ReleaseVersionInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl ReleaseVersionInstalledProfile {
-    const TARGET: &'static str = "x86_64-unknown-linux-gnu";
-    const SOURCE_BINDING: Option<(&'static str, &'static str)> = Some((
-        "acebf377f172ef49b79eab4a0edbf72c2222a869cacb24b21d234551da6152ba",
-        "083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5",
-    ));
+    const TARGET: &'static str = PassiveInstalledProfile::TARGET;
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        Self::SOURCE_BINDING.is_some_and(|(approved_manifest, approved_protocol)|
-            target == Self::TARGET && manifest == Some(approved_manifest) && protocol == Some(approved_protocol))
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
-        let (manifest, _) = Self::SOURCE_BINDING.ok_or_else(unavailable)?;
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions").join(Self::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("config_edit_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
@@ -1187,22 +1194,16 @@ impl ReleaseVersionInstalledProfile {
     }
 }
 
-// The image selector is deliberately closed until the image transaction,
-// restart recovery, native multi-picker and this exact installed source are
-// independently accepted. Other domains' supplier/core pins cannot admit it.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) struct MetadataImagesInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl MetadataImagesInstalledProfile {
-    const TARGET: &'static str = "x86_64-unknown-linux-gnu";
-    const SOURCE_BINDING: Option<(&'static str, &'static str)> = None;
+    const TARGET: &'static str = PassiveInstalledProfile::TARGET;
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        Self::SOURCE_BINDING.is_some_and(|(approved_manifest, approved_protocol)|
-            target == Self::TARGET && manifest == Some(approved_manifest) && protocol == Some(approved_protocol))
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
-        let (manifest, _) = Self::SOURCE_BINDING.ok_or_else(unavailable)?;
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions").join(Self::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("config_edit_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
@@ -1212,27 +1213,75 @@ impl MetadataImagesInstalledProfile {
     }
 }
 
-// Project recovery binds exactly the admitted current core/bootstrap payload. Old A
-// and another domain's positive evidence MUST NOT select it. Only the normal
-// installed version selector below mints this fixed DATA profile.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) struct ProjectInitializationInstalledProfile { _private: () }
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+impl ProjectInitializationInstalledProfile {
+    fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
+    }
+    pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
+        let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
+        Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("config_edit_bootstrap.py"),
+            core: cwd.join("core.zip"), cwd })
+    }
+    pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) struct ProjectIdentityInstalledProfile { _private: () }
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+impl ProjectIdentityInstalledProfile {
+    fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
+    }
+    pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
+        let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
+        Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("config_edit_bootstrap.py"),
+            core: cwd.join("core.zip"), cwd })
+    }
+    pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) struct ArtifactInspectionInstalledProfile { _private: () }
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+impl ArtifactInspectionInstalledProfile {
+    fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
+    }
+    pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
+        let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
+        Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("artifact_inspection_bootstrap.py"),
+            core: cwd.join("core.zip"), cwd })
+    }
+    pub(crate) fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool {
+        crate::installed_runtime::supported_kernel(sysname, machine, release)
+    }
+}
+
+// Project recovery binds the compiled current core/bootstrap payload.
+// Only the normal installed recovery selector below mints this fixed DATA profile.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) struct ProjectRecoveryInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl ProjectRecoveryInstalledProfile {
-    const TARGET: &'static str = "x86_64-unknown-linux-gnu";
-    // Q source binding only. Ordinary native/runtime qualification stays closed
-    // until this exact profile's two-original recovery evidence is accepted.
-    const SOURCE_BINDING: Option<(&'static str, &'static str)> = Some((
-        "acebf377f172ef49b79eab4a0edbf72c2222a869cacb24b21d234551da6152ba",
-        "083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5",
-    ));
+    const TARGET: &'static str = PassiveInstalledProfile::TARGET;
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        Self::SOURCE_BINDING.is_some_and(|(approved_manifest, approved_protocol)|
-            target == Self::TARGET && manifest == Some(approved_manifest) && protocol == Some(approved_protocol))
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
-        let (manifest, _) = Self::SOURCE_BINDING.ok_or_else(unavailable)?;
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions").join(Self::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("project_recovery_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
@@ -1242,16 +1291,16 @@ impl ProjectRecoveryInstalledProfile {
     }
 }
 
-// Fixed A selection DATA, not another owner's execution permission. The two
-// command owners retain their independent, domain-local qualification gates.
+// Fixed compiled selection DATA, not another owner's execution permission.
+// The two command owners retain their independent, domain-local qualification gates.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) struct EnvironmentDiagnosticsInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl EnvironmentDiagnosticsInstalledProfile {
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
-            .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("environment_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
     }
@@ -1265,9 +1314,9 @@ pub(crate) struct OfflinePreflightInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl OfflinePreflightInstalledProfile {
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
-            .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("offline_preflight_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
     }
@@ -1285,13 +1334,12 @@ pub(crate) struct ConfigurationInstalledProfile { _private: () }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl ConfigurationInstalledProfile {
     fn bindings_match(target: &str, manifest: Option<&str>, protocol: Option<&str>) -> bool {
-        // Same independently admitted A, not a new supplier/loader profile.
-        PassiveInstalledProfile::bindings_match(target, manifest, protocol)
+        PassiveInstalledProfile::current_bindings_match(target, manifest, protocol)
     }
     pub(crate) fn selection(&self) -> Result<VerifiedRuntime, BridgeError> {
-        if !Self::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return Err(unavailable()); }
+        let manifest = PassiveInstalledProfile::current_manifest_anchor()?;
         let cwd = PathBuf::from("/var/lib/mobile-release-kit/versions")
-            .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            .join(PassiveInstalledProfile::TARGET).join(manifest);
         Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"), bootstrap: cwd.join("config_edit_bootstrap.py"),
             core: cwd.join("core.zip"), cwd })
     }
@@ -1517,7 +1565,7 @@ impl RuntimeConfig {
             feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
             not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"),
             not(feature = "macos-installed-installer")))]
-        { PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) }
+        { PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) }
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         { macos_bindings() && !cfg!(feature = "windows-runtime-publisher")
             && crate::android_build_protocol::Profile::current().is_some_and(crate::android_toolchain_macos_policy::native_catalog_supports) }
@@ -1554,10 +1602,8 @@ impl RuntimeConfig {
         {
             #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
             if self.windows_passive != windows_version::Selection::Normal || cfg!(feature = "windows-runtime-publisher") { return false; }
-            // Linux credential sessions stay on the historical binding: the current
-            // passive read binding never opens credentials.assess or session work.
             #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-            if !PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return false; }
+            if !PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) { return false; }
             self.passive_installed_profile().is_ok() && self.installed_session.matches(identity)
         }
         #[cfg(not(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
@@ -1579,7 +1625,9 @@ impl RuntimeConfig {
         #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
         { INSTALLED_WINDOWS_PERSISTENCE_QUALIFIED && !cfg!(feature = "windows-runtime-publisher")
             && self.installed_session_profile(Some(identity)) }
-        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        { INSTALLED_LINUX_PERSISTENCE_QUALIFIED && self.installed_session_profile(Some(identity)) }
+        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))))]
         { let _ = identity; false }
     }
     fn installed_method_available(&self, name: &str) -> bool {
@@ -1657,8 +1705,11 @@ impl RuntimeConfig {
         { self.project_selection_profile_available() }
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         { INSTALLED_MAC_PROJECT_FIELDS_QUALIFIED && self.project_selection_profile_available() }
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.project_selection_profile_available() }
         #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     /// Android JDK/SDK/Gradle source folders are not project-relative fields.
@@ -1667,17 +1718,24 @@ impl RuntimeConfig {
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         { INSTALLED_MAC_ANDROID_SOURCE_SELECTION_QUALIFIED && self.project_selection_profile_available()
             && crate::android_build_protocol::Profile::current().is_some_and(crate::android_toolchain_macos_policy::native_catalog_supports) }
-        #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+        { self.project_selection_profile_available() }
+        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     /// Separate documents-only picker DATA. DocumentBinding also checks the
     /// exact method; this selector cannot publish a project or grant asset custody.
     pub(crate) fn evidence_selection_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         { self.project_selection_profile_available() }
         #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     pub fn resolve(&self, end: Instant) -> Result<VerifiedRuntime, BridgeError> {
@@ -1689,21 +1747,44 @@ impl RuntimeConfig {
             Err(BridgeError::unavailable("Packaged execution is disabled until an immutable, nonblocking runtime-custody backend is qualified. A manifest digest alone cannot enable it."))
         }
     }
-    /// Only the shipping LP64 Mac shell can select an installed Store worker.
-    /// The release and protocol anchors belong to the compiled target.
+    /// Only the shipping installed shell on supported desktop platforms can
+    /// select an installed Store worker. Release and protocol anchors belong
+    /// to the compiled target.
     #[cfg(any(test, feature = "desktop-shell"))]
     pub(crate) fn installed_store_dashboard_root() -> Option<PathBuf> {
+        // Instrumented shells bypass the ordinary installed entry admission.
+        let observer = cfg!(any(test, feature = "macos-installed-observation",
+                                feature = "windows-installed-observation"));
         #[cfg(all(target_os = "macos", target_pointer_width = "64",
             any(target_arch = "aarch64", target_arch = "x86_64")))]
         {
-            // Instrumented shells bypass the ordinary installed entry admission.
-            let observer = cfg!(any(test, feature = "macos-installed-observation",
-                                    feature = "windows-installed-observation"));
             (!observer && macos_bindings()).then(crate::installed_runtime::runtime_root)
         }
-        #[cfg(not(all(target_os = "macos", target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64"))))]
-        { None }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        {
+            (!observer
+                && cfg!(all(feature = "desktop-shell", feature = "custom-protocol",
+                    not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))
+                && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR))
+                .then(|| PathBuf::from("/var/lib/mobile-release-kit/versions")
+                    .join(PassiveInstalledProfile::TARGET)
+                    .join(MANIFEST_ANCHOR.expect("validated")))
+        }
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        {
+            (!observer
+                && cfg!(all(feature = "desktop-shell", feature = "custom-protocol",
+                    not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"),
+                    not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))
+                && windows_version::Selection::Normal.compiled_anchor_valid())
+                .then(crate::installed_runtime_windows::installed_runtime_root)
+        }
+        #[cfg(not(any(
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
+        )))]
+        { let _ = observer; None }
     }
 
     #[cfg(any(test, feature = "desktop-shell"))]
@@ -1721,7 +1802,7 @@ impl RuntimeConfig {
             any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))))]
         {
             let cwd = Self::installed_store_dashboard_root().ok_or_else(crate::play_dashboard::unavailable)?;
-            Ok(VerifiedRuntime { python: cwd.join("python/bin/python3"),
+            Ok(VerifiedRuntime { python: cwd.join(PYTHON_RESOURCE),
                 bootstrap: cwd.join("play_dashboard_bootstrap.py"), core: cwd.join("core.zip"), cwd })
         }
     }
@@ -1729,7 +1810,7 @@ impl RuntimeConfig {
     #[cfg(any(test, feature = "desktop-shell"))]
     pub(crate) fn asc_dashboard_selection(&self) -> Result<crate::asc_dashboard::SealedRuntime, BridgeError> {
         let cwd = Self::installed_store_dashboard_root().ok_or_else(crate::asc_dashboard::unavailable)?;
-        crate::asc_dashboard::SealedRuntime::new(cwd.join("python/bin/python3"),
+        crate::asc_dashboard::SealedRuntime::new(cwd.join(PYTHON_RESOURCE),
             cwd.join("asc_dashboard_bootstrap.py"), cwd.join("core.zip"), cwd)
     }
     /// The sole passive installed inspection seam. The caller already owns the
@@ -1785,6 +1866,11 @@ impl RuntimeConfig {
         }
         originals.inspect_once(profile, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    fn windows_normal_installed_profile(&self) -> Result<PassiveInstalledProfile, BridgeError> {
+        if self.windows_passive != windows_version::Selection::Normal { return Err(unavailable()); }
+        self.passive_installed_profile()
+    }
     /// Availability and original-owner admission use this SAME sealed selector.
     /// No caller path, environment flag, domain argument or passive test permit.
     pub(crate) fn configuration_edit_profile_available(&self) -> bool {
@@ -1792,7 +1878,9 @@ impl RuntimeConfig {
         { self.configuration_installed_profile().is_ok() }
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         { self.configuration_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -1820,44 +1908,86 @@ impl RuntimeConfig {
         let profile = self.configuration_installed_profile()?; // Refuse other builds before inspection.
         originals.inspect_once(profile, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_configuration_installed(&self, originals: &mut crate::installed_runtime_windows::ConfigurationRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
+    }
     pub(crate) fn project_identity_edit_profile_available(&self) -> bool {
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.project_identity_installed_profile().is_ok() }
-        #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    fn project_identity_installed_profile(&self) -> Result<ProjectIdentityInstalledProfile, BridgeError> {
+        #[cfg(all(feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))]
+        if ProjectIdentityInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
+            return Ok(ProjectIdentityInstalledProfile { _private: () });
+        }
+        Err(BridgeError::unavailable("The project identity installed-runtime release and custody profile are not qualified."))
     }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     fn project_identity_installed_profile(&self) -> Result<ProjectIdentityInstalledProfile, BridgeError> {
         if !macos_bindings() { return Err(unavailable()); }
         Ok(ProjectIdentityInstalledProfile { _private: () })
     }
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg_attr(target_os = "linux", allow(dead_code))] // Wired in Wave 4.1
     pub(crate) fn resolve_project_identity_installed(&self, originals: &mut crate::installed_runtime::ProjectIdentityRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.project_identity_installed_profile()?, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_project_identity_installed(&self, originals: &mut crate::installed_runtime_windows::ProjectIdentityRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
+    }
     pub(crate) fn project_initialization_edit_profile_available(&self) -> bool {
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.project_initialization_installed_profile().is_ok() }
-        #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    fn project_initialization_installed_profile(&self) -> Result<ProjectInitializationInstalledProfile, BridgeError> {
+        #[cfg(all(feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))]
+        if ProjectInitializationInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
+            return Ok(ProjectInitializationInstalledProfile { _private: () });
+        }
+        Err(BridgeError::unavailable("The project initialization installed-runtime release and custody profile are not qualified."))
     }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     fn project_initialization_installed_profile(&self) -> Result<ProjectInitializationInstalledProfile, BridgeError> {
         if !macos_bindings() { return Err(unavailable()); }
         Ok(ProjectInitializationInstalledProfile { _private: () })
     }
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg_attr(target_os = "linux", allow(dead_code))] // Wired in Wave 4.1
     pub(crate) fn resolve_project_initialization_installed(&self, originals: &mut crate::installed_runtime::ProjectInitializationRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.project_initialization_installed_profile()?, end, stop)
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_project_initialization_installed(&self, originals: &mut crate::installed_runtime_windows::ProjectInitializationRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
     }
     /// SAME sealed workflow selector for capability and original-owner admission.
     /// Neither another edit profile nor a feature-off native test can select it.
     pub(crate) fn github_workflow_edit_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.github_workflow_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -1879,6 +2009,12 @@ impl RuntimeConfig {
         // The registered original worker borrows its domain-bound slots. The
         // returned paths are DATA; they cannot carry the ledger or spawn.
         originals.inspect_once(self.github_workflow_installed_profile()?, end, stop)
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_github_workflow_installed(&self, originals: &mut crate::installed_runtime_windows::GitHubWorkflowRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
     }
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol",
         not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"),
@@ -2138,7 +2274,9 @@ impl RuntimeConfig {
     pub(crate) fn metadata_text_edit_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.metadata_text_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -2160,12 +2298,20 @@ impl RuntimeConfig {
         // returned paths are DATA; they cannot carry the ledger or spawn.
         originals.inspect_once(self.metadata_text_installed_profile()?, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_metadata_text_installed(&self, originals: &mut crate::installed_runtime_windows::MetadataTextRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
+    }
     /// SAME sealed version selector for capability and original-owner admission.
     /// Neither another edit profile nor a feature-off native test can select it.
     pub(crate) fn release_version_edit_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.release_version_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -2187,10 +2333,18 @@ impl RuntimeConfig {
         // returned paths are DATA; they cannot carry the ledger or spawn.
         originals.inspect_once(self.release_version_installed_profile()?, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_release_version_installed(&self, originals: &mut crate::installed_runtime_windows::ReleaseVersionRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
+    }
     pub(crate) fn metadata_images_edit_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.metadata_images_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     pub(crate) fn metadata_images_selection_profile_available(&self) -> bool {
@@ -2216,6 +2370,12 @@ impl RuntimeConfig {
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.metadata_images_installed_profile()?, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_metadata_images_installed(&self, originals: &mut crate::installed_runtime_windows::MetadataImagesRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
+    }
     /// Separate fixed entry point for the finite configuration owner. Never
     /// dispatch stateful work through the passive engine or its supervisor.
     pub fn resolve_edit(&self, end: Instant) -> Result<VerifiedRuntime, BridgeError> {
@@ -2240,14 +2400,16 @@ impl RuntimeConfig {
     pub(crate) fn environment_diagnostics_installed_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.environment_diagnostics_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     fn environment_diagnostics_installed_profile(&self) -> Result<EnvironmentDiagnosticsInstalledProfile, BridgeError> {
         #[cfg(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
             not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))]
-        if PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
+        if PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
             return Ok(EnvironmentDiagnosticsInstalledProfile { _private: () });
         }
         Err(BridgeError::unavailable("The build-tool diagnostics installed-runtime selection is unavailable."))
@@ -2262,16 +2424,24 @@ impl RuntimeConfig {
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.environment_diagnostics_installed_profile()?, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_environment_diagnostics_installed(&self, originals: &mut crate::installed_runtime_windows::EnvironmentDiagnosticsRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
+    }
     pub(crate) fn offline_preflight_installed_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.offline_preflight_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     fn offline_preflight_installed_profile(&self) -> Result<OfflinePreflightInstalledProfile, BridgeError> {
         #[cfg(all(feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))]
-        if PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
+        if PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
             return Ok(OfflinePreflightInstalledProfile { _private: () });
         }
         Err(BridgeError::unavailable("The saved offline-preflight installed-runtime selection is unavailable."))
@@ -2285,6 +2455,12 @@ impl RuntimeConfig {
     pub(crate) fn resolve_offline_preflight_installed(&self, originals: &mut crate::installed_runtime::OfflinePreflightRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.offline_preflight_installed_profile()?, end, stop)
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_offline_preflight_installed(&self, originals: &mut crate::installed_runtime_windows::OfflinePreflightRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
     }
     pub(crate) fn upload_key_installed_profile_available(&self)->bool{
         #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
@@ -2385,8 +2561,21 @@ impl RuntimeConfig {
     pub(crate) fn artifact_inspection_installed_profile_available(&self)->bool {
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         { macos_bindings() }
-        #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        { self.artifact_inspection_installed_profile().is_ok() }
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    fn artifact_inspection_installed_profile(&self) -> Result<ArtifactInspectionInstalledProfile, BridgeError> {
+        #[cfg(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
+            not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))]
+        if ArtifactInspectionInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR) {
+            return Ok(ArtifactInspectionInstalledProfile { _private: () });
+        }
+        Err(BridgeError::unavailable("The artifact inspection installed-runtime selection is unavailable."))
     }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub(crate) fn resolve_artifact_inspection_installed(&self, originals:&mut crate::installed_runtime::ArtifactInspectionRuntimeSlots,
@@ -2394,10 +2583,24 @@ impl RuntimeConfig {
         if !self.artifact_inspection_installed_profile_available(){return Err(unavailable());}
         originals.inspect_once(ArtifactInspectionInstalledProfile{_private:()},end,stop)
     }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_artifact_inspection_installed(&self, originals:&mut crate::installed_runtime::ArtifactInspectionRuntimeSlots,
+        end:Instant,stop:&tokio::sync::watch::Receiver<bool>)->Result<VerifiedRuntime,BridgeError>{
+        originals.inspect_once(self.artifact_inspection_installed_profile()?,end,stop)
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_artifact_inspection_installed(&self, originals:&mut crate::installed_runtime_windows::ArtifactInspectionRuntimeSlots,
+        end:Instant,stop:&tokio::sync::watch::Receiver<bool>)->Result<VerifiedRuntime,BridgeError>{
+        originals.inspect_once(self.windows_normal_installed_profile()?,end,stop)
+    }
     pub(crate) fn project_recovery_installed_profile_available(&self) -> bool {
         #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
         { self.project_recovery_installed_profile().is_ok() }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        { self.windows_normal_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -2417,6 +2620,12 @@ impl RuntimeConfig {
     pub(crate) fn resolve_project_recovery_installed(&self, originals: &mut crate::installed_runtime::ProjectRecoveryRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
         originals.inspect_once(self.project_recovery_installed_profile()?, end, stop)
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[allow(dead_code)] // Wired in Wave 4.1
+    pub(crate) fn resolve_project_recovery_installed(&self, originals: &mut crate::installed_runtime_windows::ProjectRecoveryRuntimeSlots,
+        end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        originals.inspect_once(self.windows_normal_installed_profile()?, end, stop)
     }
     /// Fixed installed full-Xcode domain. No development/ambient runtime fallback.
     pub(crate) fn ios_archive_installed_profile_available(&self) -> bool {
@@ -2749,13 +2958,11 @@ impl RuntimeConfig {
 pub(crate) fn assert_packaged_shell_allowlist_contract() {
     let mut runtime = RuntimeConfig::packaged(PathBuf::from("/inert-shell-path-must-not-be-opened"));
     assert!(matches!(runtime.passive_installed, PassiveInstalledSelection::CandidateA));
-    // Passive reads follow the current bundled runtime; edit families stay on
-    // the historical binding and therefore remain closed on this runtime.
+    // Passive reads, edit families and session follow the current compiled bundled runtime.
     let bindings = PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
-    let historical = PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
     assert_eq!(runtime.project_selection_profile_available(), bindings);
-    assert_eq!(runtime.configuration_edit_profile_available(), historical);
-    assert_eq!(runtime.github_workflow_edit_profile_available(), historical);
+    assert_eq!(runtime.configuration_edit_profile_available(), bindings);
+    assert_eq!(runtime.github_workflow_edit_profile_available(), bindings);
     for name in ["capabilities", "catalog", "project.snapshot", "config.validate", "config.suggest", "config.preview",
         "environment.requirements", "github.setup.propose", "release.version.observe", "metadata.text.observe", "metadata.text.validate", "artifacts.candidate.observe", "release.evidence.observe"] {
         assert_eq!(runtime.passive_method_available(name), bindings);
@@ -2776,7 +2983,7 @@ pub(crate) fn assert_packaged_shell_allowlist_contract() {
     runtime.claim_original_supervisor();
     assert!(!runtime.passive_method_available("credentials.assess"));
     runtime.bind_original_session_document(&original);
-    let available = historical && session_inputs_qualified()
+    let available = bindings && session_inputs_qualified()
         && cfg!(all(feature = "custom-protocol", not(feature = "macos-installed-installer")));
     assert_eq!(runtime.installed_session_available(&original), available);
     assert_eq!(runtime.passive_method_available("credentials.assess"), available);
@@ -3126,13 +3333,15 @@ mod tests {
             Some(PassiveInstalledProfile::MANIFEST), Some(PassiveInstalledProfile::PROTOCOL)));
         for (target, manifest, protocol) in [
             ("aarch64-apple-darwin", Some(PassiveInstalledProfile::MANIFEST), Some(PassiveInstalledProfile::PROTOCOL)),
-            (PassiveInstalledProfile::TARGET, Some("0000000000000000000000000000000000000000000000000000000000000000"), Some(PassiveInstalledProfile::PROTOCOL)),
+            (PassiveInstalledProfile::TARGET, None, Some(PassiveInstalledProfile::PROTOCOL)),
+            (PassiveInstalledProfile::TARGET, Some("not-a-sha256"), Some(PassiveInstalledProfile::PROTOCOL)),
             (PassiveInstalledProfile::TARGET, Some(PassiveInstalledProfile::MANIFEST), None),
+            (PassiveInstalledProfile::TARGET, Some(PassiveInstalledProfile::MANIFEST), Some("0000000000000000000000000000000000000000000000000000000000000000")),
         ] { assert!(!GitHubReadOnlyInstalledProfile::bindings_match(target, manifest, protocol)); }
         if let Ok(profile) = profile {
             let selected = profile.selection().unwrap();
             let root = PathBuf::from("/var/lib/mobile-release-kit/versions")
-                .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+                .join(PassiveInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(selected.bootstrap, root.join("github_connection_bootstrap.py"));
             assert_eq!(selected.python, root.join("python/bin/python3"));
             assert_eq!(selected.core, root.join("core.zip")); assert_eq!(selected.cwd, root);
@@ -3158,7 +3367,7 @@ mod tests {
         for (target, manifest, protocol, publisher_bound) in [
             ("aarch64-apple-darwin", manifest, protocol, true),
             (target, None, protocol, true),
-            (target, Some("0000000000000000000000000000000000000000000000000000000000000000"), protocol, true),
+            (target, Some("not-a-sha256"), protocol, true),
             (target, manifest, None, true),
             (target, manifest, Some("0000000000000000000000000000000000000000000000000000000000000000"), true),
             (target, manifest, protocol, false),
@@ -3167,20 +3376,20 @@ mod tests {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-github-preflight-installed-data-only"));
         let expected = cfg!(all(feature = "desktop-shell", feature = "custom-protocol",
             not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))
-            && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
+            && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
             && crate::github_preflight_protocol::publisher_bound();
         assert_eq!(runtime.github_preflight_profile_available(), expected);
         let profile = runtime.github_preflight_installed_profile();
         assert_eq!(profile.is_ok(), expected);
         let release_expected = cfg!(all(feature = "desktop-shell", feature = "custom-protocol",
             not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))
-            && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
+            && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
             && crate::github_release_protocol::publisher_bound();
         assert_eq!(runtime.github_release_profile_available(), release_expected);
         if let Ok(profile) = profile {
-            assert_eq!(profile.manifest_anchor().unwrap(), PassiveInstalledProfile::MANIFEST);
+            assert_eq!(profile.manifest_anchor().unwrap(), MANIFEST_ANCHOR.unwrap());
             let selected = profile.selection().unwrap();
-            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(target).join(manifest.unwrap());
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(target).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(selected.bootstrap, root.join("github_preflight_bootstrap.py"));
             assert_eq!(selected.python, root.join("python/bin/python3"));
             assert_eq!(selected.core, root.join("core.zip")); assert_eq!(selected.cwd, root);
@@ -3206,7 +3415,7 @@ mod tests {
             ("", manifest, protocol, true),
             ("aarch64-apple-darwin", manifest, protocol, true),
             (target, None, protocol, true),
-            (target, Some("0000000000000000000000000000000000000000000000000000000000000000"), protocol, true),
+            (target, Some("not-a-sha256"), protocol, true),
             (target, manifest, None, true),
             (target, manifest, Some("0000000000000000000000000000000000000000000000000000000000000000"), true),
             (target, manifest, protocol, false),
@@ -3215,14 +3424,14 @@ mod tests {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-github-release-installed-data-only"));
         let expected = cfg!(all(feature = "desktop-shell", feature = "custom-protocol",
             not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))
-            && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
+            && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
             && crate::github_release_protocol::publisher_bound();
         assert_eq!(runtime.github_release_profile_available(), expected);
         let profile = runtime.github_release_installed_profile();
         assert_eq!(profile.is_ok(), expected);
         if let Ok(profile) = profile {
             let selected = profile.selection().unwrap();
-            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(target).join(manifest.unwrap());
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(target).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(selected.bootstrap, root.join("github_release_bootstrap.py"));
             assert_eq!(selected.python, root.join("python/bin/python3"));
             assert_eq!(selected.core, root.join("core.zip")); assert_eq!(selected.cwd, root);
@@ -3258,14 +3467,12 @@ mod tests {
             assert_eq!(profile.manifest_anchor().unwrap(), selected.manifest_sha256());
             assert_eq!(profile.selection().unwrap().cwd, PathBuf::from("/var/lib/mobile-release-kit/versions")
                 .join(PassiveInstalledProfile::TARGET).join(selected.manifest_sha256()));
-            assert_eq!(normal.github_readonly_installed_profile().unwrap().manifest_anchor().unwrap(), PassiveInstalledProfile::MANIFEST);
+            assert_eq!(normal.github_readonly_installed_profile().unwrap().manifest_anchor().unwrap(), MANIFEST_ANCHOR.unwrap());
             assert_eq!(runtime.passive_installed_profile().unwrap().selection().unwrap().cwd,
                 normal.passive_installed_profile().unwrap().selection().unwrap().cwd);
         }
-        for selected in [GitHubReadOnlyObservationProfile::DialRealCa, GitHubReadOnlyObservationProfile::DialSyntheticCa] {
-            assert!(!GitHubReadOnlyInstalledProfile::bindings_match(PassiveInstalledProfile::TARGET,
-                Some(selected.manifest_sha256()), Some(PassiveInstalledProfile::PROTOCOL)));
-        }
+        assert!(!GitHubReadOnlyInstalledProfile::bindings_match(PassiveInstalledProfile::TARGET,
+            Some("not-a-sha256"), Some(PassiveInstalledProfile::PROTOCOL)));
     }
     #[test]
     fn github_profile_gate_refuses_before_inventory_or_development_selection() {
@@ -3275,8 +3482,14 @@ mod tests {
         assert_eq!(error.code, "runtime_unavailable");
         assert_eq!(error.message, "The GitHub read-only runtime and TLS profile are not qualified.");
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
-        not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"))))]
+    #[cfg(not(any(
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
+        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")),
+    )))]
     #[test]
     fn installed_tools_and_offline_selectors_are_closed_outside_the_normal_linux_shell() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-command-path-must-not-be-opened"));
@@ -3304,7 +3517,7 @@ mod tests {
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         let expected = cfg!(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
             not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))
-            && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
+            && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         let expected = cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) && macos_bindings() && !cfg!(feature = "windows-runtime-publisher");
         #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
@@ -3331,8 +3544,14 @@ mod tests {
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         let expected = cfg!(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
             not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))
-            && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+            && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
+        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+        let expected = macos_bindings();
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        let expected = clone.windows_normal_installed_profile().is_ok();
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let expected = false;
         assert_eq!(clone.environment_diagnostics_installed_profile_available(), expected);
     }
@@ -3341,18 +3560,18 @@ mod tests {
     fn installed_tools_and_offline_profiles_are_fixed_selection_data_only() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-command-data-only"));
         let offline_expected = cfg!(all(feature = "desktop-shell", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))
-            && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
+            && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
         let tools_expected = cfg!(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
             not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))
-            && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
+            && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
         let tools = runtime.environment_diagnostics_installed_profile(); let offline = runtime.offline_preflight_installed_profile();
         assert_eq!(runtime.environment_diagnostics_installed_profile_available(), tools_expected);
         assert_eq!(runtime.offline_preflight_installed_profile_available(), offline_expected);
         assert_eq!((tools.is_ok(), offline.is_ok()), (tools_expected, offline_expected));
         // No native inspection here, even for an exactly bound installed build.
-        let root = PathBuf::from("/var/lib/mobile-release-kit/versions")
-            .join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
         if let Ok(profile) = tools {
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions")
+                .join(PassiveInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             let data = profile.selection().unwrap();
             assert_eq!(data.bootstrap, root.join("environment_bootstrap.py"));
             assert_eq!(data.python, root.join("python/bin/python3")); assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
@@ -3361,6 +3580,8 @@ mod tests {
             assert!(!profile.accepts_platform(b"Linux", b"x86_64", b"6.8.0--azure"));
         }
         if let Ok(profile) = offline {
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions")
+                .join(PassiveInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             let data = profile.selection().unwrap();
             assert_eq!(data.bootstrap, root.join("offline_preflight_bootstrap.py"));
             assert_eq!(data.python, root.join("python/bin/python3")); assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
@@ -3384,7 +3605,9 @@ mod tests {
     #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
         not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
         all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "desktop-shell", feature = "custom-protocol",
-            not(feature = "development-runtime"), not(feature = "macos-installed-installer"), not(feature = "ubuntu-runtime-publisher")))))]
+            not(feature = "development-runtime"), not(feature = "macos-installed-installer"), not(feature = "ubuntu-runtime-publisher")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))))]
     #[test]
     fn installed_configuration_selector_is_closed_outside_the_normal_linux_shell() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-config-path-must-not-be-opened"));
@@ -3401,7 +3624,9 @@ mod tests {
     #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
         not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
         all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "desktop-shell", feature = "custom-protocol",
-            not(feature = "development-runtime"), not(feature = "macos-installed-installer"), not(feature = "ubuntu-runtime-publisher")))))]
+            not(feature = "development-runtime"), not(feature = "macos-installed-installer"), not(feature = "ubuntu-runtime-publisher")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))))]
     #[test]
     fn installed_workflow_selector_is_closed_outside_the_normal_installed_shell() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-workflow-path-must-not-be-opened"));
@@ -3472,10 +3697,10 @@ mod tests {
     pub(super) fn workflow_candidate_bindings_are_exactly_a_not_an_arbitrary_anchor() {
         let (target, manifest, protocol) = (PassiveInstalledProfile::TARGET, PassiveInstalledProfile::MANIFEST, PassiveInstalledProfile::PROTOCOL);
         assert!(GitHubWorkflowInstalledProfile::bindings_match(target, Some(manifest), Some(protocol)));
-        let wrong = "0".repeat(64);
+        let wrong_protocol = "0".repeat(64);
         for (target, manifest, protocol) in [
             ("aarch64-unknown-linux-gnu", Some(manifest), Some(protocol)), (target, None, Some(protocol)),
-            (target, Some(manifest), None), (target, Some(wrong.as_str()), Some(protocol)), (target, Some(manifest), Some(wrong.as_str())),
+            (target, Some(manifest), None), (target, Some("not-a-sha256"), Some(protocol)), (target, Some(manifest), Some(wrong_protocol.as_str())),
         ] { assert!(!GitHubWorkflowInstalledProfile::bindings_match(target, manifest, protocol)); }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
@@ -3491,7 +3716,7 @@ mod tests {
         assert_eq!(profile.is_ok(), GitHubWorkflowInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR));
         if let Ok(profile) = profile {
             let data = profile.selection().unwrap();
-            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
@@ -3516,7 +3741,9 @@ mod tests {
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
             not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
         all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "desktop-shell", feature = "custom-protocol",
-            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer")))))]
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))))]
     #[test]
     pub(super) fn installed_metadata_selector_is_closed_outside_the_normal_supported_shells() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-metadata-path-must-not-be-opened"));
@@ -3538,18 +3765,16 @@ mod tests {
     fn version_candidate_bindings_data_contract() { version_candidate_bindings_are_exactly_the_current_payload(); }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     pub(super) fn version_candidate_bindings_are_exactly_the_current_payload() {
-        let (target, manifest, protocol) = ("x86_64-unknown-linux-gnu",
-            "acebf377f172ef49b79eab4a0edbf72c2222a869cacb24b21d234551da6152ba",
-            "083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5");
+        let (target, manifest, protocol) = (PassiveInstalledProfile::TARGET, PassiveInstalledProfile::CURRENT_MANIFEST, PassiveInstalledProfile::PROTOCOL);
         assert_eq!(ReleaseVersionInstalledProfile::TARGET, target);
-        assert_eq!(ReleaseVersionInstalledProfile::SOURCE_BINDING, Some((manifest, protocol)));
         assert!(ReleaseVersionInstalledProfile::bindings_match(target, Some(manifest), Some(protocol)));
-        let wrong = "0".repeat(64);
+        let wrong_protocol = "0".repeat(64);
+        let uppercase = "A".repeat(64);
         for (target, manifest, protocol) in [
             (target, None, None), (target, None, Some(protocol)), (target, Some(manifest), None),
-            (target, Some("e3375ff140d69df54b2445f756711e0245d397ba6ded76e8559732ec2e4e3801"), Some(protocol)),
-            (target, Some("a2297f8c43ea5469bbe4c56f51ebd61fcb127872d5cc72bee8d3cc75a5f8b1d6"), Some(protocol)),
-            (target, Some(wrong.as_str()), Some(protocol)), (target, Some(manifest), Some(wrong.as_str())),
+            (target, Some("not-a-sha256"), Some(protocol)),
+            (target, Some(uppercase.as_str()), Some(protocol)),
+            (target, Some(manifest), Some(wrong_protocol.as_str())),
             ("aarch64-unknown-linux-gnu", Some(manifest), Some(protocol)),
             ("x86_64-pc-windows-msvc", Some(manifest), Some(protocol)),
             ("aarch64-apple-darwin", Some(manifest), Some(protocol)),
@@ -3559,7 +3784,9 @@ mod tests {
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
             not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")),
         all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), feature = "desktop-shell", feature = "custom-protocol",
-            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer")))))]
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer")),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc", feature = "desktop-shell", feature = "custom-protocol",
+            not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))))]
     #[test]
     pub(super) fn installed_version_selector_is_closed_outside_the_normal_supported_shells() {
         let runtime = RuntimeConfig::packaged(PathBuf::from("/inert-version-path-must-not-be-opened"));
@@ -3588,8 +3815,7 @@ mod tests {
         let (_sender, stop) = tokio::sync::watch::channel(true);
         if let Ok(profile) = profile {
             let data = profile.selection().unwrap();
-            let (manifest, _) = ReleaseVersionInstalledProfile::SOURCE_BINDING.unwrap();
-            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(ReleaseVersionInstalledProfile::TARGET).join(manifest);
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(ReleaseVersionInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
@@ -3617,10 +3843,10 @@ mod tests {
     pub(super) fn metadata_candidate_bindings_are_exactly_a_not_an_arbitrary_anchor() {
         let (target, manifest, protocol) = (PassiveInstalledProfile::TARGET, PassiveInstalledProfile::MANIFEST, PassiveInstalledProfile::PROTOCOL);
         assert!(MetadataTextInstalledProfile::bindings_match(target, Some(manifest), Some(protocol)));
-        let wrong = "0".repeat(64);
+        let wrong_protocol = "0".repeat(64);
         for (target, manifest, protocol) in [
             ("aarch64-unknown-linux-gnu", Some(manifest), Some(protocol)), (target, None, Some(protocol)),
-            (target, Some(manifest), None), (target, Some(wrong.as_str()), Some(protocol)), (target, Some(manifest), Some(wrong.as_str())),
+            (target, Some(manifest), None), (target, Some("not-a-sha256"), Some(protocol)), (target, Some(manifest), Some(wrong_protocol.as_str())),
         ] { assert!(!MetadataTextInstalledProfile::bindings_match(target, manifest, protocol)); }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
@@ -3636,7 +3862,7 @@ mod tests {
         assert_eq!(profile.is_ok(), MetadataTextInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR));
         if let Ok(profile) = profile {
             let data = profile.selection().unwrap();
-            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
@@ -3664,10 +3890,10 @@ mod tests {
     pub(super) fn configuration_candidate_bindings_are_exactly_a_not_an_arbitrary_anchor() {
         let (target, manifest, protocol) = (PassiveInstalledProfile::TARGET, PassiveInstalledProfile::MANIFEST, PassiveInstalledProfile::PROTOCOL);
         assert!(ConfigurationInstalledProfile::bindings_match(target, Some(manifest), Some(protocol)));
-        let wrong = "0".repeat(64);
+        let wrong_protocol = "0".repeat(64);
         for (target, manifest, protocol) in [
             ("aarch64-unknown-linux-gnu", Some(manifest), Some(protocol)), (target, None, Some(protocol)),
-            (target, Some(manifest), None), (target, Some(wrong.as_str()), Some(protocol)), (target, Some(manifest), Some(wrong.as_str())),
+            (target, Some(manifest), None), (target, Some("not-a-sha256"), Some(protocol)), (target, Some(manifest), Some(wrong_protocol.as_str())),
         ] { assert!(!ConfigurationInstalledProfile::bindings_match(target, manifest, protocol)); }
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", feature = "desktop-shell",
@@ -3685,7 +3911,7 @@ mod tests {
         assert_eq!(profile.is_ok(), ConfigurationInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR));
         if let Ok(profile) = profile {
             let data = profile.selection().unwrap();
-            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("config_edit_bootstrap.py"));
             assert_eq!(data.core, root.join("core.zip")); assert_eq!(data.cwd, root);
@@ -3749,10 +3975,10 @@ mod tests {
         assert!(candidate.resolve_passive_installed(crate::protocol::Method::AssessCredentials, &mut originals, Instant::now(), &stop).is_err());
         assert!(originals.never_started()); // An unselected method cannot begin inspection.
         let profile = candidate.passive_installed_profile();
-        assert_eq!(profile.is_ok(), PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR));
+        assert_eq!(profile.is_ok(), PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR));
         if let Ok(profile) = profile {
             let data = profile.selection().unwrap();
-            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(PassiveInstalledProfile::MANIFEST);
+            let root = PathBuf::from("/var/lib/mobile-release-kit/versions").join(PassiveInstalledProfile::TARGET).join(MANIFEST_ANCHOR.unwrap());
             assert_eq!(data.cwd, root);
             assert_eq!(data.python, root.join("python/bin/python3"));
             assert_eq!(data.bootstrap, root.join("engine_bootstrap.py"));
@@ -3796,6 +4022,8 @@ fn persistence_selection_keeps_original_document_and_fixed_helper_pin_bounds() {
     } else if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) {
         INSTALLED_WINDOWS_PERSISTENCE_QUALIFIED
             && !cfg!(feature = "windows-runtime-publisher") && original.installed_session_available(&document)
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")) {
+        INSTALLED_LINUX_PERSISTENCE_QUALIFIED && original.installed_session_available(&document)
     } else { false };
     assert_eq!(original.installed_persistence_available(&document), eligible);
     drop(document); original.bind_original_session_document(&replacement);

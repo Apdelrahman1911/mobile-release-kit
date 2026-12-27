@@ -3833,8 +3833,8 @@ impl DocumentBinding {
     }
     #[cfg(feature="desktop-shell")]
     pub(crate) fn artifact_inspection_pick(&self,app:tauri::AppHandle,input:crate::artifact_inspection_protocol::Pick)->Result<crate::artifact_inspection_protocol::Status,BridgeError>{
-        #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]{let _=(app,input);return Err(BridgeError::new("artifact_inspection_unavailable","Artifact inspection requires the installed Mac runtime."));}
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]{
+        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]{let _=(app,input);return Err(BridgeError::new("artifact_inspection_unavailable","Artifact inspection requires a supported installed desktop runtime."));}
+        #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]{
             self.reconcile();let mut state=self.lock();self.expire(&mut state,Instant::now());
             let gate=self.artifact_gate(&state);
             if gate!=crate::artifact_inspection_protocol::Availability::Available{return Err(BridgeError::new("artifact_inspection_unavailable","Artifact selection is unavailable."));}
@@ -5291,7 +5291,11 @@ impl DocumentBinding {
             || args.platform == Platform::Both && (args.draft["android"]["enabled"] != true || args.draft["ios"]["enabled"] != true) {
             return Err(AssetError::invalid());
         }
-        if args.execution_mode == commands::ExecutionMode::Local && !cfg!(all(target_os="macos", target_pointer_width="64", any(target_arch="aarch64",target_arch="x86_64"))) {
+        if args.execution_mode == commands::ExecutionMode::Local && !cfg!(any(
+            all(target_os="macos", target_pointer_width="64", any(target_arch="aarch64",target_arch="x86_64")),
+            all(target_os="linux", target_arch="x86_64", target_env="gnu"),
+            all(target_os="windows", target_arch="x86_64", target_env="msvc"),
+        )) {
             return Err(AssetError::new(Reason::UnsupportedPlatform));
         }
         if cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))
@@ -5531,7 +5535,7 @@ fn target(state: &DocumentState, reference: Option<commands::RecordRef<'_>>, kin
 enum ChildJob {
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     GitHubAuth(gh_auth::ChildCall),
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     Artifact{path:std::path::PathBuf,binding:Arc<ArtifactBinding>},
     Installation,
     Tokens, Capture { path: std::path::PathBuf, roots: Vec<asset_source::RegisteredRoot>, kind: credential_format::FileKind },
@@ -5573,7 +5577,7 @@ enum Staged {
 }
 #[cfg(feature = "desktop-shell")]
 enum Job {
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     Artifact{app:tauri::AppHandle,binding:Arc<ArtifactBinding>},
     Installation,
     Choose { app: tauri::AppHandle, kind: Kind, roster: ProjectRoster },
@@ -5594,7 +5598,7 @@ enum Job {
 
 async fn child(owner: &Arc<OriginalWork>, job: ChildJob) -> Result<ChildEnd, Reason> {
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    let fixture_kind = match &job { ChildJob::Probe { .. } => 1, ChildJob::Tokens => 2, ChildJob::Capture { .. } => 3, ChildJob::ProjectPath { .. } => 4, ChildJob::Vault(_) => 5, ChildJob::KeyringProvider { .. } => 6, ChildJob::Images { .. } => 7, ChildJob::Installation => 8 };
+    let fixture_kind = match &job { ChildJob::Probe { .. } => 1, ChildJob::Tokens => 2, ChildJob::Capture { .. } => 3, ChildJob::ProjectPath { .. } => 4, ChildJob::Vault(_) => 5, ChildJob::KeyringProvider { .. } => 6, ChildJob::Images { .. } => 7, ChildJob::Installation => 8, ChildJob::Artifact { .. } => 9 };
     let mut book = owner.child.lock().await;
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let failed_cleanup = book.handle.is_none()
@@ -5641,7 +5645,7 @@ fn execute_child(owner: &Arc<OriginalWork>, job: ChildJob) -> ChildEnd {
     match job {
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         ChildJob::GitHubAuth(call) => ChildEnd::GitHubAuth(gh_auth::execute_child(owner, call)),
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         ChildJob::Artifact{path,binding}=>match owner.source.lock(){
             Ok(mut book)=>match asset_source::probe_artifact(&mut book,&binding.root,path,binding.role,&mut stop){Ok(proof)=>ChildEnd::Artifact(proof),Err(reason)=>ChildEnd::Refused(reason)},
             Err(_)=>ChildEnd::Refused(Reason::CleanupUnknown),
@@ -6847,7 +6851,7 @@ async fn execute_job(document: &DocumentBinding, owner: &Arc<OriginalWork>, job:
                 Ok(ChildEnd::Refused(reason)) | Err(reason) => Staged::Refused(reason), _ => Staged::Refused(Reason::CleanupUnknown),
             }
         }
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         Job::Artifact{app,binding}=>{
             let path=match crate::shell::run_owned_dialog(&app,owner,crate::shell::DialogChoice::ArtifactInput{format:binding.format,role:binding.role},None).await{
                 Ok(Some(path))=>path,Ok(None)=>return Staged::Refused(Reason::UserCancelled),Err(reason)=>return Staged::Refused(reason)};
