@@ -752,11 +752,11 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
         cls.toolchain_root = cls.base / "toolchain" / "win-live-v1"
         cls.toolchain_manifest_sha256 = cls._build_toolchain(cls.toolchain_root)
 
-        # Generate a real PKCS#12 upload keystore via real keytool.exe.
+        # Generate a real JKS upload keystore via real keytool.exe (distinct store/key passwords).
         cls.store_password = "WinLiveStoreSecret!987654321"
         cls.key_password = "WinLiveKeySecret!123456789"
         cls.key_alias = "win-live-upload"
-        cls.keystore_path = cls.base / "upload-keystore.p12"
+        cls.keystore_path = cls.base / "upload-keystore.jks"
         cls.upload_cert_sha256 = cls._generate_upload_keystore()
 
     @classmethod
@@ -983,7 +983,7 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
                 "-keystore",
                 str(cls.keystore_path),
                 "-storetype",
-                "PKCS12",
+                "JKS",
                 "-alias",
                 cls.key_alias,
                 "-keyalg",
@@ -1620,20 +1620,27 @@ class WindowsOwnedProcessContainmentTests(unittest.TestCase):
         self.assertTrue(guard1.lifetime_ledger.verdict().fatal)
         self.assertFalse(guard1.lifetime_ledger.verdict().cleanup_complete)
 
-        # 2. ProcessInterrupted raised during polling with terminate_ok=False
-        guard2 = DefaultCancellation(owned_process.ProcessCleanupError, "poll interrupted")
+        # 2. ProcessInterrupted raised from on_start (exercises except BaseException: with already_terminated=False)
+        guard2 = DefaultCancellation(owned_process.ProcessCleanupError, "on_start interrupted")
         proc2 = self._fake_proc(exit_after_polls=None)
         job_cls2, events2 = self._fake_job_cls(assign_ok=True, terminate_ok=False)
         with patch.object(owned_process, "_WindowsJobObject", job_cls2), \
-             patch.object(owned_process.subprocess, "Popen", return_value=proc2), \
-             patch.object(guard2, "check", side_effect=[None, owned_process.ProcessInterrupted(dispatched=False, contained=True)]):
+             patch.object(owned_process.subprocess, "Popen", return_value=proc2):
             with self.assertRaises(owned_process.ProcessInterrupted) as caught2:
-                self._call_win(guard2)
+                self._call_win(
+                    guard2,
+                    on_start=lambda _pid: (_ for _ in ()).throw(
+                        owned_process.ProcessInterrupted(dispatched=False, contained=True)
+                    ),
+                )
         self.assertTrue(caught2.exception.dispatched)
         self.assertFalse(caught2.exception.contained)
         self.assertIn(("terminate", 1), events2)
         self.assertIn(("close", None), events2)
         self.assertTrue(guard2.lifetime_ledger.verdict().fatal)
+        self.assertFalse(guard2.lifetime_ledger.verdict().cleanup_complete)
+        with self.assertRaises(owned_process.ProcessCleanupError):
+            guard2.check()
 
         # 3. OSError raised after dispatch (even if root already exited while job_assigned=True)
         guard3 = DefaultCancellation(owned_process.ProcessCleanupError, "oserror after dispatch")
@@ -1655,6 +1662,58 @@ class WindowsOwnedProcessContainmentTests(unittest.TestCase):
         self.assertTrue(guard3.lifetime_ledger.verdict().fatal)
         with self.assertRaises(owned_process.ProcessCleanupError):
             guard3.check()
+
+    def test_interrupt_during_cleanup_preserves_uncontained_abort_and_closes_job(self) -> None:
+        # Path A: job.terminate(0) returns False on normal exit, then KeyboardInterrupt
+        # interrupts thread.join() — uncontained state & fatal abort must NOT be erased.
+        guard_a = DefaultCancellation(owned_process.ProcessCleanupError, "path a interrupt")
+        proc_a = self._fake_proc(exit_after_polls=1, returncode=0)
+        job_cls_a, events_a = self._fake_job_cls(assign_ok=True, terminate_ok=False)
+        orig_thread = owned_process.threading.Thread
+        interrupt_once = [True]
+
+        class InterruptFirstJoinThread(orig_thread):
+            def join(self, timeout=None):
+                if interrupt_once[0]:
+                    interrupt_once[0] = False
+                    raise KeyboardInterrupt("simulated interrupt during join")
+                super().join(timeout=timeout)
+
+        with patch.object(owned_process, "_WindowsJobObject", job_cls_a), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc_a), \
+             patch.object(owned_process.threading, "Thread", InterruptFirstJoinThread):
+            with self.assertRaises(KeyboardInterrupt):
+                self._call_win(guard_a)
+        verdict_a = guard_a.lifetime_ledger.verdict()
+        self.assertFalse(verdict_a.contained)
+        self.assertTrue(verdict_a.fatal)
+        self.assertFalse(verdict_a.cleanup_complete)
+        self.assertIn(("terminate", 0), events_a)
+        self.assertIn(("close", None), events_a)
+        with self.assertRaises(owned_process.ProcessCleanupError):
+            guard_a.check()
+
+        # Path B: on_start fails, then KeyboardInterrupt interrupts proc.wait() inside
+        # except BaseException: cleanup — ledger must abort and job.close() must still run.
+        guard_b = DefaultCancellation(owned_process.ProcessCleanupError, "path b interrupt")
+        proc_b = self._fake_proc(exit_after_polls=None)
+        proc_b.wait = Mock(side_effect=KeyboardInterrupt("simulated interrupt during wait"))
+        job_cls_b, events_b = self._fake_job_cls(assign_ok=True, terminate_ok=False)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls_b), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc_b):
+            with self.assertRaises(KeyboardInterrupt):
+                self._call_win(
+                    guard_b,
+                    on_start=lambda _pid: (_ for _ in ()).throw(RuntimeError("on_start failed")),
+                )
+        verdict_b = guard_b.lifetime_ledger.verdict()
+        self.assertFalse(verdict_b.contained)
+        self.assertTrue(verdict_b.fatal)
+        self.assertFalse(verdict_b.cleanup_complete)
+        self.assertIn(("terminate", 1), events_b)
+        self.assertIn(("close", None), events_b)
+        with self.assertRaises(owned_process.ProcessCleanupError):
+            guard_b.check()
 
     def test_run_owned_on_win32_fails_closed_on_unsupported_scope_or_cleanup_args(self) -> None:
         with patch.object(owned_process.sys, "platform", "win32"):

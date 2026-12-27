@@ -894,9 +894,10 @@ def verify_owner_only_dacl_fd(fd: int) -> bool:
     return verify_owner_only_dacl(int(msvcrt.get_osfhandle(fd)))
 
 
-def verify_immutable_or_owner_only_dacl(handle: int) -> bool:
-    """Verify open handle is owned by SYSTEM/Administrators/TrustedInstaller or current user,
-    and grants zero write/append/delete/ACL-modify rights to any non-trusted trustee."""
+def verify_immutable_or_owner_only_dacl(handle: int, *, require_current_user_owner: bool = False) -> bool:
+    """Verify open handle is owned by a trusted owner (or strictly current user when
+    require_current_user_owner=True) and grants zero write/append/delete/ACL-modify
+    rights to any non-trusted trustee."""
     api = _api()
     ctypes = api.ctypes
     wintypes = api.wintypes
@@ -945,13 +946,19 @@ def verify_immutable_or_owner_only_dacl(handle: int) -> bool:
         if not owner_sid.value or not dacl_ptr.value:
             return False
 
-        owner_ok = (
-            bool(api.a32.EqualSid(owner_sid, ctypes.byref(user_sid_buf)))
-            or bool(api.a32.EqualSid(owner_sid, system_sid))
-            or bool(api.a32.EqualSid(owner_sid, admins_sid))
-            or bool(api.a32.EqualSid(owner_sid, ti_sid))
-            or (token_owner_buf is not None and bool(api.a32.EqualSid(owner_sid, ctypes.byref(token_owner_buf))))
-        )
+        if require_current_user_owner:
+            owner_ok = (
+                bool(api.a32.EqualSid(owner_sid, ctypes.byref(user_sid_buf)))
+                or (token_owner_buf is not None and bool(api.a32.EqualSid(owner_sid, ctypes.byref(token_owner_buf))))
+            )
+        else:
+            owner_ok = (
+                bool(api.a32.EqualSid(owner_sid, ctypes.byref(user_sid_buf)))
+                or bool(api.a32.EqualSid(owner_sid, system_sid))
+                or bool(api.a32.EqualSid(owner_sid, admins_sid))
+                or bool(api.a32.EqualSid(owner_sid, ti_sid))
+                or (token_owner_buf is not None and bool(api.a32.EqualSid(owner_sid, ctypes.byref(token_owner_buf))))
+            )
         if not owner_ok:
             return False
 
@@ -1020,7 +1027,7 @@ def verify_immutable_or_owner_only_dacl(handle: int) -> bool:
                     bool(api.a32.EqualSid(trustee_sid, ctypes.byref(user_sid_buf)))
                     or bool(api.a32.EqualSid(trustee_sid, system_sid))
                     or bool(api.a32.EqualSid(trustee_sid, admins_sid))
-                    or bool(api.a32.EqualSid(trustee_sid, ti_sid))
+                    or (not require_current_user_owner and bool(api.a32.EqualSid(trustee_sid, ti_sid)))
                 )
                 if trusted:
                     continue
@@ -1055,11 +1062,14 @@ def verify_immutable_or_owner_only_dacl(handle: int) -> bool:
             api.k32.LocalFree(system_sid)
 
 
-def verify_immutable_or_owner_only_dacl_fd(fd: int) -> bool:
+def verify_immutable_or_owner_only_dacl_fd(fd: int, *, require_current_user_owner: bool = False) -> bool:
     _require_win32()
     import msvcrt
 
-    return verify_immutable_or_owner_only_dacl(int(msvcrt.get_osfhandle(fd)))
+    return verify_immutable_or_owner_only_dacl(
+        int(msvcrt.get_osfhandle(fd)),
+        require_current_user_owner=require_current_user_owner,
+    )
 
 
 def default_user_temp_dir() -> str:
@@ -1136,8 +1146,8 @@ def _mark_handle_delete(api: _Win32Api, handle: int, *, clear_readonly: bool = F
     if clear_readonly:
         _, _, _, attrs, _, _, _, _ = handle_file_info(handle)
         if attrs & FILE_ATTRIBUTE_READONLY:
-            if not verify_owner_only_dacl(handle):
-                raise PermissionError(errno.EACCES, "refused clearing readonly on non-owner-only file")
+            if not verify_immutable_or_owner_only_dacl(handle, require_current_user_owner=True):
+                raise PermissionError(errno.EACCES, "refused clearing readonly on non-owner or writable file")
             basic = api.FILE_BASIC_INFO(0, 0, 0, 0, (attrs & ~FILE_ATTRIBUTE_READONLY) or 0x80)
             if not api.k32.SetFileInformationByHandle(
                 api.wintypes.HANDLE(handle),

@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 
 from typing import TYPE_CHECKING
@@ -287,10 +288,16 @@ def _run_owned_windows(
     dispatched = False
     already_terminated = False
     threads_joined = False
+    uncontained = False
     threads: list[threading.Thread] = []
     pipe_threads: dict[int, threading.Thread] = {}
 
+    def _defer():
+        return cancellation.deferred(check_on_exit=False) if cancellation is not None else nullcontext()
+
     def _mark_uncontained() -> None:
+        nonlocal uncontained
+        uncontained = True
         if cancellation is not None:
             cancellation.lifetime_ledger._command_contained = False
             cancellation.lifetime_ledger._abort()
@@ -338,10 +345,11 @@ def _run_owned_windows(
             job_assigned = True
         elif proc.poll() is None:
             # Fail closed if a live child could not be bound to the Job Object.
-            contained = _terminate_tree()
-            already_terminated = True
-            if not contained:
-                _mark_uncontained()
+            with _defer():
+                contained = _terminate_tree()
+                already_terminated = True
+                if not contained:
+                    _mark_uncontained()
             raise ProcessError(
                 "owned command could not be contained in a Windows job object",
                 dispatched=True, contained=contained, cleanup_complete=contained,
@@ -390,33 +398,37 @@ def _run_owned_windows(
                     stopped_reason = "output-limit"
                 else:
                     stopped_reason = "timeout"
-            contained = _terminate_tree()
-            already_terminated = True
-            for thread in threads:
-                thread.join(timeout=2)
-                if thread.is_alive():
-                    contained = False
-            threads_joined = True
-            if not contained:
-                _mark_uncontained()
+            with _defer():
+                contained = _terminate_tree()
+                already_terminated = True
+                if not contained:
+                    _mark_uncontained()
+                for thread in threads:
+                    thread.join(timeout=2)
+                    if thread.is_alive():
+                        contained = False
+                        _mark_uncontained()
+                threads_joined = True
             if stopped_reason == "cancelled":
                 raise ProcessInterrupted(dispatched=True, contained=contained)
             message = ("owned command exceeded output limit" if stopped_reason == "output-limit"
                        else "owned command exceeded its original deadline")
             raise ProcessError(message, dispatched=True, contained=contained, cleanup_complete=contained)
         # Ensure any lingering descendants in the Job Object are terminated once the root exits.
-        job_contained = True
-        if job_assigned and not job.terminate(0):
-            job_contained = False
-        already_terminated = True
-        threads_contained = True
-        for thread in threads:
-            thread.join(timeout=5)
-            if thread.is_alive():
-                threads_contained = False
-        threads_joined = True
+        with _defer():
+            job_contained = True
+            if job_assigned and not job.terminate(0):
+                job_contained = False
+                _mark_uncontained()
+            already_terminated = True
+            threads_contained = True
+            for thread in threads:
+                thread.join(timeout=5)
+                if thread.is_alive():
+                    threads_contained = False
+                    _mark_uncontained()
+            threads_joined = True
         if not job_contained or not threads_contained:
-            _mark_uncontained()
             raise ProcessError(
                 "owned command descendants or output drain did not settle",
                 dispatched=True, contained=False, cleanup_complete=False,
@@ -432,17 +444,25 @@ def _run_owned_windows(
             stdout_val, stderr_val = raw_out, raw_err
         return subprocess.CompletedProcess(args, proc.returncode, stdout_val, stderr_val)
     except BaseException as error:
-        contained = True
-        if proc is not None and not already_terminated and (job_assigned or proc.poll() is None):
-            contained = _terminate_tree()
-            already_terminated = True
-        if not threads_joined:
-            for thread in threads:
-                if thread.is_alive():
-                    thread.join(timeout=2)
-                    if thread.is_alive():
+        contained = not uncontained
+        try:
+            with _defer():
+                if proc is not None and not already_terminated and (job_assigned or proc.poll() is None):
+                    if not _terminate_tree():
                         contained = False
-            threads_joined = True
+                        _mark_uncontained()
+                    already_terminated = True
+                if not threads_joined:
+                    for thread in threads:
+                        if thread.is_alive():
+                            thread.join(timeout=2)
+                            if thread.is_alive():
+                                contained = False
+                                _mark_uncontained()
+                    threads_joined = True
+        except BaseException:
+            _mark_uncontained()
+            raise
         if not contained:
             _mark_uncontained()
         if isinstance(error, ProcessError):

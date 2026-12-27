@@ -1065,7 +1065,7 @@ class AndroidBuildFiles:
             record.identity = _dir_identity_fd(number)
             identity = record.identity
             dacl_ok = (
-                win_ntfs.verify_owner_only_dacl_fd(number)
+                win_ntfs.verify_immutable_or_owner_only_dacl_fd(number, require_current_user_owner=True)
                 if cleanup
                 else win_ntfs.verify_immutable_or_owner_only_dacl_fd(number)
             )
@@ -1095,7 +1095,7 @@ class AndroidBuildFiles:
             record.identity = _file_identity_fd(number)
             identity = record.identity
             dacl_ok = (
-                win_ntfs.verify_owner_only_dacl_fd(number)
+                win_ntfs.verify_immutable_or_owner_only_dacl_fd(number, require_current_user_owner=True)
                 if cleanup
                 else win_ntfs.verify_immutable_or_owner_only_dacl_fd(number)
             )
