@@ -9,12 +9,14 @@ window discovery, navigation, screenshot capture, or CLI verification fails.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -42,6 +44,40 @@ STORE_CONSOLE_TABS = [
     ("direct-delivery", "Direct Delivery"),
     ("portfolio", "Portfolio"),
 ]
+
+SIGNING_ACCOUNTS_TABS = [
+    ("vault-storage", "Vault & Storage"),
+    ("android", "Android"),
+    ("apple", "Apple"),
+    ("providers", "Providers"),
+]
+
+BUILD_RELEASE_TABS = [
+    ("version-readiness", "Version & Readiness"),
+    ("local-builds", "Local Builds"),
+    ("store-release", "Store Release"),
+    ("history", "History"),
+]
+
+FORBIDDEN_AX_TEXTS = (
+    "Windows and other unsupported",
+    "Windows is not supported",
+    "Protected Android tools on this Mac",
+    "Choose GitHub Actions or this Mac",
+    "unavailable for this host profile",
+    "unavailable on this host",
+    "unavailable on this platform",
+    "is unavailable in this desktop runtime profile",
+    "Private input is currently unavailable",
+)
+
+FORBIDDEN_SIGNING_ACCOUNTS_AX_TEXTS = (
+    "Storage closed",
+)
+
+_ALERT_ROLE_RE = re.compile(r"\balert\b|applicationalert", re.IGNORECASE)
+_TEXT_FIELDS = ("name", "label", "text", "value", "title", "description", "help", "summary")
+_GENERIC_CONTROL_LABELS = frozenset({"retry", "close", "cancel", "ok", "done"})
 
 
 def require(condition: bool, reason: str) -> None:
@@ -197,6 +233,365 @@ def try_click_named_control(client, label: str) -> tuple[bool, str | None]:
     return False, last_error or "not-found"
 
 
+def _normalize_text(value: str) -> str:
+    return " ".join(value.split()).strip()
+
+
+def extract_tree_texts(tree: object) -> list[str]:
+    """Extract all visible/accessible text strings from a captured AX/UIA/AT-SPI tree."""
+    texts: list[str] = []
+    if not isinstance(tree, dict):
+        return texts
+    raw_text = tree.get("text")
+    if isinstance(raw_text, str) and raw_text.strip():
+        texts.append(raw_text)
+    nodes = tree.get("nodes")
+    if isinstance(nodes, list):
+        stack = list(nodes)
+        while stack:
+            node = stack.pop()
+            if not isinstance(node, dict):
+                continue
+            for key in _TEXT_FIELDS:
+                val = node.get(key)
+                if isinstance(val, str) and val.strip():
+                    texts.append(val)
+            children = node.get("children")
+            if isinstance(children, list):
+                stack.extend(children)
+    return texts
+
+
+def find_forbidden_ax_texts(tree: object, tree_name: str) -> list[dict[str, str]]:
+    """Return any forbidden regression text matches found in a captured AX tree."""
+    combined_lower = "\n".join(extract_tree_texts(tree)).lower()
+    phrases = list(FORBIDDEN_AX_TEXTS)
+    if "signing-accounts" in tree_name.lower():
+        phrases.extend(FORBIDDEN_SIGNING_ACCOUNTS_AX_TEXTS)
+    return [
+        {"tree": tree_name, "forbiddenText": phrase}
+        for phrase in phrases
+        if phrase.lower() in combined_lower
+    ]
+
+
+def _is_alert_node(node: dict) -> bool:
+    for key in ("role", "category", "aria_role", "subrole", "localized_control_type", "control_type"):
+        val = node.get(key)
+        if isinstance(val, str) and _ALERT_ROLE_RE.search(val):
+            return True
+    return False
+
+
+def _node_own_fragments(node: dict) -> list[str]:
+    seen: set[str] = set()
+    fragments: list[str] = []
+    for key in _TEXT_FIELDS:
+        val = node.get(key)
+        if isinstance(val, str):
+            norm = _normalize_text(val)
+            if norm and norm.lower() not in seen:
+                seen.add(norm.lower())
+                fragments.append(norm)
+    return fragments
+
+
+def find_duplicate_alerts(tree: object, tree_name: str) -> list[dict[str, object]]:
+    """Detect duplicate alert AX nodes displaying identical error text on a screen."""
+    if not isinstance(tree, dict):
+        return []
+
+    alerts: list[dict[str, object]] = []
+    nodes = tree.get("nodes")
+    if isinstance(nodes, list) and nodes:
+        all_nodes: list[dict] = []
+        id_to_node: dict[str, dict] = {}
+        parent_map: dict[str, str] = {}
+        children_map: dict[str, list[str]] = {}
+
+        def register(node: dict, parent_key: str | None) -> None:
+            raw_id = node.get("id")
+            node_key = str(raw_id) if raw_id is not None else f"_obj_{id(node)}"
+            if node_key in id_to_node:
+                return
+            id_to_node[node_key] = node
+            all_nodes.append(node)
+            explicit_parent = node.get("parent_id")
+            effective_parent = str(explicit_parent) if explicit_parent is not None else parent_key
+            if effective_parent is not None:
+                parent_map[node_key] = effective_parent
+                children_map.setdefault(effective_parent, []).append(node_key)
+            children = node.get("children")
+            if isinstance(children, list):
+                for child in children:
+                    if isinstance(child, dict):
+                        register(child, node_key)
+
+        for item in nodes:
+            if isinstance(item, dict):
+                register(item, None)
+
+        alert_keys = {
+            key for key, node in id_to_node.items()
+            if _is_alert_node(node)
+        }
+        top_alert_keys: list[str] = []
+        for key in alert_keys:
+            ancestor = parent_map.get(key)
+            has_alert_ancestor = False
+            visited: set[str] = set()
+            while ancestor is not None and ancestor not in visited:
+                visited.add(ancestor)
+                if ancestor in alert_keys:
+                    has_alert_ancestor = True
+                    break
+                ancestor = parent_map.get(ancestor)
+            if not has_alert_ancestor:
+                top_alert_keys.append(key)
+
+        for key in top_alert_keys:
+            fragments: list[str] = []
+            seen_lower: set[str] = set()
+            queue = [key]
+            visited_sub: set[str] = set()
+            while queue:
+                cur = queue.pop(0)
+                if cur in visited_sub:
+                    continue
+                visited_sub.add(cur)
+                cur_node = id_to_node.get(cur)
+                if cur_node is not None:
+                    for frag in _node_own_fragments(cur_node):
+                        if frag.lower() not in seen_lower:
+                            seen_lower.add(frag.lower())
+                            fragments.append(frag)
+                queue.extend(children_map.get(cur, ()))
+            full_text = _normalize_text(" ".join(fragments))
+            if full_text:
+                alerts.append({"id": key, "fullText": full_text, "fragments": fragments})
+
+    if not alerts and isinstance(tree.get("text"), str):
+        for idx, line in enumerate(tree["text"].splitlines()):
+            if not _ALERT_ROLE_RE.search(line):
+                continue
+            quoted = [_normalize_text(m) for m in re.findall(r'"([^"]+)"', line) if _normalize_text(m)]
+            full_text = _normalize_text(" ".join(quoted))
+            if full_text:
+                alerts.append({"id": f"line-{idx}", "fullText": full_text, "fragments": quoted})
+
+    duplicates: list[dict[str, object]] = []
+    reported: set[tuple[str, str]] = set()
+    for i in range(len(alerts)):
+        left = alerts[i]
+        left_full = str(left["fullText"]).lower()
+        left_frags = {
+            str(frag).lower(): str(frag)
+            for frag in left["fragments"]
+            if len(str(frag)) >= 4 and str(frag).lower() not in _GENERIC_CONTROL_LABELS
+        }
+        for j in range(i + 1, len(alerts)):
+            right = alerts[j]
+            right_full = str(right["fullText"]).lower()
+            right_frags = {
+                str(frag).lower(): str(frag)
+                for frag in right["fragments"]
+                if len(str(frag)) >= 4 and str(frag).lower() not in _GENERIC_CONTROL_LABELS
+            }
+            shared_text: str | None = None
+            if len(left_full) >= 4 and left_full == right_full:
+                shared_text = str(left["fullText"])
+            elif len(left_full) >= 12 and left_full in right_frags:
+                shared_text = str(left["fullText"])
+            elif len(right_full) >= 12 and right_full in left_frags:
+                shared_text = str(right["fullText"])
+            else:
+                common = [
+                    text for key, text in left_frags.items()
+                    if key in right_frags and len(key) >= 20
+                ]
+                if common:
+                    shared_text = max(common, key=len)
+            if shared_text is not None:
+                pair_key = (str(left["id"]), str(right["id"]))
+                if pair_key not in reported:
+                    reported.add(pair_key)
+                    duplicates.append({
+                        "tree": tree_name,
+                        "firstId": left["id"],
+                        "secondId": right["id"],
+                        "duplicateText": shared_text,
+                    })
+    return duplicates
+
+
+def probe_windows_process_integrity(preferred_pid: int | None = None) -> dict[str, object]:
+    """Query the running mobile-release-kit-desktop.exe token IL via Win32 GetTokenInformation."""
+    pid_filter = int(preferred_pid) if isinstance(preferred_pid, int) and preferred_pid > 0 else 0
+    ps_script = f"""
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class MrkAuditProcessIntegrity {{
+  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+  const uint TOKEN_QUERY = 0x0008;
+  const int TokenElevation = 20;
+  const int TokenIntegrityLevel = 25;
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool CloseHandle(IntPtr hObject);
+
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool GetTokenInformation(
+    IntPtr TokenHandle, int TokenInformationClass,
+    IntPtr TokenInformation, int TokenInformationLength, out int ReturnLength);
+
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern IntPtr GetSidSubAuthorityCount(IntPtr pSid);
+
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct SID_AND_ATTRIBUTES {{
+    public IntPtr Sid;
+    public uint Attributes;
+  }}
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct TOKEN_MANDATORY_LABEL {{
+    public SID_AND_ATTRIBUTES Label;
+  }}
+
+  public sealed class Info {{
+    public string Level;
+    public uint Rid;
+    public string RidHex;
+    public bool Elevated;
+  }}
+
+  static string LevelFromRid(uint rid) {{
+    if (rid < 0x1000) return "Untrusted";
+    if (rid < 0x2000) return "Low";
+    if (rid < 0x2100) return "Medium";
+    if (rid < 0x3000) return "MediumPlus";
+    if (rid < 0x4000) return "High";
+    return "System";
+  }}
+
+  public static Info Query(int pid) {{
+    IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+    if (hProc == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcess");
+    IntPtr hToken = IntPtr.Zero;
+    IntPtr ilBuf = IntPtr.Zero;
+    IntPtr elevBuf = IntPtr.Zero;
+    try {{
+      if (!OpenProcessToken(hProc, TOKEN_QUERY, out hToken)) {{
+        throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcessToken");
+      }}
+      int needed = 0;
+      GetTokenInformation(hToken, TokenIntegrityLevel, IntPtr.Zero, 0, out needed);
+      if (needed <= 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetTokenInformation(TokenIntegrityLevel,size)");
+      ilBuf = Marshal.AllocHGlobal(needed);
+      if (!GetTokenInformation(hToken, TokenIntegrityLevel, ilBuf, needed, out needed)) {{
+        throw new Win32Exception(Marshal.GetLastWin32Error(), "GetTokenInformation(TokenIntegrityLevel)");
+      }}
+      var tml = (TOKEN_MANDATORY_LABEL)Marshal.PtrToStructure(ilBuf, typeof(TOKEN_MANDATORY_LABEL));
+      if (tml.Label.Sid == IntPtr.Zero) throw new InvalidOperationException("missing-integrity-sid");
+      IntPtr countPtr = GetSidSubAuthorityCount(tml.Label.Sid);
+      if (countPtr == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetSidSubAuthorityCount");
+      byte subAuthCount = Marshal.ReadByte(countPtr);
+      if (subAuthCount == 0) throw new InvalidOperationException("empty-integrity-sid");
+      IntPtr ridPtr = GetSidSubAuthority(tml.Label.Sid, (uint)(subAuthCount - 1));
+      if (ridPtr == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetSidSubAuthority");
+      uint rid = unchecked((uint)Marshal.ReadInt32(ridPtr));
+
+      int elevLen = 4;
+      elevBuf = Marshal.AllocHGlobal(elevLen);
+      bool elevated = false;
+      if (!GetTokenInformation(hToken, TokenElevation, elevBuf, elevLen, out elevLen)) {{
+        throw new Win32Exception(Marshal.GetLastWin32Error(), "GetTokenInformation(TokenElevation)");
+      }}
+      elevated = Marshal.ReadInt32(elevBuf) != 0;
+
+      return new Info {{
+        Level = LevelFromRid(rid),
+        Rid = rid,
+        RidHex = string.Format("0x{{0:X4}}", rid),
+        Elevated = elevated,
+      }};
+    }} finally {{
+      if (elevBuf != IntPtr.Zero) Marshal.FreeHGlobal(elevBuf);
+      if (ilBuf != IntPtr.Zero) Marshal.FreeHGlobal(ilBuf);
+      if (hToken != IntPtr.Zero) CloseHandle(hToken);
+      CloseHandle(hProc);
+    }}
+  }}
+}}
+'@
+
+$preferredPid = {pid_filter}
+$proc = $null
+if ($preferredPid -gt 0) {{
+  $proc = Get-Process -Id $preferredPid -ErrorAction SilentlyContinue
+  if ($null -ne $proc -and $proc.ProcessName -ne 'mobile-release-kit-desktop') {{
+    $proc = $null
+  }}
+}}
+if ($null -eq $proc) {{
+  $candidates = @(Get-Process -Name 'mobile-release-kit-desktop' -ErrorAction SilentlyContinue)
+  $proc = $candidates | Where-Object {{ $_.MainWindowHandle -ne [IntPtr]::Zero }} | Select-Object -First 1
+  if ($null -eq $proc) {{ $proc = $candidates | Select-Object -First 1 }}
+}}
+if ($null -eq $proc) {{
+  throw 'mobile-release-kit-desktop.exe process not found'
+}}
+$info = [MrkAuditProcessIntegrity]::Query($proc.Id)
+[PSCustomObject]@{{
+  ok = $true
+  pid = $proc.Id
+  processName = $proc.ProcessName
+  integrityLevel = $info.Level
+  integrityRid = [int]$info.Rid
+  integrityRidHex = $info.RidHex
+  elevated = [bool]$info.Elevated
+}} | ConvertTo-Json -Compress
+"""
+    ps_exe = shutil.which("pwsh") or shutil.which("powershell.exe") or "powershell.exe"
+    encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+    try:
+        proc = subprocess.run(
+            [ps_exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "returncode": proc.returncode,
+            "error": (proc.stderr or proc.stdout).strip()[:400],
+        }
+    try:
+        parsed = json.loads(proc.stdout.strip())
+        if isinstance(parsed, dict):
+            return parsed
+        return {"ok": False, "error": f"unexpected-json:{proc.stdout.strip()[:200]}"}
+    except Exception as exc:
+        return {"ok": False, "error": f"invalid-json:{exc}:{proc.stdout.strip()[:200]}"}
+
+
 def probe_cli(cli_path: Path | None) -> dict:
     if cli_path is None:
         return {"checked": False, "reason": "cli-not-provided"}
@@ -250,9 +645,12 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
         "cli": probe_cli(cli_path),
         "screens": {},
         "storeConsoleTabs": {},
+        "signingAccountsTabs": {},
+        "buildReleaseTabs": {},
         "modals": {},
         "resizes": {},
         "themes": {},
+        "axAssertions": {},
     }
 
     mod = "Command" if target == "macos" else "Control"
@@ -279,6 +677,25 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
         if app_win.get("id"):
             call_cmd(client, "windows.focus", id=str(app_win["id"]))
             time.sleep(0.5)
+
+        if target == "windows":
+            raw_pid = app_win.get("pid") if isinstance(app_win, dict) else None
+            preferred_pid = int(str(raw_pid)) if raw_pid is not None and str(raw_pid).isdigit() else None
+            il_info = probe_windows_process_integrity(preferred_pid)
+            report["processIntegrityLevel"] = il_info.get("integrityLevel")
+            report["processIntegrityDetails"] = il_info
+            require(
+                il_info.get("ok") is True,
+                f"windows-process-integrity-query-failed:{il_info.get('error')}",
+            )
+            rid = il_info.get("integrityRid")
+            require(
+                not il_info.get("elevated") and isinstance(rid, int) and rid < 0x3000,
+                "windows-process-elevated-or-high-il:"
+                f"level={il_info.get('integrityLevel')},"
+                f"rid={il_info.get('integrityRidHex')},"
+                f"elevated={il_info.get('elevated')}",
+            )
 
         # Wait up to 20s for the WebView DOM to finish initial mount & first paint
         # so 00-launch captures the rendered Overview rather than an unmounted white frame.
@@ -324,11 +741,37 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
             if slug == "store-console":
                 for tab_slug, tab_label in STORE_CONSOLE_TABS:
                     clicked, err = try_click_named_control(client, tab_label)
-                    time.sleep(0.45)
+                    time.sleep(0.7 if tab_slug == "app-store" else 0.45)
+                    tab_prefix = f"{target}-store-console--{tab_slug}"
                     report["storeConsoleTabs"][tab_slug] = {
                         "clicked": clicked,
                         "error": err,
-                        "screenshot": capture_screen(client, evidence, f"{target}-store-console--{tab_slug}") if clicked else None,
+                        "screenshot": capture_screen(client, evidence, tab_prefix) if clicked else None,
+                        "tree": capture_tree(client, evidence, tab_prefix) if clicked else None,
+                    }
+
+            if slug == "signing-accounts":
+                for tab_slug, tab_label in SIGNING_ACCOUNTS_TABS:
+                    clicked, err = try_click_named_control(client, tab_label)
+                    time.sleep(0.45)
+                    tab_prefix = f"{target}-signing-accounts--{tab_slug}"
+                    report["signingAccountsTabs"][tab_slug] = {
+                        "clicked": clicked,
+                        "error": err,
+                        "screenshot": capture_screen(client, evidence, tab_prefix) if clicked else None,
+                        "tree": capture_tree(client, evidence, tab_prefix) if clicked else None,
+                    }
+
+            if slug == "build-release":
+                for tab_slug, tab_label in BUILD_RELEASE_TABS:
+                    clicked, err = try_click_named_control(client, tab_label)
+                    time.sleep(0.45)
+                    tab_prefix = f"{target}-build-release--{tab_slug}"
+                    report["buildReleaseTabs"][tab_slug] = {
+                        "clicked": clicked,
+                        "error": err,
+                        "screenshot": capture_screen(client, evidence, tab_prefix) if clicked else None,
+                        "tree": capture_tree(client, evidence, tab_prefix) if clicked else None,
                     }
 
         report["distinctPageScreenshots"] = len(route_hashes)
@@ -393,6 +836,33 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
                     "clampedByDisplay": w > screen_w or h > screen_h,
                     "screenshot": capture_screen(client, evidence, f"{target}-size-{label}"),
                 }
+
+        checked_trees: list[str] = []
+        forbidden_matches: list[dict[str, str]] = []
+        duplicate_alerts: list[dict[str, object]] = []
+        for tree_path in sorted(evidence.glob("*-tree.json")):
+            checked_trees.append(tree_path.name)
+            tree_data = json.loads(tree_path.read_text(encoding="utf-8"))
+            forbidden_matches.extend(find_forbidden_ax_texts(tree_data, tree_path.name))
+            if "store-console--app-store" in tree_path.name or tree_path.name.endswith("-store-console-tree.json"):
+                duplicate_alerts.extend(find_duplicate_alerts(tree_data, tree_path.name))
+        report["axAssertions"] = {
+            "checkedTreeFiles": checked_trees,
+            "forbiddenMatches": forbidden_matches,
+            "duplicateAlerts": duplicate_alerts,
+        }
+        require(
+            len(checked_trees) >= len(QUICK_JUMP_ROUTES),
+            f"insufficient-ax-trees-captured:got-{len(checked_trees)}",
+        )
+        require(
+            not forbidden_matches,
+            "forbidden-ax-regression-text:" + json.dumps(forbidden_matches, ensure_ascii=True),
+        )
+        require(
+            not duplicate_alerts,
+            "duplicate-alert-on-store-console:" + json.dumps(duplicate_alerts, ensure_ascii=True),
+        )
 
         report["passed"] = True
         (evidence / f"{target}-ui-audit-report.json").write_text(

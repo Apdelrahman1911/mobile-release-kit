@@ -1810,9 +1810,9 @@ export class AndroidBuildController {
 }
 
 export const androidToolchainCatalogHelp: HelpContent = {
-  label: 'Protected Android tools on this Mac', requiredness: 'conditional',
-  requiredWhen: 'Choose a fully verified protected tool copy before reviewing a Mac Android build.',
-  what: 'Refresh lists at most32 original destination, lease and registration instances. Busy, Interrupted and Refused rows remain visible. Metadata-only rows cannot be selected.',
+  label: 'Protected Android tools on this computer', requiredness: 'conditional',
+  requiredWhen: 'Choose a fully verified protected tool copy before reviewing a local Android build.',
+  what: 'Refresh lists at most 32 original destination, lease and registration instances. Busy, Interrupted and Refused rows remain visible. Metadata-only rows cannot be selected.',
   why: 'The build must use the exact original tool copy you chose, not PATH, another account’s files or whichever version looks newest. Version labels are a supported tuple, not proof of project compatibility.',
   where: 'Use Refresh, then explicitly Recover a metadata row for full original comparison. After that original has settled, separately Choose its verified-this-session row.',
   format: 'Recover and Choose compare the same generation, instance and all three commitments retained by native ownership. You never enter a UID, path or command. Neither action approves a build.',

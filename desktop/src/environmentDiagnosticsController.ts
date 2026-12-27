@@ -45,7 +45,7 @@ export const diagnosticsAvailabilityText: Record<EnvironmentDiagnosticsAvailabil
   shutdown: 'The application is stopping its original operations. No new tool check can start.',
   'cleanup-unknown': 'Original cleanup is unconfirmed. Keep the application open; conflicting operations and normal exit remain blocked.',
   'document-lost': 'The original native document is no longer available. A renderer reconnect cannot replace its ownership.',
-  'unsupported-platform': 'Build-tool diagnostics are unavailable for this host profile. Windows and other unsupported hosts have no fallback.',
+  'unsupported-platform': 'Build-tool diagnostics are unavailable in this desktop runtime profile.',
   'runtime-unqualified': 'Build-tool diagnostics are not enabled for this host, runtime and native document. Passive requirements remain available separately.',
 };
 export function diagnosticsOwnerReason(state: EnvironmentDiagnosticsState): string | null {

@@ -433,14 +433,14 @@ export function AndroidToolchainCatalog({ state, controller, onHelp }: {
     'recovery-required': 'Metadata only — use Recover for full original tool and registration verification in this session.',
     'verified-this-session': 'Full original readback verified in this session. Choose is still a separate action; Build admits the originals again.',
   };
-  return <section className="session-review" aria-label="Protected Android tools on this Mac">
+  return <section className="session-review" aria-label="Protected Android tools on this computer">
     <div className="inline-heading"><h3>Choose Android tools</h3>{onHelp && <HelpButton content={androidToolchainCatalogHelp} onHelp={onHelp} />}</div>
     <p>Refresh the metadata list, explicitly Recover one protected copy for full verification, then Choose that verified copy for your build.</p>
     <p className="save-note">Refresh alone never makes a copy selectable. Recover only reads and authenticates existing originals; it does not install, repair or delete tools or accept a license. Version labels describe a supported tuple, not compatibility with your project.</p>
     <button type="button" className="button secondary small" disabled={reason !== null} onClick={() => void controller.refreshCatalog()}>{state.catalogPending === 'refresh' ? 'Requesting tool list…' : 'Refresh tool list'}</button>
     {reason && <p className="save-note">{reason}</p>}
     {catalog && <p role="status">Tool catalog: {catalog.phase}. {catalog.reason === 'none' ? '' : catalog.reason.replaceAll('-', ' ')}.</p>}
-    {catalog?.phase === 'ready' && catalog.entries.length === 0 && <p>No protected registration, destination or lease instance was found for this macOS account.</p>}
+    {catalog?.phase === 'ready' && catalog.entries.length === 0 && <p>No protected registration, destination or lease instance was found for this account.</p>}
     {catalog?.entries.map((entry) => {
       const selected = entry.selection !== null && sameAndroidCatalogSelection(catalog.selected, entry.selection);
       return <div className="session-review" key={entry.instance}>

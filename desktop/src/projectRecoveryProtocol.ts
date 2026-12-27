@@ -138,7 +138,7 @@ export const recoveryAvailabilityText: Record<ProjectRecoveryAvailability, strin
   shutdown: 'The application is stopping. No new recovery operation can start.',
   'cleanup-unknown': 'Original cleanup is unconfirmed. Keep the original status and files; conflicting work and normal exit remain blocked.',
   'document-lost': 'The original native document is unavailable. Reconnecting cannot replace its operation or reset cleanup.',
-  'unsupported-platform': 'Project build-input recovery is not supported by this host profile. Windows is not supported by this core path.',
+  'unsupported-platform': 'Project build-input recovery is unavailable in this desktop runtime profile.',
   'runtime-unqualified': 'Project recovery is disabled in this build until its exact bundled runtime and native lifecycle have been independently verified.',
 };
 export const recoveryReasonText: Record<ProjectRecoveryReason, string> = {

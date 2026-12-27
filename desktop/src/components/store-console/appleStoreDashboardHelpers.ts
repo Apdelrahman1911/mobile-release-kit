@@ -600,6 +600,7 @@ export type AscTone = 'positive' | 'warning' | 'danger' | 'info' | 'neutral';
 
 export function statusTone(value: string): AscTone {
   const state = value.toLowerCase();
+  if (state === 'no app selected' || state === 'not loaded') return 'neutral';
   if (/(reject|error|invalid|expired|removed|failed|blocked|delete|unavailable)/u.test(state)) return 'danger';
   if (/(review|wait|pending|processing|prepare|hold|missing)/u.test(state)) return 'warning';
   if (/(ready|approved|active|available|published|complete|success|valid)/u.test(state)) return 'positive';
@@ -830,11 +831,12 @@ export function portfolioStatus(
   app: AscItem | null | undefined,
   versions: readonly AscItem[],
 ): string {
+  if (!app) return 'No app selected';
   const direct = appStoreState(app);
   if (direct) return humanizeState(direct);
   const current = versions[0];
   const state = current ? versionState(current) : '';
-  return state ? humanizeState(state) : 'Status unavailable';
+  return state ? humanizeState(state) : 'Not loaded';
 }
 
 export function findById(items: readonly AscItem[], id: string | null | undefined): AscItem | null {

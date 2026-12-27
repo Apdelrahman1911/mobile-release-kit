@@ -133,19 +133,22 @@ html { scroll-padding-top: 68px; }
   color: var(--shell-accent);
 }
 
-.shell-switcher-select-wrap { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; }
+.shell-switcher-select-wrap { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; overflow: hidden; }
 .shell-switcher-control select {
   width: 100%;
+  min-width: 0;
   min-height: 28px;
   padding: 0 20px 0 2px;
   border: 0;
   outline: 0;
+  overflow: hidden;
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
   color: var(--shell-text);
   font-size: 12.5px;
   font-weight: 620;
+  white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
 }
@@ -375,20 +378,24 @@ html { scroll-padding-top: 68px; }
 .automation-table { width: 100%; min-width: 0; border-collapse: collapse; background: var(--shell-surface); font-size: 11.5px; }
 [data-technical="true"] .automation-table { min-width: 860px; }
 .automation-table thead th { padding: 9px 11px; border-bottom: 1px solid var(--shell-border); background: var(--muted); color: var(--shell-subtle); font-size: 11px; font-weight: 700; letter-spacing: .05em; text-align: left; text-transform: uppercase; }
+.automation-table thead th:nth-child(5) { white-space: nowrap; }
 .automation-table tbody tr + tr > * { border-top: 1px solid var(--shell-border); }
 .automation-table tbody tr:hover { background: var(--accent); }
 .automation-table tbody th, .automation-table tbody td { padding: 10px 11px; vertical-align: top; text-align: left; }
-.automation-table tbody th { width: 185px; }
-.automation-table td:nth-child(3) { width: 155px; }
-.automation-table td:nth-child(4) { width: 170px; }
-.automation-table td:nth-child(5) { width: auto; min-width: 112px; white-space: nowrap; }
+.automation-table tbody th { width: 30%; min-width: 140px; }
+[data-technical="true"] .automation-table tbody th { width: 20%; min-width: 165px; }
+.automation-table td:nth-child(3) { width: 22%; }
+.automation-table td:nth-child(4) { width: auto; min-width: 115px; overflow-wrap: break-word; }
+.automation-table td:nth-child(5) { width: 1%; white-space: nowrap; }
 .automation-scope { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .automation-scope-icon { display: grid; flex-shrink: 0; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: var(--shell-accent-soft); color: var(--shell-accent); }
 .automation-scope > span:last-child { display: grid; gap: 1px; min-width: 0; }
-.automation-scope strong { color: var(--shell-text); font-size: 11.5px; font-weight: 650; }
-.automation-scope small { color: var(--shell-subtle); font-size: 11px; font-weight: 500; }
-.automation-capability { display: block; color: var(--shell-muted); font-size: 11px; line-height: 1.5; }
+.automation-scope strong { color: var(--shell-text); font-size: 11.5px; font-weight: 650; overflow-wrap: break-word; }
+.automation-scope small { color: var(--shell-subtle); font-size: 11px; font-weight: 500; overflow-wrap: break-word; }
+.automation-capability { display: block; color: var(--shell-muted); font-size: 11px; line-height: 1.5; overflow-wrap: break-word; }
 .automation-inbox, .automation-expiry { display: inline-flex; align-items: flex-start; gap: 4px; color: var(--shell-muted); font-size: 11px; line-height: 1.45; }
+.automation-inbox { min-width: 0; overflow-wrap: break-word; }
+.automation-expiry { white-space: nowrap; }
 .automation-inbox svg, .automation-expiry svg { flex-shrink: 0; margin-top: 1px; }
 .automation-table .badge { font-size: 11px; white-space: nowrap; }
 .automation-footnote { display: flex; align-items: flex-start; gap: 6px; margin-top: 11px; color: var(--shell-subtle); font-size: 11px; line-height: 1.5; }
@@ -433,6 +440,12 @@ html { scroll-padding-top: 68px; }
   .shell-refresh-button { width: 30px; padding: 0; }
   .shell-refresh-button span { display: none; }
   .shell-crumb-project > span { max-width: 165px; }
+  .automation-permissions-card { padding: 16px 14px; }
+  .automation-table thead th, .automation-table tbody th, .automation-table tbody td { padding: 8px; }
+  .automation-table tbody th { min-width: 120px; }
+  .automation-table td:nth-child(4) { min-width: 96px; }
+  .automation-scope { gap: 6px; }
+  .automation-table .badge { white-space: normal; text-align: left; line-height: 1.3; }
 }
 
 @media (max-width: 980px) {

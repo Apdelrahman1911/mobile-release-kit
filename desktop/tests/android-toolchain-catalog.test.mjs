@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createNativeApi } from '../src/bridge.ts';
 import { previewApi } from '../src/preview.ts';
 import { ANDROID_CATALOG_EVENT, encodeAndroidCatalogRequest, parseAndroidToolchainCatalogStatus } from '../src/androidToolchainCatalogProtocol.ts';
+import { androidToolchainCatalogHelp } from '../src/androidBuild.ts';
 const clone = (value) => structuredClone(value);
 const selected = { instance: 'a'.repeat(32), ownerUid: 501, catalogGeneration: 1, recordSha256: 'b'.repeat(64),
   inventorySha256: 'c'.repeat(64), osProviderSha256: 'd'.repeat(64) };
@@ -54,4 +55,10 @@ test('select IPC carries only generation and record comparisons; preview cannot 
   const unlisten = await api.subscribeAndroidToolchainCatalog((v) => assert.ok(parseAndroidToolchainCatalogStatus(v)));
   unlisten(); assert.deepEqual(events, [ANDROID_CATALOG_EVENT]);
   await assert.rejects(previewApi.selectAndroidToolchain(request), (e) => e.code === 'android_catalog_unavailable');
+});
+
+test('Android toolchain catalog help uses cross-platform computer copy', () => {
+  assert.equal(androidToolchainCatalogHelp.label, 'Protected Android tools on this computer');
+  assert.doesNotMatch(androidToolchainCatalogHelp.label, /this Mac/i);
+  assert.doesNotMatch(androidToolchainCatalogHelp.requiredWhen, /Mac Android/i);
 });

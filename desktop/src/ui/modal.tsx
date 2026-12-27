@@ -6,6 +6,7 @@ import type {
   RefObject,
   SyntheticEvent,
 } from 'react';
+import { Icon } from '../components/Icon.tsx';
 import { cn } from './utils.ts';
 
 export type ModalVariant = 'dialog' | 'sheet';
@@ -255,7 +256,7 @@ export function ModalContent({
             aria-label={closeLabel}
             onClick={() => setOpen(false)}
           >
-            <span aria-hidden="true">×</span>
+            <Icon name="close" size={16} />
           </button>
         )}
         {children}

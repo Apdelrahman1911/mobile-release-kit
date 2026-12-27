@@ -7,7 +7,7 @@ import { previewApi } from '../src/preview.ts';
 import { initialWorkspace, workspaceReducer } from '../src/drafts.ts';
 import { ProjectRecoveryController, projectRecoveryOwnerReason } from '../src/projectRecoveryController.ts';
 import { PROJECT_RECOVERY_CONSENT, PROJECT_RECOVERY_EVENT, PROJECT_RECOVERY_LIMITATIONS, copyProjectRecoveryRequest,
-  encodeProjectRecoveryRequest, parseProjectRecoveryStatus, recoveryEligible } from '../src/projectRecoveryProtocol.ts';
+  encodeProjectRecoveryRequest, parseProjectRecoveryStatus, recoveryAvailabilityText, recoveryEligible } from '../src/projectRecoveryProtocol.ts';
 
 const OP = 'a'.repeat(32), OWNER = 'b'.repeat(32), SESSION = 'c'.repeat(32), NEXT = 'd'.repeat(32);
 const clone = (value) => structuredClone(value);
@@ -307,4 +307,12 @@ test('Check status restores a failed subscription before allowing a fresh Inspec
   assert.equal(h.state.error, null);
   assert.equal(h.controller.prepareReason('inspect'), null);
   assert.equal(h.calls.length, 0);
+});
+
+test('unsupported-platform project recovery copy stays neutral across desktop platforms', () => {
+  assert.equal(
+    recoveryAvailabilityText['unsupported-platform'],
+    'Project build-input recovery is unavailable in this desktop runtime profile.',
+  );
+  assert.doesNotMatch(recoveryAvailabilityText['unsupported-platform'], /Windows is not supported|host profile/i);
 });
