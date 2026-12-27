@@ -92,15 +92,25 @@ def _pb_varint_field(field_number: int, value: int) -> bytes:
 
 
 def build_proto_android_manifest(package: str, version_code: int, version_name: str) -> bytes:
-    """Encode a valid binary aapt.pb.XmlNode AndroidManifest.xml for real bundletool."""
+    """Encode a valid binary aapt.pb.XmlNode AndroidManifest.xml for real bundletool.
+
+    Follows exact AOSP tools/aapt2/Resources.proto field numbers:
+      XmlNode.element = 1
+      XmlElement.{namespace_declaration=1, namespace_uri=2, name=3, attribute=4, child=5}
+      XmlNamespace.{prefix=1, uri=2}
+      XmlAttribute.{namespace_uri=1, name=2, value=3, source=4, resource_id=5, compiled_item=6}
+      Item.prim = 7
+      Primitive.{int_decimal_value=6, boolean_value=8}
+    """
     # <application android:debuggable="false" />
-    debuggable_prim = _pb_varint_field(5, 0)  # Primitive.boolean_value = false
+    debuggable_prim = _pb_varint_field(8, 0)  # Primitive.boolean_value = false
     debuggable_item = _pb_bytes(7, debuggable_prim)  # Item.prim
     debuggable_attr = (
         _pb_str(1, ANDROID_NS)
         + _pb_str(2, "debuggable")
         + _pb_str(3, "false")
-        + _pb_bytes(5, debuggable_item)
+        + _pb_varint_field(5, 0x0101000F)  # android.R.attr.debuggable
+        + _pb_bytes(6, debuggable_item)  # XmlAttribute.compiled_item
     )
     app_elem = _pb_str(3, "application") + _pb_bytes(4, debuggable_attr)
     app_node = _pb_bytes(1, app_elem)
@@ -108,15 +118,21 @@ def build_proto_android_manifest(package: str, version_code: int, version_name: 
     # <manifest xmlns:android="..." package="..." android:versionCode="..." android:versionName="...">
     ns_decl = _pb_str(1, "android") + _pb_str(2, ANDROID_NS)
     pkg_attr = _pb_str(2, "package") + _pb_str(3, package)
-    vc_prim = _pb_varint_field(3, version_code)  # Primitive.int_decimal_value
-    vc_item = _pb_bytes(7, vc_prim)
+    vc_prim = _pb_varint_field(6, version_code)  # Primitive.int_decimal_value
+    vc_item = _pb_bytes(7, vc_prim)  # Item.prim
     vc_attr = (
         _pb_str(1, ANDROID_NS)
         + _pb_str(2, "versionCode")
         + _pb_str(3, str(version_code))
-        + _pb_bytes(5, vc_item)
+        + _pb_varint_field(5, 0x0101021B)  # android.R.attr.versionCode
+        + _pb_bytes(6, vc_item)  # XmlAttribute.compiled_item
     )
-    vn_attr = _pb_str(1, ANDROID_NS) + _pb_str(2, "versionName") + _pb_str(3, version_name)
+    vn_attr = (
+        _pb_str(1, ANDROID_NS)
+        + _pb_str(2, "versionName")
+        + _pb_str(3, version_name)
+        + _pb_varint_field(5, 0x0101021C)  # android.R.attr.versionName
+    )
     manifest_elem = (
         _pb_bytes(1, ns_decl)
         + _pb_str(3, "manifest")
@@ -716,6 +732,7 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
         temp_parent = Path(win_ntfs.default_user_temp_dir())
         cls.base = temp_parent / f"mrk-win-live-e2e-{os.getpid()}-{secrets.token_hex(6)}"
         win_ntfs.create_private_dir(str(cls.base))
+        cls.addClassCleanup(shutil.rmtree, cls.base, ignore_errors=True)
         cls.neutral_cwd = cls.base / "neutral-cwd"
         cls.neutral_cwd.mkdir()
 
@@ -846,16 +863,21 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
     @classmethod
     def _build_toolchain(cls, root: Path) -> str:
         root.mkdir(parents=True, exist_ok=True)
-        # Copy required runtime subdirectories of the real JDK (skip huge jmods/demo/src.zip).
+        # Copy required runtime subdirectories of the real JDK (skip huge jmods/demo/src.zip/legal).
         jdk_dst = root / "jdk"
         jdk_dst.mkdir()
-        for sub in ("bin", "conf", "lib", "legal"):
+        for sub in ("bin", "conf", "lib"):
             src_sub = cls.jdk_root / sub
             if src_sub.is_dir():
                 shutil.copytree(src_sub, jdk_dst / sub, symlinks=False)
         release_file = cls.jdk_root / "release"
         if release_file.is_file():
             shutil.copy2(release_file, jdk_dst / "release")
+        # Prune any empty subdirectories copied from the JDK so every directory
+        # in the tree is backed by at least one inventoried file entry.
+        for dirpath, dirnames, filenames in os.walk(jdk_dst, topdown=False):
+            if not dirnames and not filenames:
+                os.rmdir(dirpath)
 
         # Real compiled org.gradle.launcher.GradleMain JAR.
         launcher_rel = "gradle/lib/gradle-launcher-8.10.2.jar"
@@ -923,8 +945,29 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
         raw_manifest = json.dumps(
             manifest_doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True
         ).encode("ascii")
+        manifest_sha = hashlib.sha256(raw_manifest).hexdigest()
+        # Self-check manifest validity in setUpClass so any schema/filename issue surfaces immediately.
+        ident = win_ntfs.stat_path_nofollow_identity(str(root), directory=True, stable_contents=False)
+        win_tools.parse_manifest(
+            raw_manifest,
+            win_tools.binding(
+                {
+                    "schemaVersion": 1,
+                    "profile": win_tools.PROFILE,
+                    "root": str(root),
+                    "rootIdentity": {
+                        "device": str(ident[0]),
+                        "inode": str(ident[1]),
+                        "mode": ident[2],
+                        "uid": 0,
+                        "gid": 0,
+                    },
+                    "inventorySha256": manifest_sha,
+                }
+            ),
+        )
         (root / common_tools.MANIFEST_NAME).write_bytes(raw_manifest)
-        return hashlib.sha256(raw_manifest).hexdigest()
+        return manifest_sha
 
     @classmethod
     def _generate_upload_keystore(cls) -> str:
@@ -996,7 +1039,7 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
     def _create_project(self, name: str, *, include_upload_cert: bool) -> tuple[Path, bytes, bytes, dict]:
         project = self.base / name
         project.mkdir(parents=True)
-        (project / ".gitignore").write_text(".mobile-release/\n", encoding="utf-8")
+        (project / ".gitignore").write_bytes(b".mobile-release/\n")
         (project / "release").mkdir()
         (project / "gradle" / "wrapper").mkdir(parents=True)
         (project / "app").mkdir()
@@ -1007,11 +1050,13 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
         (project / "release" / "mobile-release.json").write_bytes(config_raw)
         (project / "release" / "version.properties").write_bytes(version_raw)
 
-        wrapper_text = (
-            "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.10.2-bin.zip\r\n"
-            f"distributionSha256Sum={'b' * 64}\r\n"
+        # Write exact CRLF bytes via write_bytes() — write_text() on Windows translates
+        # "\r\n" to "\r\r\n", which _properties() rightly refuses as a lone CR control char!
+        wrapper_bytes = (
+            b"distributionUrl=https\\://services.gradle.org/distributions/gradle-8.10.2-bin.zip\r\n"
+            + f"distributionSha256Sum={'b' * 64}\r\n".encode("ascii")
         )
-        (project / "gradle" / "wrapper" / "gradle-wrapper.properties").write_text(wrapper_text, encoding="ascii")
+        (project / "gradle" / "wrapper" / "gradle-wrapper.properties").write_bytes(wrapper_bytes)
         return project, config_raw, version_raw, config_data
 
     def _build_request(
@@ -1487,8 +1532,13 @@ class WindowsOwnedProcessContainmentTests(unittest.TestCase):
                     on_start=lambda _pid: (_ for _ in ()).throw(RuntimeError("on_start failed")),
                 )
         self.assertIn(("terminate", 1), events)
-        self.assertFalse(guard.lifetime_ledger._command_contained)
         self.assertIn(("close", None), events)
+        verdict = guard.lifetime_ledger.verdict()
+        self.assertFalse(verdict.contained)
+        self.assertTrue(verdict.fatal)
+        self.assertFalse(verdict.cleanup_complete)
+        with self.assertRaises(owned_process.ProcessCleanupError):
+            guard.check()
 
     def test_job_terminate_failure_after_normal_exit_fails_closed(self) -> None:
         guard = DefaultCancellation(owned_process.ProcessCleanupError, "exit desc")
@@ -1501,13 +1551,22 @@ class WindowsOwnedProcessContainmentTests(unittest.TestCase):
         self.assertTrue(caught.exception.dispatched)
         self.assertFalse(caught.exception.contained)
         self.assertFalse(caught.exception.cleanup_complete)
-        self.assertFalse(guard.lifetime_ledger._command_contained)
         self.assertIn(("terminate", 0), events)
+        self.assertIn(("close", None), events)
+        verdict = guard.lifetime_ledger.verdict()
+        self.assertFalse(verdict.contained)
+        self.assertTrue(verdict.fatal)
+        self.assertFalse(verdict.cleanup_complete)
+        with self.assertRaises(owned_process.ProcessCleanupError):
+            guard.check()
 
-    def test_stuck_drain_thread_marks_uncontained_and_fails_closed(self) -> None:
+    def test_stuck_drain_thread_on_real_buffered_pipe_closes_job_without_deadlock(self) -> None:
         guard = DefaultCancellation(owned_process.ProcessCleanupError, "stuck drain")
-        proc = self._fake_proc(exit_after_polls=1, returncode=0, hang_stdout=True)
-        job_cls, _ = self._fake_job_cls(assign_ok=True, terminate_ok=True)
+        proc = self._fake_proc(exit_after_polls=1, returncode=0, hang_stdout=False)
+        r_fd, w_fd = os.pipe()
+        real_reader = os.fdopen(r_fd, "rb")
+        proc.stdout = real_reader
+        job_cls, events = self._fake_job_cls(assign_ok=True, terminate_ok=True)
         orig_thread = owned_process.threading.Thread
 
         class FastJoinThread(orig_thread):
@@ -1515,17 +1574,87 @@ class WindowsOwnedProcessContainmentTests(unittest.TestCase):
                 super().join(timeout=0.05)
 
         try:
+            started = time.monotonic()
             with patch.object(owned_process, "_WindowsJobObject", job_cls), \
                  patch.object(owned_process.subprocess, "Popen", return_value=proc), \
                  patch.object(owned_process.threading, "Thread", FastJoinThread):
                 with self.assertRaises(owned_process.ProcessError) as caught:
                     self._call_win(guard)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 2.0, "finally must not deadlock on real io.BufferedReader")
             self.assertTrue(caught.exception.dispatched)
             self.assertFalse(caught.exception.contained)
             self.assertFalse(caught.exception.cleanup_complete)
-            self.assertFalse(guard.lifetime_ledger._command_contained)
+            self.assertIn(("close", None), events)
+            verdict = guard.lifetime_ledger.verdict()
+            self.assertFalse(verdict.contained)
+            self.assertTrue(verdict.fatal)
+            self.assertFalse(verdict.cleanup_complete)
+            with self.assertRaises(owned_process.ProcessCleanupError):
+                guard.check()
         finally:
-            proc.stdout._released.set()
+            os.close(w_fd)
+            # Drain thread now observes EOF and closes real_reader promptly.
+            for _ in range(40):
+                if real_reader.closed:
+                    break
+                time.sleep(0.02)
+            if not real_reader.closed:
+                real_reader.close()
+
+    def test_except_base_exception_branches_abort_ledger_when_uncontained(self) -> None:
+        # 1. ProcessError raised during polling with terminate_ok=False
+        guard1 = DefaultCancellation(owned_process.ProcessCleanupError, "poll process error")
+        proc1 = self._fake_proc(exit_after_polls=None)
+        job_cls1, events1 = self._fake_job_cls(assign_ok=True, terminate_ok=False)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls1), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc1), \
+             patch.object(guard1, "check", side_effect=[None, owned_process.ProcessError("poll error")]):
+            with self.assertRaises(owned_process.ProcessError) as caught1:
+                self._call_win(guard1)
+        self.assertTrue(caught1.exception.dispatched)
+        self.assertFalse(caught1.exception.contained)
+        self.assertFalse(caught1.exception.cleanup_complete)
+        self.assertIn(("terminate", 1), events1)
+        self.assertIn(("close", None), events1)
+        self.assertTrue(guard1.lifetime_ledger.verdict().fatal)
+        self.assertFalse(guard1.lifetime_ledger.verdict().cleanup_complete)
+
+        # 2. ProcessInterrupted raised during polling with terminate_ok=False
+        guard2 = DefaultCancellation(owned_process.ProcessCleanupError, "poll interrupted")
+        proc2 = self._fake_proc(exit_after_polls=None)
+        job_cls2, events2 = self._fake_job_cls(assign_ok=True, terminate_ok=False)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls2), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc2), \
+             patch.object(guard2, "check", side_effect=[None, owned_process.ProcessInterrupted(dispatched=False, contained=True)]):
+            with self.assertRaises(owned_process.ProcessInterrupted) as caught2:
+                self._call_win(guard2)
+        self.assertTrue(caught2.exception.dispatched)
+        self.assertFalse(caught2.exception.contained)
+        self.assertIn(("terminate", 1), events2)
+        self.assertIn(("close", None), events2)
+        self.assertTrue(guard2.lifetime_ledger.verdict().fatal)
+
+        # 3. OSError raised after dispatch (even if root already exited while job_assigned=True)
+        guard3 = DefaultCancellation(owned_process.ProcessCleanupError, "oserror after dispatch")
+        proc3 = self._fake_proc(exit_after_polls=1, returncode=0)
+        proc3.returncode = 0  # Root already exited, but job_assigned=True must still terminate job tree!
+        job_cls3, events3 = self._fake_job_cls(assign_ok=True, terminate_ok=False)
+        with patch.object(owned_process, "_WindowsJobObject", job_cls3), \
+             patch.object(owned_process.subprocess, "Popen", return_value=proc3):
+            with self.assertRaises(owned_process.ProcessError) as caught3:
+                self._call_win(
+                    guard3,
+                    on_start=lambda _pid: (_ for _ in ()).throw(OSError(5, "access denied")),
+                )
+        self.assertTrue(caught3.exception.dispatched)
+        self.assertFalse(caught3.exception.contained)
+        self.assertFalse(caught3.exception.cleanup_complete)
+        self.assertIn(("terminate", 1), events3)
+        self.assertIn(("close", None), events3)
+        self.assertTrue(guard3.lifetime_ledger.verdict().fatal)
+        with self.assertRaises(owned_process.ProcessCleanupError):
+            guard3.check()
 
     def test_run_owned_on_win32_fails_closed_on_unsupported_scope_or_cleanup_args(self) -> None:
         with patch.object(owned_process.sys, "platform", "win32"):

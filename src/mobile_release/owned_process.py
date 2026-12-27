@@ -286,7 +286,14 @@ def _run_owned_windows(
     job_assigned = False
     dispatched = False
     already_terminated = False
+    threads_joined = False
     threads: list[threading.Thread] = []
+    pipe_threads: dict[int, threading.Thread] = {}
+
+    def _mark_uncontained() -> None:
+        if cancellation is not None:
+            cancellation.lifetime_ledger._command_contained = False
+            cancellation.lifetime_ledger._abort()
 
     def _terminate_tree() -> bool:
         nonlocal proc, job, job_assigned
@@ -333,8 +340,8 @@ def _run_owned_windows(
             # Fail closed if a live child could not be bound to the Job Object.
             contained = _terminate_tree()
             already_terminated = True
-            if not contained and cancellation is not None:
-                cancellation.lifetime_ledger._command_contained = False
+            if not contained:
+                _mark_uncontained()
             raise ProcessError(
                 "owned command could not be contained in a Windows job object",
                 dispatched=True, contained=contained, cleanup_complete=contained,
@@ -347,9 +354,13 @@ def _run_owned_windows(
         exceeded = [False]
         lock = threading.Lock()
         if capture and proc.stdout is not None:
-            threads.append(threading.Thread(target=_drain, args=(proc.stdout, out_chunks, budget, lock, exceeded), daemon=True))
+            t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks, budget, lock, exceeded), daemon=True)
+            threads.append(t_out)
+            pipe_threads[id(proc.stdout)] = t_out
         if capture and proc.stderr is not None:
-            threads.append(threading.Thread(target=_drain, args=(proc.stderr, err_chunks, budget, lock, exceeded), daemon=True))
+            t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks, budget, lock, exceeded), daemon=True)
+            threads.append(t_err)
+            pipe_threads[id(proc.stderr)] = t_err
         for thread in threads:
             thread.start()
         deadline = time.monotonic() + timeout
@@ -385,8 +396,9 @@ def _run_owned_windows(
                 thread.join(timeout=2)
                 if thread.is_alive():
                     contained = False
-            if not contained and cancellation is not None:
-                cancellation.lifetime_ledger._command_contained = False
+            threads_joined = True
+            if not contained:
+                _mark_uncontained()
             if stopped_reason == "cancelled":
                 raise ProcessInterrupted(dispatched=True, contained=contained)
             message = ("owned command exceeded output limit" if stopped_reason == "output-limit"
@@ -402,9 +414,9 @@ def _run_owned_windows(
             thread.join(timeout=5)
             if thread.is_alive():
                 threads_contained = False
+        threads_joined = True
         if not job_contained or not threads_contained:
-            if cancellation is not None:
-                cancellation.lifetime_ledger._command_contained = False
+            _mark_uncontained()
             raise ProcessError(
                 "owned command descendants or output drain did not settle",
                 dispatched=True, contained=False, cleanup_complete=False,
@@ -421,16 +433,18 @@ def _run_owned_windows(
         return subprocess.CompletedProcess(args, proc.returncode, stdout_val, stderr_val)
     except BaseException as error:
         contained = True
-        if proc is not None and not already_terminated and (proc.poll() is None or job_assigned):
+        if proc is not None and not already_terminated and (job_assigned or proc.poll() is None):
             contained = _terminate_tree()
             already_terminated = True
-        for thread in threads:
-            if thread.is_alive():
-                thread.join(timeout=2)
+        if not threads_joined:
+            for thread in threads:
                 if thread.is_alive():
-                    contained = False
-        if not contained and cancellation is not None:
-            cancellation.lifetime_ledger._command_contained = False
+                    thread.join(timeout=2)
+                    if thread.is_alive():
+                        contained = False
+            threads_joined = True
+        if not contained:
+            _mark_uncontained()
         if isinstance(error, ProcessError):
             if dispatched:
                 error.dispatched = True
@@ -451,15 +465,19 @@ def _run_owned_windows(
             ) from None
         raise
     finally:
+        # Close the Job Object FIRST so JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE fires
+        # unconditionally even if an output drain thread is stuck on an inherited pipe.
+        if job is not None:
+            job.close()
         if proc is not None:
             for pipe in (proc.stdout, proc.stderr):
                 if pipe is not None:
-                    try:
-                        pipe.close()
-                    except OSError:
-                        pass
-        if job is not None:
-            job.close()
+                    drainer = pipe_threads.get(id(pipe))
+                    if drainer is None or not drainer.is_alive():
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
 
 
 def run_owned(
