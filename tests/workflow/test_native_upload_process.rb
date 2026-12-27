@@ -2889,7 +2889,7 @@ class NativeUploadTaskSlotTest < Minitest::Test
       child = Owner::TaskSlot.new(caller: Thread.current, run_deadline_ns: now + 5_000_000_000,
                                   hard_cleanup_deadline_ns: now + 8_000_000_000)
       @slots << child
-      child.start { entered << true; take(release) }
+      child.start { entered << true; take(release, seconds: 8.0) }
       child.admit!
       published << child
       take(leave_caller)
