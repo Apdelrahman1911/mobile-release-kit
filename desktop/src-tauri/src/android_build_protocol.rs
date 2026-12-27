@@ -487,7 +487,7 @@ impl ToolchainBinding {
         Ok(Self { schema_version: 1, profile: TOOLCHAIN_PROFILE.into(), root: native_path(root).ok_or_else(invalid)?.into(),
             root_identity: identity, inventory_sha256: inventory_sha256.into(), selection: None })
     }
-    #[cfg(test)]
+    #[cfg(any(test, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     pub(crate) fn new_windows_data(root: &Path, identity: RootIdentity, inventory_sha256: &str) -> Result<Self, BridgeError> {
         if !identity.valid() || !sha(inventory_sha256) { return Err(invalid()); }
         Ok(Self { schema_version: 1, profile: WINDOWS_TOOLCHAIN_PROFILE.into(),

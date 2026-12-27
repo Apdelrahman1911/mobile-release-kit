@@ -145,7 +145,13 @@ mod tests {
     }
 }
 pub(crate) fn host(value: plan::Host) -> &'static str {
-    match value { plan::Host::MacArm64 => "macos-arm64", plan::Host::MacX64 => "macos-x86_64", plan::Host::LinuxX64 => "linux-x86_64", plan::Host::Other => "unsupported" }
+    match value {
+        plan::Host::MacArm64 => "macos-arm64",
+        plan::Host::MacX64 => "macos-x86_64",
+        plan::Host::LinuxX64 => "linux-x86_64",
+        plan::Host::WindowsX64 => "windows-x86_64",
+        plan::Host::Other => "unsupported",
+    }
 }
 pub(crate) fn context(value: &plan::Context) -> Value {
     json!({"projectId":value.project_id,"sessionId":value.session_id,"observationRevision":value.observation_revision,

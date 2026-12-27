@@ -1521,10 +1521,20 @@ impl RuntimeConfig {
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         { macos_bindings() && !cfg!(feature = "windows-runtime-publisher")
             && crate::android_build_protocol::Profile::current().is_some_and(crate::android_toolchain_macos_policy::native_catalog_supports) }
-        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu",
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc",
             feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
             not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"),
-            not(feature = "macos-installed-installer")))))]
+            not(feature = "macos-installed-installer")))]
+        { self.windows_passive == windows_version::Selection::Normal && self.passive_installed_profile().is_ok() }
+        #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu",
+                feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
+                not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"),
+                not(feature = "macos-installed-installer")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc",
+                feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
+                not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"),
+                not(feature = "macos-installed-installer")))))]
         { false }
     }
     pub(crate) fn claim_original_supervisor(&mut self) {
@@ -2421,6 +2431,11 @@ impl RuntimeConfig {
         if !macos_bindings() { return Err(unavailable()); }
         originals.inspect_once(IOSArchiveInstalledProfile { _private: () }, end, stop)
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    pub(crate) fn android_build_installed_profile(&self) -> Result<PassiveInstalledProfile, BridgeError> {
+        if !self.android_build_installed_runtime_available() { return Err(unavailable()); }
+        self.passive_installed_profile()
+    }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub(crate) fn resolve_android_build_installed(&self, originals: &mut crate::installed_runtime::AndroidBuildRuntimeSlots,
         end: Instant, stop: &tokio::sync::watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
@@ -3292,8 +3307,13 @@ mod tests {
             && PassiveInstalledProfile::bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR);
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         let expected = cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) && macos_bindings() && !cfg!(feature = "windows-runtime-publisher");
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        let expected = cfg!(all(feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"),
+            not(feature = "ubuntu-runtime-publisher"), not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))
+            && clone.windows_passive == windows_version::Selection::Normal && clone.passive_installed_profile().is_ok();
         #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let expected = false;
         // The claim does not manufacture absent/mismatched runtime DATA. The
         // shared exact tuple's missing/different vectors are tested below.

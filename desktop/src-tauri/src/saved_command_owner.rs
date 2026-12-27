@@ -9,13 +9,17 @@ use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWriteExt}, process::{Child, Child
     sync::{Mutex as AsyncMutex, Notify, mpsc, oneshot, watch}, task::JoinHandle};
 #[cfg(any(all(unix, debug_assertions, feature = "development-runtime"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 use {std::process::Stdio, tokio::process::Command};
 use crate::{asset_source::RegisteredRoot, offline_preflight_protocol as wire, android_build_protocol as android_wire, project_recovery_protocol as recovery_wire, ios_archive_protocol as ios_wire, artifact_inspection_protocol as artifact_wire, local_store_preflight_protocol as store_wire, local_store_prepare_protocol as prepare_wire, local_store_reconcile_protocol as reconcile_wire, local_store_execute_protocol as execute_wire, local_release_history_protocol as history_wire, tool_acquisition_protocol as tools_wire, apple_provisioning_protocol as apple_wire,
     error::BridgeError, runtime::{RuntimeConfig, VerifiedRuntime}, android_toolchain::AndroidToolchainProfile, asset_session::{IOSSigningMaterial, AndroidSigningMaterial, SelectedStoreMaterial}};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 use crate::{android_toolchain::AndroidToolchainCustody,
     installed_runtime::{AdmissionFailure, AndroidDescriptorBudget, CloseOutcome, InstalledRuntimeCustody}};
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+use crate::{android_toolchain::AndroidToolchainCustody,
+    installed_runtime_windows::{AndroidBuildRuntimeCustody, CloseOutcome, InspectionFailure as AdmissionFailure}};
 #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
 use crate::installed_runtime::{OfflinePreflightRuntimeSlots, ProjectRecoveryRuntimeSlots};
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -1695,15 +1699,15 @@ struct Resources {
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     recovery_return: Option<Result<CloseOutcome, tokio::task::JoinError>>,
     recovery_started: bool, recovery_joined: bool, recovery_failed: bool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     native: Option<Arc<Mutex<AndroidNativeBooks>>>,
     #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"),not(feature="macos-android-registration-helper")))]
     execute_native:Option<Arc<Mutex<ExecuteNativeBooks>>>,
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     ios_native: Option<Arc<Mutex<IOSNativeBooks>>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     native_settlement: Option<JoinHandle<NativeSettlement>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     native_return: Option<Result<NativeSettlement, tokio::task::JoinError>>,
     native_started: bool, native_joined: bool, native_failed: bool,
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper")))]
@@ -1713,7 +1717,7 @@ struct Resources {
     write_end: Option<WriteEnd>, out_end: Option<ReadEnd>, err_end: Option<ReadEnd>,
     write_failed: bool, out_failed: bool, err_failed: bool, frames: Option<mpsc::Receiver<Frame>>,
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NativePhase { New, Inspecting, Ready, Claimed, Refused, Settling, Settled, Unknown }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -1721,9 +1725,78 @@ struct AndroidNativeBooks {
     runtime: InstalledRuntimeCustody, tools: AndroidToolchainCustody,
     phase: NativePhase, failure: Option<AdmissionFailure>, settlement_started: bool,
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+struct AndroidNativeBooks {
+    runtime: AndroidBuildRuntimeCustody, tools: AndroidToolchainCustody,
+    phase: NativePhase, failure: Option<AdmissionFailure>, settlement_started: bool,
+}
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[derive(Clone, Copy, Debug)]
 struct NativeSettlement { originals_closed: bool, integrity: bool }
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+impl AndroidNativeBooks {
+    fn new(profile: AndroidToolchainProfile, audit_cutoff: watch::Receiver<Instant>) -> Self {
+        Self { runtime: AndroidBuildRuntimeCustody::new(), tools: AndroidToolchainCustody::new(profile, audit_cutoff),
+            phase: NativePhase::New, failure: None, settlement_started: false }
+    }
+    fn inspect_once(&mut self, runtime: &RuntimeConfig, end: Instant, stop: &watch::Receiver<bool>) -> Result<VerifiedRuntime, BridgeError> {
+        if self.phase != NativePhase::New { return Err(BridgeError::cleanup_unknown()); }
+        self.phase = NativePhase::Inspecting;
+        let profile = match runtime.android_build_installed_profile() {
+            Ok(profile) => profile,
+            Err(error) => { self.failure.get_or_insert(AdmissionFailure::Binding); self.phase = NativePhase::Refused; return Err(error); }
+        };
+        let result = self.runtime.inspect_once(profile, end, stop).map_err(|_| AdmissionFailure::NativeUnavailable)
+            .and_then(|_| self.tools.inspect_once(end, stop))
+            .and_then(|_| self.runtime.android_data());
+        match result {
+            Ok(data) => { self.phase = NativePhase::Ready; Ok(data) },
+            Err(failure) => { self.failure.get_or_insert(failure); self.phase = NativePhase::Refused;
+                Err(SavedCommandDomain::AndroidBuild.unavailable()) },
+        }
+    }
+    fn request_binding(&self, runtime: &VerifiedRuntime) -> Result<android_wire::ToolchainBinding, AdmissionFailure> {
+        if self.phase != NativePhase::Ready || self.failure.is_some() || self.settlement_started { return Err(AdmissionFailure::AlreadyUsed); }
+        let actual = self.runtime.android_data()?;
+        if (actual.python, actual.bootstrap, actual.core, actual.cwd)
+            != (runtime.python.clone(), runtime.bootstrap.clone(), runtime.core.clone(), runtime.cwd.clone()) {
+            return Err(AdmissionFailure::Identity);
+        }
+        self.tools.binding_data()
+    }
+    fn system_root(&self) -> Result<&str, AdmissionFailure> {
+        if self.phase != NativePhase::Ready || self.failure.is_some() || self.settlement_started { return Err(AdmissionFailure::AlreadyUsed); }
+        self.runtime.system_root()
+    }
+    fn check_before_spawn(&mut self, runtime: &VerifiedRuntime, end: Instant, stop: &watch::Receiver<bool>) -> Result<(), AdmissionFailure> {
+        let _ = self.request_binding(runtime)?;
+        let result = self.runtime.check_before_spawn(end, stop).and_then(|_| self.tools.check_before_spawn(end, stop));
+        if let Err(failure) = result { self.failure.get_or_insert(failure); self.phase = NativePhase::Refused; }
+        result
+    }
+    fn interrupted(&mut self) {
+        self.phase = NativePhase::Unknown; self.failure.get_or_insert(AdmissionFailure::Unknown);
+        self.runtime.mark_interrupted(); self.tools.mark_interrupted();
+    }
+    fn settle(&mut self, used: bool, end: Instant) -> NativeSettlement {
+        if self.settlement_started || self.phase == NativePhase::Claimed && !used {
+            return NativeSettlement { originals_closed: false, integrity: false };
+        }
+        self.settlement_started = true; self.phase = NativePhase::Settling;
+        let mut integrity = !used || self.failure.is_none();
+        if used {
+            for result in [self.runtime.check_after_use(end), self.tools.check_after_use(end)] {
+                if let Err(failure) = result { self.failure.get_or_insert(failure); integrity = false; }
+            }
+        }
+        let tools = self.tools.settle_originals(); let runtime = self.runtime.settle_originals();
+        let originals_closed = tools == CloseOutcome::Settled && runtime == CloseOutcome::Settled
+            && self.tools.settled() && self.runtime.settled();
+        self.phase = if originals_closed { NativePhase::Settled } else { NativePhase::Unknown };
+        NativeSettlement { originals_closed, integrity }
+    }
+    fn settled(&self) -> bool { self.phase == NativePhase::Settled && self.runtime.settled() && self.tools.settled() }
+}
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 impl AndroidNativeBooks {
     fn new(profile: AndroidToolchainProfile, audit_cutoff: watch::Receiver<Instant>) -> Self {
@@ -2014,6 +2087,7 @@ fn native_worker_lost(book: &Resources, owner: &Session) {
     }
     if owner.domain != SavedCommandDomain::AndroidBuild { return; }
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
         all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
     if let Some(native) = &book.native {
         // Called ONLY after the actual original worker's failed Ready return.
@@ -2033,7 +2107,7 @@ fn native_final(book: &Resources, owner: &Session) -> bool {
     if domain==SavedCommandDomain::ArtifactInspection{return artifact_installed_final(book)&&owner.artifact_tools.as_ref().is_none_or(|v|v.current());}
     if domain == SavedCommandDomain::OfflinePreflight { return offline_installed_final(book); }
     if domain == SavedCommandDomain::ProjectRecovery { return recovery_installed_final(book); }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         domain == SavedCommandDomain::AndroidBuild && book.native_started && book.native_joined && !book.native_failed && book.native_settlement.is_none()
             && matches!(book.native_return.as_ref(), Some(Ok(NativeSettlement { originals_closed: true, integrity: true })))
@@ -2064,7 +2138,7 @@ fn native_final(book: &Resources, owner: &Session) -> bool {
             && book.ios_native.as_ref().is_some_and(|native|native.try_lock().is_ok_and(|native|native.settled()))
             &&(!owner.candidate_ios()||local_history::sources_final(owner))
     }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
     { let _ = book; false }
 }
 struct WriteEnd { sent: bool, closed: bool, failed: bool }
@@ -2733,7 +2807,7 @@ impl SavedCommandOwner {
                 recovery_installed: self.inner.recovery_installed_selected().then(|| Arc::new(Mutex::new(ProjectRecoveryRuntimeSlots::new()))),
                 #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
                 offline_installed: self.inner.offline_installed_selected().then(|| Arc::new(Mutex::new(OfflinePreflightRuntimeSlots::new()))),
-                #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 native: if self.inner.domain == SavedCommandDomain::AndroidBuild {
                     self.inner.toolchain.clone().map(|profile| Arc::new(Mutex::new(AndroidNativeBooks::new(profile, audit_cutoff))))
                 } else { None },
@@ -3248,11 +3322,11 @@ impl Inner {
         // The caller may already own Registry. The immutable selection is an
         // explicit original input, never acquired by a hidden Registry relock.
         if !self.android_runtime_selected(identity){return false;}
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {let _=selected;self.toolchain.as_ref().is_some_and(AndroidToolchainProfile::installed_candidate_matches_compiled)}
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         {self.toolchain.is_none() && selected.is_some_and(|selected|selected.matches_owner(self))}
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
         {let _=selected;false}
     }
     fn qualified(&self, selected: Option<&Arc<android_catalog::Selection>>) -> bool {
@@ -3684,7 +3758,13 @@ macro_rules! close_pipe {
     ($type:ty) => { impl OriginalClose for $type {
         fn original_close(self) -> Result<(), ()> {
             #[cfg(unix)] { let owned = self.into_owned_fd().map_err(|_| ())?; nix::unistd::close(owned).map_err(|_| ()) }
-            #[cfg(not(unix))] { let _ = self; Err(()) }
+            #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+            {
+                let owned = self.into_owned_handle().map_err(|_| ())?;
+                mrk_windows_installed_native::ntfs_private::close_file(std::fs::File::from(owned)).map_err(|_| ())
+            }
+            #[cfg(not(any(unix, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
+            { let _ = self; Err(()) }
         }
     } };
 }
@@ -4658,6 +4738,38 @@ fn spawn_android_original(inner: &Inner, owner: &Session, runtime: VerifiedRunti
             inner.stop(owner, Reason::RuntimeUnavailable); inner.unknown(owner); },
     }
 }
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn spawn_android_original(inner: &Inner, owner: &Session, runtime: VerifiedRuntime, native: Option<Arc<Mutex<AndroidNativeBooks>>>) {
+    if owner.domain != SavedCommandDomain::AndroidBuild || inner.domain != owner.domain || !inner.qualified(owner.android_selection.as_ref())
+        || Profile::current(owner.domain) != Some(owner.profile) { inner.stop(owner, Reason::ToolchainUnavailable); return; }
+    let Some(native) = native else { inner.stop(owner, Reason::ToolchainUnavailable); return; };
+    let mut native = match native.lock() { Ok(native) => native, Err(_) => { inner.unknown(owner); return; } };
+    let Ok(system_root) = native.system_root().map(str::to_owned) else {
+        inner.stop(owner, Reason::ToolchainMismatch); return;
+    };
+    // All command DATA construction precedes native checks and the final claim.
+    let mut command = Command::new(&runtime.python);
+    command.args(["-I", "-S", "-B"]).arg(&runtime.bootstrap).arg(&runtime.core);
+    command.current_dir(&runtime.cwd).env_clear().env("LANG", "C").env("LC_ALL", "C")
+        .env("SystemRoot", &system_root)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(false);
+    if native.check_before_spawn(&runtime, owner.clocks.work, &owner.stop.subscribe()).is_err() {
+        inner.stop(owner, Reason::ToolchainMismatch); return;
+    }
+    let mut startup = match owner.startup.lock() { Ok(startup) => startup, Err(_) => { inner.unknown(owner); return; } };
+    let mut registry = inner.lock(); inner.advance_locked(&mut registry, owner, Instant::now());
+    if !original_session(&registry, owner) || registry.disabled || registry.exhausted || registry.stopping || registry.document_lost
+        || *owner.stop.borrow() || Instant::now() >= owner.clocks.work || startup.attempted || startup.returned || startup.failed
+        || startup.child.is_some() || native.phase != NativePhase::Ready || native.failure.is_some() || native.settlement_started { return; }
+    native.phase = NativePhase::Claimed;
+    startup.attempted = true; // One final active-Session/STOP/W claim, before effect.
+    drop(registry);
+    match command.spawn() { // No await, IO, recheck, callback or other work after claim.
+        Ok(child) => { startup.child = Some(child); startup.returned = true; },
+        Err(_) => { startup.failed = true; owner.resource_unknown.store(true, Ordering::SeqCst); drop(startup);
+            inner.stop(owner, Reason::RuntimeUnavailable); inner.unknown(owner); },
+    }
+}
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper")))]
 fn spawn_android_original(inner:&Inner,owner:&Session,runtime:VerifiedRuntime,native:Option<Arc<Mutex<AndroidNativeBooks>>>) {
     if owner.domain!=SavedCommandDomain::AndroidBuild || inner.domain!=owner.domain
@@ -4736,7 +4848,7 @@ fn spawn_ios_original(inner: &Inner, owner: &Session, runtime: VerifiedRuntime, 
             inner.stop(owner, Reason::RuntimeUnavailable); inner.unknown(owner); },
     }
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
 fn native_consumers_returned(book: &Resources, startup: &Startup, inner: &Inner, owner: &Session) -> bool {
     // Failed flags alone are not a returned borrower: keep the actual failed
     // original handle AND its Ready JoinError. Never infer return from timeout.
@@ -4765,7 +4877,7 @@ fn native_consumers_returned(book: &Resources, startup: &Startup, inner: &Inner,
 enum SelectedNativeSettlement {Archive(Arc<Mutex<IOSNativeBooks>>),
     #[cfg(not(feature="macos-android-registration-helper"))]
     Execute(Arc<Mutex<ExecuteNativeBooks>>)}
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
 async fn settle_native(book: &mut Resources, inner: &Arc<Inner>, owner: &Arc<Session>) {
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     if owner.leased_android() {
@@ -4781,7 +4893,7 @@ async fn settle_native(book: &mut Resources, inner: &Arc<Inner>, owner: &Arc<Ses
             if !native_consumers_returned(book, &startup, inner, owner) { inner.unknown(owner); return; }
             startup.attempted
         };
-        #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let selected = (owner.domain == SavedCommandDomain::AndroidBuild).then(|| book.native.clone()).flatten();
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         let selected=if owner.domain==SavedCommandDomain::IOSArchive&&book.native.is_none(){book.ios_native.clone().map(SelectedNativeSettlement::Archive)}
@@ -4801,7 +4913,7 @@ async fn settle_native(book: &mut Resources, inner: &Arc<Inner>, owner: &Arc<Ses
         book.native_started = true; // Pre-rostered slot claimed before worker creation/effects.
         book.native_settlement = Some(tokio::task::spawn_blocking(move || {
             if enter.blocking_recv().is_err() { return NativeSettlement { originals_closed: false, integrity: false }; }
-            #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             {match native.lock() {
                 Ok(mut native) => native.settle(used, end),
                 Err(error) => { let mut native = error.into_inner(); native.interrupted(); native.settle(used, end) },
@@ -4855,7 +4967,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     let runtime = inner.runtime.clone(); let domain = owner.domain;
     let end=if domain==SavedCommandDomain::AppleProvisioning {Instant::now().checked_add(Duration::from_secs(60)).unwrap_or(owner.clocks.work).min(owner.clocks.work)}else{owner.clocks.work};
     let tools_original=book.tools.original();let tools_inspection_owner=owner.clone();let tools_inspection_inner=inner.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     let native = book.native.clone();
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     let ios_native = book.ios_native.clone();
@@ -5044,6 +5156,12 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                     let mut native = native.lock().map_err(|_| BridgeError::cleanup_unknown())?;
                     native.inspect_once(end, &stop)
                 }
+                #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                {
+                    let native = native.ok_or_else(|| domain.unavailable())?;
+                    let mut native = native.lock().map_err(|_| BridgeError::cleanup_unknown())?;
+                    native.inspect_once(&runtime, end, &stop)
+                }
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper")))]
                 {
                     let native=native.ok_or_else(||domain.unavailable())?;
@@ -5053,6 +5171,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                     Ok(selected)
                 }
                 #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
                     all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper")))))]
                 { let _ = stop; Err(domain.unavailable()) }
             },
@@ -5139,6 +5258,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
             recovery_wire::request(&owner.id, &owner.generation, context, profile, &owner.project, &runtime.cwd, owner.recovery_stamp.as_deref()),
         (Context::AndroidBuild(context), Profile::AndroidBuild(profile)) => {
             #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
                 all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
             {
                 let binding = book.native.as_ref().and_then(|native| native.lock().ok())
@@ -5163,6 +5283,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                 }
             }
             #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
                 all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper")))))]
             { let _ = (context, profile); Err(owner.domain.unavailable()) }
         }
@@ -5211,7 +5332,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     };
     match bytes { Ok(bytes) => *owner.request.lock().await = Some(bytes), Err(_) => { inner.stop(owner, Reason::ProtocolError); return; } }
     let acquisition_owner = owner.clone(); let acquisition_inner = inner.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     let acquisition_native = book.native.clone();
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     let acquisition_ios = book.ios_native.clone();
@@ -5299,9 +5420,11 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                 },
                 SavedCommandDomain::AndroidBuild => {
                     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
                         all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper"))))]
                     spawn_android_original(&acquisition_inner, &acquisition_owner, runtime, acquisition_native);
                     #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
                         all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"), not(feature = "macos-android-registration-helper")))))]
                     acquisition_inner.stop(&acquisition_owner, Reason::ToolchainUnavailable);
                 },
@@ -5423,7 +5546,7 @@ async fn continue_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
         }
     }
     if expected { require_terminal(inner, owner); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
     if matches!(owner.domain, SavedCommandDomain::AndroidBuild | SavedCommandDomain::IOSArchive | SavedCommandDomain::LocalStoreExecute | SavedCommandDomain::GenerateUploadKey) { settle_native(&mut book, inner, owner).await; }
     local_history::settle_installed(&mut book,inner,owner).await;
     tool_acquisition::settle_runtime(&mut book,inner,owner).await;

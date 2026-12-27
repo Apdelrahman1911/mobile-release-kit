@@ -11,7 +11,8 @@ pub(crate) fn current_host() -> plan::Host {
         Some(build::Profile::MacArm64) => plan::Host::MacArm64,
         Some(build::Profile::MacX64) => plan::Host::MacX64,
         Some(build::Profile::LinuxX64) => plan::Host::LinuxX64,
-        Some(build::Profile::WindowsX64) | None => plan::Host::Other,
+        Some(build::Profile::WindowsX64) => plan::Host::WindowsX64,
+        None => plan::Host::Other,
     }
 }
 fn versions(value: &catalog::Versions) -> plan::Versions {

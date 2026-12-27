@@ -83,6 +83,7 @@ pub(crate) struct WindowsVersionBook {
     loader: Option<LoaderPlan>,
     volumes: [Option<usize>; 3],
     loader_ready: bool,
+    bootstrap: &'static str,
 }
 
 fn checkpoint(end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
@@ -125,8 +126,14 @@ fn method<T>(book: &mut native::NativeBook, phase: &mut Phase, pending: &mut boo
     let returned = invoke(book);
     finish_method(book, phase, pending, returned, end, stop)
 }
+fn retained_path_for(path: &str, bootstrap: &str) -> bool {
+    ["python/python.exe", bootstrap, "core.zip"]
+        .iter()
+        .any(|selected| *selected == path || selected.strip_prefix(path).is_some_and(|tail| tail.starts_with('/')))
+}
+#[cfg(test)]
 fn retained_path(path: &str) -> bool {
-    SELECTED.iter().any(|selected| *selected == path || selected.strip_prefix(path).is_some_and(|tail| tail.starts_with('/')))
+    retained_path_for(path, "engine_bootstrap.py")
 }
 
 fn location_at(locations: &native::KnownLocations, index: usize) -> Result<&native::KnownLocation> {
@@ -143,7 +150,7 @@ struct LoaderPlan {
     system_root: String,
 }
 impl LoaderPlan {
-    fn new(locations: &native::KnownLocations, msix_package: Option<&native::KnownLocation>, spec: &VersionSpec) -> Result<Self> {
+    fn new(locations: &native::KnownLocations, msix_package: Option<&native::KnownLocation>, spec: &VersionSpec, bootstrap: &str) -> Result<Self> {
         let locations_array = [&locations.program_files, &locations.windows, &locations.system];
         let mut roots = [0, 1, 2];
         for index in 0..3 { for prior in 0..index {
@@ -222,7 +229,7 @@ impl LoaderPlan {
         }
         let root = PathBuf::from(&layout.root);
         let selection = crate::runtime::VerifiedRuntime { python: PathBuf::from(layout.python),
-            bootstrap: root.join("engine_bootstrap.py"), core: root.join("core.zip"), cwd: root };
+            bootstrap: root.join(bootstrap), core: root.join("core.zip"), cwd: root };
         Ok(Self { roots, selectors, selection, system_root: locations.windows.path().to_owned() })
     }
     fn select(selectors: &mut BTreeMap<(u8, Vec<String>), Vec<String>>, key: (u8, Vec<String>), name: &str) -> Result<()> {
@@ -247,9 +254,16 @@ impl LoaderPlan {
 
 impl WindowsVersionBook {
     pub(crate) fn new() -> Self {
+        Self::new_with_bootstrap("engine_bootstrap.py")
+    }
+    fn new_android_build() -> Self {
+        Self::new_with_bootstrap("android_build_bootstrap.py")
+    }
+    fn new_with_bootstrap(bootstrap: &'static str) -> Self {
         Self { native: native::NativeBook::new(), phase: Phase::New, call_pending: false,
             settlement_attempted: false, records: Vec::new(), identities: BTreeSet::new(), locations: None,
-            msix_package: None, selected: [None; 3], entries: 0, observation: None, loader: None, volumes: [None; 3], loader_ready: false }
+            msix_package: None, selected: [None; 3], entries: 0, observation: None, loader: None, volumes: [None; 3], loader_ready: false,
+            bootstrap }
     }
     pub(crate) fn never_started(&self) -> bool {
         self.phase == Phase::New && !self.call_pending && !self.settlement_attempted
@@ -302,6 +316,7 @@ impl WindowsVersionBook {
                 self.locations.as_ref().ok_or(InspectionFailure::Unknown)?,
                 self.msix_package.as_ref(),
                 &spec,
+                self.bootstrap,
             )?);
         }
         let version = if let Some(msix_loc) = self.msix_package.as_ref() {
@@ -681,7 +696,7 @@ impl WindowsVersionBook {
                 if self.metadata(manifest)?.identity.file_id != entry.file_id { return Err(InspectionFailure::Identity); }
                 continue;
             }
-            let keep = retained_path(&path);
+            let keep = retained_path_for(&path, self.bootstrap);
             let index = self.open_child(directory, &entry, native::AuthorityScope::ImmutableVersion, false, keep, end, stop)?;
             match entry.kind {
                 native::FileKind::Directory => {
@@ -691,7 +706,8 @@ impl WindowsVersionBook {
                 native::FileKind::File => {
                     let expected = inventory.file(&path).ok_or(InspectionFailure::Inventory)?;
                     if self.read(index, expected.size, None, end, stop)? != expected.sha256 { return Err(InspectionFailure::Inventory); }
-                    if let Some(selected) = SELECTED.iter().position(|selected| *selected == path) {
+                    let selected_paths = ["python/python.exe", self.bootstrap, "core.zip"];
+                    if let Some(selected) = selected_paths.iter().position(|selected| *selected == path) {
                         if self.selected[selected].replace(index).is_some() { return Err(InspectionFailure::Inventory); }
                     }
                     if keep { self.postcheck(index, end, stop)?; } else { self.close_record(index, end, stop)?; }
@@ -717,6 +733,37 @@ impl WindowsVersionBook {
             Ok(()) // record actual close before post-call STOP
         })
     }
+    fn audit_after_use(&mut self, end: Instant) -> Result<()> {
+        if !matches!(self.phase, Phase::Inspected | Phase::Prepared)
+            || !self.loader_ready || self.loader.is_none()
+            || self.settlement_attempted || self.call_pending || self.native.is_unknown() {
+            return Err(InspectionFailure::AlreadyUsed);
+        }
+        let (_tx, never_stop) = watch::channel(false);
+        self.phase = Phase::Preparing;
+        let returned = (|| {
+            method(&mut self.native, &mut self.phase, &mut self.call_pending, end, &never_stop, |book| book.recheck_user())?;
+            for index in 0..self.records.len() {
+                if !self.records[index].closed { self.postcheck(index, end, &never_stop)?; }
+            }
+            let locations = self.locations.as_ref().ok_or(InspectionFailure::Unknown)?;
+            for location in [&locations.program_files, &locations.windows, &locations.system] {
+                method(&mut self.native, &mut self.phase, &mut self.call_pending, end, &never_stop, |book| book.recheck_location(location))?;
+            }
+            if let Some(msix_loc) = self.msix_package.as_ref() {
+                method(&mut self.native, &mut self.phase, &mut self.call_pending, end, &never_stop, |book| book.recheck_location(msix_loc))?;
+            }
+            checkpoint(end, &never_stop)
+        })();
+        match returned {
+            Ok(()) => { self.phase = Phase::Prepared; Ok(()) },
+            Err(error) => {
+                if self.phase == Phase::Unknown || self.native.is_unknown() || self.call_pending || error == InspectionFailure::Unknown {
+                    self.mark_interrupted(); Err(InspectionFailure::Unknown)
+                } else { self.phase = Phase::Refused; Err(error) }
+            },
+        }
+    }
     /// Only after actual borrower return (including unwind), never on timeout
     /// while another thread may still operate. Unknown cannot be reset/replaced.
     pub(crate) fn mark_interrupted(&mut self) {
@@ -739,6 +786,109 @@ impl WindowsVersionBook {
     }
     pub(crate) fn settled(&self) -> bool {
         self.settlement_attempted && !self.call_pending && self.phase == Phase::Settled && self.native.settled()
+    }
+}
+
+/// Retained Windows Python runtime custody for local Android builds, binding
+/// `android_build_bootstrap.py` alongside `python/python.exe` and `core.zip`.
+pub(crate) struct AndroidBuildRuntimeCustody {
+    original: WindowsVersionBook,
+    _profile: Option<crate::runtime::PassiveInstalledProfile>,
+    inspected: bool,
+    settlement_started: bool,
+}
+impl AndroidBuildRuntimeCustody {
+    pub(crate) fn new() -> Self {
+        Self {
+            original: WindowsVersionBook::new_android_build(),
+            _profile: None,
+            inspected: false,
+            settlement_started: false,
+        }
+    }
+    pub(crate) fn inspect_once(
+        &mut self,
+        profile: crate::runtime::PassiveInstalledProfile,
+        end: Instant,
+        stop: &watch::Receiver<bool>,
+    ) -> std::result::Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> {
+        use crate::error::BridgeError;
+        if self.inspected || self.settlement_started || !self.original.never_started() {
+            return Err(BridgeError::cleanup_unknown());
+        }
+        profile.compiled()?;
+        self._profile = Some(profile);
+        match self.original.inspect_kind(true, end, stop) {
+            Ok(_) => {
+                self.inspected = true;
+                let loader = self.original.loader.as_ref().ok_or_else(BridgeError::cleanup_unknown)?;
+                let data = &loader.selection;
+                Ok(crate::runtime::VerifiedRuntime {
+                    python: data.python.clone(),
+                    bootstrap: data.bootstrap.clone(),
+                    core: data.core.clone(),
+                    cwd: data.cwd.clone(),
+                })
+            }
+            Err(InspectionFailure::Unknown) => Err(BridgeError::cleanup_unknown()),
+            Err(InspectionFailure::Deadline) => Err(BridgeError::timeout()),
+            Err(_) => Err(BridgeError::unavailable("The Windows Android build runtime originals failed admission.")),
+        }
+    }
+    pub(crate) fn android_data(&self) -> Result<crate::runtime::VerifiedRuntime> {
+        if !self.inspected || self.settlement_started || self.original.native.is_unknown() {
+            return Err(InspectionFailure::AlreadyUsed);
+        }
+        let loader = self.original.loader.as_ref().ok_or(InspectionFailure::Unknown)?;
+        let data = &loader.selection;
+        Ok(crate::runtime::VerifiedRuntime {
+            python: data.python.clone(),
+            bootstrap: data.bootstrap.clone(),
+            core: data.core.clone(),
+            cwd: data.cwd.clone(),
+        })
+    }
+    pub(crate) fn system_root(&self) -> Result<&str> {
+        if !self.inspected || self.settlement_started || self.original.native.is_unknown() {
+            return Err(InspectionFailure::AlreadyUsed);
+        }
+        self.original
+            .loader
+            .as_ref()
+            .map(|loader| loader.system_root.as_str())
+            .ok_or(InspectionFailure::Unknown)
+    }
+    pub(crate) fn check_before_spawn(&mut self, end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
+        if !self.inspected || self.settlement_started || !self.original.transfer_ready() {
+            return Err(InspectionFailure::AlreadyUsed);
+        }
+        self.original.phase = Phase::Transferred;
+        self.original.prepare_once(end, stop)
+    }
+    pub(crate) fn check_after_use(&mut self, end: Instant) -> Result<()> {
+        if !self.inspected || self.settlement_started {
+            return Err(InspectionFailure::AlreadyUsed);
+        }
+        self.original.audit_after_use(end)
+    }
+    pub(crate) fn mark_interrupted(&mut self) {
+        self.original.mark_interrupted();
+    }
+    pub(crate) fn settle_originals(&mut self) -> CloseOutcome {
+        if self.settlement_started {
+            self.original.mark_interrupted();
+            return CloseOutcome::Unknown;
+        }
+        self.settlement_started = true;
+        let outcome = self.original.settle_originals();
+        if outcome == CloseOutcome::Settled && self.original.settled() {
+            CloseOutcome::Settled
+        } else {
+            CloseOutcome::Unknown
+        }
+    }
+    pub(crate) fn settled(&self) -> bool {
+        self.settlement_started && self.original.settled()
     }
 }
 

@@ -486,6 +486,23 @@ jobs:
         env:
           PYTHONPATH: src;tests;tests/desktop
         run: python -B -Werror::SyntaxWarning -m unittest test_android_build_protocol test_android_signed.WindowsRealAndroidSigningE2ETests test_android_build_tools.WindowsAndroidToolsDataTests
+      - name: Run Windows native Android live E2E proof (Issue #208)
+        if: runner.os == 'Windows' && matrix.mode == 'libtest'
+        working-directory: .
+        env:
+          PYTHONPATH: src;tests;tests/desktop
+        run: |
+          set -euo pipefail
+          if [ -n "${JAVA_HOME:-}" ]; then
+            export PATH="$(cygpath -u "$JAVA_HOME")/bin:$PATH"
+          elif [ -n "${JAVA_HOME_17_X64:-}" ]; then
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$(cygpath -u "$JAVA_HOME")/bin:$PATH"
+          fi
+          for tool in java javac jar keytool jarsigner; do
+            command -v "$tool" >/dev/null
+          done
+          python -B -W error -m unittest test_android_windows_live_e2e
       - name: Typecheck the distinct development-runtime configuration without a second link
         if: matrix.mode == 'dev-check'
         run: cargo check --locked --bin mobile-release-kit-desktop --no-default-features --features desktop-shell,development-runtime
