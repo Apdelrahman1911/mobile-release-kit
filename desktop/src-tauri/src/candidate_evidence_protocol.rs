@@ -114,7 +114,7 @@ pub(crate) fn params(root: &RegisteredRoot) -> Result<Value, BridgeError> {
             posix.evidence_identity()
         }
         crate::asset_source::ProjectIdentity::Windows { .. } => {
-            if !crate::android_build_protocol::windows_native_path(path) { return Err(invalid()); }
+            if crate::android_build_protocol::windows_native_path(&root.path).is_none() { return Err(invalid()); }
             let (device, inode) = root.identity.service_identity();
             if inode == 0 { return Err(invalid()); }
             RootIdentity { device: device.to_string(), inode: inode.to_string(), mode: 0o040777, uid: 0, gid: 0 }

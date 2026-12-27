@@ -791,12 +791,11 @@ impl WindowsVersionBook {
 
 /// Resolves the compile-bound installed Windows runtime root from OS-verified
 /// Program Files / MSIX package locations without reading ambient environment
-/// variables. Settles the temporary NativeBook token handle before returning.
+/// variables. Settles the temporary NativeBook token handle before returning
+/// and fails closed (`None`) on any validation or settlement error.
 #[cfg_attr(not(any(test, feature = "desktop-shell")), allow(dead_code))]
-pub(crate) fn installed_runtime_root() -> PathBuf {
-    let Ok(spec) = VersionSpec::compiled() else {
-        return PathBuf::new();
-    };
+pub(crate) fn installed_runtime_root() -> Option<PathBuf> {
+    let spec = VersionSpec::compiled().ok()?;
     let mut book = native::NativeBook::new();
     let resolved = (|| -> std::result::Result<PathBuf, ()> {
         book.observe_user_once().map_err(|_| ())?;
@@ -822,14 +821,8 @@ pub(crate) fn installed_runtime_root() -> PathBuf {
     })();
     let settled = book.settle_once();
     match (resolved, settled) {
-        (Ok(root), CloseOutcome::Settled) => root,
-        _ => {
-            let mut fallback = PathBuf::from(r"C:\Program Files");
-            for component in spec.components() {
-                fallback.push(component);
-            }
-            fallback
-        }
+        (Ok(root), CloseOutcome::Settled) => Some(root),
+        _ => None,
     }
 }
 
