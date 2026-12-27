@@ -84,6 +84,44 @@ fn native_request_needs_exact_domain_identity_and_private_review() {
 }
 
 #[test]
+fn native_request_accepts_windows_profile_and_refuses_cross_platform_identity_or_paths() {
+    let win_root = RegisteredRoot {
+        path: r"C:\inert\project".into(),
+        identity: crate::asset_source::ProjectIdentity::Windows { volume: 7, file_id: [3; 16] },
+    };
+    let inspect = context();
+    let bytes = request(&"a".repeat(32), &"b".repeat(32), &inspect, Profile::WindowsX64,
+        &win_root, Path::new(r"C:\inert\work"), None).unwrap();
+    let parsed = strict_json(&bytes[..bytes.len() - 1]).unwrap();
+    assert_eq!(parsed["native"]["profile"], "windows-msvc-x86_64");
+    assert_eq!(parsed["native"]["projectRoot"], r"C:\inert\project");
+    assert_eq!(parsed["native"]["cwd"], r"C:\inert\work");
+    assert_eq!(parsed["native"]["rootIdentity"]["mode"], 0o040777);
+    let recover = Context { action: Action::Recover, review: Some(eligible_observation()), ..inspect };
+    assert!(request(&"a".repeat(32), &"b".repeat(32), &recover, Profile::WindowsX64,
+        &win_root, Path::new(r"C:\inert\work"), Some(&"d".repeat(64))).is_ok());
+    assert!(request(&"a".repeat(32), &"b".repeat(32), &recover, Profile::WindowsX64,
+        &win_root, Path::new(r"C:\inert\work"), None).is_err());
+    let zero_root = RegisteredRoot {
+        path: r"C:\inert\project".into(),
+        identity: crate::asset_source::ProjectIdentity::Windows { volume: 7, file_id: [0; 16] },
+    };
+    assert!(request(&"a".repeat(32), &"b".repeat(32), &recover, Profile::WindowsX64,
+        &zero_root, Path::new(r"C:\inert\work"), Some(&"d".repeat(64))).is_err());
+    let posix_root = RegisteredRoot {
+        path: r"C:\inert\project".into(),
+        identity: crate::asset_source::ProjectIdentity::Posix(crate::asset_source::DirectoryIdentity::synthetic_evidence_identity()),
+    };
+    assert!(request(&"a".repeat(32), &"b".repeat(32), &recover, Profile::WindowsX64,
+        &posix_root, Path::new(r"C:\inert\work"), Some(&"d".repeat(64))).is_err());
+    for bad in ["/inert/project", r"\\server\share\project", r"C:\inert\..\project", r"C:\inert\NUL"] {
+        let bad_root = RegisteredRoot { path: bad.into(), identity: win_root.identity };
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &recover, Profile::WindowsX64,
+            &bad_root, Path::new(r"C:\inert\work"), Some(&"d".repeat(64))).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn complete_requires_all_original_core_custody_and_no_command_activity() {
     let selected = context(); let good = terminal_value(&selected); assert!(accepted(good.clone(), &selected));
     for (key, value) in [("resourcesClosed", json!(false)), ("inputClosed", json!(false)),

@@ -37,6 +37,7 @@ import re
 import ssl
 import stat
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -362,6 +363,15 @@ def _openssl(arguments: list[str], key_pem: str, *, data: bytes = b"",
 def parse_rsa_private_key(pem: str) -> str:
     """Validate a bounded RSA key with OpenSSL and return its original PEM."""
     key = _private_key_pem(pem)
+    if sys.platform == "win32":
+        from . import _windows_libcrypto as win_crypto
+        try:
+            key_bytes = key.encode("ascii", "strict")
+            bits = win_crypto.validate_rsa_private_key(key_bytes)
+        except (win_crypto.WindowsLibcryptoError, UnicodeError, OSError, ValueError):
+            raise ProtocolError("The service-account private key was refused") from None
+        _require(2048 <= bits <= 8192, "The service-account private key was refused")
+        return key
     output = _openssl(["rsa", "-in", "{key}", "-check", "-noout", "-modulus"], key)
     match = re.search(rb"(?:^|\n)Modulus=([0-9A-F]+)(?:\n|$)", output)
     _require(match is not None, "The service-account private key was refused")
@@ -374,6 +384,16 @@ def parse_rsa_private_key(pem: str) -> str:
 def _sign_rs256(key: str, message: bytes, *, timeout: int = REQUEST_TIMEOUT) -> bytes:
     _require(type(message) is bytes and 0 < len(message) <= RESPONSE_LIMIT,
              "The service-account signing input was refused")
+    if sys.platform == "win32":
+        from . import _windows_libcrypto as win_crypto
+        try:
+            key_bytes = key.encode("ascii", "strict")
+            signature = win_crypto.sign_rs256(key_bytes, message)
+        except (win_crypto.WindowsLibcryptoError, UnicodeError, OSError, ValueError):
+            raise ProtocolError("The service-account private key was refused") from None
+        _require(0 < len(signature) <= OPENSSL_OUTPUT_LIMIT,
+                 "The service-account private key was refused")
+        return signature
     return _openssl(["dgst", "-sha256", "-sign", "{key}"], key, data=message, timeout=timeout)
 
 
@@ -539,11 +559,62 @@ class VaultServiceAccountTokenProvider(ServiceAccountTokenProvider):
         super().__init__(material, transport=transport, clock=clock)
 
 
-def _read_private_file(path: str, *, maximum: int) -> bytes:
+def _valid_local_credential_path(path: object) -> str:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        _require(type(path) is str and 0 < len(path) <= 4096 and "\x00" not in path,
+                 "The Google credential file was refused")
+        try:
+            return win_ntfs.validate_windows_local_path(path)
+        except OSError:
+            raise ProtocolError("The Google credential file was refused") from None
     _require(type(path) is str and 0 < len(path) <= 4096 and path.startswith("/")
              and "\x00" not in path, "The Google credential file was refused")
+    return path
+
+
+def _read_private_file(path: str, *, maximum: int) -> bytes:
+    validated = _valid_local_credential_path(path)
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        try:
+            descriptor = win_ntfs.open_fd_nofollow(
+                validated, directory=False, read=True, write=False, create_new=False
+            )
+            try:
+                before = win_ntfs.stat_identity_from_fd(
+                    descriptor, directory=False, stable_contents=True
+                )
+                size = before[6]
+                _require(
+                    0 < size <= maximum and win_ntfs.verify_owner_only_dacl_fd(descriptor),
+                    "The Google credential file was refused",
+                )
+                blocks, total = [], 0
+                while True:
+                    block = os.read(descriptor, min(32768, maximum + 1 - total))
+                    if not block:
+                        break
+                    blocks.append(block)
+                    total += len(block)
+                    _require(total <= maximum, "The Google credential file was refused")
+                after = win_ntfs.stat_identity_from_fd(
+                    descriptor, directory=False, stable_contents=True
+                )
+                _require(
+                    total == size and total > 0 and after == before,
+                    "The Google credential file was refused",
+                )
+                raw = b"".join(blocks)
+            finally:
+                os.close(descriptor)
+        except ProtocolError:
+            raise
+        except (OSError, UnicodeError):
+            raise ProtocolError("The Google credential file was refused") from None
+        return raw
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open(validated, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             facts = os.fstat(descriptor)
             _require(stat.S_ISREG(facts.st_mode) and facts.st_size > 0 and facts.st_size <= maximum
@@ -605,9 +676,7 @@ def _external_account(value: dict) -> _ExternalAccount:
                          ("url", "executable", "environment_id", "region_url",
                           "regional_cred_verification_url", "headers")),
              "The ADC credential document was refused")
-    file = source["file"]
-    _require(type(file) is str and file.startswith("/") and len(file) <= 4096,
-             "The ADC credential document was refused")
+    file = _valid_local_credential_path(source["file"])
     field = None
     if "format" in source:
         fmt = source["format"]
@@ -718,11 +787,17 @@ class AdcTokenProvider(_TokenProviderBase):
         if credentials is None:
             path = default_path or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
             if path is None:
-                path = os.path.join(
-                    os.path.expanduser("~"), ".config", "gcloud",
-                    "application_default_credentials.json")
-            _require(type(path) is str and path.startswith("/")
-                     and len(path) <= 4096, "The ADC credential document was refused")
+                if sys.platform == "win32":
+                    appdata = os.environ.get("APPDATA")
+                    _require(type(appdata) is str and bool(appdata),
+                             "The ADC credential document was refused")
+                    path = os.path.join(
+                        appdata, "gcloud", "application_default_credentials.json")
+                else:
+                    path = os.path.join(
+                        os.path.expanduser("~"), ".config", "gcloud",
+                        "application_default_credentials.json")
+            path = _valid_local_credential_path(path)
             credentials = _read_private_file(path, maximum=ADC_LIMIT)
         credentials = _credential_bytes(credentials, ADC_LIMIT)
         value = _decode_json(credentials, limit=ADC_LIMIT, depth_limit=8, nodes_limit=512)

@@ -7,7 +7,7 @@
 //! appear in argv, environment, WebView DTOs, files or errors.
 use serde_json::{json, Map, Value};
 use std::io::{Read, Write};
-#[cfg(unix)]
+#[cfg(any(unix, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -364,10 +364,22 @@ fn run_child(runtime: &VerifiedRuntime, request: &Request,
         .env_clear()
         .env("LC_ALL", "C")
         .env("LANG", "C")
+        .env("PYTHONIOENCODING", "utf-8")
         .env("SSL_CERT_FILE", &trust)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            if std::path::Path::new(&system_root).is_absolute() {
+                command.env("SystemRoot", system_root);
+            }
+        }
+    }
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
         let uid = mrk_macos_installed_native::real_user().map_err(|_| BridgeError::unavailable(
@@ -501,12 +513,69 @@ fn read_adc_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, BridgeError>
     Ok(Some(bytes))
 }
 
-#[cfg(unix)]
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn adc_path() -> Result<PathBuf, BridgeError> {
+    let path = match std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS") {
+        Some(value) => PathBuf::from(value),
+        None => {
+            let appdata = std::env::var_os("APPDATA").ok_or_else(BridgeError::invalid)?;
+            PathBuf::from(appdata).join("gcloud").join("application_default_credentials.json")
+        }
+    };
+    if crate::android_build_protocol::windows_native_path(&path).is_none() {
+        return Err(BridgeError::invalid());
+    }
+    Ok(path)
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn read_adc_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, BridgeError> {
+    use mrk_windows_installed_native::ntfs_private;
+
+    if crate::android_build_protocol::windows_native_path(path).is_none() {
+        return Err(BridgeError::invalid());
+    }
+    let mut file = match ntfs_private::open_file_nofollow(path, true, false, false) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BridgeError::invalid()),
+    };
+    let result = (|| -> Result<Zeroizing<Vec<u8>>, BridgeError> {
+        let before = ntfs_private::file_key(&file).map_err(|_| BridgeError::invalid())?;
+        if !before.is_regular() || before.is_reparse() || before.links != 1
+            || before.size == 0 || before.size > ADC_LIMIT as u64
+        {
+            return Err(BridgeError::invalid());
+        }
+        if !ntfs_private::verify_owner_only_dacl(&file).map_err(|_| BridgeError::invalid())? {
+            return Err(BridgeError::invalid());
+        }
+        let mut bytes = Zeroizing::new(Vec::new());
+        bytes.try_reserve_exact(before.size as usize).map_err(|_| BridgeError::invalid())?;
+        let mut limited = (&mut file).take(ADC_LIMIT as u64 + 1);
+        limited.read_to_end(&mut bytes).map_err(|_| BridgeError::invalid())?;
+        drop(limited);
+        let after = ntfs_private::file_key(&file).map_err(|_| BridgeError::invalid())?;
+        if bytes.is_empty() || bytes.len() > ADC_LIMIT
+            || bytes.len() as u64 != before.size || after != before
+        {
+            return Err(BridgeError::invalid());
+        }
+        Ok(bytes)
+    })();
+    let closed = ntfs_private::close_file(file);
+    match (result, closed) {
+        (Ok(bytes), Ok(())) => Ok(Some(bytes)),
+        _ => Err(BridgeError::invalid()),
+    }
+}
+
+#[cfg(any(unix, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) fn adc_material() -> Result<Option<Zeroizing<Vec<u8>>>, BridgeError> {
     read_adc_file(&adc_path()?)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 pub(crate) fn adc_material() -> Result<Option<Zeroizing<Vec<u8>>>, BridgeError> {
     Err(unavailable())
 }
@@ -607,6 +676,30 @@ mod tests {
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(read_adc_file(&link).is_err());
         assert!(read_adc_file(&root.join("missing.json")).unwrap().is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    #[test]
+    fn windows_adc_file_requires_owner_only_dacl_regular_file_and_local_path() {
+        use mrk_windows_installed_native::ntfs_private;
+
+        let root = std::env::temp_dir().join(format!(
+            "mrk-play-dashboard-adc-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        ntfs_private::create_private_dir(&root).unwrap();
+        let path = root.join("application_default_credentials.json");
+        let mut file = ntfs_private::open_file_nofollow(&path, true, true, true).unwrap();
+        file.write_all(b"{\"type\":\"authorized_user\"}").unwrap();
+        ntfs_private::sync_file(&file).unwrap();
+        ntfs_private::close_file(file).unwrap();
+        assert_eq!(read_adc_file(&path).unwrap().unwrap().as_slice(),
+                   b"{\"type\":\"authorized_user\"}");
+        assert!(read_adc_file(&root.join("missing.json")).unwrap().is_none());
+        assert!(read_adc_file(Path::new(r"\\server\share\adc.json")).is_err());
+        assert!(read_adc_file(&root.join("..\\escape.json")).is_err());
+        assert!(read_adc_file(Path::new("relative\\adc.json")).is_err());
+        ntfs_private::delete_file_exact(&path).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 
