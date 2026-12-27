@@ -1761,13 +1761,16 @@ impl RuntimeConfig {
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         {
-            (!observer
-                && cfg!(all(feature = "desktop-shell", feature = "custom-protocol",
+            if observer
+                || !cfg!(all(feature = "desktop-shell", feature = "custom-protocol",
                     not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher")))
-                && PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR))
-                .then(|| PathBuf::from("/var/lib/mobile-release-kit/versions")
-                    .join(PassiveInstalledProfile::TARGET)
-                    .join(MANIFEST_ANCHOR.expect("validated")))
+                || !PassiveInstalledProfile::current_bindings_match(COMPILED_TARGET, MANIFEST_ANCHOR, PROTOCOL_ANCHOR)
+            {
+                return None;
+            }
+            MANIFEST_ANCHOR.map(|digest| PathBuf::from("/var/lib/mobile-release-kit/versions")
+                .join(PassiveInstalledProfile::TARGET)
+                .join(digest))
         }
         #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
         {
@@ -1777,6 +1780,7 @@ impl RuntimeConfig {
                     not(feature = "windows-runtime-publisher"), not(feature = "macos-installed-installer")))
                 && windows_version::Selection::Normal.compiled_anchor_valid())
                 .then(crate::installed_runtime_windows::installed_runtime_root)
+                .flatten()
         }
         #[cfg(not(any(
             all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
