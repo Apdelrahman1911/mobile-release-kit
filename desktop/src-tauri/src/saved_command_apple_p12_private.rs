@@ -190,7 +190,7 @@ impl ReceiveBook {
                         || b.state == ReaderState::Returned && b.eof && b.closed && b.terminal)
             })
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn seal_p12(
         &self,
         reserved: &mut crate::vault_crypto::ReservedAppleP12,
@@ -209,7 +209,7 @@ impl ReceiveBook {
         }
         password.seal_new(reserved, key, &b.body[HEADER..b.used], allowance)
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn matches_readback(
         &self,
         record: &crate::vault_crypto::AuthenticatedRecord,

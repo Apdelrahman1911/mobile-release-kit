@@ -42,7 +42,7 @@ fn mac_fields(profile: Profile) -> Option<MacFields> {
             launch: "gradle-macos-private-jvm-arm64-v1", os: OS_PROFILE }),
         Profile::MacX64 => Some(MacFields { toolchain: MAC_X64_TOOLCHAIN_PROFILE, target: "macos-x86_64",
             launch: "gradle-macos-private-jvm-x86_64-v1", os: INTEL_OS_PROFILE }),
-        Profile::LinuxX64 => None,
+        Profile::LinuxX64 | Profile::WindowsX64 => None,
     }
 }
 /// The finite production JDK/loader catalogue is still ARM-only. Paired

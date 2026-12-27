@@ -382,7 +382,7 @@ export function App() {
         onShowOriginalControls={() => { main.current?.focus({ preventScroll: true }); main.current?.scrollTo({ top: 0 }); }}
         session={session} info={info} preview={preview} configSaveState={saveState} chooseDisabled={chooseDisabled} chooseReason={chooseReason} refreshReason={loading ? 'Capabilities are loading.' : refreshReason}
         setupReadinessReason={setupReadinessReason}
-        appleProvisioningPanel={showIOS && <AppleBundleRegistration controller={appleProvisioning} state={appleProvisioningState}
+        appleProvisioningPanel={<AppleBundleRegistration controller={appleProvisioning} state={appleProvisioningState}
           cliPanel={<><AgentApplePreparationAccess controller={agentApplePreparation} /><AgentAppleProvisioningAccess controller={agentAppleProvisioning} /></>}
           p12Fingerprint={appleP12FingerprintView(p12FingerprintContext())} onUseP12Fingerprint={useP12Fingerprint}
           savedBundleId={textValue(getValue(session?.snapshot?.config.data ?? null, 'ios.bundleId'))}

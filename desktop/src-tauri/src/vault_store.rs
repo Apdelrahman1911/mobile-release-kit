@@ -31,6 +31,11 @@ pub(crate) use linux::{Location, Observation, ReadOriginal, ReadWitness, RootWit
 mod macos;
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub(crate) use macos::{Location, Observation, ReadOriginal, ReadWitness, RootWitness, StoreBook};
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+#[path = "vault_store_windows.rs"]
+mod windows;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+pub(crate) use windows::{Location, Observation, ReadOriginal, ReadWitness, RootWitness, StoreBook};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]

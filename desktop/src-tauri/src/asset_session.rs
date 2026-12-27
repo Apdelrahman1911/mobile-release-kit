@@ -19,66 +19,64 @@ mod project_identity;
 #[path = "asset_session_saved_observation.rs"]
 mod saved_observation;
 use saved_observation::{SavedObservationLane, SavedInputBinding, AppleProvisioningSavedInput};
-#[cfg_attr(any(target_os="linux",target_os="macos"),path="asset_session_apple_provisioning.rs")]
-#[cfg_attr(not(any(target_os="linux",target_os="macos")),path="asset_session_apple_windows_closed.rs")]
+#[path = "asset_session_apple_provisioning.rs"]
 pub(crate) mod apple_provisioning;
 pub(crate) use apple_provisioning::AppleProvisioningDocumentInput;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[path="asset_session_apple_profile.rs"]
 mod apple_profile;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[path = "asset_session_apple_key.rs"]
 mod apple_key;
 pub(crate) use saved_observation::{SavedObservationCompletion, ToolDelegationSavedWitness,ValidatedSavedInput, UploadKeySavedInput};
 #[path = "asset_session_version_allocation.rs"]
 mod version_allocation;
 pub(crate) use version_allocation::{VersionAllocationSourceGoGate, VersionAllocationSourceCompletion};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "asset_session_version_reserve.rs"]
 mod version_reserve;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use version_reserve::ReservedVersionEditGate;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use version_reserve::agent::review::{start_request as decode_agent_version_reserve_review_start,status_request as decode_agent_version_reserve_review_status};
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use version_reserve::agent::{ReserveRelay,decode_allow as decode_agent_version_reserve_allow,decode_empty as decode_agent_version_reserve_empty};
 #[path = "asset_session_version_enrollment.rs"]
 mod version_enrollment;
 pub(crate) use version_enrollment::VersionEnrollmentGoGate;
 pub(crate) use version_enrollment::agent::Capture as CounterEnrollmentCapture;
-#[cfg_attr(any(target_os="linux",target_os="macos"),path="asset_session_application_service.rs")]
-#[cfg_attr(not(any(target_os="linux",target_os="macos")),path="asset_session_application_service_windows_data.rs")]
+#[path = "asset_session_application_service.rs"]
 pub(crate) mod application_service;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "asset_session_repository_summary.rs"]
 mod repository_summary;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "asset_session_agent_identity.rs"]
 pub(crate) mod agent_identity;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "asset_session_agent_local_checks.rs"]
 pub(crate) mod agent_local_checks;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_agent_upload_key.rs"]
 pub(crate) mod agent_upload_key;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_upload_key::{UploadKeyRelay,UploadKeyAgentRetired};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "asset_session_agent_android_build.rs"]
 pub(crate) mod agent_android_build;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "asset_session_agent_ios_archive.rs"]
 pub(crate) mod agent_ios_archive;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_agent_store.rs"]
 pub(crate) mod agent_store;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_agent_local_history.rs"]
 pub(crate) mod agent_local_history;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_agent_tool_setup.rs"]
 pub(crate) mod agent_tool_setup;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="service_git_document.rs"]
 pub(crate) mod agent_git_index;
 #[path = "asset_session_android_registration.rs"]
@@ -109,22 +107,22 @@ const RECORD_METADATA_BYTES: usize = 1024 * 1024;
 // Never inferred from crate presence, a renderer boolean, or R1 DTO passes.
 const NATIVE_QUALIFIED: bool = false;
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[path = "asset_session_vault.rs"]
 mod vault;
-#[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
-#[path="asset_session_vault_windows_closed.rs"]
-mod vault;
-#[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
-pub(crate) use vault::{AppleDistributionKeyDestination,AppleDistributionKeyLoan,AppleP12Destination,AppleProfileDestination};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 use crate::vault_keyring_linux as keyring;
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 use crate::vault_keyring_macos as keyring;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+use crate::vault_keyring_windows as keyring;
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "asset_session_keyring_macos.rs"]
 mod keyring_macos;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+#[path = "asset_session_keyring_windows.rs"]
+mod keyring_windows;
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) use vault::{AppleDistributionKeyDestination, AppleDistributionKeyInventory, AppleDistributionKeyLoan, AppleKeyInventoryPoint, AppleP12Destination, AppleP12Loan, AppleProfileDestination, upload_key_controls, KeyringInitializationAdmission, CredentialBackupChoice, UploadKeyClock, UploadKeyGoGate, PreparedGenerationGo, UploadKeyDisposal, UploadKeyCancellationDisposal};
 
 // A borrowed original session record is not a serialized credential or a new
@@ -168,8 +166,7 @@ mod gh_auth;
 #[path = "asset_session_git_read.rs"]
 mod git_read;
 pub(crate) use git_read::GitReadGate;
-#[cfg_attr(any(target_os="linux",target_os="macos"),path="asset_session_git_local.rs")]
-#[cfg_attr(not(any(target_os="linux",target_os="macos")),path="asset_session_git_local_unavailable.rs")]
+#[path = "asset_session_git_local.rs"]
 mod git_local;
 pub(crate) use git_local::GitLocalGate;
 pub(crate) use gh_auth::{GitHubDeviceGoGate, GitHubAuthGoGate, GitHubAuthConnectionHold, GitHubAuthCustody};
@@ -196,13 +193,13 @@ pub(crate) use actions_retry::GitHubActionsRetryGoGate;
 #[path="asset_session_github_play_cleanup.rs"]
 mod play_cleanup;
 pub(crate) use play_cleanup::GitHubPlayCleanupGoGate;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="service_github_publication_native.rs"]
 mod service_github_publication;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="service_github_action_native.rs"]
 pub(crate) mod agent_github_action;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="service_play_cleanup_native.rs"]
 mod agent_play_cleanup;
 pub(crate) use github_variable::GitHubVariableMaterial;
@@ -299,14 +296,14 @@ struct AndroidSourceBinding {
 }
 enum MaterialOrigin {
     Selected(asset_source::CapturedSource),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     Stored(vault::StoredMaterial),
 }
 struct Material { origin: MaterialOrigin, observation: FileObservation }
 impl Material {
     fn bytes(&self) -> &[u8] { match &self.origin {
         MaterialOrigin::Selected(source) => &source.bytes,
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         MaterialOrigin::Stored(source) => source.bytes.bytes(),
     } }
     fn retained_bytes(&self) -> Option<usize> { match &self.origin {
@@ -316,12 +313,12 @@ impl Material {
             #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
             { Some(source.bytes.capacity()) }
         },
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         MaterialOrigin::Stored(source) => source.bytes.retained_bytes().ok()?.checked_add(std::mem::size_of::<vault::StoredRef>()),
     } }
     fn selected_origin(&self) -> Option<&Arc<OriginWitness>> { match &self.origin {
         MaterialOrigin::Selected(source) => Some(&source.origin),
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         MaterialOrigin::Stored(_) => None,
     } }
 }
@@ -463,12 +460,12 @@ struct Retirement {
     payload: Option<Arc<Payload>>, context: Option<Arc<NativeContext>>, slot_context: Option<Arc<NativeContext>>,
     assessment: Option<SafeAssessment>, records: Vec<Record>, assignments: Vec<Assignment>,
     image_batch: Option<asset_source::CapturedPublicImageBatch>, image_paths: Option<Vec<std::path::PathBuf>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     vault: vault::Retired,
 }
 
 pub(crate) struct OriginalWork {
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_upload_key: std::sync::OnceLock<Arc<crate::service_upload_key_requests::NativeLink>>,
     pub(crate) id: u32, stop: AtomicBool, ended: AtomicBool, deadline: Mutex<Option<Instant>>,
     cleanup_end: Mutex<Option<Instant>>,
@@ -477,21 +474,21 @@ pub(crate) struct OriginalWork {
     pub(crate) wake: Notify, coordinator: Mutex<CoordinatorBook>, child: AsyncMutex<ChildBook>,
     source: Arc<Mutex<SourceBook>>, pub(crate) gui: Arc<GuiCall>,
     retirement: Mutex<Retirement>, retired: AtomicBool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     keyring: Mutex<keyring::LookupBook>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     large_work_started: AtomicBool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     vault: Mutex<vault::Work>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     backup_selection: std::sync::OnceLock<vault::BackupSelectors>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     upload_key_clock: std::sync::OnceLock<Arc<vault::UploadKeyClock>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     apple_profile_clock: std::sync::OnceLock<Arc<crate::saved_command_owner::AppleProvisioningClock>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     apple_profile: std::sync::OnceLock<apple_profile::Work>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     apple_key: std::sync::OnceLock<apple_key::Work>,
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     installed_capture: Mutex<Option<Arc<asset_source::InstalledCaptureCheckpoint>>>,
@@ -512,7 +509,7 @@ impl OriginalWork {
     fn construct(id: u32, gui_needed: bool, document: Weak<Inner>, inspect: bool) -> Arc<Self> {
         let admitted = Instant::now();
         let end = admitted + if inspect { installation::WORK_TIME } else { WORK };
-        Arc::new_cyclic(|owner| Self { #[cfg(any(target_os="linux",target_os="macos"))] agent_upload_key: std::sync::OnceLock::new(), id, stop: AtomicBool::new(false), ended: AtomicBool::new(false), deadline: Mutex::new(Some(end)),
+        Arc::new_cyclic(|owner| Self { #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_upload_key: std::sync::OnceLock::new(), id, stop: AtomicBool::new(false), ended: AtomicBool::new(false), deadline: Mutex::new(Some(end)),
             // Ceiling is owned from admission; Slot.cleanup_end remains None
             // until actual STOP. These are not the same lifecycle flag.
             cleanup_end: Mutex::new(inspect.then_some(end + CLEANUP)),
@@ -521,21 +518,21 @@ impl OriginalWork {
             wake: Notify::new(), coordinator: Mutex::new(CoordinatorBook { handle: None, receipt: JoinReceipt::New }),
             child: AsyncMutex::new(ChildBook { handle: None, receipt: JoinReceipt::New }), source: Arc::new(Mutex::new(SourceBook::new())),
             retirement: Mutex::new(Retirement::default()), retired: AtomicBool::new(true),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             keyring: Mutex::new(keyring::LookupBook::new()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             large_work_started: AtomicBool::new(false),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault: Mutex::new(vault::Work::default()),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             backup_selection: std::sync::OnceLock::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             upload_key_clock: std::sync::OnceLock::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             apple_profile_clock: std::sync::OnceLock::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             apple_profile: std::sync::OnceLock::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             apple_key: std::sync::OnceLock::new(),
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             installed_capture: Mutex::new(None),
@@ -567,15 +564,15 @@ impl OriginalWork {
     pub(crate) fn stopped(&self) -> bool { self.stop.load(Ordering::SeqCst) }
     fn signal_stop(&self) {
         self.stop.store(true, Ordering::SeqCst); self.wake.notify_one(); self.gui.wake.notify_one();
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if let Some(selectors) = self.backup_selection.get() { selectors.wake(); }
     }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     fn has_credential_backup_picker(&self) -> bool { false }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     fn original_gui_call(&self, call: &GuiCall) -> bool { std::ptr::eq(call, self.gui.as_ref()) }
     fn stop(&self) {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if let Some(clock)=self.apple_profile_clock.get() {
             clock.observe_failure_at(Reason::UserCancelled,Instant::now()); self.signal_stop(); return;
         }
@@ -583,18 +580,18 @@ impl OriginalWork {
         else { self.signal_stop(); }
     }
     pub(crate) fn endpoint(&self) -> Option<Instant> {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if let Some(clock)=self.apple_profile_clock.get() { return (!clock.completed()).then(|| clock.work_end()); }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if let Some(clock) = self.upload_key_clock.get() { return clock.endpoint(); }
         if let Some(work) = &self.installation { return Some(work.end); }
         match self.deadline.lock() { Ok(end) => *end, Err(_) => Some(Instant::now()) }
     }
     pub(crate) fn set_endpoint(&self, end: Option<Instant>) {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if self.apple_profile_clock.get().is_some() { return; }
         // Reconciliation's generic None never erases this admitted clock.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if self.upload_key_clock.get().is_some() { return; }
         if self.installation.is_some() { return; }
         match self.deadline.lock() { Ok(mut value) => *value = end, Err(_) => self.stop() }
@@ -628,40 +625,40 @@ impl OriginalWork {
         let coordinator = self.coordinator.try_lock().is_ok_and(|book| matches!(book.receipt, JoinReceipt::Returned | JoinReceipt::Failed) && book.handle.is_none());
         let child = self.child.try_lock().is_ok_and(|book| matches!(book.receipt, JoinReceipt::New | JoinReceipt::Returned | JoinReceipt::Failed) && book.handle.is_none());
         let source = self.source.try_lock().is_ok_and(|book| book.not_started() || book.settled());
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let keyring = self.keyring.try_lock().is_ok_and(|book| book.resources_settled());
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let keyring = true;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let backup_selectors = self.backup_selection.get().is_none_or(vault::BackupSelectors::extra_settled);
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let backup_selectors = true;
         coordinator && child && source && self.gui.settled() && keyring && backup_selectors
             && self.installation.as_ref().is_none_or(installation::Work::settled)
     }
     fn original_resources_settled(&self) -> bool {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if !self.vault.try_lock().is_ok_and(|work| work.settled()) { return false; }
         self.control_resources_settled()
     }
     fn resources_settled(&self) -> bool {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let allocations = self.keyring.try_lock().is_ok_and(|book| book.allocations_released());
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let allocations = true;
         self.original_resources_settled() && self.retired.load(Ordering::SeqCst) && allocations
             && self.gui.selected_images.try_lock().is_ok_and(|paths| paths.is_none())
     }
     fn lookup_allocations_allowed(&self) -> bool {
         if self.installation.as_ref().is_some_and(|work| !work.settled()) { return false; }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if !self.vault.try_lock().is_ok_and(|work| !work.backup_blocks_reuse() && !work.upload_key_blocks_reuse() && !work.apple_profile_blocks_reuse() && !work.apple_distribution_key_blocks_reuse()) { return false; }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         { self.keyring.try_lock().is_ok_and(|book| !book.memory_held()) }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { true }
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn dispose_keyring_storage(&self) -> bool {
         let Ok(retirement) = self.retirement.try_lock() else { return false; };
         if !self.retired.load(Ordering::SeqCst) || !lookup_memory::retirement_empty(&retirement)
@@ -705,7 +702,7 @@ impl OriginalWork {
         // The SAME charged retirement owns the nonforgeable publication/join
         // proof. Attempt concrete native private disposal before taking data;
         // failed disposal keeps this holding and cannot become empty/Idle.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if !holding.vault.dispose_private_upload_key() || !holding.vault.dispose_private_apple_profile()
             || !holding.vault.dispose_private_apple_distribution_key() { return false; }
         let retirement = std::mem::take(&mut *holding);
@@ -875,7 +872,7 @@ struct Slot {
     android_source: Option<Arc<AndroidSourceBinding>>, artifact:Option<Arc<ArtifactBinding>>,
     images: Option<Arc<images::Binding>>, image_batch: Option<asset_source::CapturedPublicImageBatch>,
     installation_result: Option<crate::installation::Matching>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     vault: vault::SlotData,
 }
 impl Slot {
@@ -887,10 +884,10 @@ impl Slot {
         // A native result can report an earlier failure after a concurrent
         // cancellation was observed. Contract to that first timestamp, never
         // renew either the slot or retained original's cleanup interval.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let generation_end = self.owner.apple_profile_stop(reason, at)
             .or_else(|| vault::upload_key_parent_stop(&self.owner, reason, at));
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let generation_end: Option<Instant> = None;
         let end = generation_end.unwrap_or_else(|| first_cleanup_end(at, self.owner.endpoint(), self.review_end));
         self.cleanup_end = Some(self.cleanup_end.map_or(end, |old| old.min(end)));
@@ -900,21 +897,21 @@ impl Slot {
     }
 }
 struct DocumentState {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_local_check_grant: Option<Arc<agent_local_checks::Grant>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_android_build_grant: Option<Arc<agent_android_build::Grant>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_ios_archive_grant: Option<Arc<agent_ios_archive::Grant>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_store_grant:Option<Arc<agent_store::Grant>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_store_preparation:Option<Arc<agent_store::preparation::Grant>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_local_history:Option<Arc<agent_local_history::Grant>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_apple:apple_provisioning::agent::State,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_tool_setup:agent_tool_setup::State,
     lifetime: DocumentLifetime, revision: u32, next_operation: u32, next_context: u32, exhausted: bool, lost_observed: bool,
     session: bool, stopping: bool, unknown: bool, quit_pending: bool, retiring: bool, lock_pending: bool,
@@ -924,9 +921,9 @@ struct DocumentState {
     apple_provisioning_ready: Option<Arc<crate::application_service_host::NativeStateReady>>,
     version_allocation_source: Option<Arc<version_allocation::Lane>>,
     version_enrollment: version_enrollment::State,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     version_reserve: version_reserve::State,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_upload_key: agent_upload_key::State,
     session_owner_reason: Option<Reason>,
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -941,7 +938,7 @@ struct DocumentState {
     evidence: EvidenceRegistry,
     images: images::Registry,
     installation: installation::Registry,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     vault: Option<vault::Session>,
 }
 fn project_path_pending(state: &DocumentState) -> bool {
@@ -952,7 +949,7 @@ fn credential_discard_operation(operation: Operation) -> bool {
     !operation.evidence() && !operation.project_path() && !operation.android_source() && !operation.artifact() && !operation.images() && !operation.installation()
 }
 fn credential_lock_gate(state: &DocumentState) -> Result<(), AssetError> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if vault::upload_key_setup_pending(state) { return Err(AssetError::new(Reason::Busy)); }
     if !state.lifetime.original_bound() { return Err(AssetError::new(Reason::DocumentLost)); }
     if project_path_pending(state) || images::pending(state) || installation::pending(state) || (version_allocation::pending(state) || version_enrollment::pending(state)) {
@@ -1155,22 +1152,22 @@ fn accepted_quit_cleanup_end(state: &DocumentState) -> Option<Instant> {
     } else { None }
 }
 fn session_data_empty(state: &DocumentState) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if state.vault.is_some() { return false; }
     state.records.is_empty() && state.assignments.is_empty() && state.context.is_none()
         && state.slot.as_ref().is_none_or(|slot| slot.candidate.is_none() && slot.staged.is_none() && slot.context.is_none()
             && slot.retired_payload.is_none() && slot.selection.is_none() && slot.preview.is_none() && slot.image_batch.is_none() && slot_private_data_empty(slot))
 }
 fn slot_private_data_empty(_slot: &Slot) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { _slot.vault.loaded.is_none()
         && _slot.owner.vault.try_lock().is_ok_and(|work| !work.backup_blocks_reuse() && !work.upload_key_blocks_reuse() && !work.apple_profile_blocks_reuse() && !work.apple_distribution_key_blocks_reuse())
         && _slot.owner.retirement.try_lock().is_ok_and(|holding| !holding.vault.backup_blocks_reuse() && !holding.vault.upload_key_blocks_reuse() && !holding.vault.apple_profile_blocks_reuse() && !holding.vault.apple_distribution_key_blocks_reuse()) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { true }
 }
 fn assets_can_exit_locked(state: &DocumentState) -> bool {
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if apple_provisioning::agent::prepare::call_pending(&state.agent_apple){return false;}
     !state.retiring && session_data_empty(state) && state.slot.as_ref().is_none_or(|slot| slot.owner.resources_settled())
         && gh_auth::can_exit(state) && !git_local::pending(state)
@@ -1193,77 +1190,77 @@ fn quit_question_admitted(state: &DocumentState) -> bool {
         && !state.session && !state.lock_pending && assets_can_exit_locked(state)
         && state.quit.as_ref().is_none_or(|quit| quit.normally_declined())
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_version_edit.rs"]
 pub(crate) mod agent_version_edit;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_configuration.rs"]
 mod agent_configuration;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_configuration::ConfigurationAgentGate;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_initialization.rs"]
 pub(crate) mod agent_initialization;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_initialization::InitializationAgentGate;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_workflow_edit.rs"]
 pub(crate) mod agent_workflow_edit;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_workflow_edit::WorkflowEditAgentGate;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_metadata_images.rs"]
 pub(crate) mod agent_metadata_images;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_metadata_images_prepare.rs"]
 pub(crate) mod agent_metadata_images_prepare;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_metadata_images::MetadataImagesAgentGate;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_metadata_text.rs"]
 mod agent_metadata_text;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_metadata_text::MetadataTextAgentGate;
 
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="asset_session_service_version_prepare.rs"]
 pub(crate) mod agent_version_prepare;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_version_prepare::VersionPrepareGate;
 
 struct Inner {
     preferences_root: std::sync::OnceLock<std::path::PathBuf>,
     state: Mutex<DocumentState>, bridge: Arc<DesktopBridge>, changes: watch::Sender<u32>,
     session_identity: Arc<()>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_git_index: agent_git_index::NativeState,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_identity_service: std::sync::OnceLock<Weak<crate::application_service::ApplicationService>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_identity_revoke_epoch: std::sync::atomic::AtomicU64,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_local_check_service: std::sync::OnceLock<Weak<crate::application_service::ApplicationService>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_android_build_service: std::sync::OnceLock<Weak<crate::application_service::ApplicationService>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_ios_archive_service: std::sync::OnceLock<Weak<crate::application_service::ApplicationService>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_local_check_revoke_epoch: std::sync::atomic::AtomicU64,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_android_build_revoke_epoch: std::sync::atomic::AtomicU64,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_ios_archive_revoke_epoch: std::sync::atomic::AtomicU64,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_store_service:std::sync::OnceLock<Weak<crate::application_service::ApplicationService>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_apple_service:std::sync::OnceLock<std::sync::Weak<crate::application_service::ApplicationService>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_github_action_service:std::sync::OnceLock<Weak<crate::application_service::ApplicationService>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_github_action_revoke_epoch:std::sync::atomic::AtomicU64,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_github_action_allow_pending:std::sync::atomic::AtomicBool,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_store_revoke_epoch:std::sync::atomic::AtomicU64,
     android_registration_control: Arc<crate::saved_command_owner::AndroidRegistrationControl>,
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -1471,8 +1468,7 @@ impl GitHubHistoryGoGate {
 }
 fn github_history_project_binding(root:&asset_source::RegisteredRoot)->Result<String,BridgeError>{
     use sha2::{Digest,Sha256};
-    let identity=root.identity.posix().map_err(|_|BridgeError::invalid())?.preflight_identity();
-    let encoded=serde_json::to_vec(&identity).map_err(|_|BridgeError::invalid())?;
+    let encoded=root.identity.binding_bytes().map_err(|_|BridgeError::invalid())?;
     let mut hash=Sha256::new();hash.update(b"mrk-github-history-project/1\0");
     hash.update(root.path.as_os_str().as_encoded_bytes());hash.update(b"\0");hash.update(encoded);
     Ok(format!("{:x}",hash.finalize()))
@@ -1540,10 +1536,10 @@ impl DocumentBinding {
         let gate=GitHubHistoryGoGate{inner:Arc::downgrade(&self.inner)};
         let admission=crate::supervisor::GitHubHistoryAdmission::reserve(nomination.clone(),gate,credential_end)
             .map_err(crate::github_connection_session::history_admission_error)?;
-        #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         lookup_memory::history_admission_bytes(&self.inner,&state,admission.bytes()).map_err(|error|
             s::refused(if error==keyring::Problem::CleanupUnknown{p::Reason::CleanupUnknown}else{p::Reason::ResourcesUnavailable}))?;
-        #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         return Err(s::refused(p::Reason::Unqualified));
         // Document+EditGuard remain borrowed from actual source nomination,
         // through complete capacity admission and synchronous owner install.
@@ -1562,8 +1558,7 @@ pub(crate) fn github_history_document_data_checks(){
 
 fn github_setup_project_binding(root: &asset_source::RegisteredRoot) -> Result<String, BridgeError> {
     use sha2::{Digest, Sha256};
-    let identity = root.identity.posix().map_err(|_| BridgeError::invalid())?.preflight_identity();
-    let encoded = serde_json::to_vec(&identity).map_err(|_| BridgeError::invalid())?;
+    let encoded = root.identity.binding_bytes().map_err(|_| BridgeError::invalid())?;
     let mut hash = Sha256::new(); hash.update(b"mrk-github-setup-project/1\0");
     hash.update(root.path.as_os_str().as_encoded_bytes()); hash.update(b"\0"); hash.update(encoded);
     Ok(format!("{:x}", hash.finalize())) // Actual registered target correlation, not saved-config authority.
@@ -1571,8 +1566,7 @@ fn github_setup_project_binding(root: &asset_source::RegisteredRoot) -> Result<S
 
 fn github_preflight_project_binding(root: &asset_source::RegisteredRoot) -> Result<String, BridgeError> {
     use sha2::{Digest, Sha256};
-    let identity = root.identity.posix().map_err(|_| BridgeError::invalid())?.preflight_identity();
-    let encoded = serde_json::to_vec(&identity).map_err(|_| BridgeError::invalid())?;
+    let encoded = root.identity.binding_bytes().map_err(|_| BridgeError::invalid())?;
     let mut hash = Sha256::new(); hash.update(b"mrk-github-preflight-project/1\0");
     hash.update(root.path.as_os_str().as_encoded_bytes()); hash.update(b"\0"); hash.update(encoded);
     Ok(format!("{:x}", hash.finalize())) // Correlation only, not filesystem authority.
@@ -1643,7 +1637,7 @@ fn keyring_poll_gate(state: &DocumentState, owner: &Arc<OriginalWork>, book: &cr
     keyring_slot_gate(state, owner, book.current_step(), now)
 }
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn keyring_problem_stop(state: &mut DocumentState, owner: &Arc<OriginalWork>,
     problem: Option<(keyring::Problem, Instant)>) -> bool {
     use keyring::Problem;
@@ -1667,7 +1661,7 @@ fn keyring_problem_stop(state: &mut DocumentState, owner: &Arc<OriginalWork>,
     false
 }
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn keyring_constrain_cleanup(state: &DocumentState, owner: &Arc<OriginalWork>, book: &mut keyring::LookupBook) {
     if let Some(end) = state.slot.as_ref().filter(|slot| Arc::ptr_eq(&slot.owner, owner)).and_then(|slot| slot.cleanup_end) {
         // Slot::stop is the sole writer: first_cleanup_end always adds CLEANUP
@@ -1890,7 +1884,7 @@ impl DocumentBinding {
 }
 
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 // Anchor children beside this source for ordinary and #[path] module loading.
 #[path = "asset_session/lookup_memory"]
 mod lookup_memory {
@@ -1936,15 +1930,15 @@ mod lookup_memory {
     // <=16KiB, not another control allowance on top of the fixed 64KiB row.
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     const _: () = assert!(FIXED_CONTROL_BYTES <= 16 * 1024);
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     const _: () = assert!(FIXED_CONTROL_BYTES <= 128 * 1024);
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     const WIRE_BYTES: usize = zbus::connection::OwnedConnectionAttempt::KEYRING_WIRE_BYTES;
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     const CRYPTO_BYTES: usize = secret_service::checked_lookup::RETRIEVAL_CRYPTO_BYTES;
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     const WIRE_BYTES: usize = keyring::LOOKUP_WIRE_BYTES;
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     const CRYPTO_BYTES: usize = crate::vault_crypto::CONTROL_BYTES;
 
     // Constructible only by this document's locked census. It is not Clone,
@@ -2345,46 +2339,46 @@ mod lookup_memory {
             // This Document binding can outlive every Apple review/input. It
             // is distinct from the owner's fixed retained comparison buffers.
             if let Some(ready) = &state.apple_provisioning_ready { self.apple_state_ready(ready)?; }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::application_service_host::identity_history_document_backing_bytes())?;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::agent_identity_requests::document_backing_bytes())?;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::agent_local_checks::DOCUMENT_BACKING)?;
             #[cfg(all(test,debug_assertions,feature="desktop-shell",feature="custom-protocol",feature="macos-installed-observation",not(feature="development-runtime"),not(feature="ubuntu-runtime-publisher"),not(feature="macos-installed-installer"),target_os="macos",target_pointer_width="64",target_arch="aarch64"))]
             self.add(crate::shell::installed_observation::installed_cli_observation_bytes())?;
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.add(crate::agent_build_requests::DOCUMENT_BACKING)?; // ONE shared build inbox, not one per platform.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_android_tools::DOCUMENT_BACKING)?; // One volatile Host/Service DATA cell.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::application_service::ipc_response_memory::document_backing().ok_or(Problem::Capacity)?)?; // SAME8 originals; one Metadata lease through actual stream close, not per-family pools.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_repository_summary::DOCUMENT_BACKING)?; // Bounded historical DATA, validator scratch and existing IPC replies.
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_git_requests::DOCUMENT_BACKING + agent_git_index::document_backing())?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_version_reserve_requests::DOCUMENT_BACKING)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_play_cleanup_requests::DOCUMENT_BACKING)?;
             self.add(crate::service_github_action_protocol::DOCUMENT_BACKING)?; // ONE complete GitHub inbox/scopes/history; IPC-only replies are in the SAME8 pool.
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_upload_key_requests::DOCUMENT_BACKING)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(agent_upload_key::retained_bytes(state).ok_or(Problem::CleanupUnknown)?)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_version_edit_requests::DOCUMENT_BACKING)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_configuration_requests::DOCUMENT_BACKING)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_metadata_text_requests::DOCUMENT_BACKING)?; // SAME Config32; only one active full metadata bundle.
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_tool_setup_requests::DOCUMENT_BACKING)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(agent_tool_setup::retained_bytes(state).ok_or(Problem::Capacity)?)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             {if !agent_local_history::native_backing_fits(){return Err(Problem::Capacity);}self.add(crate::service_store_requests::history::retained_document_backing().ok_or(Problem::Capacity)?)?;} // SAME Store32/2MiB, including the closed History sibling; original material remains charged.
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(crate::service_apple_provisioning_protocol::DOCUMENT_BACKING)?; // ONE finite Apple inbox/permission/history; IPC-only replies are in the SAME8 pool.
             self.add(state.images.retained_bytes().ok_or(Problem::Capacity)?)?;
             self.add(gh_auth::retained_bytes(state).ok_or(Problem::CleanupUnknown)?)?;
@@ -2393,7 +2387,7 @@ mod lookup_memory {
             self.add(git_local::retained_bytes(state).ok_or(Problem::CleanupUnknown)?)?;
             self.add(version_allocation::retained_bytes(state).ok_or(Problem::CleanupUnknown)?)?;
             self.add(version_enrollment::retained_bytes(state).ok_or(Problem::CleanupUnknown)?)?;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             self.add(version_reserve::retained_bytes(state).ok_or(Problem::CleanupUnknown)?)?;
             if let Some(vault) = &state.vault { self.vault_session(vault)?; }
             self.records(&state.records)?; self.assignments(&state.assignments)?;
@@ -3051,7 +3045,7 @@ mod lookup_memory {
         }
     }
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) use lookup_memory::Admission as KeyringMemoryAdmission;
 
 fn lookup_allocation_gate(state: &DocumentState) -> Result<(), AssetError> {
@@ -3094,7 +3088,7 @@ fn installation_reveal_document_gate(state: &DocumentState) -> Result<(), Bridge
     Ok(())
 }
 fn common_document_gate(state: &DocumentState, session: bool, owner_gate: impl FnOnce() -> Result<(), AssetError>) -> Result<(), AssetError> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if vault::upload_key_setup_pending(state) { return Err(AssetError::new(Reason::Busy)); }
     if state.maintenance.closed() { return Err(AssetError::new(Reason::Busy)); }
     // Shared native lifecycle/state checks only. The caller retains the real
@@ -3263,35 +3257,35 @@ impl DocumentBinding {
         let (changes, _) = watch::channel(0);
         let android_registration_control = bridge.android_build.registration_control();
         let document = Self { inner: Arc::new(Inner { preferences_root: std::sync::OnceLock::new(), bridge, changes, session_identity: Arc::new(()), android_registration_control,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_identity_service: std::sync::OnceLock::new(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_identity_revoke_epoch: std::sync::atomic::AtomicU64::new(0),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_local_check_service: std::sync::OnceLock::new(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_android_build_service: std::sync::OnceLock::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_git_index: agent_git_index::NativeState::default(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_ios_archive_service: std::sync::OnceLock::new(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_local_check_revoke_epoch: std::sync::atomic::AtomicU64::new(0),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_android_build_revoke_epoch: std::sync::atomic::AtomicU64::new(0),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_ios_archive_revoke_epoch: std::sync::atomic::AtomicU64::new(0),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_store_service:std::sync::OnceLock::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_apple_service:std::sync::OnceLock::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_github_action_service:std::sync::OnceLock::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_github_action_revoke_epoch:std::sync::atomic::AtomicU64::new(0),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_github_action_allow_pending:std::sync::atomic::AtomicBool::new(false),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_store_revoke_epoch:std::sync::atomic::AtomicU64::new(0),
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             installed_session: Mutex::new(None),
@@ -3302,24 +3296,24 @@ impl DocumentBinding {
             #[cfg(all(test, debug_assertions, feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             github_fixture: None,
             state: Mutex::new(DocumentState {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_check_grant: None,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_android_build_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_ios_archive_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_ios_archive_grant: None,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_grant:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_preparation:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_history:None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_tool_setup:agent_tool_setup::State::default(),
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_apple:apple_provisioning::agent::State::default(), lifetime: DocumentLifetime::default(), revision: 0,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_tool_setup:agent_tool_setup::State::default(),
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_apple:apple_provisioning::agent::State::default(), lifetime: DocumentLifetime::default(), revision: 0,
             next_operation: 0, next_context: 0, exhausted: false, lost_observed: false, session: false, stopping: false, unknown: false, quit_pending: false, retiring: false, lock_pending: false,
-            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os="linux",target_os="macos"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None,
+            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None,
             context: None, slot: None, records: Vec::new(), assignments: Vec::new(), quit: None, quit_accepted: false, quit_cleanup_end: None,
             github: ConnectionState::new(), gh_auth: None, git_read: None, git_local: None, git_local_review: None, evidence: EvidenceRegistry::new(), images: images::Registry::new(), installation: installation::Registry::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault: None,
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             first_origin: None }) }) };
@@ -3328,9 +3322,9 @@ impl DocumentBinding {
         document.inner.bridge.supervisor.bind_original_session_document(&document.inner.session_identity);
         document.inner.bridge.android_build.bind_original_document(&document.inner.session_identity);
         document.inner.bridge.edits.bind_saved_registration(&document.inner.session_identity, document.inner.android_registration_control.clone());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         document.inner.android_registration_control.bind_application_service(&document.inner.bridge.application_service);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         document.inner.bridge.edits.bind_identity_history(&document.inner.session_identity, &document.inner.bridge.application_service);
         document.inner.bridge.diagnostics.bind_original_document(&document.inner.session_identity);
         document
@@ -3363,9 +3357,9 @@ impl DocumentBinding {
         false
     }
     fn persistence_qualified(&self) -> bool {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         { vault::qualified(self) }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { false }
     }
     fn native_qualified(&self) -> bool {
@@ -3533,7 +3527,7 @@ impl DocumentBinding {
         git_read::stop(state); // A real Document revision change retires only original eligibility.
         version_enrollment::stop(state);
         git_read::reconcile(state);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if state.quit_accepted || state.stopping || state.lost_observed || state.unknown {
             // Accepted quit/document loss only, never merely opening or
             // cancelling the quit confirmation. Host retains its own errors.
@@ -3542,7 +3536,7 @@ impl DocumentBinding {
         images::observe_failure(state);
         installation::observe_failure(state);
         installation::remember(state);
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault::observe_stop(state, Instant::now());
         if state.exhausted { return; }
         if state.unknown { version_allocation::stop(state); self.inner.android_registration_control.poisoned(); state.saved_input = None; gh_auth::stop(state, GitHubReason::CleanupUnknown); state.github.unknown(); state.evidence.revoke(true); }
@@ -3561,7 +3555,7 @@ impl DocumentBinding {
         state.github.exhaust();
         state.evidence.revision = u64::MAX; state.evidence.revoke(true);
         state.lifetime.invalidate(); invalidate_all(state);
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault::revoke_all(state);
         if let Some(slot) = state.slot.as_mut() { slot.stop(Reason::CleanupUnknown, Instant::now()); slot.phase = Phase::Unknown; }
         images::refresh(state);
@@ -3861,7 +3855,7 @@ impl DocumentBinding {
     pub(crate) fn offline_preflight_relay_lost(&self) {
         // A lost status channel retires consent/sends original STOP; it never
         // deletes the owner, reopens a slot or asserts native finality.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.agent_local_checks_relay_lost();
         let _state = self.lock(); self.inner.bridge.preflight.document_lost();
     }
@@ -3989,19 +3983,19 @@ impl DocumentBinding {
     }
     pub(crate) fn android_build_subscribe(&self) -> watch::Receiver<u32> { self.inner.bridge.android_build.subscribe() }
     pub(crate) fn android_build_relay_lost(&self) {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.inner.bridge.application_service.android_tools_relay_lost(); // Memory-only before original STOP.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.agent_android_builds_relay_lost();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.agent_store_relay_lost();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.agent_apple_relay_lost();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.github_action_agent_relay_closed();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.agent_tool_setup_relay_lost();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.git_index_relay_lost();
         // Loss retires consent/STOP under the same gate. It is not settlement,
         // owner deletion, a replacement run or permission to reopen the slot.
@@ -4157,7 +4151,7 @@ impl DocumentBinding {
     }
     pub(crate) fn ios_archive_subscribe(&self) -> watch::Receiver<u32> { self.inner.bridge.ios_archive.subscribe() }
     pub(crate) fn ios_archive_relay_lost(&self) {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.agent_ios_archives_relay_lost();
         // Loss retires consent/STOP under the same gate. It is not settlement,
         // owner deletion, a replacement run or permission to reopen the slot.
@@ -4283,7 +4277,7 @@ impl DocumentBinding {
                     review_end: None, cleanup_end: None, candidate: None, selection: None, assessment: None,
                     preview: None, assessment_context_revision: None, staged: None, error: None, project: None,
                     discard: false, kind: None, result_record: None, retired_payload: None, evidence: None, project_path: None, path_result: None, android_source: None, artifact:None, images: None, image_batch: None, installation_result: None,
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault: vault::SlotData::default() });
             },
             ("existing-work", false) if state.slot.as_ref().is_some_and(|slot|
@@ -4314,15 +4308,15 @@ impl DocumentBinding {
             Availability::CleanupUnknown => return Err(BridgeError::cleanup_unknown()), Availability::Shutdown => return Err(BridgeError::shutdown()),
             _ => return Err(BridgeError::new("environment_diagnostics_owner", "This request does not identify the original build-tool diagnostics run.")),
         }
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let delegation_edit=entry.map(|entry|self.tool_setup_admission_guard(&state,entry)).transpose()?;
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         if entry.is_some(){return Err(BridgeError::invalid());}
         let (generation, root) = self.inner.bridge.environment_registration(&args.project_id)?;
         let admitted = self.inner.bridge.diagnostics.admit(ticket, args, generation, root)?;
         // Real document loss, selection, assets, edits, GitHub and quit cannot
         // interleave lookup/claim/enqueue. All original handles exist before GO.
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         drop(delegation_edit);
         drop(state); Ok(admitted.release())
     }
@@ -4676,10 +4670,10 @@ impl DocumentBinding {
             if let p::Selection::Secret(selected)=&args.selection {
                 let material=self.review_github_secret_material(&state,selected,&project_id,generation,&root)?;
                 let admission=crate::supervisor::SecretNativeAdmission::reserve(material.clone())?;
-                #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 lookup_memory::secret_admission_bytes(&self.inner,&state,&material,admission.bytes(),false).map_err(|e|
                     s::refused(if e==keyring::Problem::CleanupUnknown {p::Reason::CleanupUnknown}else{p::Reason::ResourcesUnavailable}))?;
-                #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 return Err(s::refused(p::Reason::Unqualified));
                 Some(crate::supervisor::SetupNativeAdmission::Secret(admission))
             }else if let p::Selection::Variable(selected)=&args.selection{
@@ -4688,12 +4682,12 @@ impl DocumentBinding {
                     None => self.review_github_variable_material(&state,selected,&project_id,generation,&root)?,
                 };
                 let admission=crate::supervisor::VariableNativeAdmission::reserve(material.clone(),p::Kind::Prepare)?;
-                #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 lookup_memory::variable_admission_bytes(&self.inner,&state,&material,admission.bytes()).and_then(|bytes| {
                     if agent.is_some() { self.remote_setup_additional(&state, bytes, 0).map_err(|e| if e.code == "github_remote_setup_refused_cleanup_unknown" { keyring::Problem::CleanupUnknown } else { keyring::Problem::Capacity }) } else { Ok(bytes) }
                 }).map_err(|e|
                     s::refused(if e==keyring::Problem::CleanupUnknown{p::Reason::CleanupUnknown}else{p::Reason::ResourcesUnavailable}))?;
-                #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 return Err(s::refused(p::Reason::Unqualified));
                 Some(crate::supervisor::SetupNativeAdmission::Variable(admission))
             }else{None}
@@ -4722,10 +4716,10 @@ impl DocumentBinding {
                     let admission=crate::supervisor::SecretNativeAdmission::reserve_apply(sealed)?;
                     let future=admission.bytes().checked_add(retained).and_then(|v|v.checked_add(target.retained_heap_bytes()?))
                         .ok_or_else(||s::refused(p::Reason::ResourcesUnavailable))?;
-                    #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+                    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                     lookup_memory::secret_admission_bytes(&self.inner,&state,&material,future,true).map_err(|e|
                         s::refused(if e==keyring::Problem::CleanupUnknown{p::Reason::CleanupUnknown}else{p::Reason::ResourcesUnavailable}))?;
-                    #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+                    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                     return Err(s::refused(p::Reason::Unqualified));
                     state.github.setup_secret_apply(target,consent,root,admission,gate,supervisor,Instant::now())
                     },
@@ -4737,12 +4731,12 @@ impl DocumentBinding {
                         let admission=crate::supervisor::VariableNativeAdmission::reserve(material.clone(),p::Kind::Apply)?;
                         let future=admission.bytes().checked_add(retained).and_then(|v|v.checked_add(target.retained_heap_bytes()?))
                             .ok_or_else(||s::refused(p::Reason::ResourcesUnavailable))?;
-                        #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+                        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                         lookup_memory::variable_admission_bytes(&self.inner,&state,&material,future).and_then(|bytes| {
                     if agent.is_some() { self.remote_setup_additional(&state, bytes, 0).map_err(|e| if e.code == "github_remote_setup_refused_cleanup_unknown" { keyring::Problem::CleanupUnknown } else { keyring::Problem::Capacity }) } else { Ok(bytes) }
                 }).map_err(|e|
                             s::refused(if e==keyring::Problem::CleanupUnknown{p::Reason::CleanupUnknown}else{p::Reason::ResourcesUnavailable}))?;
-                        #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+                        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                         return Err(s::refused(p::Reason::Unqualified));
                         state.github.setup_variable_apply(target,consent,root,admission,gate,supervisor,Instant::now())
                     },
@@ -4945,7 +4939,7 @@ impl DocumentBinding {
         project_id: impl FnOnce(&DesktopBridge) -> Result<String, BridgeError>,
         enqueue: impl FnOnce(&DesktopBridge, crate::edit_owner::RegisteredEditRoot) -> Result<T, BridgeError>,
     ) -> Result<T, BridgeError> {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.inner.bridge.edits.metadata_text_agent_manual()?;
         self.registered_edit_admit(crate::edit_protocol::EditDomain::MetadataText, project_id, enqueue)
     }
@@ -5002,7 +4996,7 @@ impl DocumentBinding {
         project_id: impl FnOnce(&DesktopBridge) -> Result<String, BridgeError>,
         enqueue: impl FnOnce(&DesktopBridge, crate::edit_owner::RegisteredEditRoot, &RegistrationPublisher) -> Result<T, BridgeError>,
     ) -> Result<T, BridgeError> {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.inner.bridge.edits.metadata_text_agent_manual()?;
         self.registered_edit_admit_published(crate::edit_protocol::EditDomain::MetadataText, project_id, enqueue)
     }
@@ -5024,11 +5018,11 @@ impl DocumentBinding {
         let mut publisher = self.inner.android_registration_control.reserve(RegistrationPublisherKind::General, false)?;
         let result = (|| {
             let mut state = self.lock();
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if domain==crate::edit_protocol::EditDomain::ProjectInitialization{
                 self.inner.bridge.edits.initialization_agent_origin(MAIN,None)?;
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if domain==crate::edit_protocol::EditDomain::GitHubWorkflows{
                 self.inner.bridge.edits.workflow_edit_agent_origin(MAIN,None)?;
             }
@@ -5155,7 +5149,7 @@ impl DocumentBinding {
         Ok(generation == context.registry_generation && root.identity == context.project.identity && root.path == context.project.path)
     }
     fn expire(&self, state: &mut DocumentState, now: Instant) {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_upload_key::forward(state);
         git_read::reconcile(state);
         git_local::reconcile(&self.inner,state);
@@ -5205,14 +5199,14 @@ impl DocumentBinding {
                 if slot.cleanup_end.is_none() && slot.phase != Phase::Idle { slot.stop(Reason::CleanupUnknown, now); changed = true; }
             }
         }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         { changed |= vault::observe_stop(state, now); }
         self.github_observe_locked(state, now);
         if changed { self.bump(state); }
     }
     fn snapshot(&self, state: &DocumentState) -> AssetStatus {
         let status = Self::status_data_modes(state, self.native_qualified(), self.persistence_qualified());
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let status = { let mut status = status; vault::backup_desktop::project(self, state, &mut status); status };
         status
     }
@@ -5272,7 +5266,7 @@ impl DocumentBinding {
         self.reconcile(); let mut state = self.lock(); self.expire(&mut state, Instant::now()); self.gate(&state, false)?;
         idle(&state)?;
         if state.session { return Ok(self.snapshot(&state)); }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if state.vault.is_some() { return Err(AssetError::new(Reason::Busy)); }
         let remaining_records = RECORD_LIMIT.saturating_sub(state.records.len());
         let remaining_assignments = 8usize.saturating_sub(state.assignments.len());
@@ -5281,9 +5275,9 @@ impl DocumentBinding {
         // Keep a closed encrypted operation's actual receipt until explicit
         // new-mode admission. It is not a session operation and must not be
         // relabelled. Only already-settled DATA is removed off this real gate.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let old = if state.slot.as_ref().is_some_and(vault::operation_attached) { state.slot.take() } else { None };
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let old: Option<Slot> = None;
         state.session = true; state.retiring = old.is_some(); self.bump(&mut state);
         if old.is_some() {
@@ -5322,7 +5316,7 @@ impl DocumentBinding {
         self.inner.bridge.diagnostics.context_changed(); self.inner.bridge.preflight.context_changed(); self.inner.bridge.local_store.context_changed(); self.inner.bridge.apple_provisioning.context_changed(); self.inner.bridge.local_store_prepare.context_changed(); self.inner.bridge.local_store_reconcile.context_changed(); self.inner.bridge.local_store_execute.context_changed(); self.inner.bridge.local_history.context_changed();
         self.inner.bridge.android_build.context_changed_published(Some(&publisher)); self.inner.bridge.project_recovery.context_changed(); self.inner.bridge.ios_archive.context_changed(); self.inner.bridge.artifact_inspection.context_changed(); self.inner.bridge.tool_acquisition.context_changed(); self.inner.bridge.upload_key.context_changed(); self.gate(&state, true)?;
         let (registry_generation, project) = self.registry_result(&mut state, self.inner.bridge.native_project(args.project_id), None)?;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault::context_gate(&state, registry_generation)?;
         let Some(revision) = state.next_context.checked_add(1) else { self.exhaust(&mut state, UnknownOrigin::Exhausted); return Err(AssetError::new(Reason::CleanupUnknown)); };
         // Bounded, already-admitted Value serialization, not source parsing or
@@ -5347,11 +5341,11 @@ impl DocumentBinding {
         if !state.lifetime.original_bound() { return Err(AssetError::new(Reason::DocumentLost)); }
         if state.unknown { return Err(AssetError::new(Reason::CleanupUnknown)); }
         let slot = state.slot.as_mut().filter(|slot| slot.owner.id == id && credential_discard_operation(slot.operation)).ok_or_else(AssetError::invalid)?;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault::request_backup_discard(slot);
         if !preserve_storage_operation(slot) { slot.operation = Operation::Discard; }
         slot.stop(Reason::UserCancelled, Instant::now());
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault::observe_stop(&mut state, Instant::now());
         self.bump(&mut state);
         drop(state); Ok(self.status())
@@ -5371,10 +5365,10 @@ impl DocumentBinding {
         // owner's resources settled or turn vault lock into GitHub Disconnect.
         self.inner.bridge.preflight.context_changed(); self.inner.bridge.local_store.context_changed(); self.inner.bridge.apple_provisioning.context_changed(); self.inner.bridge.local_store_prepare.context_changed(); self.inner.bridge.local_store_reconcile.context_changed(); self.inner.bridge.local_store_execute.context_changed(); self.inner.bridge.local_history.context_changed(); self.inner.bridge.android_build.context_changed_published(Some(&publisher)); self.inner.bridge.project_recovery.context_changed(); self.inner.bridge.ios_archive.context_changed(); self.inner.bridge.artifact_inspection.context_changed(); self.inner.bridge.tool_acquisition.context_changed(); self.inner.bridge.upload_key.context_changed();
         invalidate_all(&mut state); state.lock_pending = true;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault::revoke_all(&mut state);
         if let Some(slot) = state.slot.as_mut() {
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault::request_backup_discard(slot);
             if !slot.operation.evidence() && !slot.operation.project_path() && !slot.operation.android_source() && !slot.operation.artifact() && !slot.operation.images() && !slot.operation.installation() && !preserve_storage_operation(slot) { slot.operation = Operation::Lock; }
             slot.stop(Reason::UserCancelled, Instant::now());
@@ -5386,36 +5380,36 @@ impl DocumentBinding {
 }
 
 fn idle(state: &DocumentState) -> Result<(), AssetError> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if vault::backup_pending(state) || vault::upload_key_setup_pending(state) { return Err(AssetError::new(Reason::Busy)); }
     if state.slot.as_ref().is_some_and(|slot| slot.phase != Phase::Idle || !slot.owner.resources_settled()) { return Err(AssetError::new(Reason::Busy)); } Ok(())
 }
 fn encrypted_mode(_state: &DocumentState) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { vault::mode(_state) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { false }
 }
 fn encrypted_authority_visible(_state: &DocumentState) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { vault::authority_visible(_state) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { true }
 }
 fn preserve_storage_operation(_slot: &Slot) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { vault::preserve_operation(_slot) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { false }
 }
 fn vault_retirement_data(_value: &Retirement) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { !_value.vault.empty() }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { false }
 }
 fn assignment_available(state: &DocumentState, assignment: &Assignment) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if encrypted_mode(state) && !vault::assignment_current(state, assignment) { return false; }
     assignment.availability == AssignmentAvailability::Available
         && (!cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))
@@ -5435,48 +5429,48 @@ fn record_assessed(state: &DocumentState, key: &RecordKey) -> bool {
 }
 fn session_writable(state: &DocumentState) -> bool {
     if state.session { return true; }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { vault::writable(state) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { false }
 }
 fn asset_mode(state: &DocumentState) -> &'static str { if encrypted_mode(state) { "encrypted" } else if state.session { "session" } else { "closed" } }
 fn persistence_status(_state: &DocumentState) -> Option<PersistenceStatus> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { vault::projection(_state) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { None }
 }
 fn storage_status(_slot: &Slot) -> Option<StorageStatus> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { vault::outcome(_slot) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { None }
 }
 fn encrypted_summaries(_state: &DocumentState) -> Vec<RecordStatus> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { vault::summaries(_state) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { Vec::new() }
 }
 fn has_record(state: &DocumentState, key: &RecordKey, kind: Kind) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if encrypted_mode(state) { return vault::has_record(state, key, kind); }
     state.records.iter().any(|record| record.key == *key && record.payload.kind == kind)
 }
 fn record_pending(state: &DocumentState, key: &RecordKey) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if encrypted_mode(state) { return vault::pending(state, key); }
     state.records.iter().any(|record| record.key == *key && record.mutation_pending)
 }
 fn record_usable(state: &DocumentState, slot: &Slot, key: &RecordKey, kind: Kind) -> bool {
     if session_slot_kind_gate(state, slot, kind).is_err() { return false; }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if encrypted_mode(state) { return vault::usable(state, slot, key, kind); }
     state.records.iter().any(|record| record.key == *key && record.payload.kind == kind && !record.mutation_pending && record.payload.usable_source())
 }
 fn slot_payload<'a>(state: &'a DocumentState, slot: &'a Slot) -> Option<&'a Arc<Payload>> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let Some(payload) = &slot.vault.loaded { return Some(payload); }
     slot.candidate.as_ref().map(|candidate| &candidate.payload).or_else(||
         slot.target.as_ref().and_then(|target| state.records.iter().find(|record| &record.key == target).map(|record| &record.payload)))
@@ -5486,7 +5480,7 @@ fn project_path_idle_gate(state: &DocumentState, installed_profile: bool) -> Res
     idle(state)
 }
 fn invalidate_all(state: &mut DocumentState) {
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_upload_key::stop(state,Instant::now());
     git_read::stop(state);
     git_local::invalidate(state);
@@ -5500,9 +5494,9 @@ fn invalidate_all(state: &mut DocumentState) {
     if let Some(slot) = state.slot.as_mut() { slot.selection = None; slot.preview = None; }
 }
 fn retire_context_authority(state: &mut DocumentState, at: Instant) -> Option<Arc<NativeContext>> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let completed_receipt = vault::completed_context_receipt(state);
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     let completed_receipt = false;
     invalidate_all(state);
     let slot = state.slot.as_mut()?;
@@ -5519,7 +5513,7 @@ fn retire_context_authority(state: &mut DocumentState, at: Instant) -> Option<Ar
     None
 }
 fn revoke_record(state: &mut DocumentState, key: &RecordKey) {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     vault::revoke(state, key);
     for assignment in &mut state.assignments { if assignment.record_id == key.id && assignment.record_revision == key.revision { assignment.availability = AssignmentAvailability::Unavailable; } }
     if let Some(record) = state.records.iter_mut().find(|record| record.key == *key) { record.mutation_pending = true; }
@@ -5527,7 +5521,7 @@ fn revoke_record(state: &mut DocumentState, key: &RecordKey) {
 }
 fn own_record(reference: commands::RecordRef<'_>) -> Result<RecordKey, AssetError> { Ok(RecordKey { id: Token(commands::copy_text(reference.record_id)?), revision: reference.expected_revision }) }
 fn target(state: &DocumentState, reference: Option<commands::RecordRef<'_>>, kind: Kind) -> Result<Option<RecordKey>, AssetError> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if vault::mode(state) { return vault::target(state, reference, kind); }
     let Some(reference) = reference else { if state.records.len() >= RECORD_LIMIT { return Err(AssetError::new(Reason::Capacity)); } return Ok(None); };
     let key = own_record(reference)?;
@@ -5544,11 +5538,11 @@ enum ChildJob {
     Probe { path: std::path::PathBuf, origins: Vec<Arc<OriginWitness>>, vault: Option<asset_source::RegisteredRoot>, application: Option<asset_source::RegisteredRoot> },
     ProjectPath { path: std::path::PathBuf, binding: Arc<ProjectPathBinding> },
     Images { paths: Vec<std::path::PathBuf>, binding: Arc<images::Binding> },
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     Vault(vault::Child),
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     KeyringProvider { step: crate::vault_keyring_linux::ProviderStep },
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     KeyringHelper(DocumentBinding),
 }
 enum ChildEnd {
@@ -5557,11 +5551,11 @@ enum ChildEnd {
     Artifact(asset_source::ArtifactProbe), Tokens(TokenBatch), Captured(Material), Probed(asset_source::ProjectProbe), ProjectPath(asset_source::ProjectPathProbe), Refused(Reason),
     Images(asset_source::CapturedPublicImageBatch),
     Installation(Result<crate::installation::Matching, crate::installation::CheckReason>),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     Vault(vault::ChildResult),
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     KeyringProvider { step: crate::vault_keyring_linux::ProviderStep, result: Result<(), crate::vault_keyring_linux::Problem> },
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     KeyringHelper(Result<(), keyring::Problem>),
 }
 enum Staged {
@@ -5574,7 +5568,7 @@ enum Staged {
     Images { batch: asset_source::CapturedPublicImageBatch, binding: Arc<images::Binding> },
     EvidenceFolder { proof: asset_source::ProjectProbe, tokens: TokenBatch, purpose: EvidencePurpose }, EvidenceObserved(EvidenceResult),
     Committed { bind: Option<Token> }, Bound(Assignment), Refused(Reason),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     Vault(vault::Staged),
 }
 #[cfg(feature = "desktop-shell")]
@@ -5590,11 +5584,11 @@ enum Job {
     Images { app: tauri::AppHandle, binding: Arc<images::Binding> },
     ChooseEvidenceFolder { app: tauri::AppHandle, purpose: EvidencePurpose }, InspectEvidence { root: asset_source::RegisteredRoot, purpose: EvidencePurpose },
     Prepare { payload: Arc<Payload>, context: Arc<NativeContext> }, Delete, Retire { bind: Option<Token> }, Bind(Assignment),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     Vault(vault::Job),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     AppleProfile(apple_profile::Request),
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     AppleKey(apple_key::Request),
 }
 
@@ -5602,12 +5596,12 @@ async fn child(owner: &Arc<OriginalWork>, job: ChildJob) -> Result<ChildEnd, Rea
     #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     let fixture_kind = match &job { ChildJob::Probe { .. } => 1, ChildJob::Tokens => 2, ChildJob::Capture { .. } => 3, ChildJob::ProjectPath { .. } => 4, ChildJob::Vault(_) => 5, ChildJob::KeyringProvider { .. } => 6, ChildJob::Images { .. } => 7, ChildJob::Installation => 8 };
     let mut book = owner.child.lock().await;
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let failed_cleanup = book.handle.is_none()
         && book.receipt == JoinReceipt::Failed
         && matches!(&job, ChildJob::Vault(vault::Child::Release))
         && vault::retain_failed_child_for_release(owner);
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     let failed_cleanup = false;
     if book.handle.is_some() || !matches!(book.receipt, JoinReceipt::New | JoinReceipt::Returned) && !failed_cleanup { return Err(Reason::CleanupUnknown); }
     if owner.interrupted() && !cleanup_child(&job) && !key_preservation_child(owner, &job) { return Err(Reason::UserCancelled); }
@@ -5621,7 +5615,7 @@ async fn child(owner: &Arc<OriginalWork>, job: ChildJob) -> Result<ChildEnd, Rea
         // presume that Returned means the result was published/disposed.
         owner.large_work_started.store(true, Ordering::SeqCst);
     }
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if !matches!(&job, ChildJob::Tokens | ChildJob::KeyringHelper(_)) && !matches!(&job, ChildJob::Vault(job) if !job.large()) {
         owner.large_work_started.store(true, Ordering::SeqCst);
     }
@@ -5655,6 +5649,8 @@ fn execute_child(owner: &Arc<OriginalWork>, job: ChildJob) -> ChildEnd {
         ChildJob::Installation => ChildEnd::Installation(installation::execute(owner)),
         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         ChildJob::KeyringHelper(document) => ChildEnd::KeyringHelper(keyring_macos::execute(&document, owner)),
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        ChildJob::KeyringHelper(document) => ChildEnd::KeyringHelper(keyring_windows::execute(&document, owner)),
         ChildJob::Tokens => match random_tokens(&mut stop) { Ok(tokens) => ChildEnd::Tokens(tokens), Err(reason) => ChildEnd::Refused(reason) },
         ChildJob::Capture { path, roots, kind } => {
             let captured = match owner.source.lock() { Ok(mut book) => asset_source::capture(&mut book, path, &roots, kind, &mut stop), Err(_) => Err(Reason::CleanupUnknown) };
@@ -5671,9 +5667,9 @@ fn execute_child(owner: &Arc<OriginalWork>, job: ChildJob) -> ChildEnd {
         }
         ChildJob::Probe { path, origins, vault, application } => match owner.source.lock() {
             Ok(mut book) => {
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 let result = asset_source::probe_project_excluding_private_roots(&mut book, path, &origins, vault.as_ref(), application.as_ref(), &mut stop);
-                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 let result = if vault.is_some() || application.is_some() { Err(Reason::UnsupportedPlatform) } else { asset_source::probe_project(&mut book, path, &origins, &mut stop) };
                 match result { Ok(probe) => ChildEnd::Probed(probe), Err(reason) => ChildEnd::Refused(reason) }
             },
@@ -5696,7 +5692,7 @@ fn execute_child(owner: &Arc<OriginalWork>, job: ChildJob) -> ChildEnd {
                 Err(reason) => { images::source_failure(owner, reason); ChildEnd::Refused(reason) },
             }
         },
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         ChildJob::Vault(job) => match vault::execute(owner, job) { Ok(result) => ChildEnd::Vault(result), Err(reason) => ChildEnd::Refused(reason) },
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         ChildJob::KeyringProvider { step } => {
@@ -5717,9 +5713,9 @@ fn execute_child(owner: &Arc<OriginalWork>, job: ChildJob) -> ChildEnd {
     }
 }
 fn key_preservation_child(_owner: &Arc<OriginalWork>, _job: &ChildJob) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let ChildJob::Vault(vault::Child::SaveAppleDistributionKey(request)) = _job { return request.admitted(_owner); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let ChildJob::Vault(vault::Child::SaveAppleP12(request)) = _job { return request.admitted(_owner); }
     false
 }
@@ -5727,33 +5723,35 @@ fn cleanup_child(_job: &ChildJob) -> bool {
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     { return matches!(_job, ChildJob::KeyringHelper(_)) || matches!(_job, ChildJob::Vault(job) if job.cleanup())
         || matches!(_job, ChildJob::GitHubAuth(call) if call.cleanup()); }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    { return matches!(_job, ChildJob::KeyringHelper(_)) || matches!(_job, ChildJob::Vault(job) if job.cleanup()); }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     { matches!(_job, ChildJob::Vault(job) if job.cleanup()) || matches!(_job, ChildJob::KeyringProvider { step: crate::vault_keyring_linux::ProviderStep::Release }) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { false }
 }
 fn child_allocation_admitted(_owner: &OriginalWork, _job: &ChildJob) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let ChildJob::Vault(vault::Child::CheckAppleP12Sources(sources,point)) = _job { return vault::key_sources::p12::child_admitted(_owner,sources,*point); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let ChildJob::Vault(vault::Child::CheckAppleCertificateSources(sources, point)) = _job {
         return vault::key_sources::certificate::child_admitted(_owner, sources, *point);
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let ChildJob::Vault(job @ (vault::Child::CheckAppleDistributionKeyInventory(_, _) | vault::Child::LoadAppleDistributionKey(_) | vault::Child::SaveAppleDistributionKey(_) | vault::Child::SaveAppleP12(_))) = _job {
         return vault::distribution_key::child_admitted(_owner, job);
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if matches!(_job, ChildJob::Vault(vault::Child::Release)) { return vault::release_child_admitted(_owner); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let ChildJob::Vault(vault::Child::Backup(request)) = _job { return vault::backup_child_admitted(_owner, request); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if let ChildJob::Vault(vault::Child::GenerateUploadKey(request)) = _job { return vault::upload_key_child_admitted(_owner, request); }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     if let ChildJob::KeyringProvider { step } = _job {
         return _owner.keyring.try_lock().is_ok_and(|book| book.provider_step_ready(*step));
     }
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if matches!(_job, ChildJob::KeyringHelper(_)) {
         return _owner.keyring.try_lock().is_ok_and(|book| book.dispatch_ready());
     }
@@ -5781,10 +5779,10 @@ fn prepare_copy_start(state: &mut DocumentState, owner: &Arc<OriginalWork>) -> R
     // Sticky, conservative boundary: this slice refuses lookup after ANY R1
     // request/Value or non-Token child work started in this owner, even after a later phase change.
     // Its memory is not the native parser's 6MiB arena and is not in the census.
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     owner.large_work_started.store(true, Ordering::SeqCst);
     let source = slot.source;
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let source = slot.vault.loaded.as_ref().map_or(source, |payload| {
         if payload.material.is_some() { SourceState::Captured } else { SourceState::NotRun }
     });
@@ -5823,7 +5821,7 @@ impl Slot {
             context, target, review_end, cleanup_end: None, candidate: None, selection: None, assessment: None, preview: None,
             assessment_context_revision, staged: None, error: None, project: None, discard: false, kind: None, result_record: None, retired_payload: None,
             evidence: None, project_path: None, path_result: None, android_source: None, artifact:None, images: None, image_batch: None, installation_result: None,
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault: vault::SlotData::default() }
     }
 }
@@ -5874,7 +5872,7 @@ impl DocumentBinding {
                 if let Some(publisher) = publisher.as_mut() { let _ = publisher.accept(crate::android_registration_app_protocol::Reason::Shutdown); }
                 state.saved_input = None;
                 state.quit_accepted = true; state.stopping = true; invalidate_all(&mut state);
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 self.stop_tool_setup_locked(&mut state,crate::service_tool_setup_protocol::Reason::Shutdown,now);
                 state.evidence.revoke(false);
                 state.github.retire(GitHubReason::Cancelled);
@@ -5973,7 +5971,7 @@ impl DocumentBinding {
         if evidence_family.is_some_and(|family| evidence_route_gate(&state, family).is_err()) { return; }
         self.expire(&mut state, Instant::now());
         if state.retiring { return; }
-        #[cfg(all(feature = "desktop-shell", any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(feature = "desktop-shell", any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         match vault::start_cleanup(self, &mut state) {
             Ok(Some(start)) => { drop(state); let _ = start.send(()); return; },
             Ok(None) => {},
@@ -6000,9 +5998,9 @@ impl DocumentBinding {
                 let records = std::mem::take(&mut state.records);
                 let assignments = std::mem::take(&mut state.assignments);
                 let context = state.context.take();
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 let vault = vault::take_empty_session(&mut state);
-                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 let vault: Option<()> = None;
                 let changed = state.session || state.lock_pending || context.is_some() || !records.is_empty() || !assignments.is_empty() || vault.is_some();
                 state.retiring = true; drop(state); drop((records, assignments, context, vault));
@@ -6087,7 +6085,7 @@ impl DocumentBinding {
             }
         }
 
-        #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+        #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if let Some(ChildEnd::KeyringHelper(result)) = &orphan_result {
             let at = if let Ok(mut book) = slot.owner.keyring.try_lock() {
                 book.interrupt(); book.child_joined(*result);
@@ -6114,7 +6112,7 @@ impl DocumentBinding {
             self.bump(&mut state);
         }
 
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if slot.owner.control_resources_settled() && slot.owner.retired.load(Ordering::SeqCst)
             && slot.owner.keyring.try_lock().is_ok_and(|book| book.memory_held()) {
             // A settled SDK/book still owns its charged backing. Register this
@@ -6145,10 +6143,10 @@ impl DocumentBinding {
                 slot.stop(reason, Instant::now()); self.bump(&mut state);
             }
         }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let key_preservation_publication = slot.staged.as_ref().is_some_and(|staged|
             vault::distribution_key::key_store::publication_ready(&state, &slot, staged));
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let key_preservation_publication = false;
         if joined == Some(true) && resources && (slot.cleanup_end.is_none() || key_preservation_publication) {
             // The actual original normal join was observed inside its endpoint.
@@ -6162,27 +6160,27 @@ impl DocumentBinding {
                 }
             }
         }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let cleanup_data_ready = vault::retirement_ready(&state, &slot);
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let cleanup_data_ready = false;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let profile_retirement_deferred = apple_profile::retirement_deferred(&slot)
             || apple_key::retirement_deferred(&slot)
             || vault::apple_profile_retirement_deferred(&slot)
             || vault::distribution_key::retirement_deferred(&slot);
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let profile_retirement_deferred = false;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let key_disposal_ready = vault::distribution_key::retirement_ready(&slot.owner);
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let key_disposal_ready = false;
         if !profile_retirement_deferred && (resources || cleanup_data_ready) && (slot.discard || slot.phase == Phase::Idle || state.lock_pending || state.stopping || state.unknown || cleanup_data_ready || key_disposal_ready) {
             let retire_context = slot.cleanup_end.is_some() || slot.candidate.is_some() || state.lock_pending || state.stopping || state.unknown || !state.lifetime.original_bound();
             let mut retirement = Retirement { candidate: slot.candidate.take(), staged: slot.staged.take(),
                 payload: slot.retired_payload.take(), image_batch: slot.image_batch.take(),
                 slot_context: if retire_context { slot.context.take() } else { None }, ..Retirement::default() };
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             { retirement.vault = vault::take_retirement(&mut state, &mut slot); }
             // Keep the sanitized explanation for the terminal idle receipt, but
             // release all native candidate leases before known settlement.
@@ -6216,7 +6214,7 @@ impl DocumentBinding {
                         if !retirement.records.is_empty() { state.records = retirement.records; }
                         if !retirement.assignments.is_empty() { state.assignments = retirement.assignments; }
                         if retirement.context.is_some() { state.context = retirement.context; }
-                        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                         vault::restore_retirement(&mut state, &mut slot, retirement.vault);
                         first_unknown_origin!(state, UnknownOrigin::RetirementRetain, Some(&slot.owner));
                         state.unknown = true; slot.phase = Phase::Unknown; slot.settlement = Settlement::Unknown;
@@ -6225,7 +6223,7 @@ impl DocumentBinding {
                 }
             }
         }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault::observe_detached_stop(&mut state, &slot, Instant::now());
         state.slot = Some(slot);
         self.observe_android_source_slot(&state);
@@ -6266,7 +6264,7 @@ impl DocumentBinding {
             self.observe_android_source_slot(&state);
             self.bump(&mut state);
         }
-        #[cfg(all(feature = "desktop-shell", any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(all(feature = "desktop-shell", any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         {
             let mut state = self.lock();
             match vault::start_cleanup(self, &mut state) {
@@ -6275,7 +6273,7 @@ impl DocumentBinding {
                 Err(_) => self.coordinator_failed(&mut state, UnknownOrigin::NotRecorded, None),
             }
         }
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_upload_key::retired(self,&self.lock());
     }
 
@@ -6324,7 +6322,7 @@ impl DocumentBinding {
             }
             Staged::Installation(matching) => installation::publish(state, slot, matching),
             Staged::Images { batch, binding } => images::publish(self, state, slot, batch, binding),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             Staged::Vault(result) => vault::publish(self, state, slot, result),
             Staged::AndroidSource { proof, binding } => {
                 if !slot.operation.android_source() || !slot.android_source.as_ref().is_some_and(|original| Arc::ptr_eq(original, &binding))
@@ -6441,7 +6439,7 @@ impl DocumentBinding {
             Staged::Project { proof, generation } => match self.inner.bridge.publish_checked_project(proof, generation) {
                 Ok(project) => {
                     invalidate_all(state);
-                    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                     match self.inner.bridge.native_generation() {
                         Ok(actual) => vault::registered_generation(state, actual),
                         Err(error) => {
@@ -6488,7 +6486,7 @@ impl DocumentBinding {
                 if existing.is_none() && (state.assignments.len() >= 8 || state.assignments.try_reserve_exact(1).is_err()) {
                     slot.stop(Reason::Capacity, Instant::now()); return;
                 }
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 if encrypted_mode(state) {
                     if let Err(reason) = vault::bind_payload(state, slot, &assignment) {
                         slot.stop(reason, Instant::now()); slot.error = Some(AssetError::new(reason).into()); return;
@@ -6521,9 +6519,9 @@ fn tokens_distinct(tokens: &TokenBatch) -> bool {
 
 fn preview_subject_valid(state: &DocumentState, slot: &Slot, preview: &Preview) -> bool {
     let PreviewSubject::Record { kind, change, record_id, record_revision } = &preview.subject else {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         { return vault::initialize_preview_valid(state, slot, preview); }
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { return false; }
     };
     if !kind.enabled() || slot.kind != Some(*kind) { return false; }
@@ -6568,15 +6566,15 @@ impl DocumentBinding {
         // Every caller also has its real reciprocal admission check. Keep the
         // path original nonreplaceable here even if a future caller omits one;
         // an absent path slot in its invoke waiter then implies known settlement.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let retired_cleanup = matches!(&job, Job::Vault(vault::Job::Release)) && vault::late_cleanup_install(state, &slot);
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let retired_cleanup = false;
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let cleanup_only = matches!(&job, Job::Vault(vault::Job::Release));
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let cleanup_only = false;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         { agent_upload_key::retired(self,state); agent_upload_key::before_install(state,&slot,cleanup_only)?; }
         if state.maintenance.closed() && !cleanup_only { return Err(AssetError::new(Reason::Busy)); }
         // An already-late-settled unrelated path remains Unknown. Only the
@@ -6587,7 +6585,7 @@ impl DocumentBinding {
         // Public images share lifecycle custody, not a private credential
         // session/lease. Their raw allowance already charges retained vault
         // DATA without attaching or consuming the vault's use authority.
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let slot = { let mut slot = slot; if !slot.operation.images() && !slot.operation.installation() { vault::attach_asset_slot(state, &mut slot)?; } slot };
         settle_evidence_status(state);
         installation::remember(state);
@@ -6612,16 +6610,16 @@ impl DocumentBinding {
             let _end = end;
             if enter.await.is_err() {
                 worker.gui.not_created(Reason::UserCancelled);
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 worker.credential_backup_no_dispatch_end(Reason::UserCancelled);
-                #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 worker.apple_profile_no_dispatch();
                 worker.release_retirement(); document.stage(&worker, Staged::Refused(Reason::UserCancelled)); return;
             }
             run_job(document, worker, job).await;
         }));
         fixture_event!(owner, CoordinatorRegistered, 0);
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(link)=owner.agent_upload_key.get() { link.installed(owner.id).map_err(|_| AssetError::new(Reason::CleanupUnknown))?; }
         // The original handle, GUI acquisition facts and child/resource slots
         // exist before this sender can be used. The caller releases the actual
@@ -6642,7 +6640,7 @@ impl DocumentBinding {
         let target = target(&state, args.replacement, args.kind)?;
         let roster = self.registry_result(&mut state, self.inner.bridge.native_roster(), None)?;
         if roster.generation != context.registry_generation { return Err(AssetError::new(Reason::ContextStale)); }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let roster = { let mut roster = roster; if let Some(vault) = vault::physical_root(&state) { roster.roots.push(vault); } roster };
         let id = self.next_operation(&mut state)?;
         let owner = OriginalWork::new(id, true, Arc::downgrade(&self.inner));
@@ -6658,7 +6656,7 @@ impl DocumentBinding {
         let context = self.current_context(&mut state, args.context_revision)?;
         let durable = encrypted_mode(&state);
         if args.label.is_some() != (durable && !matches!(args.source, commands::Source::Record(_))) { return Err(AssetError::invalid()); }
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if durable {
             if let commands::Source::Record(reference) = &args.source {
                 let key = own_record(commands::RecordRef { record_id: reference.record_id, expected_revision: reference.expected_revision })?;
@@ -6699,7 +6697,7 @@ impl DocumentBinding {
         let id = self.next_operation(&mut state)?;
         let owner = OriginalWork::new(id, false, Arc::downgrade(&self.inner));
         let mut slot = Slot::new(owner, Operation::Prepare, Some(context.clone()), target.clone(), review_end);
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         { slot.vault.label = args.label.flatten().map(commands::copy_text).transpose()?; }
         slot.kind = Some(payload.kind); slot.source = if payload.material.is_some() { SourceState::Captured } else { SourceState::NotRun };
         let is_mutation = candidate.is_some(); slot.candidate = candidate;
@@ -6712,7 +6710,7 @@ impl DocumentBinding {
     }
 
     pub(crate) fn prepare_delete(&self, reference: commands::RecordRef<'_>) -> Result<AssetStatus, AssetError> {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if encrypted_mode(&self.lock()) { return self.prepare_vault_delete(reference); }
         self.reconcile(); let mut state = self.lock(); self.expire(&mut state, Instant::now()); self.gate(&state, true)?; idle(&state)?;
         let key = own_record(reference)?;
@@ -6738,7 +6736,7 @@ async fn run_job(document: DocumentBinding, owner: Arc<OriginalWork>, job: Job) 
         // No GUI dispatch has happened on this original path yet.
         installation::failure(&owner, crate::installation::CheckReason::CleanupUnknown, Instant::now());
         owner.gui.not_created(Reason::CleanupUnknown);
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         owner.credential_backup_no_dispatch_end(Reason::CleanupUnknown);
         document.stage(&owner, Staged::Refused(Reason::CleanupUnknown)); return;
     }
@@ -6754,31 +6752,31 @@ async fn run_job(document: DocumentBinding, owner: Arc<OriginalWork>, job: Job) 
             _ = tokio::time::sleep(Duration::from_millis(25)) => document.tick(),
         }
     };
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if owner.installation.is_none() { vault::after_job(&document, &owner, &staged).await; }
     document.stage(&owner, staged);
 }
 
 #[cfg(feature = "desktop-shell")]
 async fn execute_job(document: &DocumentBinding, owner: &Arc<OriginalWork>, job: Job) -> Staged {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if matches!(&job, Job::Vault(vault::Job::Release)) { return vault::run(document, owner, vault::Job::Release).await; }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let job = match job { Job::AppleProfile(request) => return apple_profile::run(document,owner,request).await, Job::AppleKey(request) => return apple_key::run(document,owner,request).await, other=>other };
     if owner.interrupted() {
         owner.gui.not_created(Reason::UserCancelled);
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         owner.credential_backup_no_dispatch_end(Reason::UserCancelled);
         return Staged::Refused(Reason::UserCancelled);
     }
     match job {
         Job::Installation => installation::run(owner).await,
         Job::Images { app, binding } => images::run(document, owner, app, binding).await,
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         Job::Vault(job) => vault::run(document, owner, job).await,
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         Job::AppleProfile(_) => Staged::Refused(Reason::CleanupUnknown), // consumed only by the fixed branch above
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         Job::AppleKey(_) => Staged::Refused(Reason::CleanupUnknown),
         Job::Retire { bind } => Staged::Committed { bind },
         Job::Bind(assignment) => Staged::Bound(assignment),
@@ -7006,7 +7004,7 @@ impl DocumentBinding {
     }
 
     pub(crate) fn commit(&self, token: &str) -> Result<AssetStatus, AssetError> {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if encrypted_mode(&self.lock()) { return self.commit_vault(token); }
         self.reconcile(); let mut state = self.lock(); self.expire(&mut state, Instant::now()); self.gate(&state, true)?;
         let preview = self.consume_preview(&mut state, token, false)?;
@@ -7083,7 +7081,7 @@ impl DocumentBinding {
     }
 
     pub(crate) fn bind(&self, token: &str) -> Result<AssetStatus, AssetError> {
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         if encrypted_mode(&self.lock()) { return self.bind_vault(token); }
         self.reconcile(); let mut state = self.lock(); self.expire(&mut state, Instant::now()); self.gate(&state, true)?;
         let preview = self.consume_preview(&mut state, token, true)?;
@@ -7127,9 +7125,9 @@ impl DocumentBinding {
         // Capture the genuine held private root while the original Document
         // admits this picker. Its SourceBook proves both physical directions;
         // publication rematches that marker against the then-current host.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let application = self.tool_application_exclusion_root(&state)?;
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let application = None;
         let mut origins = Vec::new(); origins.try_reserve_exact(state.records.len()).map_err(|_| AssetError::new(Reason::Capacity))?;
         for record in &state.records { if let Some(origin) = record.payload.material.as_ref().and_then(|material| material.selected_origin()) { origins.push(origin.clone()); } }
@@ -7140,9 +7138,9 @@ impl DocumentBinding {
         // not only success, revokes old use; cancel/refusal never restores it.
         invalidate_all(&mut state);
         state.github.retire(GitHubReason::TargetChanged);
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let vault = vault::physical_root(&state);
-        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let vault = None;
         let start = self.install(&mut state, slot, Job::Project { app, generation, origins, vault, application })?;
         drop(state); let _ = start.send(()); Ok(id)
@@ -7342,8 +7340,8 @@ impl DocumentBinding {
                 && state.saved_observation.as_ref().is_none_or(|lane| lane.returned())
                 && !version_allocation::pending(&state) && !version_enrollment::pending(&state)
                 && {
-                    #[cfg(any(target_os="linux",target_os="macos"))] { !version_reserve::agent::pending(&state) && !agent_upload_key::pending(&state) && !agent_tool_setup::pending(&state) }
-                    #[cfg(not(any(target_os="linux",target_os="macos")))] { true }
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] { !version_reserve::agent::pending(&state) && !agent_upload_key::pending(&state) && !agent_tool_setup::pending(&state) }
+                    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] { true }
                 }
                 && state.maintenance.can_exit()
                 && self.inner.android_registration_control.can_exit(), state.quit.clone())
@@ -8954,23 +8952,23 @@ pub(crate) fn assert_project_path_document_contracts() {
         let mut lifetime = DocumentLifetime::default();
         if bound { lifetime.crash_hook_installed(); lifetime.started(true); lifetime.finished(true); }
         DocumentState {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_check_grant: None,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_android_build_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_ios_archive_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_ios_archive_grant: None,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_grant:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_preparation:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_history:None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_tool_setup:agent_tool_setup::State::default(),
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_apple:apple_provisioning::agent::State::default(), lifetime, revision: 0, next_operation: 0, next_context: 0, exhausted: false, lost_observed: false,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_tool_setup:agent_tool_setup::State::default(),
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_apple:apple_provisioning::agent::State::default(), lifetime, revision: 0, next_operation: 0, next_context: 0, exhausted: false, lost_observed: false,
             session: false, stopping: false, unknown: false, quit_pending: false, retiring: false, lock_pending: false,
-            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os="linux",target_os="macos"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None, context: None, slot: None, records: Vec::new(), assignments: Vec::new(),
+            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None, context: None, slot: None, records: Vec::new(), assignments: Vec::new(),
             quit: None, quit_accepted: false, quit_cleanup_end: None, github: ConnectionState::new(), gh_auth: None, git_read: None, git_local: None, git_local_review: None, evidence: EvidenceRegistry::new(), images: images::Registry::new(), installation: installation::Registry::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault: None,
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             first_origin: None }
@@ -9100,23 +9098,23 @@ pub(crate) fn assert_project_selection_gate_contract() {
         let mut lifetime = DocumentLifetime::default();
         if bound { lifetime.crash_hook_installed(); lifetime.started(true); lifetime.finished(true); }
         DocumentState {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_check_grant: None,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_android_build_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_ios_archive_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_ios_archive_grant: None,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_grant:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_preparation:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_history:None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_tool_setup:agent_tool_setup::State::default(),
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_apple:apple_provisioning::agent::State::default(), lifetime, revision: 0, next_operation: 0, next_context: 0, exhausted: false, lost_observed: false,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_tool_setup:agent_tool_setup::State::default(),
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_apple:apple_provisioning::agent::State::default(), lifetime, revision: 0, next_operation: 0, next_context: 0, exhausted: false, lost_observed: false,
             session: false, stopping: false, unknown: false, quit_pending: false, retiring: false, lock_pending: false,
-            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os="linux",target_os="macos"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None, context: None, slot: None, records: Vec::new(), assignments: Vec::new(),
+            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None, context: None, slot: None, records: Vec::new(), assignments: Vec::new(),
             quit: None, quit_accepted: false, quit_cleanup_end: None, github: ConnectionState::new(), gh_auth: None, git_read: None, git_local: None, git_local_review: None, evidence: EvidenceRegistry::new(), images: images::Registry::new(), installation: installation::Registry::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault: None,
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             first_origin: None }
@@ -9209,24 +9207,24 @@ mod tests {
     fn token(byte: char) -> Token { Token(byte.to_string().repeat(32)) }
     pub(super) fn empty_state() -> DocumentState {
         DocumentState {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_check_grant: None,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_android_build_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_ios_archive_grant: None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_ios_archive_grant: None,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_grant:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_store_preparation:None,
-                #[cfg(any(target_os="linux",target_os="macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 agent_local_history:None,
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_tool_setup:agent_tool_setup::State::default(),
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_apple:apple_provisioning::agent::State::default(), lifetime: DocumentLifetime::default(), revision: 0, next_operation: 0, next_context: 0, exhausted: false, lost_observed: false,
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_tool_setup:agent_tool_setup::State::default(),
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_apple:apple_provisioning::agent::State::default(), lifetime: DocumentLifetime::default(), revision: 0, next_operation: 0, next_context: 0, exhausted: false, lost_observed: false,
             session: true, stopping: false, unknown: false, quit_pending: false, retiring: false, lock_pending: false,
-            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os="linux",target_os="macos"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None,
+            compatibility_picker_pending: false, maintenance: macos_maintenance::Closure::default(), saved_observation: None, saved_input: None, apple_provisioning_ready:None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] version_reserve: version_reserve::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_upload_key: agent_upload_key::State::default(), session_owner_reason: None,
             context: None, slot: None, records: Vec::new(), assignments: Vec::new(), quit: None, quit_accepted: false, quit_cleanup_end: None,
             github: ConnectionState::new(), gh_auth: None, git_read: None, git_local: None, git_local_review: None, evidence: EvidenceRegistry::new(), images: images::Registry::new(), installation: installation::Registry::new(),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             vault: None,
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
             first_origin: None }
@@ -10366,14 +10364,14 @@ fn installation_reveal_requires_original_document_and_blocks_pending_lifecycle()
     target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub(crate) use installation::{ReadObservation as InstallationReadObservation, OriginalFacts as InstallationOriginalFacts};
 
-#[cfg(all(test, any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+#[cfg(all(test, any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 #[path="asset_session_memory_tests.rs"]
 mod shared_memory_tests;
 
 #[cfg(test)]
 pub(crate) fn assert_installation_owner_contracts() { installation::assert_owner_contracts(); }
 
-#[cfg(all(test,any(target_os="linux",target_os="macos")))]
+#[cfg(all(test,any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn assert_git_prepare_epoch_reconciliation_contracts() { git_local::assert_prepare_epoch_reconciliation_contracts(); }
 
 #[cfg(test)]
@@ -10418,18 +10416,8 @@ pub(crate) use vault::installed_upload_observation::{Sample as InstalledUploadSa
 pub(crate) use vault::installed_backup_observation::Trace as InstalledUploadBackupTrace;
 
 fn windows_compatible_profile_current_slot(slot:&Slot,sources:&Arc<vault::profile_sources::AppleProfileSources>)->bool {
-#[cfg(any(target_os="linux",target_os="macos"))] {apple_profile::current_slot(slot,sources)}
-#[cfg(not(any(target_os="linux",target_os="macos")))] {let _ = slot; match **sources {}}
+    apple_profile::current_slot(slot,sources)
 }
 fn windows_compatible_key_current_slot(slot:&Slot,sources:&Arc<vault::key_sources::AppleKeySources>)->bool {
-#[cfg(any(target_os="linux",target_os="macos"))] {apple_key::current_slot(slot,sources)}
-#[cfg(not(any(target_os="linux",target_os="macos")))] {let _ = slot; match **sources {}}
-}
-#[cfg(not(any(target_os="linux",target_os="macos")))]
-impl OriginalWork {
- pub(crate) fn request_apple_profile_stop(&self) { self.stop(); }
- pub(crate) fn apple_profile_source_checked(&self,_parent:&crate::saved_command_owner::AppleProfileSession)->bool {false}
- pub(crate) fn apple_key_source_checked(&self,_parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
- pub(crate) fn apple_key_before_pending_checked(&self,_parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
- pub(crate) fn apple_p12_before_pending_checked(&self,_parent:&crate::saved_command_owner::AppleKeySession)->bool {false}
+    apple_key::current_slot(slot,sources)
 }

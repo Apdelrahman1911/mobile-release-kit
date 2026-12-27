@@ -1,7 +1,7 @@
 //! Fixed generation comparison/transport DATA. No process, credential or lease
 //! authority is minted here. In particular a binary terminal is NOT finality.
 use crate::error::BridgeError;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 use crate::vault_format::{Id, Identity};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -114,9 +114,9 @@ pub(crate) struct UploadKeyContext {
     pub(crate) draft_sha256: String,
     pub(crate) app_identity_sha256: String,
     pub(crate) observation_revision: u32,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     pub(crate) vault: Identity,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     pub(crate) record: Id,
 }
 impl fmt::Debug for UploadKeyContext {
@@ -124,7 +124,7 @@ impl fmt::Debug for UploadKeyContext {
         f.write_str("UploadKeyContext(private native binding)")
     }
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 impl UploadKeyContext {
     pub(crate) fn valid(&self) -> bool {
         id(&self.project_id)
@@ -162,7 +162,7 @@ impl UploadKeyContext {
         Ok(format!("{:x}", hash.finalize()))
     }
 }
-#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 impl UploadKeyContext {
     pub(crate) fn valid(&self) -> bool {
         false
@@ -522,7 +522,7 @@ mod tests {
         assert!(!id("fixture"));
         assert!(id(&"1".repeat(32)));
         assert!(generated_container(&[0; 33], &[0x30]).eq(&false));
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         for value in [
             "".to_owned(),
             "0".repeat(32),
@@ -540,7 +540,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     #[test]
     fn unsupported_target_refuses_context_digest_and_request_before_admission() {
         // Predicate DATA only: even otherwise valid comparison fields cannot

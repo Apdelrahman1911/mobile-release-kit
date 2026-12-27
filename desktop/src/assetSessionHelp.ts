@@ -8,7 +8,7 @@ const privateValueFormat = 'Enter the original value, at most 4,096 UTF-8 bytes.
 const noRestore = 'Starting a replacement or removal makes affected assignments unavailable. Failure or Cancel may preserve old record bytes, but never restores assignment automatically. Prepare and assign again explicitly; unknown cleanup prevents further use.';
 const fieldHelp: Record<string, Partial<CredentialGuideField>> = {
   'android-keystore/file': {
-    where: 'Obtain the existing upload-key keystore from its authorized signing-key owner. On an admitted Linux or Apple-silicon Mac session, select the private original outside registered project folders. The app will not change its contents or permissions, move it, or generate a replacement key.',
+    where: 'Obtain the existing upload-key keystore from its authorized signing-key owner. On an admitted macOS, Linux, or Windows session, select the private original outside registered project folders. The app will not change its contents or permissions, move it, or generate a replacement key.',
     format: 'An original .jks or .keystore file, at most 32 MiB. This importer recognizes only the JKS header; .p12/.pfx are not supported. A filename is not proof of format or key identity.',
     failure: 'A changed, overlapping, unsupported, oversized or insufficiently private source is refused without changing the original. A recognized JKS header does not verify a password, private-key entry, digest or signing identity.',
     suffixes: ['.jks', '.keystore'],
@@ -16,7 +16,7 @@ const fieldHelp: Record<string, Partial<CredentialGuideField>> = {
   'android-keystore/storePassword': { format: privateValueFormat, failure: 'A missing value is a missing companion field, not a failed password test. The private-input flow accepts the write-only value for assessment and separately confirmed storage; it does not unlock the keystore.' },
   'android-keystore/keyPassword': { format: privateValueFormat, failure: 'Missing input is not a password failure. This session does not test the password or perform signing. No value is displayed back to you.' },
   'apple-p12/file': {
-    where: 'Ask the authorized Apple Distribution signing-key owner for a P12 export containing the existing certificate and private key, with its password. On a separately admitted Apple-silicon Mac, select the private original outside registered project folders. Do not generate or replace a signing identity just to satisfy this screen.',
+    where: 'Ask the authorized Apple Distribution signing-key owner for a P12 export containing the existing certificate and private key, with its password. On an admitted macOS, Linux, or Windows session, select the private original outside registered project folders. Do not generate or replace a signing identity just to satisfy this screen.',
     format: 'An original .p12 or .pfx file, at most 32 MiB, with a supported PKCS#12 version-3 envelope. Signed-data authSafe variants have a separate 4 MiB parser ceiling. These are mechanical observations, not password or trust checks.',
     failure: 'A format refusal never changes the original. A recognized envelope does not prove the password, private key, certificate expiry or approved distribution identity. Actual validation belongs to the separately admitted signed export.',
     suffixes: ['.p12', '.pfx'],
@@ -27,13 +27,13 @@ const fieldHelp: Record<string, Partial<CredentialGuideField>> = {
     failure: 'A missing value prevents a usable signing input. Supplied means retained for assessment, not that the P12 was unlocked. Password correctness is checked only by the core signed-export flow.',
   },
   'apple-profile/file': {
-    where: 'Obtain the Apple-issued App Store provisioning profile from the authorized developer-account owner. It must cover the saved team, explicit bundle ID and reviewed Apple Distribution certificate. Select its private original outside registered projects on the separately admitted Mac.',
+    where: 'Obtain the Apple-issued App Store provisioning profile from the authorized developer-account owner. It must cover the saved team, explicit bundle ID and reviewed Apple Distribution certificate. Select its private original outside registered projects on an admitted macOS, Linux, or Windows session.',
     format: 'An original .mobileprovision file, at most 4 MiB, containing a complete supported DER CMS SignedData envelope. No password is entered for this file. One primary profile is supported; extension/profile mismatches are not guessed.',
     failure: 'CMS format is not proof of Apple authenticity, valid dates, entitlements or team/bundle/signer correspondence. Those checks belong to core signing validation; session assessment cannot authorize a release.',
     suffixes: ['.mobileprovision'],
   },
   'asc-p8/file': {
-    where: 'Obtain the original downloaded API private key from its authorized App Store Connect account owner. On an admitted Linux or Apple-silicon Mac session, select the private original outside registered projects; the app does not move, rename, change permissions or generate keys.',
+    where: 'Obtain the original downloaded API private key from its authorized App Store Connect account owner. On an admitted macOS, Linux, or Windows session, select the private original outside registered projects; the app does not move, rename, change permissions or generate keys.',
     format: 'An original .p8 file, at most 4 MiB: one unencrypted PRIVATE KEY PEM block with strict 64-column wrapping, or complete DER PKCS#8 version 0. Envelope and named EC/P-256 identifiers only. Encrypted, SEC1-only, version-1, attributes and explicit-curve variants are unsupported.',
     failure: 'A recognized envelope and identifiers do not prove mathematical private-key validity, account ownership, revocation or App Store Connect permissions. No key derivation, signing or Store request occurs. Keep/Save and Assign remain separate reviews.',
     suffixes: ['.p8'],
@@ -41,7 +41,7 @@ const fieldHelp: Record<string, Partial<CredentialGuideField>> = {
   'asc-p8/keyId': { format: 'Exactly 10 uppercase ASCII letters or digits, as judged by the core. ' + privateValueFormat },
   'asc-p8/issuerId': { format: 'UUID spelling: 8-4-4-4-12 hexadecimal characters with hyphens, as judged by the core. ' + privateValueFormat },
   'android-firebase/file': {
-    where: 'In Firebase Console, open Project settings, choose the intended Android app under Your apps, and download google-services.json. On an admitted Linux or Apple-silicon Mac session, select that private original outside registered project folders. Do not use an exported service-account private key.',
+    where: 'In Firebase Console, open Project settings, choose the intended Android app under Your apps, and download google-services.json. On an admitted macOS, Linux, or Windows session, select that private original outside registered project folders. Do not use an exported service-account private key.',
     format: 'An original UTF-8 .json file, at most 4 MiB, within this importer’s document/complexity limits. Decoded duplicate names are refused. The core checks every supported client structure and the configured application ID; CLI parsing rules are unchanged.',
     failure: 'Malformed clients or an application-ID mismatch prevent a usable review. A parser-limit refusal is not proof that the original is malformed. No Firebase service is contacted and the original is never changed.',
   },
@@ -89,7 +89,7 @@ const controls: Record<string, Partial<HelpContent>> = {
     why: 'Saving, unlocking and assigning are separate decisions. Neither storage mode authorizes a build or release.',
     where: 'Choose Start session or Open encrypted vault in this panel. Each mode shows its own native availability; an unavailable vault does not disable an available memory-only session.',
     format: 'Memory-only: 32 records / 64 MiB. Encrypted: 128 descriptors / 1 GiB on disk, with bounded private memory and a separately qualified OS keyring. No vault-password field, plaintext disk or silent mode fallback.',
-    failure: 'Use only a trusted operating system and desktop account: the original Secret Service session on Linux, or the existing login Keychain on macOS. Profile checks detect observed changes; they are not atomic process protection or protection from a compromised account. Unavailable or denied access fails closed, without replacing a key or weakening OS permissions. Perfect memory/disk erasure is not promised.',
+    failure: 'Use only a trusted operating system and desktop account: the original Secret Service session on Linux, the existing login Keychain on macOS, or per-user Windows DPAPI (CryptProtectData with CRYPTPROTECT_UI_FORBIDDEN and NTFS owner-only ACLs) on Windows. Profile checks detect observed changes; they are not atomic process protection or protection from a compromised account. Unavailable or denied access fails closed, without replacing a key or weakening OS permissions. Perfect memory/disk erasure is not promised.',
   },
   label: {
     label: 'Optional vault label', requiredness: 'optional', requiredWhen: 'Only when saving a new or replacement encrypted record.',
@@ -112,13 +112,13 @@ const controls: Record<string, Partial<HelpContent>> = {
     what: 'Explicitly ask the qualified OS keyring for the existing vault key.',
     why: 'Locked storage cannot expose labels or supply credentials. Unlock authenticates the bounded descriptor listing; it does not assess every stored payload.',
     where: 'Use Unlock vault. If a failed unlock closed the vault session, wait for known original cleanup, choose Open encrypted vault, then explicitly choose Unlock vault. On macOS the existing login Keychain must already be unlocked: if needed, open Keychain Access yourself and unlock your login keychain there. Never enter the desktop or Keychain password into this app’s credential fields.',
-    format: 'On macOS this retrieves the exact existing key without asking for a Keychain prompt, creating or unlocking a Keychain, or replacing a key. There is no plaintext fallback. Saved records still need an explicit Assess and assign step for the current draft.',
+    format: 'On macOS this retrieves the exact existing key without asking for a Keychain prompt, creating or unlocking a Keychain, or replacing a key; on Linux it reads the qualified Secret Service item; on Windows it unprotects the per-user DPAPI blob (CryptProtectData with CRYPTPROTECT_UI_FORBIDDEN) under NTFS owner-only ACLs. There is no plaintext fallback. Saved records still need an explicit Assess and assign step for the current draft.',
     failure: 'Locked, denied, missing and unavailable access have distinct reasons. Pending, unknown or late-known cleanup does not authorize another attempt. Reopening is not initialization or repair, and does not read or assign a stored credential. Use the operating system’s own keyring controls when necessary; the app does not repair access or replay interrupted storage. Interrupted storage may permit read-only labels only, with no mutation or assignment.',
   },
   choose: {
     requiredWhen: 'For a supported file input after submitting the current context.',
     where: 'Click Select file and use the native picker. No manual registration, internal directory copying, path entry or renaming is required.',
-    format: 'One private original outside all registered projects on the separately admitted local filesystem. Supported observations are JKS headers, Android Firebase JSON, iOS Firebase XML plist, unencrypted P8 PKCS#8 envelopes, and macOS-only P12 / DER CMS profile envelopes; native availability is a separate gate. P8 envelope/EC-P256 identifiers are not mathematical key, ownership, revocation or Store-access validation. Apple authenticity and password correctness are not format observations. Binary plist is not enabled.',
+    format: 'One private original outside all registered projects on the separately admitted local filesystem across macOS, Linux, and Windows. Supported observations are JKS headers, Android Firebase JSON, iOS Firebase XML plist, unencrypted P8 PKCS#8 envelopes, P12 / DER CMS profile envelopes, and Google Service Account JSON; native availability is a separate gate. P8 envelope/EC-P256 identifiers are not mathematical key, ownership, revocation or Store-access validation. Apple authenticity and password correctness are not format observations. Binary plist is not enabled.',
   },
   prepare: {
     requiredWhen: 'After file selection and companion entry, or when reviewing a scalar or retained record.',

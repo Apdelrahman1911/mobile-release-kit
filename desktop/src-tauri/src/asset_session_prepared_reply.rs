@@ -6,7 +6,7 @@ use std::{future::Future, pin::Pin, task::{Context, Poll}};
 
 enum Target {
     Ordinary,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     UploadKey(Arc<crate::service_upload_key_requests::NativeLink>),
 }
 pub(super) struct PreparedReply {
@@ -20,7 +20,7 @@ impl PreparedReply {
     pub(super) fn ordinary(document: DocumentBinding, id: u32) -> Self {
         Self { document, id, target: Target::Ordinary, sleep: None }
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn upload_key(document: DocumentBinding, id: u32,
         original: Arc<crate::service_upload_key_requests::NativeLink>) -> Self {
         Self { document, id, target: Target::UploadKey(original), sleep: None }
@@ -41,16 +41,14 @@ impl PreparedReply {
         if slot.reason != Reason::None { return Err(AssetError::new(slot.reason).into()); }
         match &self.target {
             Target::Ordinary => Ok(Ready::Returned(Some(self.document.snapshot(&state)))),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             Target::UploadKey(link) => {
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-                    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 {
                     agent_upload_key::prepared_reply(&self.document, &state, link, self.id)?;
                     Ok(Ready::Returned(None))
                 }
-                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-                    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+                #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 { let _ = link; Err(AssetError::new(Reason::Unqualified).into()) }
             }
         }
@@ -84,7 +82,7 @@ pub(super) const HEAP_BYTES: usize = std::mem::size_of::<tokio::time::Sleep>();
 pub(super) const RETURN_BYTES: usize = std::mem::size_of::<Result<Ready, CommandError>>()
     + std::mem::size_of::<Result<Option<AssetStatus>, CommandError>>();
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod tests {
     use super::*;
     #[test]

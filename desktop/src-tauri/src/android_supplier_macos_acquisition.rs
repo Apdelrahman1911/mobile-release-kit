@@ -115,7 +115,7 @@ impl Write for Bounded {
 }
 fn projection(checked: &CheckedReference) -> Option<Projection> {
     let profile = match checked.profile {
-        Profile::MacArm64 => "macos-arm64", Profile::MacX64 => "macos-x86_64", Profile::LinuxX64 => return None,
+        Profile::MacArm64 => "macos-arm64", Profile::MacX64 => "macos-x86_64", Profile::LinuxX64 | Profile::WindowsX64 => return None,
     };
     let reference = checked.reference;
     if reference.archives.len() != COMPONENTS.len() || reference.source_members.len() != reference.source_bindings.len() {
@@ -197,7 +197,7 @@ fn checked_profile(profile: Profile) -> Option<&'static CheckedReference> {
     let catalogue = match profile {
         Profile::MacArm64 => COMPILED_CATALOGUE.get()?,
         Profile::MacX64 => INTEL_COMPILED_CATALOGUE.get()?,
-        Profile::LinuxX64 => return None,
+        Profile::LinuxX64 | Profile::WindowsX64 => return None,
     };
     if catalogue.len() != 1 { return None; }
     catalogue.first()?.as_ref().filter(|checked| checked.profile == profile)
@@ -206,7 +206,7 @@ fn checked_profile(profile: Profile) -> Option<&'static CheckedReference> {
 pub(crate) fn picked_roster_data(profile: Profile) -> Option<PickedRoster> {
     // Actual compiled DATA only; does not initialize a cache or a native gate.
     let reference = match profile { Profile::MacArm64 => &REFERENCES[0],
-        Profile::MacX64 => &intel_catalogue::REFERENCES[0], Profile::LinuxX64 => return None };
+        Profile::MacX64 => &intel_catalogue::REFERENCES[0], Profile::LinuxX64 | Profile::WindowsX64 => return None };
     picked_roster(&CheckedReference::new_for(profile, reference)?)
 }
 pub(crate) fn for_profile(profile: Profile) -> Option<Projection> {

@@ -80,9 +80,9 @@ impl DocumentBinding {
                 installation_memory::android_registration_census(self,&state,checked.picker_originals())
             }.map_err(|_|wire::unavailable())?;
             let edit=self.inner.bridge.edits.saved_registration_guard(&self.inner.session_identity)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Some(entry)=entry{self.tool_setup_admission_current(&state,entry,&edit)?;}
-            #[cfg(not(any(target_os="linux",target_os="macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             if entry.is_some(){return Err(wire::unavailable());}
             let current=self.validated_saved_input_with_edit(&state,checked.context(),&edit)?;
             self.inner.bridge.android_build.admit_registration(&self.inner.session_identity,&checked,current,

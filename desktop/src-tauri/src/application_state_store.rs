@@ -857,6 +857,1502 @@ mod native {
     #[cfg(test)] pub(crate) use tests::Fixture;
 }
 
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+mod native {
+    use super::*;
+    use mrk_windows_installed_native::ntfs_private::{self, NtfsFileKey};
+    use std::path::Prefix;
+    use std::time::Instant;
+    use zeroize::Zeroizing;
+
+    const ROOT_BINDING_V1: &[u8] = b"MRK service root v1\n";
+    const ROOT_BINDING_BYTES: usize = ROOT_BINDING_V1.len() + 16;
+
+    fn root_binding(original: FileKey) -> Vec<u8> {
+        let mut bytes = ROOT_BINDING_V1.to_vec();
+        bytes.extend(original.device.to_be_bytes());
+        bytes.extend(original.inode.to_be_bytes());
+        bytes
+    }
+
+    fn checkpoint(deadline: Option<Instant>) -> Result<()> {
+        if deadline.is_some_and(|cutoff| Instant::now() >= cutoff) {
+            Err(Error::Expired.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn application_identity(key: FileKey) -> ApplicationDirectoryIdentity {
+        ApplicationDirectoryIdentity {
+            device: key.device,
+            inode: key.inode,
+            mode: key.mode,
+            uid: key.uid,
+            gid: key.gid,
+        }
+    }
+
+    pub(crate) fn uid() -> u32 {
+        ntfs_private::current_user_uid().unwrap_or(1)
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct FileKey {
+        pub(crate) device: u64,
+        pub(crate) inode: u64,
+        pub(crate) mode: u32,
+        pub(crate) uid: u32,
+        pub(crate) gid: u32,
+        pub(crate) links: u64,
+        pub(crate) size: u64,
+        modified: (i64, i64),
+        changed: (i64, i64),
+    }
+
+    impl FileKey {
+        fn of(k: NtfsFileKey, owner_uid: u32) -> Self {
+            Self {
+                device: k.volume,
+                inode: k.inode,
+                mode: k.attributes,
+                uid: owner_uid,
+                gid: 0,
+                links: k.links,
+                size: k.size,
+                modified: k.modified,
+                changed: k.changed,
+            }
+        }
+
+        pub(crate) fn same_object(self, other: Self) -> bool {
+            (self.device, self.inode, self.uid, self.gid, self.links)
+                == (other.device, other.inode, other.uid, other.gid, other.links)
+        }
+
+        fn same_directory(self, other: Self) -> bool {
+            (self.device, self.inode, self.uid, self.gid)
+                == (other.device, other.inode, other.uid, other.gid)
+        }
+
+        fn is_dir(self) -> bool {
+            // FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+            self.inode != 0 && (self.mode & 0x400 == 0) && (self.mode & 0x10 != 0)
+        }
+
+        pub(crate) fn private_regular(self, limit: usize) -> bool {
+            self.inode != 0
+                && (self.mode & 0x400 == 0)
+                && (self.mode & 0x10 == 0)
+                && self.uid == uid()
+                && self.links == 1
+                && self.size <= limit as u64
+        }
+    }
+
+    fn io_error(_: impl Sized) -> StateError {
+        Error::RecoveryRequired.into()
+    }
+
+    pub(crate) struct DirHandle {
+        file: File,
+        path: PathBuf,
+    }
+
+    fn key(file: &File) -> Result<FileKey> {
+        let owner_uid = ntfs_private::current_user_uid().map_err(io_error)?;
+        ntfs_private::file_key(file)
+            .map(|k| FileKey::of(k, owner_uid))
+            .map_err(io_error)
+    }
+
+    pub(crate) fn named(dir: &DirHandle, name: &str) -> Result<Option<FileKey>> {
+        let owner_uid = ntfs_private::current_user_uid().map_err(io_error)?;
+        match ntfs_private::named_key(&dir.path, name).map_err(io_error)? {
+            Some(k) => Ok(Some(FileKey::of(k, owner_uid))),
+            None => Ok(None),
+        }
+    }
+
+    fn close(file: File) -> Result<()> {
+        ntfs_private::close_file(file).map_err(|_| StateError::unknown(Effect::None))
+    }
+
+    pub(crate) fn sync(dir: &DirHandle) -> Result<()> {
+        ntfs_private::sync_dir(&dir.file).map_err(|_| StateError::unknown(Effect::Unknown))
+    }
+
+    fn sync_file(file: &File) -> Result<()> {
+        ntfs_private::sync_file(file).map_err(|_| StateError::unknown(Effect::Unknown))
+    }
+
+    pub(crate) fn read_private(
+        dir: &DirHandle,
+        name: &str,
+        limit: usize,
+        expected: Option<FileKey>,
+    ) -> Result<(FileKey, Vec<u8>)> {
+        let path = dir.path.join(name);
+        let mut file = ntfs_private::open_file_nofollow(&path, true, false, false).map_err(io_error)?;
+        let result = (|| {
+            if !ntfs_private::verify_owner_only_dacl(&file).map_err(io_error)? {
+                return Err(Error::Conflict.into());
+            }
+            let original = key(&file)?;
+            if !original.private_regular(limit)
+                || expected.is_some_and(|e| e != original)
+                || named(dir, name)? != Some(original)
+            {
+                return Err(Error::Conflict.into());
+            }
+            let mut bytes = Zeroizing::new(Vec::with_capacity(original.size as usize));
+            (&mut file)
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(io_error)?;
+            if bytes.len() > limit
+                || bytes.len() as u64 != original.size
+                || key(&file)? != original
+                || named(dir, name)? != Some(original)
+            {
+                return Err(Error::Conflict.into());
+            }
+            Ok((original, bytes))
+        })();
+        close(file)?;
+        result.map(|(key, mut bytes)| (key, std::mem::take(&mut *bytes)))
+    }
+
+    pub(crate) fn create_private(dir: &DirHandle, name: &str, bytes: &[u8]) -> Result<FileKey> {
+        let path = dir.path.join(name);
+        let mut file = ntfs_private::open_file_nofollow(&path, true, true, true).map_err(io_error)?;
+        let result = (|| {
+            if !ntfs_private::verify_owner_only_dacl(&file).map_err(io_error)? {
+                return Err(Error::Conflict.into());
+            }
+            let original = key(&file)?;
+            if !original.private_regular(0) || named(dir, name)? != Some(original) {
+                return Err(Error::Conflict.into());
+            }
+            file.write_all(bytes)
+                .map_err(|_| StateError::unknown(Effect::None))?;
+            sync_file(&file)?;
+            let written = key(&file)?;
+            if !original.same_object(written)
+                || written.size != bytes.len() as u64
+                || named(dir, name)? != Some(written)
+            {
+                return Err(Error::Conflict.into());
+            }
+            Ok(written)
+        })();
+        close(file)?;
+        result
+    }
+
+    pub(crate) fn remove_original(dir: &DirHandle, name: &str, original: FileKey) -> Result<()> {
+        if named(dir, name)? != Some(original) {
+            return Err(Error::Conflict.into());
+        }
+        let path = dir.path.join(name);
+        ntfs_private::delete_file_exact(&path).map_err(|_| StateError::unknown(Effect::Unknown))
+    }
+
+    fn parse_windows_app_data(app_data: &Path) -> Result<(PathBuf, Vec<String>)> {
+        let text = app_data
+            .to_str()
+            .ok_or_else(|| StateError::from(Error::InvalidRequest))?;
+        if text.len() > 3500
+            || !app_data.is_absolute()
+            || text.contains('\0')
+            || text.ends_with('\\')
+            || text.ends_with('/')
+            || app_data.file_name().and_then(|v| v.to_str()) != Some("dev.mobile-release-kit.desktop")
+        {
+            return Err(Error::InvalidRequest.into());
+        }
+        let mut drive_root: Option<PathBuf> = None;
+        let mut saw_root = false;
+        let mut names = Vec::new();
+        for component in app_data.components() {
+            match component {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {
+                        drive_root = Some(PathBuf::from(component.as_os_str()));
+                    }
+                    _ => return Err(Error::InvalidRequest.into()),
+                },
+                Component::RootDir => saw_root = true,
+                Component::Normal(part) => {
+                    let s = part
+                        .to_str()
+                        .ok_or_else(|| StateError::from(Error::InvalidRequest))?;
+                    if s.is_empty()
+                        || s == "."
+                        || s == ".."
+                        || s.contains('/')
+                        || s.contains('\\')
+                        || s.contains('\0')
+                    {
+                        return Err(Error::InvalidRequest.into());
+                    }
+                    names.push(s.to_owned());
+                }
+                Component::CurDir | Component::ParentDir => {
+                    return Err(Error::InvalidRequest.into());
+                }
+            }
+        }
+        let mut root = drive_root.ok_or_else(|| StateError::from(Error::InvalidRequest))?;
+        if !saw_root || names.len() < 2 || names.len() > 96 {
+            return Err(Error::InvalidRequest.into());
+        }
+        root.push(std::path::MAIN_SEPARATOR_STR);
+        Ok((root, names))
+    }
+
+    struct Edge {
+        handle: DirHandle,
+        name: String,
+        original: FileKey,
+        private: bool,
+    }
+
+    pub(crate) struct Directory {
+        path: PathBuf,
+        edges: Vec<Edge>,
+        parent_reservation: Option<FileKey>,
+    }
+
+    impl Directory {
+        fn acquire(
+            app_data: &Path,
+            create: bool,
+            excluded_projects: &[(u64, u64)],
+            expected: Option<ApplicationDirectoryExpectation>,
+            deadline: Option<Instant>,
+        ) -> Result<(Self, bool)> {
+            if excluded_projects.len() > crate::service_protocol::PROJECT_LIMIT
+                || excluded_projects.iter().any(|(_, inode)| *inode == 0)
+            {
+                return Err(Error::InvalidRequest.into());
+            }
+            let (drive_root, names) = parse_windows_app_data(app_data)?;
+            checkpoint(deadline)?;
+            let root_file = ntfs_private::open_dir_nofollow(&drive_root).map_err(io_error)?;
+            let root_key = match key(&root_file) {
+                Ok(k) => k,
+                Err(error) => {
+                    close(root_file)?;
+                    return Err(error);
+                }
+            };
+            if !root_key.is_dir()
+                || excluded_projects.contains(&(root_key.device, root_key.inode))
+            {
+                close(root_file)?;
+                return Err(Error::Conflict.into());
+            }
+            let root_name = drive_root.to_string_lossy().into_owned();
+            let mut this = Self {
+                path: app_data.join(DIRECTORY),
+                edges: vec![Edge {
+                    handle: DirHandle {
+                        file: root_file,
+                        path: drive_root.clone(),
+                    },
+                    name: root_name,
+                    original: root_key,
+                    private: false,
+                }],
+                parent_reservation: None,
+            };
+            let mut created_any = false;
+            let result = (|| {
+                let mut current_path = drive_root;
+                for (index, name) in names.iter().enumerate() {
+                    checkpoint(deadline)?;
+                    let parent = &this
+                        .edges
+                        .last()
+                        .ok_or_else(|| StateError::from(Error::StateUnknown))?
+                        .handle;
+                    let expected_leaf = if index + 1 == names.len() {
+                        expected
+                    } else {
+                        None
+                    };
+                    if let Some((expected_parent, _)) = expected_leaf {
+                        if application_identity(key(&parent.file)?) != expected_parent {
+                            return Err(Error::Conflict.into());
+                        }
+                    }
+                    current_path.push(name);
+                    let file = match ntfs_private::open_dir_nofollow(&current_path) {
+                        Ok(file) => {
+                            if expected_leaf.is_some_and(|(_, leaf)| leaf.is_none()) {
+                                close(file)?;
+                                return Err(Error::Conflict.into());
+                            }
+                            file
+                        }
+                        Err(err)
+                            if err.kind() == std::io::ErrorKind::NotFound
+                                && create
+                                && index + 1 == names.len() =>
+                        {
+                            if expected_leaf.is_some_and(|(_, leaf)| leaf.is_some()) {
+                                return Err(Error::Conflict.into());
+                            }
+                            checkpoint(deadline)?;
+                            match ntfs_private::create_private_dir(&current_path) {
+                                Ok(()) => {
+                                    created_any = true;
+                                    sync(parent)?;
+                                }
+                                Err(e)
+                                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                                        && expected_leaf.is_none() => {}
+                                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                    return Err(Error::Conflict.into());
+                                }
+                                Err(e) => return Err(io_error(e)),
+                            }
+                            ntfs_private::open_dir_nofollow(&current_path).map_err(io_error)?
+                        }
+                        Err(err) => {
+                            return Err(if !create && err.kind() == std::io::ErrorKind::NotFound {
+                                Error::Unavailable.into()
+                            } else {
+                                io_error(err)
+                            });
+                        }
+                    };
+                    let original = match key(&file) {
+                        Ok(k) => k,
+                        Err(error) => {
+                            close(file)?;
+                            return Err(error);
+                        }
+                    };
+                    if !original.is_dir()
+                        || excluded_projects.contains(&(original.device, original.inode))
+                        || expected_leaf
+                            .and_then(|(_, leaf)| leaf)
+                            .is_some_and(|exp| application_identity(original) != exp)
+                    {
+                        close(file)?;
+                        return Err(Error::Conflict.into());
+                    }
+                    this.edges.push(Edge {
+                        handle: DirHandle {
+                            file,
+                            path: current_path.clone(),
+                        },
+                        name: name.clone(),
+                        original,
+                        private: false,
+                    });
+                }
+
+                let parent_index = this
+                    .edges
+                    .len()
+                    .checked_sub(1)
+                    .ok_or_else(|| StateError::from(Error::StateUnknown))?;
+                let parent = &this.edges[parent_index].handle;
+                checkpoint(deadline)?;
+                let child = named(parent, DIRECTORY)?;
+                let marker = named(parent, PARENT_RESERVATION)?;
+                let service_path = parent.path.join(DIRECTORY);
+                let created = match (child, marker) {
+                    (None, None) if create => {
+                        checkpoint(deadline)?;
+                        ntfs_private::create_private_dir(&service_path).map_err(io_error)?;
+                        created_any = true;
+                        sync(parent)?;
+                        true
+                    }
+                    (None, None) => return Err(Error::Unavailable.into()),
+                    (Some(_), Some(_)) => false,
+                    _ => return Err(Error::RecoveryRequired.into()),
+                };
+                let file = ntfs_private::open_dir_nofollow(&service_path).map_err(io_error)?;
+                let dacl_ok = match ntfs_private::verify_owner_only_dacl(&file) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        close(file)?;
+                        return Err(io_error(e));
+                    }
+                };
+                let original = match key(&file) {
+                    Ok(k) => k,
+                    Err(error) => {
+                        close(file)?;
+                        return Err(error);
+                    }
+                };
+                if !dacl_ok
+                    || !original.is_dir()
+                    || excluded_projects.contains(&(original.device, original.inode))
+                {
+                    close(file)?;
+                    return Err(Error::Conflict.into());
+                }
+                this.edges.push(Edge {
+                    handle: DirHandle {
+                        file,
+                        path: service_path,
+                    },
+                    name: DIRECTORY.to_owned(),
+                    original,
+                    private: true,
+                });
+                let parent = &this.edges[parent_index].handle;
+                let (reservation_key, reservation_bytes) = if created {
+                    checkpoint(deadline)?;
+                    let binding = root_binding(original);
+                    let created_key = create_private(parent, PARENT_RESERVATION, &binding)?;
+                    sync(parent)?;
+                    (created_key, binding)
+                } else {
+                    read_private(parent, PARENT_RESERVATION, ROOT_BINDING_BYTES, marker)?
+                };
+                if reservation_bytes != root_binding(original) {
+                    return Err(Error::Conflict.into());
+                }
+                this.parent_reservation = Some(reservation_key);
+                this.check()?;
+                Ok(created)
+            })();
+            match result {
+                Ok(created) => Ok((this, created)),
+                Err(mut error) => {
+                    if created_any && error.effect == Effect::None {
+                        error.effect = Effect::Applied;
+                        if error.durability == Durability::NotApplicable {
+                            error.durability = Durability::Unknown;
+                        }
+                    }
+                    if let Err(mut cleanup) = this.close() {
+                        cleanup.effect = error.effect;
+                        return Err(cleanup);
+                    }
+                    Err(error)
+                }
+            }
+        }
+
+        pub(crate) fn for_client(app_data: &Path) -> Result<Self> {
+            Self::acquire(app_data, false, &[], None, None).map(|v| v.0)
+        }
+
+        pub(crate) fn file(&self) -> Result<&DirHandle> {
+            self.edges
+                .last()
+                .map(|e| &e.handle)
+                .ok_or_else(|| Error::Unavailable.into())
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            &self.path
+        }
+
+        pub(crate) fn check(&self) -> Result<()> {
+            for (i, edge) in self.edges.iter().enumerate() {
+                let current_held = key(&edge.handle.file)?;
+                if !edge.original.same_directory(current_held) {
+                    return Err(Error::Conflict.into());
+                }
+                if edge.private
+                    && !ntfs_private::verify_owner_only_dacl(&edge.handle.file).map_err(io_error)?
+                {
+                    return Err(Error::Conflict.into());
+                }
+                if i > 0 {
+                    let current = named(&self.edges[i - 1].handle, &edge.name)?
+                        .ok_or_else(|| StateError::from(Error::Conflict))?;
+                    if !edge.original.same_directory(current) {
+                        return Err(Error::Conflict.into());
+                    }
+                }
+            }
+            let parent = self
+                .edges
+                .get(
+                    self.edges
+                        .len()
+                        .checked_sub(2)
+                        .ok_or_else(|| StateError::from(Error::StateUnknown))?,
+                )
+                .ok_or_else(|| StateError::from(Error::StateUnknown))?;
+            if named(&parent.handle, PARENT_RESERVATION)? != self.parent_reservation {
+                return Err(Error::Conflict.into());
+            }
+            Ok(())
+        }
+
+        fn contains_ancestor(&self, device: u64, inode: u64) -> bool {
+            self.edges
+                .iter()
+                .any(|e| e.original.device == device && e.original.inode == inode)
+        }
+
+        fn application_root(&self) -> Result<(PathBuf, ApplicationDirectoryIdentity)> {
+            let original = self
+                .edges
+                .get(
+                    self.edges
+                        .len()
+                        .checked_sub(2)
+                        .ok_or_else(|| StateError::from(Error::StateUnknown))?,
+                )
+                .ok_or_else(|| StateError::from(Error::StateUnknown))?
+                .original;
+            Ok((
+                self.path
+                    .parent()
+                    .ok_or_else(|| StateError::from(Error::StateUnknown))?
+                    .to_owned(),
+                application_identity(original),
+            ))
+        }
+
+        pub(crate) fn close(mut self) -> Result<()> {
+            let mut failed = false;
+            while let Some(edge) = self.edges.pop() {
+                failed |= close(edge.handle.file).is_err();
+            }
+            if failed {
+                Err(StateError::unknown(Effect::None))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) struct NativeUse {
+        identity: std::sync::Arc<()>,
+    }
+
+    impl NativeUse {
+        #[allow(dead_code)]
+        pub(crate) fn same(&self, other: &Self) -> bool {
+            std::sync::Arc::ptr_eq(&self.identity, &other.identity)
+        }
+    }
+
+    fn native_use_is_current(book: &Book, original: &NativeUse) -> bool {
+        book.native_use
+            .as_ref()
+            .is_some_and(|held| std::sync::Arc::ptr_eq(held, &original.identity))
+    }
+
+    struct Book {
+        directory: Option<Directory>,
+        lock: Option<File>,
+        lock_key: FileKey,
+        reservation: FileKey,
+        version: StoreVersion,
+        originals: BTreeMap<Namespace, FileKey>,
+        poisoned: bool,
+        endpoint_active: bool,
+        native_use: Option<std::sync::Arc<()>>,
+        #[cfg(test)]
+        cut_after_rename: bool,
+    }
+
+    impl Book {
+        fn directory(&self) -> Result<&Directory> {
+            self.directory
+                .as_ref()
+                .ok_or_else(|| Error::Unavailable.into())
+        }
+
+        fn check(&self) -> Result<()> {
+            if self.poisoned {
+                return Err(Error::RecoveryRequired.into());
+            }
+            let directory = self.directory()?;
+            directory.check()?;
+            let lock = self
+                .lock
+                .as_ref()
+                .ok_or_else(|| StateError::from(Error::Unavailable))?;
+            if key(lock)? != self.lock_key
+                || named(directory.file()?, "owner.lock")? != Some(self.lock_key)
+                || named(directory.file()?, "reservation")? != Some(self.reservation)
+            {
+                return Err(Error::Conflict.into());
+            }
+            Ok(())
+        }
+    }
+
+    pub(crate) struct PrivateStateDirectory {
+        book: Mutex<Book>,
+    }
+
+    pub(crate) struct IpcDirectory<'a> {
+        book: MutexGuard<'a, Book>,
+    }
+
+    impl IpcDirectory<'_> {
+        pub(crate) fn directory(&self) -> Result<&Directory> {
+            self.book.directory()
+        }
+    }
+
+    impl PrivateStateDirectory {
+        #[cfg(test)]
+        pub(crate) fn closed_apple_census_data() -> Self {
+            let absent = FileKey {
+                device: 0,
+                inode: 0,
+                mode: 0,
+                uid: 0,
+                gid: 0,
+                links: 0,
+                size: 0,
+                modified: (0, 0),
+                changed: (0, 0),
+            };
+            Self {
+                book: Mutex::new(Book {
+                    directory: None,
+                    lock: None,
+                    lock_key: absent,
+                    reservation: absent,
+                    version: StoreVersion::V1,
+                    originals: BTreeMap::new(),
+                    poisoned: false,
+                    endpoint_active: false,
+                    native_use: None,
+                    cut_after_rename: false,
+                }),
+            }
+        }
+
+        pub(crate) fn open(app_data: &Path) -> Result<Self> {
+            Self::open_excluding_projects(app_data, &[])
+        }
+
+        pub(crate) fn open_excluding_projects(
+            app_data: &Path,
+            excluded_projects: &[(u64, u64)],
+        ) -> Result<Self> {
+            Self::open_checked(app_data, excluded_projects, None, None)
+        }
+
+        pub(crate) fn open_after_exclusion(
+            app_data: &Path,
+            excluded_projects: &[(u64, u64)],
+            expected: ApplicationDirectoryExpectation,
+            deadline: Instant,
+        ) -> Result<Self> {
+            Self::open_checked(app_data, excluded_projects, Some(expected), Some(deadline))
+        }
+
+        fn open_checked(
+            app_data: &Path,
+            excluded_projects: &[(u64, u64)],
+            expected: Option<ApplicationDirectoryExpectation>,
+            deadline: Option<Instant>,
+        ) -> Result<Self> {
+            let (directory, created) =
+                Directory::acquire(app_data, true, excluded_projects, expected, deadline)?;
+            let result = (|| {
+                checkpoint(deadline)?;
+                let lock_path = directory.path().join("owner.lock");
+                let file =
+                    ntfs_private::open_file_nofollow(&lock_path, true, true, created).map_err(io_error)?;
+                let dacl_ok = match ntfs_private::verify_owner_only_dacl(&file) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        close(file)?;
+                        return Err(io_error(e));
+                    }
+                };
+                let lock_key = match key(&file) {
+                    Ok(k) => k,
+                    Err(error) => {
+                        close(file)?;
+                        return Err(error);
+                    }
+                };
+                if !dacl_ok
+                    || !lock_key.private_regular(0)
+                    || named(directory.file()?, "owner.lock")? != Some(lock_key)
+                {
+                    close(file)?;
+                    return Err(Error::Conflict.into());
+                }
+                match ntfs_private::lock_exclusive_nonblocking(&file) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        close(file)?;
+                        return Err(Error::Busy.into());
+                    }
+                    Err(err) => {
+                        close(file)?;
+                        return Err(io_error(err));
+                    }
+                }
+                let load = (|| {
+                    if created {
+                        checkpoint(deadline)?;
+                        sync_file(&file)?;
+                        create_private(directory.file()?, "reservation", RESERVATION)?;
+                        sync(directory.file()?)?;
+                        for namespace in NAMESPACES {
+                            checkpoint(deadline)?;
+                            create_private(
+                                directory.file()?,
+                                namespace.file(),
+                                &encode(namespace, Revision(0), &[])?,
+                            )?;
+                        }
+                        sync(directory.file()?)?;
+                    }
+                    let dir = directory.file()?;
+                    for name in UPGRADE_FILES {
+                        if named(dir, name)?.is_some() {
+                            return Err(Error::RecoveryRequired.into());
+                        }
+                    }
+                    let (reservation, contents) =
+                        read_private(dir, "reservation", MAX_RESERVATION_BYTES, None)?;
+                    let version = StoreVersion::parse(&contents)?;
+                    for namespace in [Namespace::AppleProvisioning, Namespace::GitOperations] {
+                        if !version.supports(namespace) {
+                            for name in [
+                                namespace.file(),
+                                namespace.candidate(),
+                                namespace.intent(),
+                            ] {
+                                if named(dir, name)?.is_some() {
+                                    return Err(Error::RecoveryRequired.into());
+                                }
+                            }
+                        }
+                    }
+                    let mut originals = BTreeMap::new();
+                    for &namespace in version.namespaces() {
+                        checkpoint(deadline)?;
+                        if named(dir, namespace.candidate())?.is_some()
+                            || named(dir, namespace.intent())?.is_some()
+                        {
+                            return Err(Error::RecoveryRequired.into());
+                        }
+                        let (k, raw) =
+                            read_private(dir, namespace.file(), MAX_BYTES + HEADER, None)?;
+                        decode(namespace, &raw)?;
+                        originals.insert(namespace, k);
+                    }
+                    Ok((reservation, version, originals))
+                })();
+                match load {
+                    Ok((reservation, version, originals)) => {
+                        Ok((file, lock_key, reservation, version, originals))
+                    }
+                    Err(error) => {
+                        close(file)?;
+                        Err(error)
+                    }
+                }
+            })();
+            match result {
+                Ok((lock, lock_key, reservation, version, originals)) => Ok(Self {
+                    book: Mutex::new(Book {
+                        directory: Some(directory),
+                        lock: Some(lock),
+                        lock_key,
+                        reservation,
+                        version,
+                        originals,
+                        poisoned: false,
+                        endpoint_active: false,
+                        native_use: None,
+                        #[cfg(test)]
+                        cut_after_rename: false,
+                    }),
+                }),
+                Err(mut error) => {
+                    if created && error.effect == Effect::None {
+                        error.effect = Effect::Applied;
+                        if error.durability == Durability::NotApplicable {
+                            error.durability = Durability::Unknown;
+                        }
+                    }
+                    if let Err(mut cleanup) = directory.close() {
+                        cleanup.effect = error.effect;
+                        return Err(cleanup);
+                    }
+                    Err(error)
+                }
+            }
+        }
+
+        fn lock(&self) -> Result<MutexGuard<'_, Book>> {
+            self.book
+                .lock()
+                .map_err(|_| StateError::unknown(Effect::Unknown))
+        }
+
+        pub(crate) fn ipc_directory(&self) -> Result<IpcDirectory<'_>> {
+            let book = self.lock()?;
+            book.check()?;
+            Ok(IpcDirectory { book })
+        }
+
+        pub(crate) fn begin_endpoint(&self) -> Result<()> {
+            let mut book = self.lock()?;
+            book.check()?;
+            if book.endpoint_active {
+                return Err(Error::Busy.into());
+            }
+            book.endpoint_active = true;
+            Ok(())
+        }
+
+        pub(crate) fn endpoint_settled(&self, known: bool) -> Result<()> {
+            let mut book = self.lock()?;
+            if !book.endpoint_active {
+                return Err(Error::Conflict.into());
+            }
+            if known {
+                book.endpoint_active = false;
+                Ok(())
+            } else {
+                book.poisoned = true;
+                Err(StateError::unknown(Effect::None))
+            }
+        }
+
+        pub(crate) fn excludes_project(&self, device: u64, inode: u64) -> Result<()> {
+            let book = self.lock()?;
+            book.check()?;
+            if book.directory()?.contains_ancestor(device, inode) {
+                Err(Error::Conflict.into())
+            } else {
+                Ok(())
+            }
+        }
+
+        pub(crate) fn native_application_root(&self) -> Result<(PathBuf, ApplicationDirectoryIdentity)> {
+            let book = self.lock()?;
+            book.check()?;
+            book.directory()?.application_root()
+        }
+
+        pub(crate) fn check_application_exclusion(
+            &self,
+            expected: ApplicationDirectoryExpectation,
+        ) -> Result<()> {
+            let book = self.lock()?;
+            book.check()?;
+            let directory = book.directory()?;
+            let (_, actual) = directory.application_root()?;
+            let parent = directory
+                .edges
+                .get(
+                    directory
+                        .edges
+                        .len()
+                        .checked_sub(3)
+                        .ok_or_else(|| StateError::from(Error::StateUnknown))?,
+                )
+                .ok_or_else(|| StateError::from(Error::StateUnknown))?;
+            if expected != (application_identity(parent.original), Some(actual)) {
+                return Err(Error::Conflict.into());
+            }
+            Ok(())
+        }
+
+        pub(crate) fn read(&self, namespace: Namespace) -> Result<Snapshot> {
+            let mut book = self.lock()?;
+            if let Err(error) = book.check() {
+                book.poisoned = true;
+                return Err(error);
+            }
+            if !book.version.supports(namespace) {
+                return Err(Error::Unavailable.into());
+            }
+            let result = (|| {
+                let expected = *book
+                    .originals
+                    .get(&namespace)
+                    .ok_or_else(|| StateError::from(Error::RecoveryRequired))?;
+                let (_, raw) = read_private(
+                    book.directory()?.file()?,
+                    namespace.file(),
+                    MAX_BYTES + HEADER,
+                    Some(expected),
+                )?;
+                decode(namespace, &raw)
+            })();
+            if result.is_err() {
+                book.poisoned = true;
+            }
+            result
+        }
+
+        pub(crate) fn replace(
+            &self,
+            namespace: Namespace,
+            expected: Revision,
+            bytes: &[u8],
+        ) -> Result<Snapshot> {
+            if bytes.len() > MAX_BYTES {
+                return Err(Error::InvalidRequest.into());
+            }
+            let mut book = self.lock()?;
+            if let Err(error) = book.check() {
+                book.poisoned = true;
+                return Err(error);
+            }
+            if !book.version.supports(namespace) {
+                return Err(Error::Unavailable.into());
+            }
+            let preflight = (|| {
+                let original = *book
+                    .originals
+                    .get(&namespace)
+                    .ok_or_else(|| StateError::from(Error::RecoveryRequired))?;
+                let (_, raw) = read_private(
+                    book.directory()?.file()?,
+                    namespace.file(),
+                    MAX_BYTES + HEADER,
+                    Some(original),
+                )?;
+                Ok((original, decode(namespace, &raw)?))
+            })();
+            let (original, current) = match preflight {
+                Ok(value) => value,
+                Err(error) => {
+                    book.poisoned = true;
+                    return Err(error);
+                }
+            };
+            if current.revision != expected {
+                return Err(Error::Conflict.into());
+            }
+            let revision = Revision(
+                expected
+                    .0
+                    .checked_add(1)
+                    .ok_or_else(|| StateError::from(Error::StateUnknown))?,
+            );
+            let next = encode(namespace, revision, bytes)?;
+            let mut effect = Effect::None;
+            let result = (|| {
+                let dir = book.directory()?.file()?;
+                if named(dir, namespace.intent())?.is_some()
+                    || named(dir, namespace.candidate())?.is_some()
+                {
+                    return Err(Error::RecoveryRequired.into());
+                }
+                let intent = create_private(dir, namespace.intent(), &next[..HEADER])?;
+                sync(dir)?;
+                let candidate = create_private(dir, namespace.candidate(), &next)?;
+                sync(dir)?;
+                book.check()?;
+                if named(dir, namespace.file())? != Some(original)
+                    || named(dir, namespace.candidate())? != Some(candidate)
+                {
+                    return Err(Error::Conflict.into());
+                }
+                effect = Effect::Unknown;
+                ntfs_private::atomic_replace(
+                    &dir.path.join(namespace.candidate()),
+                    &dir.path.join(namespace.file()),
+                )
+                .map_err(|_| StateError::unknown(effect))?;
+                effect = Effect::Applied;
+                #[cfg(test)]
+                if book.cut_after_rename {
+                    return Err(StateError::unknown(effect));
+                }
+                sync(dir)?;
+                let (published, actual) =
+                    read_private(dir, namespace.file(), MAX_BYTES + HEADER, None)?;
+                if !published.same_object(candidate) || actual != next {
+                    return Err(StateError::unknown(effect));
+                }
+                remove_original(dir, namespace.intent(), intent)?;
+                sync(dir)?;
+                Ok(published)
+            })();
+            match result {
+                Ok(published) => {
+                    book.originals.insert(namespace, published);
+                    Ok(Snapshot {
+                        revision,
+                        bytes: bytes.to_vec(),
+                    })
+                }
+                Err(mut error) => {
+                    book.poisoned = true;
+                    error.effect = effect;
+                    if effect != Effect::None {
+                        error.code = Error::StateUnknown;
+                        error.durability = Durability::Unknown;
+                    }
+                    Err(error)
+                }
+            }
+        }
+
+        pub(crate) fn close(&self) -> Result<()> {
+            let mut book = self.lock()?;
+            if book.endpoint_active || book.native_use.is_some() {
+                return Err(Error::Busy.into());
+            }
+            book.poisoned = true;
+            let mut unknown = false;
+            if let Some(lock) = book.lock.take() {
+                unknown |= close(lock).is_err();
+            }
+            if let Some(directory) = book.directory.take() {
+                unknown |= directory.close().is_err();
+            }
+            if unknown {
+                Err(StateError::unknown(Effect::None))
+            } else {
+                Ok(())
+            }
+        }
+
+        pub(crate) fn begin_native_use(&self) -> Result<NativeUse> {
+            let mut book = self.lock()?;
+            book.check()?;
+            if book.native_use.is_some() {
+                return Err(Error::Busy.into());
+            }
+            let identity = std::sync::Arc::new(());
+            book.native_use = Some(identity.clone());
+            Ok(NativeUse { identity })
+        }
+
+        pub(crate) fn check_native_use(&self, original: &NativeUse) -> Result<()> {
+            let book = self.lock()?;
+            if native_use_is_current(&book, original) {
+                Ok(())
+            } else {
+                Err(Error::Conflict.into())
+            }
+        }
+
+        pub(crate) fn retire_native_use(&self, original: &NativeUse) -> Result<()> {
+            let mut book = self.lock()?;
+            if !native_use_is_current(&book, original) {
+                return Err(Error::Conflict.into());
+            }
+            book.native_use = None;
+            Ok(())
+        }
+
+        pub(crate) fn enable_apple_provisioning(&self, original: &NativeUse) -> Result<Snapshot> {
+            let mut book = self.lock()?;
+            if !native_use_is_current(&book, original) {
+                return Err(Error::Conflict.into());
+            }
+            Self::enable_apple_provisioning_locked(&mut book)
+        }
+
+        fn enable_apple_provisioning_locked(book: &mut Book) -> Result<Snapshot> {
+            let preflight = (|| {
+                book.check()?;
+                let dir = book.directory()?.file()?;
+                for name in UPGRADE_FILES {
+                    if named(dir, name)?.is_some() {
+                        return Err(Error::RecoveryRequired.into());
+                    }
+                }
+                let (_, reservation) = read_private(
+                    dir,
+                    "reservation",
+                    MAX_RESERVATION_BYTES,
+                    Some(book.reservation),
+                )?;
+                if StoreVersion::parse(&reservation)? != book.version {
+                    return Err(Error::Conflict.into());
+                }
+                let mut intent = Vec::with_capacity(8 + 32 + 3 * (1 + 8 + 32));
+                intent.extend_from_slice(b"MRKAPU01");
+                intent.extend_from_slice(&Sha256::digest(RESERVATION));
+                let mut apple = None;
+                for &namespace in book.version.namespaces() {
+                    if named(dir, namespace.intent())?.is_some()
+                        || named(dir, namespace.candidate())?.is_some()
+                    {
+                        return Err(Error::RecoveryRequired.into());
+                    }
+                    let orig = *book
+                        .originals
+                        .get(&namespace)
+                        .ok_or_else(|| StateError::from(Error::RecoveryRequired))?;
+                    let (_, bytes) =
+                        read_private(dir, namespace.file(), MAX_BYTES + HEADER, Some(orig))?;
+                    let snapshot = decode(namespace, &bytes)?;
+                    if namespace == Namespace::AppleProvisioning {
+                        apple = Some(snapshot);
+                    } else {
+                        intent.push(namespace.tag());
+                        intent.extend_from_slice(&snapshot.revision.0.to_be_bytes());
+                        intent.extend_from_slice(&Sha256::digest(&bytes));
+                    }
+                }
+                for namespace in [Namespace::AppleProvisioning, Namespace::GitOperations] {
+                    if !book.version.supports(namespace) {
+                        for name in [namespace.file(), namespace.candidate(), namespace.intent()] {
+                            if named(dir, name)?.is_some() {
+                                return Err(Error::RecoveryRequired.into());
+                            }
+                        }
+                    }
+                }
+                Ok((intent, apple))
+            })();
+            let (intent_bytes, already_enabled) = match preflight {
+                Ok(value) => value,
+                Err(error) => {
+                    book.poisoned = true;
+                    return Err(error);
+                }
+            };
+            if let Some(snapshot) = already_enabled {
+                return Ok(snapshot);
+            }
+            let encoded = encode(Namespace::AppleProvisioning, Revision(0), &[])?;
+            let mut effect = Effect::Unknown;
+            let result = (|| {
+                let dir = book.directory()?.file()?;
+                let intent = create_private(dir, APPLE_UPGRADE_INTENT, &intent_bytes)?;
+                effect = Effect::Applied;
+                sync(dir)?;
+                let apple = create_private(dir, Namespace::AppleProvisioning.file(), &encoded)?;
+                sync(dir)?;
+                let candidate = create_private(dir, RESERVATION_V2_CANDIDATE, RESERVATION_V2)?;
+                sync(dir)?;
+                book.check()?;
+                if named(dir, APPLE_UPGRADE_INTENT)? != Some(intent)
+                    || named(dir, RESERVATION_V2_CANDIDATE)? != Some(candidate)
+                    || named(dir, Namespace::AppleProvisioning.file())? != Some(apple)
+                {
+                    return Err(Error::Conflict.into());
+                }
+                for &namespace in &NAMESPACES {
+                    if named(dir, namespace.file())? != book.originals.get(&namespace).copied() {
+                        return Err(Error::Conflict.into());
+                    }
+                }
+                ntfs_private::atomic_replace(
+                    &dir.path.join(RESERVATION_V2_CANDIDATE),
+                    &dir.path.join("reservation"),
+                )
+                .map_err(|_| StateError::unknown(effect))?;
+                sync(dir)?;
+                let (published, actual) =
+                    read_private(dir, "reservation", MAX_RESERVATION_BYTES, None)?;
+                let (current_apple, actual_apple) = read_private(
+                    dir,
+                    Namespace::AppleProvisioning.file(),
+                    MAX_BYTES + HEADER,
+                    Some(apple),
+                )?;
+                if !published.same_object(candidate)
+                    || actual != RESERVATION_V2
+                    || actual_apple != encoded
+                {
+                    return Err(StateError::unknown(effect));
+                }
+                book.directory()?.check()?;
+                let lock = book
+                    .lock
+                    .as_ref()
+                    .ok_or_else(|| StateError::from(Error::StateUnknown))?;
+                if key(lock)? != book.lock_key
+                    || named(dir, "owner.lock")? != Some(book.lock_key)
+                {
+                    return Err(StateError::unknown(effect));
+                }
+                for &namespace in &NAMESPACES {
+                    if named(dir, namespace.file())? != book.originals.get(&namespace).copied() {
+                        return Err(StateError::unknown(effect));
+                    }
+                }
+                remove_original(dir, APPLE_UPGRADE_INTENT, intent)?;
+                sync(dir)?;
+                Ok((published, current_apple))
+            })();
+            match result {
+                Ok((reservation, apple)) => {
+                    book.reservation = reservation;
+                    book.version = StoreVersion::V2;
+                    book.originals.insert(Namespace::AppleProvisioning, apple);
+                    Ok(Snapshot {
+                        revision: Revision(0),
+                        bytes: Vec::new(),
+                    })
+                }
+                Err(mut error) => {
+                    book.poisoned = true;
+                    error.code = Error::StateUnknown;
+                    error.effect = effect;
+                    error.durability = Durability::Unknown;
+                    Err(error)
+                }
+            }
+        }
+
+        pub(crate) fn enable_git_operations(&self, original: &NativeUse) -> Result<Snapshot> {
+            let mut book = self.lock()?;
+            if !native_use_is_current(&book, original) {
+                return Err(Error::Conflict.into());
+            }
+            let apple_completed = book.version == StoreVersion::V1;
+            if apple_completed {
+                Self::enable_apple_provisioning_locked(&mut book)?;
+            }
+            let preflight: Result<(Vec<u8>, Option<Snapshot>)> = (|| {
+                book.check()?;
+                let dir = book.directory()?.file()?;
+                for name in UPGRADE_FILES {
+                    if named(dir, name)?.is_some() {
+                        return Err(Error::RecoveryRequired.into());
+                    }
+                }
+                let (_, reservation) = read_private(
+                    dir,
+                    "reservation",
+                    MAX_RESERVATION_BYTES,
+                    Some(book.reservation),
+                )?;
+                if StoreVersion::parse(&reservation)? != book.version {
+                    return Err(Error::Conflict.into());
+                }
+                if !matches!(book.version, StoreVersion::V2 | StoreVersion::V3) {
+                    return Err(Error::RecoveryRequired.into());
+                }
+                let mut intent = Vec::with_capacity(8 + 32 + 4 * (1 + 8 + 32));
+                intent.extend_from_slice(b"MRKGTU01");
+                intent.extend_from_slice(&Sha256::digest(RESERVATION_V2));
+                let mut git = None;
+                for &namespace in book.version.namespaces() {
+                    if named(dir, namespace.intent())?.is_some()
+                        || named(dir, namespace.candidate())?.is_some()
+                    {
+                        return Err(Error::RecoveryRequired.into());
+                    }
+                    let held = *book
+                        .originals
+                        .get(&namespace)
+                        .ok_or_else(|| StateError::from(Error::RecoveryRequired))?;
+                    let (_, bytes) =
+                        read_private(dir, namespace.file(), MAX_BYTES + HEADER, Some(held))?;
+                    let snapshot = decode(namespace, &bytes)?;
+                    if namespace == Namespace::GitOperations {
+                        git = Some(snapshot);
+                    } else {
+                        intent.push(namespace.tag());
+                        intent.extend_from_slice(&snapshot.revision.0.to_be_bytes());
+                        intent.extend_from_slice(&Sha256::digest(&bytes));
+                    }
+                }
+                if book.version == StoreVersion::V2 {
+                    for name in [
+                        Namespace::GitOperations.file(),
+                        Namespace::GitOperations.candidate(),
+                        Namespace::GitOperations.intent(),
+                    ] {
+                        if named(dir, name)?.is_some() {
+                            return Err(Error::RecoveryRequired.into());
+                        }
+                    }
+                }
+                Ok((intent, git))
+            })();
+            let (intent_bytes, already_enabled) = match preflight {
+                Ok(value) => value,
+                Err(mut error) => {
+                    book.poisoned = true;
+                    if apple_completed {
+                        error.code = Error::StateUnknown;
+                        error.effect = Effect::Applied;
+                        error.durability = Durability::Unknown;
+                    }
+                    return Err(error);
+                }
+            };
+            if let Some(snapshot) = already_enabled {
+                return Ok(snapshot);
+            }
+            let encoded = encode(Namespace::GitOperations, Revision(0), &[])?;
+            let mut effect = if apple_completed {
+                Effect::Applied
+            } else {
+                Effect::Unknown
+            };
+            let result = (|| {
+                let dir = book.directory()?.file()?;
+                let intent = create_private(dir, GIT_UPGRADE_INTENT, &intent_bytes)?;
+                effect = Effect::Applied;
+                sync(dir)?;
+                let git = create_private(dir, Namespace::GitOperations.file(), &encoded)?;
+                sync(dir)?;
+                let candidate = create_private(dir, RESERVATION_V3_CANDIDATE, RESERVATION_V3)?;
+                sync(dir)?;
+                book.check()?;
+                if named(dir, GIT_UPGRADE_INTENT)? != Some(intent)
+                    || named(dir, RESERVATION_V3_CANDIDATE)? != Some(candidate)
+                    || named(dir, Namespace::GitOperations.file())? != Some(git)
+                {
+                    return Err(Error::Conflict.into());
+                }
+                for &namespace in &NAMESPACES_V2 {
+                    if named(dir, namespace.file())? != book.originals.get(&namespace).copied() {
+                        return Err(Error::Conflict.into());
+                    }
+                }
+                ntfs_private::atomic_replace(
+                    &dir.path.join(RESERVATION_V3_CANDIDATE),
+                    &dir.path.join("reservation"),
+                )
+                .map_err(|_| StateError::unknown(effect))?;
+                sync(dir)?;
+                let (published, actual) =
+                    read_private(dir, "reservation", MAX_RESERVATION_BYTES, None)?;
+                let (current_git, actual_git) = read_private(
+                    dir,
+                    Namespace::GitOperations.file(),
+                    MAX_BYTES + HEADER,
+                    Some(git),
+                )?;
+                if !published.same_object(candidate)
+                    || actual != RESERVATION_V3
+                    || actual_git != encoded
+                {
+                    return Err(StateError::unknown(effect));
+                }
+                book.directory()?.check()?;
+                let lock = book
+                    .lock
+                    .as_ref()
+                    .ok_or_else(|| StateError::from(Error::StateUnknown))?;
+                if key(lock)? != book.lock_key
+                    || named(dir, "owner.lock")? != Some(book.lock_key)
+                {
+                    return Err(StateError::unknown(effect));
+                }
+                for &namespace in &NAMESPACES_V2 {
+                    if named(dir, namespace.file())? != book.originals.get(&namespace).copied() {
+                        return Err(StateError::unknown(effect));
+                    }
+                }
+                remove_original(dir, GIT_UPGRADE_INTENT, intent)?;
+                sync(dir)?;
+                Ok((published, current_git))
+            })();
+            match result {
+                Ok((reservation, git)) => {
+                    book.reservation = reservation;
+                    book.version = StoreVersion::V3;
+                    book.originals.insert(Namespace::GitOperations, git);
+                    Ok(Snapshot {
+                        revision: Revision(0),
+                        bytes: Vec::new(),
+                    })
+                }
+                Err(mut error) => {
+                    book.poisoned = true;
+                    error.code = Error::StateUnknown;
+                    error.effect = effect;
+                    error.durability = Durability::Unknown;
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    mod tests {
+        use super::*;
+
+        pub(crate) struct Fixture {
+            root: PathBuf,
+            pub(crate) app: PathBuf,
+        }
+
+        impl Fixture {
+            pub(crate) fn new() -> Self {
+                let id = crate::service_protocol::Id::random().unwrap();
+                let root = std::env::temp_dir().join(format!("mrk-svc-{}", &id.as_str()[..16]));
+                ntfs_private::create_private_dir(&root).unwrap();
+                Self {
+                    app: root.join("dev.mobile-release-kit.desktop"),
+                    root,
+                }
+            }
+
+            pub(crate) fn short() -> Self {
+                Self::new()
+            }
+        }
+
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+
+        #[test]
+        fn windows_state_store_namespaces_cas_lock_and_upgrades() {
+            let f = Fixture::new();
+            let store = PrivateStateDirectory::open(&f.app).unwrap();
+            assert_eq!(
+                PrivateStateDirectory::open(&f.app).err().unwrap().code,
+                Error::Busy
+            );
+            assert_eq!(store.read(Namespace::Projects).unwrap().revision, Revision(0));
+            let first = store
+                .replace(Namespace::Projects, Revision(0), b"win project ref")
+                .unwrap();
+            assert_eq!(first.revision, Revision(1));
+            assert_eq!(
+                store
+                    .replace(Namespace::Projects, Revision(0), b"stale")
+                    .err()
+                    .unwrap()
+                    .code,
+                Error::Conflict
+            );
+            let native = store.begin_native_use().unwrap();
+            store.enable_git_operations(&native).unwrap();
+            store
+                .replace(Namespace::GitOperations, Revision(0), b"git op")
+                .unwrap();
+            store.retire_native_use(&native).unwrap();
+            store.close().unwrap();
+
+            let reopened = PrivateStateDirectory::open(&f.app).unwrap();
+            assert_eq!(
+                reopened.read(Namespace::Projects).unwrap().bytes,
+                b"win project ref"
+            );
+            assert_eq!(
+                reopened.read(Namespace::GitOperations).unwrap().bytes,
+                b"git op"
+            );
+            reopened.close().unwrap();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) use tests::Fixture;
+}
+
 fn digest(namespace: Namespace, revision: Revision, bytes: &[u8]) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(MAGIC); hash.update([namespace.tag()]); hash.update(revision.0.to_be_bytes()); hash.update(bytes);
@@ -877,7 +2373,18 @@ fn decode(namespace: Namespace, raw: &[u8]) -> Result<Snapshot> {
     Ok(Snapshot { revision, bytes: raw[HEADER..].to_vec() })
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
+))]
 pub(crate) use native::{create_private, named, read_private, remove_original, sync, uid, Directory, FileKey, NativeUse, PrivateStateDirectory};
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
+    )
+))]
 pub(crate) use native::Fixture;

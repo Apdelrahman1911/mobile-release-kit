@@ -4,7 +4,7 @@ use serde_json::json;
 
 fn project(number:u8)->ProjectBinding {
     ProjectBinding {project_id:crate::service_protocol::Id::parse(&format!("{number:032x}")).unwrap(),
-        canonical_root:"/inert/project".into(),device:1,inode:2}
+        canonical_root:crate::test_absolute_path!("/inert/project").into(),device:1,inode:2}
 }
 fn review()->wire::Review {
     wire::Review::Branch(branch::Review {action:branch::Kind::Create,name:"next".into(),target_ref:"refs/heads/next".into(),

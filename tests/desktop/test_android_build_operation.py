@@ -355,3 +355,71 @@ class AndroidOperationTests(unittest.TestCase):
             self.assertTrue(operation.closed())
             invocation._cleanup_complete = False
             self.assertFalse(operation.closed())
+
+    def test_windows_operation_arms_signed_roles_and_direct_java_exe_gradle_launcher(self):
+        from mobile_release import android_build_tools_windows as win
+        from mobile_release._desktop_android_build_protocol import WINDOWS_PROFILE, WINDOWS_TOOLCHAIN_PROFILE
+        binding = {"device": "1", "inode": "50", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0}
+        request = parse_request(json.dumps({
+            "protocol": "mrk-android-build/3", "operationId": "a" * 32, "ownerGeneration": "b" * 32,
+            "context": {
+                "projectId": "inert-win", "draftRevision": 1, "baselineGeneration": 1,
+                "savedConfig": {"bytes": 1, "sha256": "c" * 64}, "platform": "android",
+                "operation": "android-build-sign",
+                "savedVersion": {"source": "gradle.properties", "bytes": 1, "sha256": "d" * 64,
+                                 "name": "1.2.3", "build": 7},
+                "artifactValidation": {"mode": "upload-signature", "uploadCertificateSha256": "a" * 64},
+                "signing": {"mode": "local-upload-key", "assignments": [
+                    {"kind": "android-keystore", "recordId": "a" * 32, "recordRevision": 1, "contextRevision": 2},
+                ]},
+            },
+            "native": {
+                "profile": WINDOWS_PROFILE,
+                "projectRoot": r"C:\inert\project",
+                "cwd": r"C:\inert\runtime",
+                "rootIdentity": binding,
+                "signingContext": {"bytes": 1, "sha256": "c" * 64},
+                "toolchain": {
+                    "schemaVersion": 1, "profile": WINDOWS_TOOLCHAIN_PROFILE,
+                    "root": r"C:\ProgramData\MobileReleaseKit\android\inert-data",
+                    "rootIdentity": {**binding, "inode": "51"},
+                    "inventorySha256": "e" * 64,
+                },
+            },
+        }, separators=(",", ":")).encode("ascii") + b"\n")
+        guard, source = DefaultCancellation(ProcessCleanupError, "inert-win"), AndroidBuildInput(100)
+        source.acquired = source.active = source.request_returned = True
+        source._request_material(request)
+        guard._install_android_build_source(source)
+        guard.depth = 0
+        with patch.object(subject.time, "monotonic", return_value=100), patch.object(source, "poll"):
+            operation = subject.AndroidBuildOperation(request, guard, source)
+            self.assertIsNotNone(operation.signing)
+            self.assertEqual(tuple(operation._roles), ("keytool-input", "gradle", "aab-sign", "bundletool", "jarsigner", "keytool"))
+            fake_tools = types.SimpleNamespace(
+                check=Mock(),
+                gradle_command=Mock(return_value=(
+                    win.win_join(r"C:\ProgramData\MobileReleaseKit\android\inert-data", "jdk/bin/java.exe"),
+                    "-classpath",
+                    win.win_join(r"C:\ProgramData\MobileReleaseKit\android\inert-data", "gradle/lib/gradle-launcher-8.10.2.jar"),
+                    "org.gradle.launcher.GradleMain",
+                    "--no-daemon",
+                    ":app:bundleRelease",
+                )),
+            )
+            operation.tools = fake_tools
+            operation.prepared = True
+            operation.signing.input_checked = True
+            operation._roles["keytool-input"] = "returned"
+            operation._returned["keytool-input"] = 0
+            operation.inputs = types.SimpleNamespace(config=object(), task=":app:bundleRelease", check_signer=True)
+            guard.lifetime_ledger._commands = 1
+            guard.lifetime_ledger._command_dispatched = True
+            with patch.object(operation, "checkpoint"), patch.object(operation, "check_inputs"), \
+                 patch.object(type(operation.files), "work_path", new_callable=unittest.mock.PropertyMock,
+                              return_value=Path(r"C:\inert\work")):
+                argv = operation.gradle_command()
+            self.assertTrue(argv[0].endswith("java.exe"))
+            self.assertIn("org.gradle.launcher.GradleMain", argv)
+            self.assertFalse(any("cmd.exe" in arg.lower() or arg.lower().endswith(".bat") for arg in argv))
+            self.assertEqual(operation._pending, "gradle")

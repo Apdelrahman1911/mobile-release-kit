@@ -27,8 +27,7 @@ fn same_context(
         && registration == s.registration
         && root
             .identity
-            .posix()
-            .is_ok_and(|id| id.service_identity() == (s.device, s.inode))
+            .service_identity() == (s.device, s.inode)
 }
 pub(super) fn prepare(
     entry: Option<Arc<agent::Entry>>,

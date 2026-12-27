@@ -710,29 +710,13 @@ impl DocumentBinding {
             self.reserve_preentry_current(&state, lane)?;
         }
         let source = lane.source()?;
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let (device, inode) = source
             .input
             .root
             .identity
-            .posix()
-            .map_err(|_| p::unavailable())?
             .service_identity();
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        )))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let (device, inode): (u64, u64) = return Err(p::unavailable());
         Ok(NativeProject {
             runtime_id: lane.pins.project_id.clone(),

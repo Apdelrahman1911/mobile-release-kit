@@ -97,10 +97,9 @@ impl DocumentBinding {
             || !g.approval.matches_root(registration, root)
             || g.native.registration_generation != registration
             || g.native.canonical_root != root.path
-            || !root
+            || root
                 .identity
-                .posix()
-                .is_ok_and(|p| p.service_identity() == (g.native.device, g.native.inode))
+                .service_identity() != (g.native.device, g.native.inode)
             || !Arc::ptr_eq(&g.native.document_identity, &self.inner.session_identity)
             || !self.history_consent_current(s, &g.approval, registration, root)
         {

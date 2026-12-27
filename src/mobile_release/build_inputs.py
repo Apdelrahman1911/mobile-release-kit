@@ -118,8 +118,16 @@ def _desktop_recovery_checkpoint(guard: DefaultCancellation) -> None:
 
 
 def _supported() -> None:
-    _need(sys.platform == "darwin" or sys.platform.startswith("linux"),
-          "local Linux/macOS filesystem semantics are required")
+    _need(sys.platform == "darwin" or sys.platform.startswith("linux") or sys.platform == "win32",
+          "local Linux/macOS/Windows filesystem semantics are required")
+
+
+def _current_uid() -> int:
+    return 0 if sys.platform == "win32" else os.geteuid()
+
+
+def _is_reparse_point(value: os.stat_result) -> bool:
+    return bool(stat.S_ISLNK(value.st_mode) or (getattr(value, "st_file_attributes", 0) & 0x0400))
 
 
 def _json(value: object) -> bytes:
@@ -146,13 +154,13 @@ def _parse(data: bytes) -> dict[str, Any]:
 
 
 def _directory(value: os.stat_result) -> dict[str, int]:
-    _need(stat.S_ISDIR(value.st_mode), "directory identity is not ordinary")
+    _need(stat.S_ISDIR(value.st_mode) and not _is_reparse_point(value), "directory identity is not ordinary")
     return dict(device=value.st_dev, inode=value.st_ino, uid=value.st_uid,
                 gid=value.st_gid, mode=stat.S_IMODE(value.st_mode))
 
 
 def _file(value: os.stat_result) -> dict[str, int]:
-    _need(stat.S_ISREG(value.st_mode), "file identity is not ordinary")
+    _need(stat.S_ISREG(value.st_mode) and not _is_reparse_point(value), "file identity is not ordinary")
     return dict(device=value.st_dev, inode=value.st_ino, uid=value.st_uid,
                 gid=value.st_gid, mode=stat.S_IMODE(value.st_mode), links=value.st_nlink,
                 size=value.st_size, mtime=value.st_mtime_ns, ctime=value.st_ctime_ns)
@@ -379,7 +387,13 @@ class _FD:
         with self.guard.deferred(check_on_exit=False):
             try:
                 self.open_state = "ATTEMPTED"
-                self.number = operation(name, flags | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+                if sys.platform == "win32":
+                    _need(dir_fd is None, "dir_fd is unavailable on Windows")
+                    self.number = operation(
+                        name, flags | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0), mode
+                    )
+                else:
+                    self.number = operation(name, flags | os.O_CLOEXEC, mode, dir_fd=dir_fd)
                 _need(type(self.number) is int and self.number >= 0, "descriptor result was not established")
                 if self.pid != os.getpid() and self.close_state == "CLOSED":
                     self.close_state = "NOT_ATTEMPTED"  # A newly returned late child-copy slot only.
@@ -634,7 +648,7 @@ def _read_file(fd: int, name: str, guard: DefaultCancellation, limit: int,
         _need(before == _file(before_named) and before["size"] <= limit
               and not before["mode"] & 0o7000, "unsafe or changed bounded file")
         if private:
-            _need(before["uid"] == os.geteuid() and before["mode"] == 0o600 and before["links"] == 1,
+            _need(before["uid"] == _current_uid() and before["mode"] == 0o600 and before["links"] == 1,
                   "private file permissions changed")
         blocks, size, digest = [], 0, hashlib.sha256()
         while True:
@@ -716,8 +730,19 @@ class InputSnapshot:
 def _default_scratch_parent() -> Path:
     # Freeze one selection; do not resolve links, consult tempfile's cache or
     # try another location if a configured parent cannot be admitted.
-    selected = os.environ.get("TMPDIR") or ("/private/tmp" if sys.platform == "darwin" else "/tmp")
     message = "default scratch parent requires a bounded absolute lexical path"
+    if sys.platform == "win32":
+        selected = os.environ.get("TEMP") or os.environ.get("TMP")
+        _need(type(selected) is str and bool(selected), message)
+        from ._desktop_android_build_protocol import ProtocolError, _windows_path
+        try:
+            _windows_path(selected)
+            path = Path(selected)
+            _need(len(path.parts) <= _MAX_COMPONENTS and len(os.fsencode(path)) <= _MAX_PATH_BYTES, message)
+        except (ProtocolError, TypeError, ValueError, UnicodeError):
+            raise BuildInputError("build inputs: " + message) from None
+        return path
+    selected = os.environ.get("TMPDIR") or ("/private/tmp" if sys.platform == "darwin" else "/tmp")
     try:
         path = Path(selected)
         _need(path.anchor == "/" and ".." not in path.parts and "\x00" not in str(path)
@@ -818,7 +843,7 @@ class FiniteScratch:
             number = self.slot.open(self.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                                     dir_fd=self.parent.fd)
             self.identity = _directory(os.fstat(number))
-        _need(self.identity["uid"] == os.geteuid() and self.identity["mode"] == 0o700,
+        _need(self.identity["uid"] == _current_uid() and self.identity["mode"] == 0o700,
               "scratch is not private")
         self._check()
         self.active = True
@@ -851,7 +876,7 @@ class FiniteScratch:
                                  dir_fd=fd)
             initial = _file(os.fstat(number))
             self.records[role]["created"] = initial
-            _need(initial["mode"] == 0o600 and initial["uid"] == os.geteuid() and initial["links"] == 1,
+            _need(initial["mode"] == 0o600 and initial["uid"] == _current_uid() and initial["links"] == 1,
                   "input is not private")
             for block in blocks:
                 _need(type(block) is bytes, "input chunk is not bytes")
@@ -1389,7 +1414,7 @@ class _StoreNamespace:
                 raise
             identity = _directory(os.fstat(number))
             self.identities[index] = identity
-            _need(identity["uid"] == os.geteuid() and identity["mode"] == 0o700
+            _need(identity["uid"] == _current_uid() and identity["mode"] == 0o700
                   and identity["device"] == os.fstat(parent).st_dev,
                   "application-private directories require original-user0700 custody "
                   "on the application filesystem; preserve an incompatible legacy layout and use "
@@ -1665,7 +1690,7 @@ def _private_file_writer(owner: _StoreNamespace, name: str, *, replace: bool = F
                     old_number = original.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                                                dir_fd=parent)
                     old = _file(os.fstat(old_number))
-                    _need(old == _file(before) and old["uid"] == os.geteuid()
+                    _need(old == _file(before) and old["uid"] == _current_uid()
                           and old["mode"] == 0o600 and old["links"] == 1
                           and old["device"] == os.fstat(parent).st_dev,
                           "original report is not original-user0600 single-link custody")
@@ -1673,7 +1698,7 @@ def _private_file_writer(owner: _StoreNamespace, name: str, *, replace: bool = F
                 number = writer.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                      dir_fd=parent)
                 identity = _file(os.fstat(number))
-                _need(identity["uid"] == os.geteuid() and identity["mode"] == 0o600
+                _need(identity["uid"] == _current_uid() and identity["mode"] == 0o600
                       and identity["links"] == 1, "new private output is not original-user0600")
                 guard.check()
                 yield number
@@ -2345,7 +2370,10 @@ class _Project:
                   "private project ancestry changed")
 
     def acquire(self) -> None:
-        import fcntl
+        fcntl = None
+        if sys.platform != "win32":
+            import fcntl as _fcntl
+            fcntl = _fcntl
         self.directory.acquire()
         # A Desktop registration must bind this actual held directory before
         # opening or enumerating any project-private/reserved namespace. A
@@ -2371,7 +2399,8 @@ class _Project:
                           "candidate project lease is not original")
                     candidate.borrow_project(self)
                 elif local is None:
-                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if fcntl is not None:
+                        fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 else:
                     local.borrow_project(self)  # SAME native-parent lease; never renderer/Boolean.
 
@@ -2389,7 +2418,7 @@ class _Project:
         if self.meta.number is None:
             number = self.meta.open(_PRIVATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd)
             self.meta_identity = _directory(os.fstat(number))
-            _need(self.meta_identity["uid"] == os.geteuid()
+            _need(self.meta_identity["uid"] == _current_uid()
                   and self.meta_identity["mode"] == 0o700
                   and self.meta_identity["device"] == self.identity["device"],
                   "project metadata is not private and on the same filesystem")
@@ -2540,7 +2569,7 @@ class BuildInputs:
         with _fd_cleanup(slot):
             number = slot.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, dir_fd=fd)
             before = _file(os.fstat(number))
-            _need(before["uid"] == os.geteuid() and before["mode"] == 0o600 and before["links"] == 1,
+            _need(before["uid"] == _current_uid() and before["mode"] == 0o600 and before["links"] == 1,
                   "control is not private")
             view = memoryview(content)
             while view:
@@ -2599,7 +2628,7 @@ class BuildInputs:
             self.created = True
             number = self.slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
             self.identity = _directory(os.fstat(number))
-        _need(self.identity["uid"] == os.geteuid() and self.identity["mode"] == 0o700
+        _need(self.identity["uid"] == _current_uid() and self.identity["mode"] == 0o700
               and self.identity["device"] == self.project.identity["device"], "transaction is not private")
         self.scratch.acquire()
         self.header = dict(schemaVersion=1, session=self.token, root=self.project.identity,
@@ -2882,7 +2911,7 @@ def _terminal_control(project: _Project) -> tuple[dict[str, Any], dict[str, Any]
               and (entry["name"] in ("header.json", "intent.json")
                    or re.fullmatch(r"checkpoint-\d{3}\.json", entry["name"]))
               and entry["name"] not in seen and _valid_binding(entry["binding"])
-              and entry["binding"]["uid"] == os.geteuid() and entry["binding"]["mode"] == 0o600
+              and entry["binding"]["uid"] == _current_uid() and entry["binding"]["mode"] == 0o600
               and entry["binding"]["device"] == terminal["pending"]["device"]
               and entry["binding"]["size"] <= _CONTROL, "invalid terminal inventory")
         seen.add(entry["name"])
@@ -2941,7 +2970,7 @@ def _load_pending(owner: BuildInputs) -> None:
     number = owner.slot.open(_PENDING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=meta)
     owner.identity = _directory(os.fstat(number))
     owner.created = True
-    _need(owner.identity["uid"] == os.geteuid() and owner.identity["mode"] == 0o700,
+    _need(owner.identity["uid"] == _current_uid() and owner.identity["mode"] == 0o700,
           "pending directory is not private")
     header = _read_file(number, "header.json", project.guard, _CONTROL, private=True)
     _need(header is not None, "original header is missing")
@@ -2952,7 +2981,7 @@ def _load_pending(owner: BuildInputs) -> None:
           and owner.header["root"] == project.identity and owner.header["private"] == project.meta_identity
           and owner.header["pending"] == owner.identity
           and _valid_binding(owner.header["scratch"], directory=True)
-          and owner.header["scratch"]["uid"] == os.geteuid()
+          and owner.header["scratch"]["uid"] == _current_uid()
           and owner.header["scratch"]["mode"] == 0o700
           and owner.header["scratch"]["device"] == owner.identity["device"], "invalid original header")
     owner.token, owner.header_digest = owner.header["session"], header[0]["sha256"]
@@ -3016,7 +3045,7 @@ def _load_pending(owner: BuildInputs) -> None:
                                                     "stage", "backup", "retired")}
         _need(original_fields == immutable["targets"][index], "target differs from immutable intent")
         _need(_valid_binding(row["new"]) and _valid_binding(row["new_current"])
-              and row["new"]["uid"] == os.geteuid() and row["new"]["mode"] == 0o600
+              and row["new"]["uid"] == _current_uid() and row["new"]["mode"] == 0o600
               and row["new"]["links"] == 1 and 0 < row["new"]["size"] <= _SMALL
               and row["new"]["device"] == owner.identity["device"]
               and _same_object(row["new"], row["new_current"], renamed=True)
@@ -3039,7 +3068,7 @@ def _load_pending(owner: BuildInputs) -> None:
         spec = owner.scratch._spec(role)
         _need(type(record) is dict and set(record) == {"binding", "created"}
               and _valid_binding(record["binding"]) and record["binding"]["size"] <= spec.limit
-              and record["binding"]["uid"] == os.geteuid() and record["binding"]["mode"] == 0o600
+              and record["binding"]["uid"] == _current_uid() and record["binding"]["mode"] == 0o600
               and record["binding"]["links"] == 1
               and type(record["created"]) is dict
               and set(record["created"]) == set(record["binding"]) - {"sha256"}

@@ -123,7 +123,7 @@ mod tests {
     // comparison DATA. No vault/keyring/native producer/signing is exercised.
     use super::*;
     use crate::{application_state_store::Fixture, credential_setup::{Assessment, Continuity, KeyReference, RecordObservation, Storage, Plan, classify}};
-    fn project() -> ProjectBinding { ProjectBinding { project_id: "11".repeat(16), canonical_root: "/synthetic/project".into(), device: 7, inode: 8 } }
+    fn project() -> ProjectBinding { ProjectBinding { project_id: "11".repeat(16), canonical_root: crate::test_absolute_path!("/synthetic/project").into(), device: 7, inode: 8 } }
     fn reference() -> KeyReference { KeyReference { vault_id: "22".repeat(16), generation_id: "33".repeat(16), record_id: "44".repeat(16), revision_id: "55".repeat(16), revision_counter: 1 } }
     fn saved() -> SavedAssignment { SavedAssignment { reference: reference(), identity_sha256: "66".repeat(32), certificate_sha256: None, operation_id: "77".repeat(16) } }
     fn intent() -> GenerationIntent { GenerationIntent { operation_id: saved().operation_id, vault_id: reference().vault_id, generation_id: reference().generation_id,

@@ -287,8 +287,7 @@ pub(super) fn refresh(state: &mut DocumentState) {
 // The old idle Slot is retired by install/run_job before image bytes are
 // allocated; its controls are not recycled early. Persistent Session.bound
 // loans survive that retirement and must be followed even without records.
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 mod persistent_memory {
     use super::*;
     use std::{alloc::Layout, mem::size_of};
@@ -585,11 +584,9 @@ mod persistent_memory {
     }
 }
 fn persistent_bytes(state: &DocumentState) -> Result<usize, Reason> {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     { persistent_memory::persistent_bytes(state) }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = state; Err(Reason::UnsupportedPlatform) }
 }
 fn raw_allowance_from_persistent(bytes: usize) -> Result<usize, Reason> {
@@ -687,7 +684,7 @@ impl DocumentBinding {
         let unavailable = |reason| EditCapability { available: false, reason };
         if state.unknown || state.exhausted || self.inner.bridge.supervisor.disabled() { return unavailable(EditAvailability::CleanupUnknown); }
         if state.stopping || self.inner.bridge.supervisor.stopping() { return unavailable(EditAvailability::Shutdown); }
-        if !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))) { return unavailable(EditAvailability::UnsupportedPlatform); }
+        if !cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))) { return unavailable(EditAvailability::UnsupportedPlatform); }
         if !edit.available { return edit; }
         if !state.lifetime.original_bound() || state.lost_observed || !self.inner.bridge.metadata_images_selection_available() {
             return unavailable(EditAvailability::RuntimeUnqualified);

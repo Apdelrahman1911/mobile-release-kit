@@ -158,8 +158,6 @@ impl DocumentBinding {
             .map_err(|_| refused())?;
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| refused())?
             .service_identity();
         if generation != old.registration_generation
             || root.path != old.canonical_root
@@ -196,14 +194,7 @@ impl DocumentBinding {
         self.version_prepare_memory(state)
     }
     fn version_prepare_memory(&self, state: &DocumentState) -> Result<(), BridgeError> {
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             let old = lookup_memory::retained_document_bytes(&self.inner, state)
                 .map_err(|_| refused())?;
@@ -219,14 +210,7 @@ impl DocumentBinding {
             }
             Ok(())
         }
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        )))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         {
             let _ = state;
             Err(refused())
@@ -526,14 +510,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     fn real_document_preopen_future_keeps_payload_and_additional_original_debts() {
         let bridge = Arc::new(DesktopBridge::new(
             "/never-opened-version-preparation-data".into(),

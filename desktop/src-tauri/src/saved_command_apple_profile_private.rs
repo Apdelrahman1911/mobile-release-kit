@@ -148,7 +148,7 @@ impl ReceiveBook {
             })
     }
 
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn seal_profile(
         &self,
         reserved: &mut crate::vault_crypto::ReservedAppleProfile,
@@ -173,7 +173,7 @@ impl ReceiveBook {
         )
     }
 
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn matches_readback(
         &self,
         record: &crate::vault_crypto::AuthenticatedRecord,

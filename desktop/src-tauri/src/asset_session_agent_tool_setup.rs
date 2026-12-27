@@ -225,14 +225,7 @@ impl DocumentBinding {
         // Same complete Document/picker-independent census, before taking the
         // Edit guard. Neither a successful traversal nor a serialized length
         // is itself a capacity admission.
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             let bytes = lookup_memory::retained_document_bytes(&self.inner, state)
                 .map_err(|_| public(Error::Busy))?;
@@ -244,14 +237,7 @@ impl DocumentBinding {
                     .ok_or_else(|| public(Error::Busy))?,
             )
         }
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        )))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         {
             let _ = state;
             Err(public(Error::Unavailable))
@@ -333,10 +319,9 @@ impl DocumentBinding {
             .map_err(|_| public(Error::Conflict))?;
         if current != g.native.registration_generation
             || root.path != g.native.canonical_root
-            || !root
+            || root
                 .identity
-                .posix()
-                .is_ok_and(|p| p.service_identity() == (g.native.device, g.native.inode))
+                .service_identity() != (g.native.device, g.native.inode)
         {
             return Err(public(Error::Conflict));
         }

@@ -79,7 +79,6 @@ mod agent_tool_setup;
 mod store_preparation;
 #[path="service_store_application.rs"]
 mod agent_store;
-#[cfg(any(target_os="linux",target_os="macos"))]
 #[path="service_local_history_application.rs"]
 mod local_history;
 #[path="service_apple_provisioning_application.rs"]
@@ -655,10 +654,43 @@ impl ApplicationService {
 
 fn valid_root(path: &Path) -> Result<&str, Error> {
     let text = path.to_str().ok_or(Error::InvalidRequest)?;
-    if !path.is_absolute() || text.len() > 4096 || text.contains('\0') || text.contains("//")
-        || path.components().any(|p| !matches!(p, Component::RootDir | Component::Normal(_)))
-        || text.split('/').any(|s| s == "." || s == "..") { return Err(Error::InvalidRequest); }
-    Ok(text)
+    if !path.is_absolute() || text.len() > 4096 || text.contains('\0') {
+        return Err(Error::InvalidRequest);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let bytes = text.as_bytes();
+        if bytes.len() < 3
+            || !bytes[0].is_ascii_alphabetic()
+            || bytes[1] != b':'
+            || !matches!(bytes[2], b'\\' | b'/')
+            || text.chars().any(|ch| ch.is_control())
+            || text.contains("//")
+            || text.contains("\\\\")
+            || text.contains("/\\")
+            || text.contains("\\/")
+            || text[2..].contains(':')
+            || text.split(['/', '\\']).any(|s| s == "." || s == "..")
+            || path.components().any(|p| match p {
+                Component::Prefix(prefix) => !matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+                Component::RootDir | Component::Normal(_) => false,
+                _ => true,
+            })
+        {
+            return Err(Error::InvalidRequest);
+        }
+        Ok(text)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if text.contains("//")
+            || path.components().any(|p| !matches!(p, Component::RootDir | Component::Normal(_)))
+            || text.split('/').any(|s| s == "." || s == "..")
+        {
+            return Err(Error::InvalidRequest);
+        }
+        Ok(text)
+    }
 }
 fn view(state: &State, project: &ProjectRecord) -> p::ProjectObservation {
     p::ProjectObservation { project_id: project.binding.project_id.clone(), registered_in_current_host: state.runtime_aliases.values().any(|id| id == &project.binding.project_id),
@@ -687,11 +719,27 @@ fn access_status(state: &State) -> ReadAccessStatus {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) mod tests {
     use super::*;
     use crate::application_state_store::Fixture;
-    use std::{fs::File, os::unix::fs::MetadataExt, path::PathBuf};
+    use std::path::PathBuf;
+    fn fixture_dir_identity(path: &Path) -> (u64, u64) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let held = std::fs::File::open(path).unwrap();
+            let metadata = held.metadata().unwrap();
+            (metadata.dev(), metadata.ino())
+        }
+        #[cfg(windows)]
+        {
+            let held = mrk_windows_installed_native::ntfs_private::open_dir_nofollow(path).unwrap();
+            let key = mrk_windows_installed_native::ntfs_private::file_key(&held).unwrap();
+            let _ = mrk_windows_installed_native::ntfs_private::close_file(held);
+            (key.volume, key.inode)
+        }
+    }
     /// Test-only real mutex hold; no simulated write or native authority.
     pub(crate) fn with_state_locked<T>(service: &ApplicationService, body: impl FnOnce() -> T) -> T {
         let _original = service.state.lock().unwrap(); body()
@@ -699,8 +747,8 @@ pub(crate) mod tests {
     pub(crate) fn register_fixture(service: &ApplicationService, app: &Path, name: &str, runtime: &str) -> (Id, PathBuf) {
         let root = app.parent().unwrap().join(name);
         std::fs::create_dir(&root).unwrap();
-        let held = File::open(&root).unwrap(); let metadata = held.metadata().unwrap();
-        let binding = service.register_native(runtime, &root, metadata.dev(), metadata.ino()).unwrap();
+        let (dev, ino) = fixture_dir_identity(&root);
+        let binding = service.register_native(runtime, &root, dev, ino).unwrap();
         (binding.project_id, root)
     }
     pub(crate) fn passive(root: &Path, hash: &str) -> serde_json::Value {
@@ -867,9 +915,9 @@ pub(crate) mod tests {
         let store = Arc::new(PrivateStateDirectory::open(&f.app).unwrap());
         let service = ApplicationService::open(store.clone()).unwrap();
         assert!(service.admit_client().is_err()); assert!(service.native_binding("project-1").is_err());
-        let held = File::open(&root).unwrap(); let metadata = held.metadata().unwrap();
-        let rebound = service.register_native("project-9", &root, metadata.dev(), metadata.ino()).unwrap();
-        nix::unistd::close(held).unwrap(); assert_eq!(rebound.project_id, id);
+        let (dev, ino) = fixture_dir_identity(&root);
+        let rebound = service.register_native("project-9", &root, dev, ino).unwrap();
+        assert_eq!(rebound.project_id, id);
         service.allow_agent_read(vec![id.clone()], Duration::from_secs(30)).unwrap();
         let client = service.admit_client().unwrap();
         match service.dispatch(&client, request(p::RequestBody::AndroidTools(p::ProjectQuery { project_id: id }))).response {
@@ -893,8 +941,8 @@ pub(crate) mod tests {
         service.stop().unwrap(); drop(service); store.close().unwrap(); drop(store);
         let store = Arc::new(PrivateStateDirectory::open(&f.app).unwrap()); let service = ApplicationService::open(store.clone()).unwrap();
         assert!(service.admit_client().is_err()); assert!(service.native_binding("project-1").is_err());
-        let stat = File::open(&root).unwrap().metadata().unwrap();
-        let restored = service.register_native("project-7", &root, stat.dev(), stat.ino()).unwrap();
+        let (dev, ino) = fixture_dir_identity(&root);
+        let restored = service.register_native("project-7", &root, dev, ino).unwrap();
         assert_eq!(restored.project_id, id);
         service.allow_agent_read(vec![id.clone()], Duration::from_secs(30)).unwrap();
         let client = service.admit_client().unwrap();
@@ -908,12 +956,12 @@ pub(crate) mod tests {
         let (_, root) = register_fixture(&service, &f.app, "project", "project-1");
         let (_, other) = register_fixture(&service, &f.app, "other", "project-2");
         assert_eq!(service.publish_passive_snapshot("project-1", &passive(&other, &"1".repeat(64))).err(), Some(Error::Conflict));
-        let stat = File::open(&root).unwrap().metadata().unwrap();
-        assert!(service.register_native("project-1", &other, stat.dev(), stat.ino()).is_err());
+        let (dev, ino) = fixture_dir_identity(&root);
+        assert!(service.register_native("project-1", &other, dev, ino).is_err());
         let moved = root.with_extension("moved"); std::fs::rename(&root, &moved).unwrap();
-        assert!(service.register_native("project-3", &moved, stat.dev(), stat.ino()).is_err());
-        std::fs::create_dir(&root).unwrap(); let replacement = File::open(&root).unwrap().metadata().unwrap();
-        assert!(service.register_native("project-3", &root, replacement.dev(), replacement.ino()).is_err());
+        assert!(service.register_native("project-3", &moved, dev, ino).is_err());
+        std::fs::create_dir(&root).unwrap(); let (rep_dev, rep_ino) = fixture_dir_identity(&root);
+        assert!(service.register_native("project-3", &root, rep_dev, rep_ino).is_err());
         service.stop().unwrap(); store.close().unwrap();
     }
     #[test]
@@ -1036,8 +1084,8 @@ pub(crate) mod tests {
         let store = Arc::new(PrivateStateDirectory::open(&f.app).unwrap());
         let service = ApplicationService::open(store.clone()).unwrap();
         assert!(service.admit_client().is_err()); assert!(service.native_binding("project-1").is_err());
-        let stat = File::open(&root).unwrap().metadata().unwrap();
-        assert_eq!(service.register_native("project-9", &root, stat.dev(), stat.ino()).unwrap().project_id, id);
+        let (dev, ino) = fixture_dir_identity(&root);
+        assert_eq!(service.register_native("project-9", &root, dev, ino).unwrap().project_id, id);
         service.allow_agent_read(vec![id.clone()], Duration::from_secs(30)).unwrap();
         let client = service.admit_client().unwrap();
         let response = service.dispatch(&client, request(p::RequestBody::Observe(p::ProjectQuery { project_id: id })));

@@ -155,6 +155,6 @@ impl ApplicationService {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "service_metadata_text_application_tests.rs"]
 mod tests;

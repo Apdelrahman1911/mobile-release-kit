@@ -10,9 +10,9 @@ mod private;
 #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", feature = "macos-installed-observation", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer"), target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "saved_command_upload_key_observation.rs"]
 mod installed_observation;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) use private::GeneratedUploadCandidate;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) use private::cancellation::UploadKeyCancelledNative;
 pub(super) use private::cancellation::{cancelled_no_go_writer, private_write_failed};
 #[cfg(all(
@@ -255,7 +255,7 @@ pub(super) struct State {
     intent: Option<Arc<Intent>>,
     receive: Option<Arc<private::ReceiveBook>>,
     writer: AsyncMutex<Option<PrivateUploadKeyInput>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     candidate: Mutex<Option<GeneratedUploadCandidate>>,
     invalid: AtomicBool,
     native_bytes: AtomicUsize,
@@ -277,7 +277,7 @@ impl State {
             receive: intent.as_ref().map(|i| i.receive.clone()),
             intent,
             writer: AsyncMutex::new(None),
-            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             candidate: Mutex::new(None),
             invalid: AtomicBool::new(false),
             native_bytes: AtomicUsize::new(0),
@@ -395,7 +395,7 @@ pub(crate) struct UploadKeyRun {
     original: SavedCommandOwner,
     session: Arc<Session>,
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 impl UploadKeyRun {
     pub(crate) fn native_settled(&self) -> bool {
         original_joined(&self.session)
@@ -1153,7 +1153,7 @@ pub(super) async fn write_private(
     }
 }
 
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) fn document_backing_bytes() -> Option<usize> {
     // One original run retained by the vault parent; no unbounded result log.
     // Same source-informed accounting must also charge catalogue/native books.

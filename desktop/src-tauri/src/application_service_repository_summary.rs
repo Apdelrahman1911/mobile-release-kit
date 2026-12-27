@@ -254,9 +254,13 @@ mod tests {
         );
     }
     fn original() -> NativeProject {
+        #[cfg(windows)]
+        let canonical_root = std::path::PathBuf::from(r"C:\private\root-sentinel");
+        #[cfg(not(windows))]
+        let canonical_root = std::path::PathBuf::from("/private/root-sentinel");
         NativeProject {
             runtime_id: "project-1".into(),
-            canonical_root: "/private/root-sentinel".into(),
+            canonical_root,
             device: 11,
             inode: 12,
             registration_generation: 1,

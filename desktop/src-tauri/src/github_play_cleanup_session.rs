@@ -89,7 +89,7 @@ pub(super) struct State {
     active: Option<Active>,
     consent: Option<Consent>,
     pub(super) exhausted: bool,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) service: Option<Weak<crate::application_service::ApplicationService>>,
 }
 impl State {
@@ -112,7 +112,7 @@ impl State {
             active: None,
             consent: None,
             exhausted: false,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             service: None,
         }
     }
@@ -246,7 +246,7 @@ impl State {
     }
 }
 impl ConnectionState {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn play_cleanup_service(
         &self,
     ) -> Option<Arc<crate::application_service::ApplicationService>> {
@@ -307,7 +307,7 @@ impl ConnectionState {
             stamp: edit.stamp()?,
         })
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn play_cleanup_agent_allow(
         &mut self,
         review: &AgentReview,
@@ -378,7 +378,7 @@ impl ConnectionState {
         })
     }
     pub(crate) fn play_cleanup_agent_close(&mut self, at: Instant) {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(service) = self.play_cleanup_service() {
             service.play_cleanup_requests().close(at);
         }
@@ -402,7 +402,7 @@ impl ConnectionState {
         external: Reason,
     ) -> p::Status {
         let before = self.play_cleanup.view.clone();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if self
             .play_cleanup
             .consent

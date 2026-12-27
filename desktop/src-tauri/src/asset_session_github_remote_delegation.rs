@@ -85,29 +85,29 @@ impl DocumentBinding {
         Ok(if matches!(command, wire::Command::Prepare(_)) { material } else { None })
     }
     pub(super) fn remote_setup_main_admission(&self, state: &DocumentState) -> Result<usize, BridgeError> {
-        #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
             let retained = lookup_memory::retained_document_bytes(&self.inner, state)
                 .map_err(|e| refused(if e == keyring::Problem::CleanupUnknown { wire::Reason::CleanupUnknown } else { wire::Reason::ResourcesUnavailable }))?;
             self.remote_setup_additional(state, retained, crate::service_github_action_protocol::MAIN_CALL_BACKING)
         }
-        #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { let _ = state; Err(refused(wire::Reason::Unqualified)) }
     }
     pub(super) fn remote_setup_additional(&self, state: &DocumentState, original: usize, extra: usize) -> Result<usize, BridgeError> {
-        #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         {
         let additional = installation_memory::additional_document_bytes(self, state).map_err(|reason|
             refused(if reason == Reason::CleanupUnknown { wire::Reason::CleanupUnknown } else { wire::Reason::ResourcesUnavailable }))?;
         original.checked_add(additional).and_then(|n| n.checked_add(extra))
             .filter(|n| *n <= SESSION_BYTES).ok_or_else(|| refused(wire::Reason::ResourcesUnavailable))
         }
-        #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         { let _ = (state, original, extra); Err(refused(wire::Reason::Unqualified)) }
     }
 }
 
-#[cfg(all(test,debug_assertions,any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+#[cfg(all(test,debug_assertions,any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 mod tests {
     use super::*;
     fn native() -> Arc<NativeContext> {

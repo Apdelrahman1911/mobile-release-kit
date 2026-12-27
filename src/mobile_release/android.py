@@ -4,7 +4,9 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from dataclasses import dataclass
@@ -77,6 +79,13 @@ def _validation_environment() -> dict[str, str]:
 def _validate_zip(path: Path) -> list[str]:
     if path.is_symlink() or not path.is_file():
         raise ValidationError(f"Android artifact must be a regular non-symlink file: {path}")
+    if sys.platform == "win32":
+        try:
+            st = os.lstat(path)
+        except OSError:
+            raise ValidationError(f"Android artifact must be a regular non-symlink file: {path}") from None
+        if stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & 0x0400) or not stat.S_ISREG(st.st_mode):
+            raise ValidationError(f"Android artifact must be a regular non-symlink file: {path}")
     try:
         with path.open("rb") as stream:
             archive_bytes = stream.seek(0, os.SEEK_END)
@@ -218,6 +227,7 @@ def _keytool_fingerprint(returncode: int, stdout: str) -> str:
     """Unchanged common leaf-certificate parser/policy, independent of tool IO."""
     if returncode:
         raise ValidationError("keytool could not verify the final AAB signature")
+    stdout = stdout.replace("\r\n", "\n")
     signer_blocks = re.findall(
         r"(?ms)^Signer #[0-9]+:\s*(.*?)(?=^Signer #[0-9]+:|\Z)", stdout
     )
@@ -292,7 +302,7 @@ def _verify_jar_signature(path: Path, *, cancellation: DefaultCancellation | Non
 
 def _jar_signature_policy(returncode: int, stdout: str, stderr: str) -> bool:
     """Unchanged strict warning/exit policy for CLI and owned Desktop readers."""
-    output = stdout + stderr
+    output = (stdout + stderr).replace("\r\n", "\n")
     forbidden_warning = re.search(
         r"(?i)(?:expired|not yet valid|disabled algorithm|algorithm (?:is )?disabled|"
         r"algorithm constraints|"

@@ -17,7 +17,7 @@ impl DirectoryIdentity {
     pub(crate) fn service_identity(self) -> (u64, u64) { (self.dev, self.ino) }
     // Only a private store's actual held Linux/macOS directory observation calls
     // this bridge. It is not renderer input, a synthetic source or write lease.
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     pub(crate) fn vault_original(dev: u64, ino: u64, mode: u32, uid: u32, gid: u32) -> Self {
         Self { dev, ino, mode, uid, gid }
     }
@@ -64,6 +64,37 @@ impl ProjectIdentity {
     pub(crate) fn posix(self) -> Result<DirectoryIdentity, Reason> {
         match self { Self::Posix(identity) => Ok(identity), Self::Windows { .. } => Err(Reason::UnsupportedPlatform) }
     }
+    pub(crate) fn service_identity(self) -> (u64, u64) {
+        match self {
+            Self::Posix(identity) => identity.service_identity(),
+            Self::Windows { volume, file_id } => {
+                let mut low = [0u8; 8];
+                low.copy_from_slice(&file_id[..8]);
+                let mut high = [0u8; 8];
+                high.copy_from_slice(&file_id[8..16]);
+                let lo = u64::from_le_bytes(low);
+                let hi = u64::from_le_bytes(high);
+                let mixed = lo ^ hi.rotate_left(13);
+                (volume, if mixed == 0 && file_id != [0u8; 16] { 1 } else { mixed })
+            }
+        }
+    }
+    pub(crate) fn binding_bytes(self) -> Result<Vec<u8>, Reason> {
+        match self {
+            Self::Posix(identity) => serde_json::to_vec(&identity.preflight_identity()).map_err(|_| Reason::InvalidRequest),
+            Self::Windows { volume, file_id } => {
+                let mut hex = String::with_capacity(32);
+                for byte in file_id {
+                    use std::fmt::Write;
+                    let _ = write!(&mut hex, "{byte:02x}");
+                }
+                serde_json::to_vec(&serde_json::json!({
+                    "volume": volume.to_string(),
+                    "fileId": hex,
+                })).map_err(|_| Reason::InvalidRequest)
+            }
+        }
+    }
 }
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RegisteredRoot { pub(crate) path: PathBuf, pub(crate) identity: ProjectIdentity }
@@ -71,14 +102,14 @@ pub(crate) struct RegisteredRoot { pub(crate) path: PathBuf, pub(crate) identity
 /// Point-in-time result of the SAME native SourceBook. It is not a continuing
 /// ancestry lease. The private-store owner must match the existing parent and
 /// expected Missing/Existing application directory before its first write.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) struct ApplicationDirectoryExclusion {
     path: PathBuf, projects: Vec<RegisteredRoot>, parent: DirectoryIdentity,
     existing: Option<DirectoryIdentity>,
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) type ApplicationDirectoryFields = (u64, u64, u32, u32, u32);
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl ApplicationDirectoryExclusion {
     pub(crate) fn retained_bytes(&self) -> Option<usize> {
         let mut bytes = std::mem::size_of::<Self>().checked_add(self.path.capacity())?
@@ -102,9 +133,9 @@ impl ApplicationDirectoryExclusion {
 /// Produced only by a completed original project-directory roster probe. When
 /// the vault does not exist yet, its owner must additionally compare these
 /// roots with its held existing ancestors before creating either private edge.
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) struct VaultAbsentExclusion { project_roots: Vec<DirectoryIdentity> }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 impl VaultAbsentExclusion { pub(crate) fn roots(&self) -> &[DirectoryIdentity] { &self.project_roots } }
 
 /// Test-only registration from an actually held fixture directory. This is not
@@ -203,15 +234,21 @@ impl CapturedSource {
         }) }
     }
 }
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+impl CapturedSource {
+    pub(crate) fn memory_data(bytes: Vec<u8>) -> Self {
+        Self { bytes, origin: Arc::new(mrk_windows_installed_native::CredentialOrigin::inert_census_data()) }
+    }
+}
 pub(crate) struct ProjectProbe {
     path: PathBuf, identity: ProjectIdentity,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     application_exclusion: Option<RegisteredRoot>,
 }
 impl ProjectProbe {
     pub(crate) fn path(&self) -> &Path { &self.path }
     pub(crate) fn identity(&self) -> ProjectIdentity { self.identity }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn excludes_application(&self, current: Option<&RegisteredRoot>) -> bool {
         self.application_exclusion.as_ref() == current
     }
@@ -1248,7 +1285,9 @@ pub(crate) use macos::assert_installed_macos_images_source_contract;
 #[path = "asset_source_windows.rs"]
 mod windows;
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-pub(crate) use windows::{SourceBook, capture, probe_project, probe_project_path, suffix, path_hint};
+pub(crate) use windows::{SourceBook, capture, probe_project, probe_project_excluding_vault,
+    probe_project_excluding_private_roots, probe_vault_exclusion, probe_application_directory_exclusion,
+    probe_project_path, suffix, path_hint};
 
 #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
     all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]

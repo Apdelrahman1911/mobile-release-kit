@@ -8,10 +8,10 @@ use crate::protocol;
 #[path = "credential_backup_commands.rs"]
 mod backup;
 pub(crate) use backup::{backup_export, backup_import};
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[path = "credential_upload_key_fields.rs"]
 mod upload_key_fields;
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) use upload_key_fields::UploadKeySecrets;
 
 #[path = "credential_apple_distribution_key_fields.rs"]
@@ -54,8 +54,9 @@ impl Kind {
     pub(crate) fn enabled(self) -> bool {
         matches!(self, Self::AndroidKeystore | Self::AndroidFirebase | Self::IosFirebase | Self::GoogleWif | Self::ProjectReadToken | Self::AppleReviewContact | Self::AppleReviewDemo | Self::OperationCommitment)
             || (cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-                all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))) && self == Self::AscP8)
-            || (cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) && matches!(self, Self::AppleP12 | Self::AppleProfile | Self::GoogleServiceAccount))
+                all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+                all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))
+                && matches!(self, Self::AscP8 | Self::AppleP12 | Self::AppleProfile | Self::GoogleServiceAccount))
     }
     pub(crate) fn file(self) -> Option<crate::credential_format::FileKind> {
         use crate::credential_format::FileKind;
@@ -377,7 +378,7 @@ pub(crate) fn own_fields(kind: Kind, value: &Value) -> Result<Fields, AssetError
 }
 // Called only by authenticated vault/portable-backup decoding. It does not
 // widen ordinary renderer field admission, assessment or session kinds.
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) fn stored_fields(kind: Kind, value: &Value) -> Result<Fields, AssetError> {
     if kind == Kind::AppleDistributionKey { apple_distribution_key_fields::stored_fields(value) }
     else { validate_fields(kind, value)?; own_fields(kind, value) }
@@ -673,7 +674,9 @@ mod tests {
         assert!(prepare(&json!({"contextRevision":1,"source":{"type":"scalar","kind":"ios-firebase","replacement":null},"fields":{}})).is_err());
         assert!(Kind::AscP8.file() == Some(crate::credential_format::FileKind::AscP8));
         for kind in [Kind::AppleP12, Kind::AppleProfile] {
-            assert_eq!(kind.enabled(), cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))));
+            assert_eq!(kind.enabled(), cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+                all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+                all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))));
             assert!(kind.file().is_some());
         }
     }
@@ -683,10 +686,13 @@ mod tests {
         assert!(field_names(Kind::AppleProfile).is_empty());
         assert!(Kind::AppleP12.file() == Some(crate::credential_format::FileKind::AppleP12));
         assert!(Kind::AppleProfile.file() == Some(crate::credential_format::FileKind::AppleProfile));
+        let supported = cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")),
+            all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")));
         let values = [json!({"password":null}), json!({"password":" \0 private-canary "})];
         for input in &values {
             let fields = own_fields(Kind::AppleP12, input);
-            if cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))) {
+            if supported {
                 let fields = fields.ok().unwrap();
                 assert_eq!(fields.into_value(), *input);
                 assert_eq!(fields.borrow_value("password"), input["password"].as_str());
@@ -694,14 +700,13 @@ mod tests {
                 assert!(fields.borrow_value("private-canary").is_none());
             } else { assert!(fields.is_err()); }
         }
-        assert_eq!(own_fields(Kind::AppleProfile, &json!({})).is_ok(), cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))));
+        assert_eq!(own_fields(Kind::AppleProfile, &json!({})).is_ok(), supported);
         for input in [json!({}), json!({"password":false}), json!({"password":"x".repeat(4097)}),
             json!({"password":null,"path":"private-canary"}), json!({"storePassword":null})] {
             assert!(validate_fields(Kind::AppleP12, &input).is_err());
         }
         assert!(validate_fields(Kind::AppleProfile, &json!({"password":null})).is_err());
-        assert_eq!(Kind::AscP8.enabled(), cfg!(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))));
+        assert_eq!(Kind::AscP8.enabled(), supported);
     }
     #[test]
     fn asc_uses_the_original_file_selection_and_exact_write_only_identifiers() {

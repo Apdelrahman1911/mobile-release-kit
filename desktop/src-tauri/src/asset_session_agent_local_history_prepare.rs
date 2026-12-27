@@ -76,13 +76,10 @@ impl DocumentBinding {
                 .matches_epoch(link.input_revision)
             || g != link.registration
             || root.path != link.entry.scope().saved.root
-            || !root.identity.posix().is_ok_and(|p| {
-                p.service_identity()
-                    == (
+            || root.identity.service_identity() != (
                         link.entry.scope().saved.device,
                         link.entry.scope().saved.inode,
                     )
-            })
             || link.document.as_ptr() != Arc::as_ptr(&self.inner.session_identity)
             || !link
                 .consent
@@ -156,10 +153,9 @@ impl DocumentBinding {
                 .matches_epoch(native.input_revision)
             || g != native.registration_generation
             || root.path != native.canonical_root
-            || !root
+            || root
                 .identity
-                .posix()
-                .is_ok_and(|v| v.service_identity() == (native.device, native.inode))
+                .service_identity() != (native.device, native.inode)
             || !Arc::ptr_eq(&native.document_identity, &self.inner.session_identity)
         {
             return Err(public(Error::Conflict));

@@ -224,13 +224,30 @@ pub(crate) struct NativeScope {
 }
 impl NativeScope {
     fn valid(&self) -> bool {
-        !self.runtime_id.is_empty()
-            && self.runtime_id.len() <= 64
-            && self
-                .runtime_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-            && self.root.is_absolute()
+        #[cfg(target_os = "windows")]
+        let root_ok = self.root.is_absolute()
+            && self.root.to_str().is_some_and(|s| {
+                let bytes = s.as_bytes();
+                bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'\\' | b'/')
+                    && s.len() <= 4096
+                    && !s.chars().any(|ch| ch.is_control())
+                    && !s.contains("//")
+                    && !s.contains("\\\\")
+                    && !s.contains("/\\")
+                    && !s.contains("\\/")
+                    && !s[2..].contains(':')
+                    && s.split(['/', '\\']).all(|p| p != "." && p != "..")
+            })
+            && self.root.components().all(|c| match c {
+                Component::Prefix(prefix) => matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+                Component::RootDir | Component::Normal(_) => true,
+                _ => false,
+            });
+        #[cfg(not(target_os = "windows"))]
+        let root_ok = self.root.is_absolute()
             && self.root.to_str().is_some_and(|s| {
                 s.len() <= 4096
                     && !s.contains('\0')
@@ -240,7 +257,14 @@ impl NativeScope {
             && self
                 .root
                 .components()
-                .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+                .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        !self.runtime_id.is_empty()
+            && self.runtime_id.len() <= 64
+            && self
+                .runtime_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            && root_ok
             && self.inode != 0
             && self.registration != 0
             && self.document.strong_count() != 0
@@ -804,7 +828,6 @@ mod tests {
             fresh: true,
         }
     }
-    // A live identity lease requires a POSIX project registration.
     #[cfg(unix)]
     fn ready() -> (Inbox, Arc<()>) {
         let document = Arc::new(());
@@ -814,14 +837,21 @@ mod tests {
     }
     #[cfg(windows)]
     #[test]
-    fn windows_paths_cannot_create_a_native_identity_lease() {
+    fn windows_identity_lease_accepts_canonical_drive_root_and_refuses_unsafe_shapes() {
         let document = Arc::new(());
         let inbox = Inbox::new(id(1));
         for (root, absolute) in [
-            (r"C:\inert\identity-fixture", true),
             (r"\\server\share\identity-fixture", true),
+            (r"\\.\C:\inert\identity-fixture", true),
             (r"\\?\C:\inert\identity-fixture", true),
+            (r"C:inert\identity-fixture", false),
             ("/inert/identity-fixture", false),
+            (r"C:\inert\..\escape", true),
+            (r"C:\inert\\double", true),
+            (r"C:\inert/\mixed", true),
+            (r"C:\inert\/mixed", true),
+            (r"C:\inert\ads:stream", true),
+            ("C:\\inert\\bad\x07ctrl", true),
         ] {
             let scope = scope(&document, root);
             assert_eq!(scope.root.is_absolute(), absolute, "{root}");
@@ -836,6 +866,10 @@ mod tests {
             inbox.submit(origin(30), input(4), &point()).err(),
             Some(Error::AccessDenied)
         );
+        let valid_scope = scope(&document, r"C:\inert\identity-fixture");
+        assert!(valid_scope.root.is_absolute());
+        inbox.allow(valid_scope).unwrap();
+        assert!(inbox.gui_status().unwrap().lease.enabled);
     }
     #[cfg(unix)]
     #[test]
@@ -1135,7 +1169,7 @@ mod tests {
             Some(Error::Conflict)
         );
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     #[test]
     fn original_ipc_requires_separate_lease_and_reconnect_never_dispatches_an_edit() {
         use crate::{

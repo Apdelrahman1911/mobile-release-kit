@@ -339,7 +339,7 @@ impl ApplicationHost {
             .path
             .to_str()
             .filter(|path| path.len() <= PATH_BYTES)?;
-        let (device, inode) = source.root.identity.posix().ok()?.service_identity();
+        let (device, inode) = source.root.identity.service_identity();
         let service = {
             let state = match self.control.try_lock() {
                 Ok(state) => state,
@@ -582,6 +582,6 @@ pub(crate) fn identity_history_document_backing_bytes() -> usize {
                 + 8 * std::mem::size_of::<usize>())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "application_service_identity_history_tests.rs"]
 mod tests;

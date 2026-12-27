@@ -226,7 +226,7 @@ pub(crate) fn authority(profile: Profile) -> Option<&'static NativeAuthority> {
     match profile {
         Profile::MacArm64 => Some(&ARM_AUTHORITY),
         Profile::MacX64 => intel_phases_complete(&INTEL_JDK_PHASES).then_some(&INTEL_AUTHORITY),
-        Profile::LinuxX64 => None,
+        Profile::LinuxX64 | Profile::WindowsX64 => None,
     }
 }
 impl NativeAuthority {
@@ -246,7 +246,7 @@ impl NativeAuthority {
         match self.profile {
             Profile::MacArm64 => Some(pin.phase),
             Profile::MacX64 => INTEL_JDK_PHASES.iter().find(|(name, _)| *name == relative).map(|(_, phase)| *phase),
-            Profile::LinuxX64 => None,
+            Profile::LinuxX64 | Profile::WindowsX64 => None,
         }
     }
     pub(crate) fn jdk_jvm_archive(&self, path: &str) -> Option<&'static JdkJvmArchivePin> {
@@ -943,7 +943,7 @@ pub(crate) fn jdk_comparison_profile(profile: Profile) -> Option<JdkComparisonPr
                 header: &intel_jdk::TEMPLATE_HEADER,
             },
         }),
-        Profile::LinuxX64 => None,
+        Profile::LinuxX64 | Profile::WindowsX64 => None,
     }
 }
 
@@ -1071,7 +1071,7 @@ pub(crate) fn tool_comparison_profile(profile: Profile, scope: ToolComparisonSco
             };
             Some(ToolComparisonProfile { pin: &intel_tools::SCOPES[index] })
         }
-        Profile::MacArm64 | Profile::LinuxX64 => None,
+        Profile::MacArm64 | Profile::LinuxX64 | Profile::WindowsX64 => None,
     }
 }
 impl ToolComparisonProfile {

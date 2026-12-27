@@ -167,7 +167,7 @@ mod tests {
     fn project() -> ProjectBinding {
         ProjectBinding {
             project_id: "11".repeat(16),
-            canonical_root: "/synthetic/recovery".into(),
+            canonical_root: crate::test_absolute_path!("/synthetic/recovery").into(),
             device: 7,
             inode: 8,
         }

@@ -155,18 +155,41 @@ impl NativeProvenance {
     fn valid(&self) -> bool {
         let root = &self.registered_root;
         let path = Path::new(&root.path);
+        #[cfg(target_os = "windows")]
+        let path_ok = {
+            let bytes = root.path.as_bytes();
+            bytes.len() > 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'\\' | b'/')
+                && !root.path[2..].contains(':')
+                && !root.path.contains("//")
+                && !root.path.contains("\\\\")
+                && !root.path.contains("/\\")
+                && !root.path.contains("\\/")
+                && !root.path.ends_with('/')
+                && !root.path.ends_with('\\')
+                && root.path.split(['/', '\\']).all(|part| part != "." && part != "..")
+                && path.components().all(|part| match part {
+                    Component::Prefix(prefix) => matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+                    Component::RootDir | Component::Normal(_) => true,
+                    _ => false,
+                })
+        };
+        #[cfg(not(target_os = "windows"))]
+        let path_ok = !root.path.contains("//")
+            && !root.path.ends_with('/')
+            && root.path.split('/').all(|part| part != "." && part != "..")
+            && path
+                .components()
+                .all(|part| matches!(part, Component::RootDir | Component::Normal(_)));
         root.inode > 0
             && root.mode & 0o170000 == 0o040000
             && path.is_absolute()
             && !root.path.is_empty()
             && root.path.len() <= 3500
-            && !root.path.contains("//")
-            && !root.path.ends_with('/')
             && !root.path.chars().any(|ch| ch.is_control())
-            && root.path.split('/').all(|part| part != "." && part != "..")
-            && path
-                .components()
-                .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+            && path_ok
             && self.project_binding.canonical_root == root.path
             && (self.project_binding.device, self.project_binding.inode)
                 == (root.device, root.inode)

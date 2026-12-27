@@ -204,8 +204,7 @@ impl DocumentBinding {
                         return Err(BridgeError::invalid());
                     }
                     // Comparison witness only. No .git query/tool/project IO at Allow.
-                    let (device, inode) = root.identity.posix()
-                        .map_err(|_| public(Error::Unavailable))?.service_identity();
+                    let (device, inode) = root.identity.service_identity();
                     Arc::new(Observation {
                         root: root.clone(),
                         native: NativeProject {

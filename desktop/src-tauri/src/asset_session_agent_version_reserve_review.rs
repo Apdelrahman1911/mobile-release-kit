@@ -215,8 +215,6 @@ impl DocumentBinding {
             .map_err(|_| p::refused())?;
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| p::unavailable())?
             .service_identity();
         if !saved.fresh
             || saved.revision == 0

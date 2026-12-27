@@ -1414,7 +1414,7 @@ test('a malformed idle build status can be replaced by an explicit clean read', 
   await reviewed(h);
 });
 
-test('local upload-key signing works on Linux profile without a Mac tool catalog selection', async (t) => {
+test('local upload-key signing works on Linux/Windows profiles without a Mac tool catalog selection', async (t) => {
   const h = harness(t, { initialAssets: signingAssets() });
   await savedSigningPolicy(h);
   assert.equal(h.state.catalogStatus.availability, 'unsupported-platform');

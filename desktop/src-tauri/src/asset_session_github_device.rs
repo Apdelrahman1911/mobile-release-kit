@@ -647,14 +647,7 @@ fn admission_budget(
     original: Option<&Arc<OriginalWork>>,
     future: usize,
 ) -> Result<(), BridgeError> {
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         match original {
             Some(owner) => {
@@ -665,14 +658,7 @@ fn admission_budget(
         .map(|_| ())
         .map_err(|_| busy())
     }
-    #[cfg(not(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    )))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     {
         let _ = (document, state, original, future);
         Err(BridgeError::unavailable(
@@ -1456,10 +1442,7 @@ mod tests {
     }
     // In-memory original/Document behavior is shared with the Mac LP64 graph;
     // these cases do not enter a platform runtime or supply a native receipt.
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     #[test]
     fn missing_client_id_refuses_before_document_original_or_runtime_entry() {
         let bridge = Arc::new(DesktopBridge::new("/unopened-device-prerequisite".into()));
@@ -1478,10 +1461,7 @@ mod tests {
         assert!(state.gh_auth.is_none());
         assert!(state.github.registration().is_none() && bridge.supervisor.can_exit());
     }
-    #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))
-    ))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     #[test]
     fn pending_device_original_keeps_peer_exclusion_and_stop_cannot_fake_finality() {
         // Same actual in-memory Document/OriginalWork predicates as gh tests.

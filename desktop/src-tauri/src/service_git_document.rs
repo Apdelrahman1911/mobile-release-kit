@@ -121,7 +121,7 @@ pub(super) fn observe_admission(
         .edits
         .saved_registration_guard(&document.session_identity)
         .ok()?;
-    let (device, inode) = root.identity.posix().ok()?.service_identity();
+    let (device, inode) = root.identity.service_identity();
     Some(Arc::new(Observation {
         root: root.clone(),
         native: NativeProject {

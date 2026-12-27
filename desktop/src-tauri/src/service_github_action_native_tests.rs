@@ -152,7 +152,7 @@ fn same_doc_permission_is_spent_before_actual_inbox_error_or_later_install_failu
         let d=original_document();let at=Instant::now();let original=p::activity::PermissionRevision(0);
         let inbox=r::Inbox::new(Id::parse(&"2".repeat(32)).unwrap());
         let data=p::Review::PreflightPending(p::dispatch::RequestReference{session_id:"session-a".into(),expected_revision:3,request_sha256:"a".repeat(64)});
-        let scope=r::NativeScope::new(Id::parse(&"1".repeat(32)).unwrap(),"project-1".into(),"/never-opened-install-order".into(),1,2,3,
+        let scope=r::NativeScope::new(Id::parse(&"1".repeat(32)).unwrap(),"project-1".into(),crate::test_absolute_path!("/never-opened-install-order").into(),1,2,3,
             data,Arc::new(()),at+std::time::Duration::from_secs(60),
             Arc::new(crate::service_version_reserve_requests::ReadPermission::new(at+std::time::Duration::from_secs(70))),
             Arc::downgrade(&d.inner.session_identity),d.inner.changes.clone());

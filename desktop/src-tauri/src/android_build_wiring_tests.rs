@@ -5,28 +5,28 @@ use crate::android_build_protocol::{Availability, Profile};
 
 fn empty_state() -> DocumentState {
     DocumentState {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_local_check_grant: None,
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_upload_key: agent_upload_key::State::default(),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_ios_archive_grant: None,
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_store_preparation:None,
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_local_history:None,
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_store_grant:None,
-        #[cfg(any(target_os="linux",target_os="macos"))] agent_apple:apple_provisioning::agent::State::default(),
-                #[cfg(any(target_os="linux",target_os="macos"))] agent_tool_setup:agent_tool_setup::State::default(),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_apple:apple_provisioning::agent::State::default(),
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] agent_tool_setup:agent_tool_setup::State::default(),
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_android_build_grant: None, lifetime: DocumentLifetime::default(), revision: 0, next_operation: 0, next_context: 0,
         exhausted: false, lost_observed: false, session: false, stopping: false, unknown: false,
         quit_pending: false, retiring: false, lock_pending: false, compatibility_picker_pending: false,
         maintenance: macos_maintenance::Closure::default(),
-        saved_observation: None, saved_input: None, apple_provisioning_ready:None, git_read: None, git_local: None, git_local_review: None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos"))] version_reserve: version_reserve::State::new(), session_owner_reason: None, context: None, slot: None, records: Vec::new(), assignments: Vec::new(), quit: None,
+        saved_observation: None, saved_input: None, apple_provisioning_ready:None, git_read: None, git_local: None, git_local_review: None, version_allocation_source: None, version_enrollment: version_enrollment::State::new(), #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] version_reserve: version_reserve::State::new(), session_owner_reason: None, context: None, slot: None, records: Vec::new(), assignments: Vec::new(), quit: None,
         quit_accepted: false, quit_cleanup_end: None, github: ConnectionState::new(), gh_auth: None, evidence: EvidenceRegistry::new(), images: images::Registry::new(), installation: installation::Registry::new(),
-        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         vault: None,
         #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "custom-protocol", not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         first_origin: None }

@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import stat
+import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -686,7 +687,8 @@ class AndroidBuildFiles:
         operation.owner()
         self.operation, self.guard, self.source = operation, operation.guard, operation.source
         self.root = operation.root
-        self.pid, self.thread, self.uid = os.getpid(), threading.current_thread(), os.geteuid()
+        self.pid, self.thread = os.getpid(), threading.current_thread()
+        self.uid = 0 if sys.platform == "win32" else os.geteuid()
         self.namespace: _StoreNamespace | None = None
         self._namespace_owner: _StoreNamespace | None = None
         self.artifact: OriginalAndroidArtifact | None = None
@@ -719,7 +721,7 @@ class AndroidBuildFiles:
         operation = self.operation
         if (type(operation) is not AndroidBuildOperation or operation.files is not self
                 or self.pid != os.getpid() or self.thread is not threading.current_thread()
-                or self.uid != os.geteuid() or operation.guard is not self.guard
+                or self.uid != (0 if sys.platform == "win32" else os.geteuid()) or operation.guard is not self.guard
                 or operation.source is not self.source or operation.root != self.root
                 or self.source.operation is not operation or self.source.guard is not self.guard):
             raise AndroidFileError("project-admission-refused")
@@ -840,6 +842,8 @@ class AndroidBuildFiles:
     def _open(self, slot: _FD, name: str, flags: int, parent: int) -> int:
         self._known_number(parent)
         try:
+            if sys.platform == "win32":
+                return slot.open(name, flags | getattr(os, "O_BINARY", 0), dir_fd=parent)
             return slot.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         finally:
             if slot.number is not None:

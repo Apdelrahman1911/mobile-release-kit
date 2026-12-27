@@ -287,7 +287,7 @@ fn counter_overflow_or_poison_still_reaches_original_inbox_stop_and_close() {
         let scope = Arc::new(requests::NativeScope {
             project_id: Id::parse(&"a".repeat(32)).unwrap(),
             runtime_id: "project-1".into(),
-            root: "/inert/no-git".into(),
+            root: crate::test_absolute_path!("/inert/no-git").into(),
             device: 1,
             inode: 2,
             registration: 1,

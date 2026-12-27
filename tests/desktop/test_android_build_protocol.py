@@ -62,6 +62,36 @@ def linux_signed_request_data(*, firebase=False):
     return value
 
 
+def windows_request_data():
+    identity = {"device": "1", "inode": "2", "mode": stat.S_IFDIR | 0o700, "uid": 0, "gid": 0}
+    value = request_data()
+    value["native"] = {
+        "profile": wire.WINDOWS_PROFILE,
+        "projectRoot": r"C:\PRIVATE_PROJECT",
+        "cwd": r"C:\PRIVATE_CWD",
+        "rootIdentity": dict(identity),
+        "toolchain": {
+            "schemaVersion": 1,
+            "profile": wire.WINDOWS_TOOLCHAIN_PROFILE,
+            "root": r"C:\PRIVATE_TOOLCHAIN\inert-data",
+            "rootIdentity": dict(identity),
+            "inventorySha256": "e" * 64,
+        },
+    }
+    return value
+
+
+def windows_signed_request_data(*, firebase=False):
+    value = windows_request_data()
+    value["context"].update(operation="android-build-sign", signing={
+        "mode": "local-upload-key", "assignments": [
+            {"kind": kind, "recordId": letter * 32, "recordRevision": 1, "contextRevision": 2}
+            for kind, letter in (("android-keystore", "a"),) + ((("android-firebase", "b"),) if firebase else ())]})
+    value["context"]["artifactValidation"] = {"mode": "upload-signature", "uploadCertificateSha256": "ab" * 32}
+    value["native"]["signingContext"] = copy.deepcopy(value["context"]["savedConfig"])
+    return value
+
+
 def selection():
     return {"module": ":app", "variant": "release", "applicationId": "org.example.app", "task": ":app:bundleRelease"}
 
@@ -152,7 +182,7 @@ class AndroidBuildProtocolTests(unittest.TestCase):
             wire.parse_request(encoded({**request_data(), "protocol": "mrk-android-build/2"}))
 
     def test_signed_request_is_closed_across_supported_profiles_and_not_an_unsigned_context_extension(self):
-        for builder in (signed_request_data, linux_signed_request_data):
+        for builder in (signed_request_data, linux_signed_request_data, windows_signed_request_data):
             for firebase in (False, True):
                 data = builder(firebase=firebase)
                 self.assertTrue(wire.is_signed(wire.parse_request(encoded(data)).context))
@@ -739,3 +769,151 @@ class MacAndroidBuildContractTests(unittest.TestCase):
                        {"toolchainProfile": "android-registered-macos-x86_64-v1"}):
             with self.subTest(change=change), self.assertRaises(wire.ProtocolError):
                 wire.validate_result({**value, **change})
+
+
+class WindowsAndroidBuildContractTests(unittest.TestCase):
+    """Closed Windows x86_64 wire contract regressions; predicate DATA only."""
+
+    def test_windows_unsigned_and_signed_requests_and_terminals_validate(self):
+        self.assertEqual(wire.PROFILES[wire.WINDOWS_PROFILE], ("windows", "x86_64"))
+        unsigned = wire.parse_request(encoded(windows_request_data()))
+        self.assertEqual(unsigned.native["profile"], wire.WINDOWS_PROFILE)
+        self.assertEqual(unsigned.native["toolchain"]["profile"], wire.WINDOWS_TOOLCHAIN_PROFILE)
+        unsigned_terminal = complete(unsigned)
+        self.assertEqual(unsigned_terminal["result"]["schemaVersion"], 1)
+        self.assertEqual(unsigned_terminal["result"]["toolchainProfile"], wire.WINDOWS_TOOLCHAIN_PROFILE)
+        self.assertNotIn("toolchainSelection", unsigned_terminal["result"])
+        self.assertNotIn("signing", unsigned_terminal["result"])
+        wire.validate_terminal(unsigned_terminal, unsigned)
+
+        for firebase in (False, True):
+            with self.subTest(firebase=firebase):
+                signed = wire.parse_request(encoded(windows_signed_request_data(firebase=firebase)))
+                self.assertTrue(wire.is_signed(signed.context))
+                rows = [("android.aab.structure", Status.PASS), ("android.aab.manifest", Status.PASS),
+                        ("android.aab.signature", Status.PASS), ("android.aab.signer", Status.PASS)]
+                terminal = complete(signed, report(rows))
+                terminal["lifetime"].update(commands=6, buildInputsClosed=True, materialRetired=True)
+                self.assertEqual(terminal["result"]["schemaVersion"], 1)
+                self.assertEqual(terminal["result"]["toolchainProfile"], wire.WINDOWS_TOOLCHAIN_PROFILE)
+                self.assertEqual(terminal["result"]["signing"], "local-upload-key")
+                self.assertNotIn("toolchainSelection", terminal["result"])
+                wire.validate_terminal(terminal, signed)
+                self.assertEqual(terminal["result"]["assurances"]["toolkitSigning"], "local-upload-key-verified")
+                self.assertEqual(terminal["result"]["assurances"]["signer"], "matches-saved-upload-certificate")
+                stream = wire.AndroidBuildFrames(signed)
+                stream.response("accepted", {"schemaVersion": 1, "context": signed.context})
+                for stage in wire.SIGNED_STAGES:
+                    stream.response("progress", {"schemaVersion": 1, "stage": stage})
+                stream.response("terminal", terminal)
+                self.assertEqual(stream._frames, 10)
+
+    def test_windows_path_validation_refuses_unc_device_ads_traversal_dos_names_and_slashes(self):
+        for valid in ("C:\\", r"D:\a\project", r"c:\Users\runner\My Project\app"):
+            data = windows_request_data()
+            data["native"]["projectRoot"] = valid
+            self.assertEqual(wire.parse_request(encoded(data)).native["projectRoot"], valid)
+
+        bad_paths = (
+            r"\\server\share",
+            r"\\server\share\proj",
+            r"\\?\C:\foo",
+            r"\\.\C:\foo",
+            r"\\?\UNC\server\share",
+            r"C:\foo:bar",
+            r"C:\foo:stream:$DATA",
+            r"C:\dir\file.txt:zone",
+            r"C:\a\..\b",
+            r"C:\a\.\b",
+            r"C:\..",
+            r"C:\a\b.",
+            r"C:\a\b ",
+            r"C:\foo.\bar",
+            r"C:\foo \bar",
+            "C:/foo",
+            r"C:\foo/bar",
+            "/PRIVATE_PROJECT",
+            r"C:\foo\\bar",
+            "C:\\foo\\",
+            "C:\\\\",
+            "C:\\foo\x00bar",
+            "C:\\foo\nbar",
+            "C:\\foo\x7fbar",
+            r"C:\foo<bar",
+            r"C:\foo>bar",
+            'C:\\foo"bar',
+            r"C:\foo|bar",
+            r"C:\foo?bar",
+            r"C:\foo*bar",
+            r"C:\CON\app",
+            r"C:\con",
+            r"C:\PRN\app",
+            r"C:\AUX.txt",
+            r"C:\nul.json",
+            r"C:\com1\app",
+            r"C:\COM9.log",
+            r"C:\lpt1",
+            r"C:\LPT9.txt",
+            r"C:\CON .txt",
+            r"1:\foo",
+            "Ä:\\foo",
+            r"foo\bar",
+            "",
+            "C:",
+            "C:\\" + "a" * 4096,
+        )
+        for field in ("projectRoot", "cwd", "toolchain"):
+            for bad in bad_paths:
+                data = windows_request_data()
+                if field == "toolchain":
+                    data["native"]["toolchain"]["root"] = bad
+                else:
+                    data["native"][field] = bad
+                with self.subTest(field=field, bad=bad), self.assertRaises(wire.ProtocolError):
+                    wire.parse_request(encoded(data))
+
+    def test_windows_rejects_cross_profile_contamination_and_candidate_operation(self):
+        request = wire.parse_request(encoded(windows_signed_request_data()))
+        rows = [("android.aab.structure", Status.PASS), ("android.aab.manifest", Status.PASS),
+                ("android.aab.signature", Status.PASS), ("android.aab.signer", Status.PASS)]
+        terminal = complete(request, report(rows))
+        terminal["lifetime"].update(commands=6, buildInputsClosed=True, materialRetired=True)
+
+        # Windows cannot import Linux or macOS toolchain profiles or macOS selection.
+        for bad_tc in (wire.TOOLCHAIN_PROFILE, wire.MAC_TOOLCHAIN_PROFILE, wire.MAC_X64_TOOLCHAIN_PROFILE):
+            data = windows_request_data()
+            data["native"]["toolchain"]["profile"] = bad_tc
+            with self.subTest(bad_tc=bad_tc), self.assertRaises(wire.ProtocolError):
+                wire.parse_request(encoded(data))
+            bad_term = copy.deepcopy(terminal)
+            bad_term["result"]["toolchainProfile"] = bad_tc
+            with self.subTest(term_tc=bad_tc), self.assertRaises(wire.ProtocolError):
+                wire.validate_terminal(bad_term, request)
+
+        with_selection = windows_request_data()
+        with_selection["native"]["toolchain"]["selection"] = MacAndroidBuildContractTests.selected()
+        with self.assertRaises(wire.ProtocolError):
+            wire.parse_request(encoded(with_selection))
+
+        # Windows result cannot carry schemaVersion 2 or toolchainSelection.
+        for change in ({"schemaVersion": 2}, {"toolchainSelection": MacAndroidBuildContractTests.selected()}):
+            with self.subTest(change=change), self.assertRaises(wire.ProtocolError):
+                wire.validate_result({**terminal["result"], **change})
+
+        # Linux/macOS requests cannot import Windows toolchain profile.
+        linux_req = wire.parse_request(encoded(request_data()))
+        win_unsigned = complete(wire.parse_request(encoded(windows_request_data())))
+        with self.assertRaises(wire.ProtocolError):
+            wire.validate_terminal(win_unsigned, linux_req)
+
+        # Candidate creation remains macOS-only and is refused on Windows.
+        candidate = windows_signed_request_data()
+        candidate["protocol"] = wire.CANDIDATE_PROTOCOL
+        candidate["operationId"] = "a" * 12 + "4" + "a" * 3 + "8" + "a" * 15
+        candidate["context"].update(operation="android-candidate-inputs", action="create")
+        candidate["native"]["candidateHistory"] = {
+            "home": "/PRIVATE_HOME", "leaseFd": 3, "nonce": "c" * 32,
+            "clock": {"workEndNs": "1000", "hardEndNs": "2000"},
+        }
+        with self.assertRaises(wire.ProtocolError):
+            wire.parse_request(encoded(candidate))

@@ -9,11 +9,11 @@ pub(crate) use fetch::GitLocalFetchHold;
 #[path="supervisor_git_push.rs"]
 mod push;
 pub(crate) use push::GitLocalPushHold;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::git_local_state::{Completion,Original};
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::application_state_store::{NativeUse,StateError,Cleanup,Effect,Durability};
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="supervisor_git_local_jobs.rs"]
 mod jobs;
 
@@ -158,7 +158,7 @@ impl GitLocalPublication {
 /// Created only from management_ready + the SAME actual Resources after the
 /// process/source/native/driver/watchdog and prior state jobs returned. Final
 /// journal CAS and NativeUse-retire are later distinct jobs, not this witness.
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) struct GitLocalNativeJoined {
     native_use:Arc<NativeUse>,original:Arc<Original>,completion:Completion,
     switch_final:Option<crate::git_switch_protocol::FinalData>,
@@ -168,7 +168,7 @@ pub(crate) struct GitLocalNativeJoined {
     push_final:Option<crate::git_push_state::FinalData>,
     upstream_final:Option<crate::git_upstream_protocol::FinalData>,
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl GitLocalNativeJoined {
     pub(crate) fn matches(&self,native_use:&Arc<NativeUse>,original:&Arc<Original>)->bool {
         Arc::ptr_eq(&self.native_use,native_use)&&Arc::ptr_eq(&self.original,original)
@@ -288,7 +288,7 @@ fn host_error(error:crate::service_protocol::Error)->BridgeError {
         Error::Conflict=>BridgeError::new("git_stale_observation","The original project state changed."),
         _=>BridgeError::unavailable("The private local Git operation state is unavailable.")}
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn state_error(error:StateError)->BridgeError {
     if error.effect==Effect::Unknown || error.durability==Durability::Unknown || error.cleanup==Cleanup::Unknown {
         BridgeError::cleanup_unknown()
@@ -320,7 +320,7 @@ impl Invocation {
         self.request.lock().map_err(|_|BridgeError::cleanup_unknown())?.clone().ok_or_else(BridgeError::cleanup_unknown)
     }
     pub(super) fn unknown(&self) {*lock(&self.receipt)=GitLocalReceipt::RetainedUnknown;
-        #[cfg(any(target_os="linux",target_os="macos"))] self.gate.agent_retired(&GitLocalReceipt::RetainedUnknown);}
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] self.gate.agent_retired(&GitLocalReceipt::RetainedUnknown);}
     pub(super) fn retire(&self,outcome:Result<(),BridgeError>,was_unknown:bool) {
         #[cfg(all(test, debug_assertions, feature="desktop-shell", feature="custom-protocol", feature="macos-installed-observation",
     not(feature="development-runtime"), not(feature="ubuntu-runtime-publisher"), not(feature="macos-installed-installer"),
@@ -329,7 +329,7 @@ impl Invocation {
         let mut receipt=lock(&self.receipt);
         if was_unknown || !matches!(*receipt,GitLocalReceipt::Pending)
             || outcome.as_ref().is_err_and(|e|e.code=="cleanup_unknown") {*receipt=GitLocalReceipt::RetainedUnknown;drop(receipt);
-            #[cfg(any(target_os="linux",target_os="macos"))] self.gate.agent_retired(&GitLocalReceipt::RetainedUnknown);return}
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] self.gate.agent_retired(&GitLocalReceipt::RetainedUnknown);return}
         let reply=self.child_reply.lock().ok().and_then(|s|s.clone());
         if self.action.kind()==wire::Kind::Fetch {
             let control=reply.as_ref().and_then(|v|v.fetch_control.clone()).or_else(||
@@ -358,7 +358,7 @@ impl Invocation {
         #[cfg(all(test, debug_assertions, feature="desktop-shell", feature="custom-protocol", feature="macos-installed-observation", not(feature="development-runtime"), not(feature="ubuntu-runtime-publisher"), not(feature="macos-installed-installer"), target_os="macos", target_pointer_width="64", any(target_arch="aarch64", target_arch="x86_64")))]
         if let Some(c)=self.observation.get(){match self.request(){Ok(r)=>c.retired(&r,&receipt),Err(_)=>c.fail()}}
 
-        #[cfg(any(target_os="linux",target_os="macos"))] self.gate.agent_retired(&receipt);
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] self.gate.agent_retired(&receipt);
     }
     #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
     pub(super) fn inspect(&self,runtime:&RuntimeConfig,owner:&Owner,preparing:Option<&crate::git_local_state::Ack>)
@@ -554,11 +554,11 @@ impl Invocation {
         if !terminal.child_declared_settled() {return Err(BridgeError::cleanup_unknown())}
         if terminal.publication!=wire::Publication::NotReported {
             let candidate=candidate.ok_or_else(BridgeError::cleanup_unknown)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let revision=r.git_local.as_ref().ok_or_else(BridgeError::cleanup_unknown)?
                 .jobs.as_ref().ok_or_else(BridgeError::cleanup_unknown)?.candidate_ack()?
                 .ok_or_else(BridgeError::cleanup_unknown)?.revision.0;
-            #[cfg(not(any(target_os="linux",target_os="macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             let revision=0;
             if !self.ack_returned.load(Ordering::SeqCst)
                 || revision!=request.binding.as_ref().ok_or_else(BridgeError::cleanup_unknown)?.journal_revision+1 {
@@ -586,7 +586,7 @@ impl Invocation {
 /// Fixed Resources facet, installed at the original Supervisor admission. The
 /// one candidate channel has no public producer and no generic command role.
 pub(super) struct LocalResources {
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     jobs:Option<jobs::Jobs>,
     candidate_receive:Option<oneshot::Receiver<Arc<wire::Candidate>>>,
     ack_send:Option<oneshot::Sender<Result<Vec<u8>,BridgeError>>>,
@@ -594,31 +594,31 @@ pub(super) struct LocalResources {
 }
 impl LocalResources {
     pub(super) fn new(_phase:wire::Phase)->Self {Self {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         jobs:(_phase==wire::Phase::Apply).then(jobs::Jobs::new),
         candidate_receive:None,ack_send:None,finalizing:false,finalized:false}}
     pub(super) fn complete(&self)->bool {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {self.finalized && self.jobs.as_ref().is_none_or(jobs::Jobs::complete)}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {false}
     }
     pub(super) fn jobs_settled(&self)->bool {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {self.jobs.as_ref().is_none_or(jobs::Jobs::all_returned)}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {false}
     }
     pub(super) fn candidate_pending(&self)->bool {self.candidate_receive.is_some()}
     pub(super) async fn receive_candidate(&mut self)->Result<Arc<wire::Candidate>,oneshot::error::RecvError> {
         match self.candidate_receive.as_mut() {Some(receiver)=>receiver.await,None=>pending().await}
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn preparing(&self)->Result<Option<Arc<crate::git_local_state::Ack>>,BridgeError> {
         self.jobs.as_ref().map(jobs::Jobs::preparing).transpose()
     }
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(super) async fn startup(r:&mut Resources,inner:&Inner,owner:&Arc<Owner>)->Result<(),BridgeError> {
     #[cfg(all(test, debug_assertions, feature="desktop-shell", feature="custom-protocol", feature="macos-installed-observation",
     not(feature="development-runtime"), not(feature="ubuntu-runtime-publisher"), not(feature="macos-installed-installer"),
@@ -630,7 +630,7 @@ pub(super) async fn startup(r:&mut Resources,inner:&Inner,owner:&Arc<Owner>)->Re
     installed_control_mark(owner,crate::service_git_requests::installed_progress::Control::StartupReturnedOk);
     Ok(())
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(super) async fn candidate_returned(r:&mut Resources,inner:&Inner,owner:&Arc<Owner>,candidate:Result<Arc<wire::Candidate>,oneshot::error::RecvError>) {
     let Some(local)=r.git_local.as_mut() else {owner.unknown(inner);return};
     #[cfg(all(test, debug_assertions, feature="desktop-shell", feature="custom-protocol", feature="macos-installed-observation", not(feature="development-runtime"), not(feature="ubuntu-runtime-publisher"), not(feature="macos-installed-installer"), target_os="macos", target_pointer_width="64", any(target_arch="aarch64", target_arch="x86_64")))]
@@ -668,7 +668,7 @@ pub(super) async fn candidate_returned(r:&mut Resources,inner:&Inner,owner:&Arc<
 
 /// Called by the EXISTING management observer only AFTER it consumed both
 /// original driver/watchdog returns, before Owner::retire releases any debit.
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(super) async fn finalize(inner:&Inner,owner:&Arc<Owner>)->bool {
     #[cfg(all(test, debug_assertions, feature="desktop-shell", feature="custom-protocol", feature="macos-installed-observation",
     not(feature="development-runtime"), not(feature="ubuntu-runtime-publisher"), not(feature="macos-installed-installer"),
@@ -757,7 +757,7 @@ pub(super) async fn finalize(inner:&Inner,owner:&Arc<Owner>)->bool {
     local.finalized=true;true
 }
 
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn native_settled(r:&Resources)->bool {
     #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
     {
@@ -772,15 +772,15 @@ fn native_settled(r:&Resources)->bool {
     #[cfg(not(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
     {let _=r;false}
 }
-#[cfg(not(any(target_os="linux",target_os="macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(super) async fn startup(_: &mut Resources,_: &Inner,_: &Arc<Owner>)->Result<(),BridgeError> {
     Err(BridgeError::unavailable("The original local Git writer is unavailable."))
 }
-#[cfg(not(any(target_os="linux",target_os="macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(super) async fn candidate_returned(_: &mut Resources,inner:&Inner,owner:&Arc<Owner>,_:Result<Arc<wire::Candidate>,oneshot::error::RecvError>) {
     owner.unknown(inner);
 }
-#[cfg(not(any(target_os="linux",target_os="macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(super) async fn finalize(_: &Inner,_: &Arc<Owner>)->bool {false}
 #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
 fn observe_source_failure(owner:&Owner,first:Option<(mrk_macos_installed_native::vault_filesystem::Failure,Instant)>) {

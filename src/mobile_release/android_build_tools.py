@@ -150,6 +150,9 @@ def _binding(value: object) -> _Binding:
             "android-registered-macos-arm64-v1", "android-registered-macos-x86_64-v1"):
         from .android_build_tools_macos import binding
         return binding(value)
+    if type(value) is dict and value.get("profile") == "android-local-windows-msvc-x86_64-v1":
+        from .android_build_tools_windows import binding
+        return binding(value)
     value = _keys(value, {"schemaVersion", "profile", "root", "rootIdentity", "inventorySha256"})
     _need(type(value["schemaVersion"]) is int and value["schemaVersion"] == 1
           and value["profile"] == PROFILE and _text(value["inventorySha256"], _SHA))
@@ -356,14 +359,21 @@ def _properties(raw: bytes) -> dict[str, str]:
     return result
 
 
-def _fixed_properties(root: str, java_home: str = "jdk") -> tuple[tuple[str, str], ...]:
-    return (("org.gradle.java.home", f"{root}/{java_home}"),
-            ("org.gradle.java.installations.paths", f"{root}/{java_home}"),
+def _fixed_properties(root: str, java_home: str = "jdk", *, windows: bool = False) -> tuple[tuple[str, str], ...]:
+    if windows:
+        from .android_build_tools_windows import AAPT2_PATH as WIN_AAPT2_PATH, win_join
+        jdk = win_join(root, java_home)
+        aapt2 = win_join(root, WIN_AAPT2_PATH)
+    else:
+        jdk = f"{root}/{java_home}"
+        aapt2 = f"{root}/{AAPT2_PATH}"
+    return (("org.gradle.java.home", jdk),
+            ("org.gradle.java.installations.paths", jdk),
             ("org.gradle.java.installations.fromEnv", ""),
             ("org.gradle.java.installations.auto-detect", "false"),
             ("org.gradle.java.installations.auto-download", "false"),
             ("android.builder.sdkDownload", "false"),
-            ("android.aapt2FromMavenOverride", f"{root}/{AAPT2_PATH}"),
+            ("android.aapt2FromMavenOverride", aapt2),
             ("kotlin.compiler.execution.strategy", "in-process"),
             ("kotlin.daemon.enabled", "false"))
 
@@ -392,17 +402,19 @@ def _selection_data(data: object, profile: _Profile, *, root_module: bool) -> tu
                                 "zipStoreBase", "zipStorePath", "networkTimeout", "validateDistributionUrl"})
           and wrapper.get("distributionUrl") == profile.distribution_url
           and wrapper.get("distributionSha256Sum") == profile.distribution_sha256)
+    windows = profile.binding.profile == "android-local-windows-msvc-x86_64-v1"
+    expected_sdk = f"{profile.binding.root}\\sdk" if windows else f"{profile.binding.root}/sdk"
     local = {} if data["local_properties"] is None else _properties(data["local_properties"])
     for key, value in local.items():
         target = key.casefold().removeprefix("systemprop.")
         _need(target not in {"android.aapt2frommavenoverride", "android.aapt2version", "android.aapt2platform"}
               and not _native_selection_property(key))
         if key == "sdk.dir":
-            _need(value == f"{profile.binding.root}/sdk")
+            _need(value == expected_sdk)
         else:
             _need(not key.casefold().startswith(("sdk.", "ndk.", "cmake."))
                   and key.casefold() not in {"android.dir", "flutter.sdk", "dart.sdk"})
-    fixed = dict(_fixed_properties(profile.binding.root, profile.java_home))
+    fixed = dict(_fixed_properties(profile.binding.root, profile.java_home, windows=windows))
     fixed.update({"org.gradle.daemon": "false", "org.gradle.vfs.watch": "false",
                   "org.gradle.parallel": "false", "org.gradle.workers.max": str(WORKERS)})
     forbidden = {"org.gradle.jvmargs", "gradle.user.home", "org.gradle.user.home", "kotlin.daemon.jvmargs",
@@ -576,9 +588,13 @@ class AndroidValidationTools:
         self._final_hash_claimed = False
         self._first_error: BaseException | None = None
         self._mac = None
+        self._windows = None
         if self.binding.profile in ("android-registered-macos-arm64-v1", "android-registered-macos-x86_64-v1"):
             from .android_build_tools_macos import MacAdmission
             self._mac = MacAdmission(self)
+        elif self.binding.profile == "android-local-windows-msvc-x86_64-v1":
+            from .android_build_tools_windows import WindowsAdmission
+            self._windows = WindowsAdmission(self)
 
     def _owner(self, *, active: bool = True) -> None:
         operation = self.operation
@@ -679,13 +695,14 @@ class AndroidValidationTools:
         return before
 
     def _new_slot(self) -> _FD:
-        self._charge("tool-descriptor-slots", 1, MAX_DESCRIPTORS if self._mac is None else self._mac.record_limit)
-        if self._mac is not None:
-            _need(self._mac.live_count() < self._mac.live_limit, "input-limit")
+        platform_owner = self._mac if self._mac is not None else self._windows
+        self._charge("tool-descriptor-slots", 1, MAX_DESCRIPTORS if platform_owner is None else platform_owner.record_limit)
+        if platform_owner is not None:
+            _need(platform_owner.live_count() < platform_owner.live_limit, "input-limit")
         slot = _FD(self.guard)
         self.slots.append(slot)
-        if self._mac is not None:
-            self._mac.live_slots.add(slot)  # Prearm before the original open.
+        if platform_owner is not None:
+            platform_owner.live_slots.add(slot)  # Prearm before the original open.
         return slot
 
     def _open_record(self, parent: int, name: str, *, directory: bool, stable_contents: bool = True,
@@ -784,6 +801,9 @@ class AndroidValidationTools:
             if self._mac is not None:
                 self._mac.acquire()
                 return
+            if self._windows is not None:
+                self._windows.acquire()
+                return
             self._platform()
             self._charge("tool-descriptor-slots", len(Path(self.binding.root).parts), MAX_DESCRIPTORS)
             self.ancestry = _Ancestry(self)
@@ -857,6 +877,9 @@ class AndroidValidationTools:
         if self._mac is not None:
             self._mac.check_metadata()
             return
+        if self._windows is not None:
+            self._windows.check_metadata()
+            return
         self._point()
         _need(self._credentials is not None and (os.getresuid(), os.getresgid()) == self._credentials)
         _need(self.ancestry is not None and self.profile is not None and self.manifest is not None)
@@ -907,8 +930,10 @@ class AndroidValidationTools:
             self.check()
             _need(self.profile is not None)
             files = {item.path: item for item in self.profile.files}
+            suffix = ".exe" if self._windows is not None else ""
             _need(all(path in files and files[path].size > 0 and bool(files[path].mode & 0o111)
-                      for path in (f"{self.profile.java_home}/bin/jarsigner", f"{self.profile.java_home}/bin/keytool")))
+                      for path in (f"{self.profile.java_home}/bin/jarsigner{suffix}",
+                                   f"{self.profile.java_home}/bin/keytool{suffix}")))
             self._signature_ready = True
         except BaseException as error:
             self._raise(error)
@@ -938,6 +963,8 @@ class AndroidValidationTools:
         _need(not _inspection_operation(self.operation), "toolchain-unavailable")
         work = self._work(work_path)
         _need(type(task) is str and task == self.task)
+        if self._windows is not None:
+            return self._windows.gradle_command(task, work)
         jvm = shlex.join(_jvm_arguments(work))
         _need(self.profile is not None)
         controls = tuple(argument for key, value in _fixed_properties(self.binding.root, self.profile.java_home)
@@ -951,6 +978,8 @@ class AndroidValidationTools:
     def command_environment(self, work_path: Path, bound_release: ReleaseVersion) -> dict[str, str]:
         work = self._work(work_path)
         _need(type(bound_release) is ReleaseVersion and bound_release is self.release)
+        if self._windows is not None:
+            return self._windows.command_environment(work, bound_release)
         root = self.binding.root
         _need(self.profile is not None)
         java_home = f"{root}/{self.profile.java_home}"
@@ -986,12 +1015,18 @@ class AndroidValidationTools:
         work = self._work(self.files.work_path)
         return work, expected
 
+    def _tool_path(self, relative: str) -> str:
+        if self._windows is not None:
+            from .android_build_tools_windows import win_join
+            return win_join(self.binding.root, relative)
+        return f"{self.binding.root}/{relative}"
+
     def bundletool_command(self, snapshot_path: Path) -> tuple[str, ...]:
         work, expected = self._inspection_input(snapshot_path)
         _need(self.profile is not None)
         roles = dict(self.profile.roles)
-        return (f"{self.binding.root}/{roles['java']}", *_jvm_arguments(work, bundletool=True), "-jar",
-                f"{self.binding.root}/{roles['bundletool']}", "dump", "manifest", f"--bundle={expected}", "--module=base")
+        return (self._tool_path(roles["java"]), *_jvm_arguments(work, bundletool=True), "-jar",
+                self._tool_path(roles["bundletool"]), "dump", "manifest", f"--bundle={expected}", "--module=base")
 
     def _signing_inputs(self):
         self._owner()
@@ -1002,12 +1037,13 @@ class AndroidValidationTools:
               and self.inputs.check_signer and self._signature_claimed and self._signature_ready)
         work = self._work(self.files.work_path)
         keystore, _, alias, _ = signing.command_inputs()
-        _need(self.profile is not None and self._mac is not None)
+        _need(self.profile is not None)
         return work, keystore, alias
 
     def keystore_input_command(self) -> tuple[str, ...]:
         work, keystore, alias = self._signing_inputs()
-        return (f"{self.binding.root}/{self.profile.java_home}/bin/keytool",
+        suffix = ".exe" if self._windows is not None else ""
+        return (self._tool_path(f"{self.profile.java_home}/bin/keytool{suffix}"),
                 *("-J" + option for option in _jvm_arguments(work, bundletool=True)), "-J-Duser.timezone=UTC",
                 "-list", "-v", "-keystore", str(keystore), "-alias", alias,
                 "-storepass:env", "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD",
@@ -1018,7 +1054,8 @@ class AndroidValidationTools:
         work, keystore, alias = self._signing_inputs()
         _need(type(candidate) is AndroidSigningCandidate and self.files.signing_candidate is candidate
               and candidate.files is self.files and candidate._native and candidate.integrity_checked)
-        return (f"{self.binding.root}/{self.profile.java_home}/bin/jarsigner",
+        suffix = ".exe" if self._windows is not None else ""
+        return (self._tool_path(f"{self.profile.java_home}/bin/jarsigner{suffix}"),
                 *("-J" + option for option in _jvm_arguments(work, bundletool=True)),
                 "-keystore", str(keystore), "-storepass:env", "MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD",
                 "-keypass:env", "MOBILE_RELEASE_ANDROID_KEY_PASSWORD", str(candidate.native_path()), alias)
@@ -1029,7 +1066,8 @@ class AndroidValidationTools:
               and self._signature_claimed and self._signature_ready, "toolchain-unavailable")
         work, expected = self._inspection_input(snapshot_path)
         _need(self.profile is not None)
-        return (f"{self.binding.root}/{self.profile.java_home}/bin/jarsigner",
+        suffix = ".exe" if self._windows is not None else ""
+        return (self._tool_path(f"{self.profile.java_home}/bin/jarsigner{suffix}"),
                 *("-J" + option for option in _jvm_arguments(work, bundletool=True)),
                 "-verify", "-strict", str(expected))
 
@@ -1039,7 +1077,8 @@ class AndroidValidationTools:
               and self._signature_claimed and self._signature_ready, "toolchain-unavailable")
         work, expected = self._inspection_input(snapshot_path)
         _need(self.profile is not None)
-        return (f"{self.binding.root}/{self.profile.java_home}/bin/keytool",
+        suffix = ".exe" if self._windows is not None else ""
+        return (self._tool_path(f"{self.profile.java_home}/bin/keytool{suffix}"),
                 *("-J" + option for option in _jvm_arguments(work, bundletool=True)),
                 "-printcert", "-jarfile", str(expected))
 
@@ -1062,6 +1101,8 @@ class AndroidValidationTools:
                     self._check_metadata()
                     if self._mac is not None:
                         self._mac.final_hash()
+                    elif self._windows is not None:
+                        self._windows.final_hash()
                     else:
                         _need(not self._final_hash_claimed and self.manifest is not None)
                         self._final_hash_claimed = True

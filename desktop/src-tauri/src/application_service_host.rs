@@ -283,7 +283,7 @@ impl ApplicationHost {
             || registered_roots.len() > p::PROJECT_LIMIT { return Err(Error::InvalidRequest); }
         if state.native_location.as_ref().is_some_and(|original| original != app_data) { return Err(Error::Conflict); }
         for root in registered_roots {
-            let (_, inode) = root.identity.posix().map_err(source_error)?.service_identity();
+            let (_, inode) = root.identity.service_identity();
             if !ordinary_absolute(&root.path) || inode == 0 { return Err(Error::InvalidRequest); }
             if overlap(&root.path, app_data) { return Err(Error::Conflict); }
         }
@@ -300,7 +300,7 @@ impl ApplicationHost {
         // already have appeared below a newly selected project.
         if state.phase == Phase::Starting { return Err(Error::Busy); }
         let root = proof.path();
-        let (device, inode) = proof.identity().posix().map_err(source_error)?.service_identity();
+        let (device, inode) = proof.identity().service_identity();
         if !ordinary_absolute(root) || inode == 0 { return Err(Error::InvalidRequest); }
         if state.native_location.as_ref().is_some_and(|location| overlap(root, location)) { return Err(Error::Conflict); }
         if let Some(store) = state.store.clone() {
@@ -402,7 +402,7 @@ impl ApplicationHost {
         let location = state.native_location.as_ref().ok_or(Error::Unavailable)?;
         if overlap(&original.canonical_root, location) { return Err(Error::Conflict); }
         if !state.native_roots.iter().any(|root| root.path == original.canonical_root
-            && root.identity.posix().is_ok_and(|id| id.service_identity() == (original.device, original.inode))) {
+            && root.identity.service_identity() == (original.device, original.inode)) {
             return Err(Error::Conflict);
         }
         let now = Instant::now();
@@ -486,8 +486,7 @@ impl ApplicationHost {
             let (parent, existing) = exclusion.store_expectation(app_data, &roots).map_err(source_error)?;
             let metadata = |(device, inode, mode, uid, gid)| ApplicationDirectoryIdentity { device, inode, mode, uid, gid };
             let expected = (metadata(parent), existing.map(metadata));
-            let excluded_projects: Vec<_> = roots.iter().map(|root| root.identity.posix()
-                .map(|id| id.service_identity()).map_err(source_error)).collect::<Result<_, _>>()?;
+            let excluded_projects: Vec<_> = roots.iter().map(|root| root.identity.service_identity()).collect();
             if originals.store.is_none() {
                 let store = match PrivateStateDirectory::open_after_exclusion(app_data, &excluded_projects, expected, ticket.deadline()) {
                     Ok(store) => Arc::new(store),
@@ -808,15 +807,41 @@ impl ApplicationHost {
 
 fn ordinary_absolute(path: &Path) -> bool {
     let Some(text) = path.to_str() else { return false; };
-    path.is_absolute() && text.len() <= 4096 && !text.contains('\0') && !text.contains("//")
-        && !text.split('/').any(|part| part == "." || part == "..")
-        && path.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+    #[cfg(target_os = "windows")]
+    {
+        let bytes = text.as_bytes();
+        if text.len() > 4096 || bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'\\' {
+            return false;
+        }
+        if text.contains('\0') || text.contains('/') || text.contains("\\\\") || text[2..].contains(':') {
+            return false;
+        }
+        let rest = &text[3..];
+        if !rest.is_empty() && rest.split('\\').any(|part| part.is_empty() || part == "." || part == "..") {
+            return false;
+        }
+        path.components().all(|part| matches!(part, Component::Prefix(_) | Component::RootDir | Component::Normal(_)))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        path.is_absolute() && text.len() <= 4096 && !text.contains('\0') && !text.contains("//")
+            && !text.split('/').any(|part| part == "." || part == "..")
+            && path.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+    }
 }
 fn overlap(one: &Path, other: &Path) -> bool { one.starts_with(other) || other.starts_with(one) }
 fn held_application_root(store: &PrivateStateDirectory) -> Result<RegisteredRoot, StateError> {
     let (path, id) = store.native_application_root()?;
-    Ok(RegisteredRoot { path, identity: asset_source::ProjectIdentity::Posix(asset_source::DirectoryIdentity::vault_original(
-        id.device, id.inode, id.mode, id.uid, id.gid)) })
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    let identity = {
+        let mut file_id = [0u8; 16];
+        file_id[..8].copy_from_slice(&id.inode.to_le_bytes());
+        asset_source::ProjectIdentity::Windows { volume: id.device, file_id }
+    };
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+    let identity = asset_source::ProjectIdentity::Posix(asset_source::DirectoryIdentity::vault_original(
+        id.device, id.inode, id.mode, id.uid, id.gid));
+    Ok(RegisteredRoot { path, identity })
 }
 fn source_error(reason: Reason) -> Error {
     match reason {
@@ -832,7 +857,7 @@ fn remember(failures: &mut Vec<HostFailure>, failure: HostFailure) {
     if !failures.contains(&failure) { failures.push(failure); }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     use crate::{application_service::tests::passive, application_state_store::{Fixture, Namespace, Revision, DIRECTORY}};

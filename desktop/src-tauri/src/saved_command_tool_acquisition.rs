@@ -673,7 +673,7 @@ impl SavedCommandOwner {
         proof: &crate::asset_source::ProjectProbe,
     ) -> Result<(), BridgeError> {
         let current = self.tool_acquisition_native_exclusion_root()?;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(current) = &current {
             if !proof.excludes_application(Some(current)) {
                 return Err(wire::invalid());

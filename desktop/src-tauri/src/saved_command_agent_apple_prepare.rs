@@ -352,8 +352,7 @@ impl SavedCommandOwner {
     }
 }
 
-#[cfg(all(test, any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+#[cfg(all(test, any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 mod tests {
     use super::*;
     use crate::{
@@ -378,7 +377,7 @@ mod tests {
     impl Fixture {
         fn for_mode(mode: apple_wire::Mode) -> Self {
             let owner = SavedCommandOwner::apple_provisioning(RuntimeConfig::packaged(
-                "/never-opened-apple-prepare-runtime".into(),
+                crate::test_absolute_path!("/never-opened-apple-prepare-runtime").into(),
             ));
             let context = Input::census_context(mode);
             let selection = owner.apple_prepare_selection(&context).unwrap();
@@ -396,7 +395,7 @@ mod tests {
             let point = crate::agent_local_checks::SavedPoint {
                 project_id: id('1'),
                 runtime_id: context.project_id.clone(),
-                root: "/never-opened-apple-prepare-project".into(),
+                root: crate::test_absolute_path!("/never-opened-apple-prepare-project").into(),
                 device: 1,
                 inode: 2,
                 revision: 1,

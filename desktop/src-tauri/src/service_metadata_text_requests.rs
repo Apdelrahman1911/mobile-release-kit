@@ -21,9 +21,9 @@ pub(crate) const ROW_BACKING: usize =
 // separately charged by the SAME8 mixed pool. Retained/active/control backing
 // below is never pooled or removed on a returned/unknown worker.
 pub(crate) const ACTIVE_BACKING: usize = 4 * p::TYPED_INPUT_BYTES + 4 * p::READ_BYTES;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 const IPC_CONTROL_BACKING: usize = crate::installed_cli_ipc::METADATA_CONTROL_BACKING;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 const IPC_CONTROL_BACKING: usize = 0; // No installed IPC Endpoint on these targets.
 pub(crate) const DOCUMENT_BACKING: usize = ROW_BACKING + ACTIVE_BACKING + IPC_CONTROL_BACKING;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

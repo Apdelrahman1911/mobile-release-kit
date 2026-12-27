@@ -1192,7 +1192,7 @@ mod tests {
             p::DOCUMENT_BACKING,
             p::REQUEST_LIMIT * p::ROW_BACKING + 128 * 1024
         );
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         assert_eq!(crate::installed_cli_ipc::CLIENTS, 8);
     }
 }

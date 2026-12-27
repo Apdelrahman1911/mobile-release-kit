@@ -208,7 +208,7 @@ pub(crate) struct ProjectRoster { pub(crate) generation: u32, pub(crate) roots: 
 pub struct DesktopBridge {
     pub supervisor: Supervisor,
     pub edits: EditOwner,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) application_service: std::sync::Arc<crate::application_service_host::ApplicationHost>,
     pub(crate) diagnostics: crate::environment_diagnostics_owner::EnvironmentDiagnosticsOwner,
     pub(crate) preflight: crate::offline_preflight_owner::OfflinePreflightOwner,
@@ -283,7 +283,7 @@ impl DesktopBridge {
         let installed_evidence_selection_available = runtime.evidence_selection_profile_available();
         Self {
             supervisor: Supervisor::new(runtime.clone()), edits: EditOwner::new(runtime.clone()),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             application_service: std::sync::Arc::new(crate::application_service_host::ApplicationHost::new()),
             diagnostics: crate::environment_diagnostics_owner::EnvironmentDiagnosticsOwner::new(runtime.clone()),
             preflight: crate::offline_preflight_owner::OfflinePreflightOwner::new(runtime.clone()),
@@ -400,9 +400,9 @@ impl DesktopBridge {
         document.passive_query(self, Method::ProposeGithubSetup, input.into_params()?)?.wait().await
     }
     pub(crate) async fn project_snapshot(&self, document: &crate::asset_session::DocumentBinding, project_id: String) -> Result<Value, BridgeError> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         { document.service_project_query(self, &project_id)?.wait().await }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
         let root = self.project_root(&project_id)?;
         document.passive_query(self, Method::ProjectSnapshot, json!({"root": root}))?.wait().await
@@ -635,23 +635,23 @@ impl DesktopBridge {
     pub(crate) fn prepare_release_version_edit(&self, document: &crate::asset_session::DocumentBinding, window: &str,
         args: crate::release_version_edit_protocol::PrepareReleaseVersionEdit) -> Result<crate::release_version_edit_protocol::ReleaseVersionEditStatus, BridgeError> {
         let session_id = args.session_id.clone();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         return document.release_version_phase_admit(&session_id,crate::edit_owner::ReservedVersionStep::Prepare,|bridge,registration,publisher|
             bridge.edits.prepare_release_version_published(publisher,window,args,registration));
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         document.release_version_edit_admit_published(|bridge| bridge.edits.release_version_project(window, &session_id), |bridge, registration, publisher|
             bridge.edits.prepare_release_version_published(publisher, window, args, registration))
     }
     pub(crate) fn apply_release_version_edit(&self, document: &crate::asset_session::DocumentBinding, window: &str,
         session_id: &str, plan_token: &str) -> Result<crate::release_version_edit_protocol::ReleaseVersionEditStatus, BridgeError> {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if self.edits.version_edit_has_lease(session_id){return document.apply_version_edit_permitted(window,session_id,plan_token,None);}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(observed)=self.edits.reserved_version_apply_observation(window,session_id,plan_token)? {return Ok(observed);}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         return document.release_version_phase_admit(session_id,crate::edit_owner::ReservedVersionStep::Apply,|bridge,registration,publisher|
             bridge.edits.apply_release_version_published(publisher,window,session_id,plan_token,registration));
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         document.release_version_edit_admit_published(|bridge| bridge.edits.release_version_project(window, session_id), |bridge, registration, publisher|
             bridge.edits.apply_release_version_published(publisher, window, session_id, plan_token, registration))
     }
@@ -718,10 +718,10 @@ impl DesktopBridge {
     pub(crate) fn prepare_metadata_images_edit(&self, document: &crate::asset_session::DocumentBinding, window: &str,
         args: crate::metadata_images_edit_protocol::PrepareMetadataImagesEdit) -> Result<crate::metadata_images_edit_protocol::MetadataImagesEditStatus, BridgeError> {
         let session = args.session_id.clone();
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.edits.images_prepare_origin(window,&session,None)?;
         document.metadata_images_edit_admit_published(|bridge| {
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             bridge.edits.images_prepare_origin(window,&session,None)?;
             bridge.edits.metadata_images_project(window, &session)
         }, |bridge, registration, publisher|
@@ -729,11 +729,11 @@ impl DesktopBridge {
     }
     pub(crate) fn apply_metadata_images_edit(&self, document: &crate::asset_session::DocumentBinding, window: &str,
         session: &str, plan: &str) -> Result<crate::metadata_images_edit_protocol::MetadataImagesEditStatus, BridgeError> {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let claim=self.edits.images_prepare_gui_apply(window,session,plan)?;
         let result=document.metadata_images_edit_admit_published(|bridge| bridge.edits.metadata_images_project(window, session), |bridge, registration, publisher|
             bridge.edits.apply_metadata_images_published(publisher, window, session, plan, registration));
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if result.is_err(){if let Some(claim)=&claim{self.edits.images_prepare_gui_failed(claim);}}
         result
     }
@@ -778,7 +778,7 @@ impl DesktopBridge {
     #[cfg(any(feature = "desktop-shell", all(test, debug_assertions, feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
     pub(crate) fn publish_checked_project(&self, proof: crate::asset_source::ProjectProbe, expected_generation: u32) -> Result<Project, crate::asset_commands::AssetError> {
         use crate::asset_commands::{AssetError, Reason};
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             self.application_service.check_project_root(&proof).map_err(|error|
                 AssetError::new(if error == crate::service_protocol::Error::StateUnknown {

@@ -226,7 +226,7 @@ pub(super) fn run_for(args: Vec<OsString>, family: Family) -> u8 {
     }
 }
 fn execute(options: Parsed) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let family = options.family;
         let (project, origin, body) = match options.command {
@@ -287,7 +287,7 @@ fn execute(options: Parsed) -> Result<(u8, Vec<u8>), Error> {
             (other, _) => other,
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = options;
         Err(Error::UnsupportedPlatform)

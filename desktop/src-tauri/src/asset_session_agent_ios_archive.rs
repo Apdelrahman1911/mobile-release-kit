@@ -90,10 +90,9 @@ impl DocumentBinding {
                 .matches_epoch(grant.native.input_revision)
             || registration != grant.native.registration_generation
             || root.path != grant.native.canonical_root
-            || !root
+            || root
                 .identity
-                .posix()
-                .is_ok_and(|i| i.service_identity() == (grant.native.device, grant.native.inode))
+                .service_identity() != (grant.native.device, grant.native.inode)
             || !Arc::ptr_eq(
                 &grant.native.document_identity,
                 &self.inner.session_identity,

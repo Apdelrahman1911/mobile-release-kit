@@ -13,5 +13,5 @@ export function showsLocalBuild(
   if (info?.localBuildPlatforms) return info.localBuildPlatforms[platform] === true;
   // Earlier native builds report the host through the passive capabilities.
   const host = info?.capabilities?.hostPlatform;
-  return host === 'macos' || (platform === 'android' && host === 'linux');
+  return host === 'macos' || (platform === 'android' && (host === 'linux' || host === 'windows'));
 }

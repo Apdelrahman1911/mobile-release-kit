@@ -5,7 +5,7 @@ use crate::{github_connection_session::play_cleanup as s, github_play_cleanup_pr
 pub(crate) struct GitHubPlayCleanupGoGate {
     inner: Weak<Inner>,
     agent: Option<Arc<crate::service_play_cleanup_requests::NativeLink>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     service: Option<Weak<crate::application_service::ApplicationService>>,
 }
 
@@ -26,7 +26,7 @@ impl GitHubPlayCleanupGoGate {
         if self.agent.is_none() {
             return Ok(());
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let original = self
                 .service
@@ -37,7 +37,7 @@ impl GitHubPlayCleanupGoGate {
                 .native_history_current()
                 .map_err(|_| s::refused(p::Reason::CleanupUnknown))
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             Err(s::refused(p::Reason::Unqualified))
         }
@@ -232,11 +232,11 @@ impl DocumentBinding {
             return Ok(self.play_cleanup_status());
         }
         if let p::Command::AllowAgent(args) = command {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             {
                 return self.play_cleanup_allow_agent(args);
             }
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             {
                 return Err(s::refused(p::Reason::Unqualified));
             }
@@ -244,7 +244,7 @@ impl DocumentBinding {
         self.play_cleanup_execute(
             command,
             None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             None,
         )
     }
@@ -252,7 +252,7 @@ impl DocumentBinding {
         &self,
         command: p::Command,
         agent: Option<Arc<crate::service_play_cleanup_requests::NativeLink>>,
-        #[cfg(any(target_os = "linux", target_os = "macos"))] service: Option<
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] service: Option<
             Weak<crate::application_service::ApplicationService>,
         >,
     ) -> Result<p::Status, BridgeError> {
@@ -336,30 +336,16 @@ impl DocumentBinding {
             }
         }
         // Same whole-Document census including all old owner/history/IPC buffers.
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        ))]
+        #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
         let retained = lookup_memory::retained_document_bytes(&self.inner, &state)
             .map_err(|_| s::refused(p::Reason::ResourcesUnavailable))?;
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-            all(
-                target_os = "macos",
-                target_pointer_width = "64",
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            )
-        )))]
+        #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
         let retained = usize::MAX; // Closed unsupported path; no quota/currentness fallback.
         p::admission_bytes(retained).ok_or_else(|| s::refused(p::Reason::ResourcesUnavailable))?;
         let gate = GitHubPlayCleanupGoGate {
             inner: Arc::downgrade(&self.inner),
             agent,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             service,
         };
         gate.agent_service_current()?;
@@ -419,14 +405,7 @@ impl DocumentBinding {
 
 #[cfg(all(
     test,
-    any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(
-            target_os = "macos",
-            target_pointer_width = "64",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    )
+    any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))
 ))]
 #[path = "asset_session_github_play_cleanup_tests.rs"]
 mod tests;

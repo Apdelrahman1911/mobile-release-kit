@@ -76,7 +76,10 @@ class AndroidBuildRun:
         require(not self._run_claimed)
         self._run_claimed = True
         self.guard.check()
-        host = "linux" if sys.platform == "linux" else "macos" if sys.platform == "darwin" else None
+        host = ("linux" if sys.platform == "linux"
+                else "macos" if sys.platform == "darwin"
+                else "windows" if sys.platform == "win32"
+                else None)
         require(PROFILES[self.request.native["profile"]][0] == host
                 and os.getcwd() == self.request.native["cwd"])
         operation = self.operation

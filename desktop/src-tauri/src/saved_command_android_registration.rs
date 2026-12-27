@@ -35,7 +35,7 @@ const SIGNAL_STORAGE:usize=4*1024;
 pub(crate) struct ControlSlot {
     book: Mutex<ControlBook>, wake: std::sync::Condvar, unknown: AtomicBool,
     // Fixed native integration, never a callback or renderer-selected service.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     application_service: std::sync::OnceLock<Weak<crate::application_service_host::ApplicationHost>>,
     // Test observation only; no control/callback/authority can be injected.
     #[cfg(test)] wait_entries: AtomicUsize,
@@ -73,14 +73,14 @@ pub(crate) struct CancelPublisher {
 impl Default for ControlSlot {
     fn default() -> Self { Self { book: Mutex::new(ControlBook::default()),
         wake: std::sync::Condvar::new(), unknown: AtomicBool::new(false),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         application_service: std::sync::OnceLock::new(),
         #[cfg(test)] wait_entries: AtomicUsize::new(0),
         #[cfg(test)] wait_observed: std::sync::Condvar::new(),
     } }
 }
 impl ControlSlot {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(crate) fn bind_application_service(&self, host: &Arc<crate::application_service_host::ApplicationHost>) {
         let selected = Arc::downgrade(host);
         if let Some(original) = self.application_service.get() {
@@ -99,7 +99,7 @@ impl ControlSlot {
         // work. The read host is still retired before this call returns.
         if let Some(original) = original { original.poisoned(); }
         self.wake.notify_all();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(host) = self.application_service.get().and_then(Weak::upgrade) {
             let _ = host.retire_for_exit();
         }
@@ -412,7 +412,7 @@ impl Publisher {
         // still pending. Retire stale shared data before allowing the original
         // action to proceed. A host/storage error revokes only this read service
         // and does not rewrite the independent core mutation's outcome.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(host) = self.slot.application_service.get().and_then(Weak::upgrade) {
             let _ = host.invalidate_all_native();
         }

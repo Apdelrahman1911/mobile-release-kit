@@ -287,7 +287,7 @@ test('a display exception cannot latch an environment read', async () => {
 test('live local build visibility follows the installed profile across connection changes', async () => {
   const { showsLocalBuild } = await import('../src/capabilities.ts');
   for (const [hostPlatform, android, ios] of [
-    ['macos', true, true], ['linux', true, false], ['windows', false, false], ['other', false, false],
+    ['macos', true, true], ['linux', true, false], ['windows', true, false], ['other', false, false],
   ]) {
     const platforms = { android, ios };
     for (const target of ['android', 'ios']) {

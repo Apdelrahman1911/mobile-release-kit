@@ -146,7 +146,7 @@ export function GitHubWorkflowApply({ state, controller, setup, projects, select
       'Read-only inspection and preparation work without a valid draft or toolkit pin. A separate explicit confirmation is required for one rollback or private cleanup; incomplete legacy state is preserved and refused.'}</p>}
     {showRecovery && !terminal && <p className="save-note">Changing project or native document retires this recovery review. Draft and toolkit edits are unrelated; no old Apply authority is reattached and no mutation is retried.</p>}
     {showReview && !terminal && <p className="save-note">Selection, draft/baseline, toolkit pin, service/runtime or document changes retire this review before Apply. The native review lifetime is nonrenewable. Nothing is silently rebased, reprepared or retried.</p>}
-    {detailed && <details><summary>Advanced — CLI local workflow editing (macOS)</summary>
+    {detailed && <details><summary>Advanced — CLI local workflow editing</summary>
       <p>The installed CLI uses this selected project's draft and toolkit pin through the same four-caller editor. READ permits Open/Prepare only. No configuration save, Git action or GitHub call is included; workflow recovery remains in the ordinary Desktop controls.</p>
       {agent.status?.request && <p>Request <code>{agent.status.request.origin.requestId}</code> · {agent.status.request.phase}. Keep the same ID; never repeat Apply after an unknown result.</p>}
       {agent.message && <p role={agent.unknown ? 'alert' : 'status'}>{agent.message}</p>}

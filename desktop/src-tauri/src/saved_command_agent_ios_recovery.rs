@@ -153,8 +153,7 @@ fn same_context(
         && registration == s.registration
         && root
             .identity
-            .posix()
-            .is_ok_and(|i| i.service_identity() == (s.device, s.inode))
+            .service_identity() == (s.device, s.inode)
 }
 pub(super) fn prepare(
     input: Preparation,
@@ -659,7 +658,7 @@ mod tests {
                 crate::asset_source::DirectoryIdentity::synthetic_evidence_identity(),
             ),
         };
-        let (device, inode) = root.identity.posix().unwrap().service_identity();
+        let (device, inode) = root.identity.service_identity();
         let input = ios_wire::prepare(
             &serde_json::json!({"projectId":"inert-ios","recovery":{"action":"inspect"}}),
         )

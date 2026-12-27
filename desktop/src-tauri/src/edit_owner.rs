@@ -30,60 +30,60 @@ use crate::{edit_protocol::{self as wire, Capability, Checkout, ChildFrame, Conf
     saved_text_recovery_protocol as saved_recovery,
     error::BridgeError, runtime::{RuntimeConfig, VerifiedRuntime}};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="edit_owner_version_reserve.rs"]
 mod version_reserve;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use version_reserve::{NativeReservedVersionHandoff,ReservedVersionStep};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "edit_owner_service_initialization.rs"]
 mod agent_initialization;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_initialization::{Link as InitializationAgentLink,Step as InitializationAgentStep};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "edit_owner_service_workflow_edit.rs"]
 mod agent_workflow_edit;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_workflow_edit::{Link as WorkflowEditAgentLink,Step as WorkflowEditAgentStep,Open as WorkflowEditAgentOpen};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="edit_owner_service_configuration.rs"]
 mod agent_configuration;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_configuration::Link as ConfigurationAgentLink;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) struct ConfigurationAgentLink;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_configuration::Step as ConfigurationAgentStep;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="edit_owner_service_metadata_text.rs"]
 mod agent_metadata_text;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_metadata_text::{Link as MetadataTextAgentLink,Step as MetadataTextAgentStep};
 
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="edit_owner_service_version_prepare.rs"]
 mod agent_version_prepare;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_version_prepare::{Link as VersionPrepareLink,Step as VersionPrepareStep};
 
 
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="edit_owner_service_metadata_images.rs"]
 mod agent_metadata_images;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="edit_owner_service_metadata_images_prepare.rs"]
 mod agent_metadata_images_prepare;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_metadata_images::{Claim as MetadataImagesClaim,Decision as MetadataImagesDecision,Step as MetadataImagesStep};
-#[cfg(not(any(target_os="linux",target_os="macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) struct MetadataImagesClaim;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path="edit_owner_service_version_edit.rs"]
 mod agent_version_edit;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) use agent_version_edit::{Claim as VersionEditClaim, Decision as VersionEditDecision};
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) struct VersionEditClaim;
 
 const NATIVE_EDIT_QUALIFIED: bool = false;
@@ -683,17 +683,17 @@ pub(crate) struct RegisteredEditRoot {
 // shared root proof is not a domain permit; admission and tickets remain tagged.
 pub(crate) type WorkflowRegistration = RegisteredEditRoot;
 pub(crate) struct RegisteredOpenTicket { image_prepare_profile: bool, owner: Arc<Inner>, domain: EditDomain, id: String, executor: tokio::runtime::Handle, workflow_recovery: bool, saved_text_recovery: bool, configuration_recovery: bool, initialization: Option<initialization_wire::Open>, identity: Option<identity_wire::BoundOpen>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_identity: Option<Arc<agent_identity::Link>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     reserved_version: Option<NativeReservedVersionHandoff>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_metadata_text:Option<Arc<MetadataTextAgentLink>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_version_prepare:Option<Arc<VersionPrepareLink>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_initialization:Option<Arc<InitializationAgentLink>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_workflow_edit:Option<Arc<WorkflowEditAgentLink>> }
 pub(crate) type WorkflowOpenTicket = RegisteredOpenTicket;
 
@@ -827,10 +827,10 @@ fn expired_phase(review_end: Instant, phase_end: Option<Instant>, applying: bool
     (now >= end).then_some((end, if !applying && end == review_end { Reason::ReviewExpired } else { Reason::ActiveTimeout }))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "edit_owner_identity_history.rs"]
 mod identity_history;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "edit_owner_agent_identity.rs"]
 mod agent_identity;
 
@@ -840,7 +840,7 @@ struct Inner {
     runtime: RuntimeConfig, registry: Mutex<Registry>, changes: watch::Sender<u32>, changed: Notify,
     poisoned: AtomicBool,
     android_registration: std::sync::OnceLock<SavedRegistrationBinding>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     identity_history: std::sync::OnceLock<identity_history::Binding>,
     #[cfg(all(test, feature = "development-runtime"))]
     fixture_authorized: AtomicBool,
@@ -1011,7 +1011,7 @@ struct ActiveOwner {
     session: Arc<Session>, projection: EditProjection, review_end: Instant, phase_end: Option<Instant>,
     cleanup_start: Option<Instant>, prepare_counters: Option<(u32, u32)>, claimed_seq: u32,
     opened: bool, prepared: bool, terminal: bool, unknown: bool,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     history: identity_history::Link,
 }
 
@@ -1025,32 +1025,32 @@ struct Startup { attempted: bool, returned: bool, failed: bool, child: Option<Ch
 impl Default for Startup { fn default() -> Self { Self { attempted: false, returned: false, failed: false, child: None } } }
 struct Session {
     domain: EditDomain, registration: Option<WorkflowRegistration>, saved_text_recovery: bool, configuration_recovery: bool,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_identity: Option<Arc<agent_identity::Link>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     reserved_version: Option<NativeReservedVersionHandoff>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_configuration: Option<Arc<ConfigurationAgentLink>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_version_edit: std::sync::OnceLock<Arc<agent_version_edit::Link>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_metadata_images:std::sync::OnceLock<Arc<agent_metadata_images::Link>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_metadata_images_prepare:std::sync::OnceLock<Arc<agent_metadata_images_prepare::Link>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     image_identity:Option<Arc<()>>,
     // The driver holds Resources throughout a live edit. This immutable weak
     // reference borrows only that Session's original image-runtime census;
     // Resources remains the owner of the installed slots.
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     image_installed_census: Option<std::sync::Weak<Mutex<InstalledEditSlots>>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_metadata_text: Option<Arc<MetadataTextAgentLink>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_version_prepare: Option<Arc<VersionPrepareLink>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_initialization: Option<Arc<InitializationAgentLink>>,
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     agent_workflow_edit: Option<Arc<WorkflowEditAgentLink>>,
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     native_failure: Mutex<Option<(Reason, Instant)>>,
@@ -1549,7 +1549,7 @@ impl Inner {
         if registry.disabled || registry.exhausted || self.poisoned.load(Ordering::SeqCst) {
             if let Some(binding) = self.android_registration.get() { binding.control.poisoned(); }
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         { identity_history::changed(self, registry); agent_identity::actions::changed(registry); agent_configuration::changed(registry); agent_metadata_text::changed(registry); agent_version_prepare::changed(registry); agent_initialization::changed(registry); agent_workflow_edit::changed(registry); }
         self.changes.send_replace(registry.revision);
         self.changed.notify_waiters();
@@ -1675,7 +1675,7 @@ impl Inner {
             not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer"),
             target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
         installed_macos_observation::retire(&a.session);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if reason!=Reason::None {if let Some(handoff)=&a.session.reserved_version {handoff.fail(reason==Reason::CleanupUnknown,at);}}
         let earlier = a.cleanup_start.is_none_or(|first| at < first);
         if earlier { a.cleanup_start = Some(at); }
@@ -1710,7 +1710,7 @@ impl Inner {
                 not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer"),
                 target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             installed_macos_observation::retire(&a.session);
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             { agent_version_edit::unknown(&a.session); agent_version_prepare::unknown(&a.session); agent_initialization::unknown(&a.session); agent_workflow_edit::unknown(&a.session); agent_metadata_images::unknown(&a.session); agent_metadata_images_prepare::unknown(&a.session); }
             a.unknown = true;
             a.projection.phase = Phase::Unknown;
@@ -1723,7 +1723,7 @@ impl Inner {
         self.bump(&mut r, publication);
     }
     fn deadline(&self, owner: &Session) -> Option<Instant> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(end) = agent_version_prepare::live_clock_deadline(self, owner, Instant::now()) {
             return Some(end);
         }
@@ -1758,17 +1758,17 @@ impl Inner {
         }.clear(now)
     }
     fn expire_locked(&self, publication: &mut EditPublication<'_>, r: &mut Registry, id: &str, now: Instant) {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some((at, reason)) = r.active.as_ref().filter(|a| a.session.id == id).and_then(|a|
             agent_identity::actions::cancellation_at(&a.session, now).filter(|(at, _)| a.cleanup_start.is_none_or(|prior| *at < prior))) {
             self.trigger_locked(publication, r, id, reason, at);
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some((at,reason))=r.active.as_ref().filter(|a|a.session.id==id).and_then(|a|
             agent_configuration::cancellation_at(&a.session,now).or_else(||agent_metadata_text::cancellation_at(&a.session,now)).or_else(||agent_version_prepare::cancellation_at(&a.session,now)).or_else(||agent_initialization::cancellation_at(&a.session,now)).or_else(||agent_workflow_edit::cancellation_at(&a.session,now)).filter(|(at,_)|a.cleanup_start.is_none_or(|old|*at<old))){
             self.trigger_locked(publication,r,id,reason,at);
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some((at,reason))=r.active.as_ref().filter(|a|a.session.id==id).and_then(|a|
             agent_version_edit::cancellation_at(&a.session,now).or_else(||agent_metadata_images::cancellation_at(&a.session,now)).or_else(||agent_metadata_images_prepare::cancellation_at(&a.session,now)).filter(|(at,_)|a.cleanup_start.is_none_or(|old|*at<old))){
             self.trigger_locked(publication,r,id,reason,at);
@@ -1794,7 +1794,7 @@ impl Inner {
         }
     }
     fn expire(&self, owner: &Session, now: Instant) {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if agent_version_prepare::live_clock_deadline(self, owner, now.max(Instant::now())).is_some() {
             return;
         }
@@ -1839,7 +1839,7 @@ impl EditOwner {
         let (changes, _) = watch::channel(0);
         Self { inner: Arc::new(Inner { runtime, changes, changed: Notify::new(), poisoned: AtomicBool::new(false),
             android_registration: std::sync::OnceLock::new(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             identity_history: std::sync::OnceLock::new(),
             #[cfg(all(test, feature = "development-runtime"))]
             fixture_authorized: AtomicBool::new(false),
@@ -2080,7 +2080,7 @@ impl EditOwner {
         registration: RegisteredEditRoot, mut ticket: RegisteredOpenTicket,
         continuity: identity_wire::NativeContinuity) -> Result<IdentityStatus, BridgeError> {
         if !args.valid() || ticket.domain != EditDomain::ProjectIdentity || ticket.identity.is_some() { return Err(invalid_owner()); }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if ticket.agent_identity.as_ref().is_some_and(|link| !link.matches_open(&args)) { return Err(invalid_owner()); }
         let project_id = args.project_id().to_owned();
         ticket.identity = Some(args.bind(continuity));
@@ -2221,17 +2221,17 @@ impl EditOwner {
         // private ticket performs no observation, registration, claim or spawn.
         let executor = tokio::runtime::Handle::try_current().map_err(|_| BridgeError::unavailable("The native edit executor is unavailable."))?;
         Ok(RegisteredOpenTicket { image_prepare_profile: false, owner: self.inner.clone(), domain, id: nonce()?, executor, workflow_recovery: false, saved_text_recovery: false, configuration_recovery, initialization: None, identity: None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             reserved_version:None,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_metadata_text:None,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_version_prepare:None,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_initialization:None,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_workflow_edit:None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_identity: None })
     }
     pub(crate) fn open_workflow(&self, window: &str, project_id: String, registration: WorkflowRegistration,
@@ -2362,34 +2362,34 @@ impl EditOwner {
         if ticket.as_ref().is_some_and(|ticket| ticket.saved_text_recovery || ticket.configuration_recovery) { return Err(invalid_owner()); }
         if project_id.is_empty() || project_id.len() > 128 { return Err(BridgeError::invalid()); }
         let root = root.to_str().filter(|s| s.len() <= 4096).ok_or_else(BridgeError::invalid)?;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut ticket = ticket;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let agent_identity = {
             if ticket.as_ref().is_some_and(|ticket| ticket.agent_identity.is_some() && domain != EditDomain::ProjectIdentity) { return Err(invalid_owner()); }
             ticket.as_ref().and_then(|ticket| ticket.agent_identity.clone())
         };
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let reserved_version={
             if ticket.as_ref().is_some_and(|t|t.reserved_version.is_some()&&(domain!=EditDomain::ReleaseVersion||t.saved_text_recovery||t.configuration_recovery)){return Err(invalid_owner());}
             ticket.as_mut().and_then(|t|t.reserved_version.take())
         };
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let agent_metadata_text={
             if ticket.as_ref().is_some_and(|t|t.agent_metadata_text.is_some()&&(domain!=EditDomain::MetadataText||t.saved_text_recovery||t.configuration_recovery)){return Err(invalid_owner())}
             ticket.as_mut().and_then(|t|t.agent_metadata_text.take())
         };
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let agent_version_prepare={
             if ticket.as_ref().is_some_and(|t|t.agent_version_prepare.is_some()&&(domain!=EditDomain::ReleaseVersion||t.saved_text_recovery||t.configuration_recovery)){return Err(invalid_owner())}
             ticket.as_mut().and_then(|t|t.agent_version_prepare.take())
         };
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let agent_initialization={
             if ticket.as_ref().is_some_and(|t|t.agent_initialization.is_some()&&(domain!=EditDomain::ProjectInitialization||t.saved_text_recovery||t.configuration_recovery||!t.initialization.as_ref().is_some_and(|i|i.intent()==initialization_wire::Intent::Initialize))){return Err(invalid_owner())}
             ticket.as_mut().and_then(|t|t.agent_initialization.take())
         };
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let agent_workflow_edit={
             if ticket.as_ref().is_some_and(|t|t.agent_workflow_edit.is_some() && (!crate::service_workflow_edit_protocol::platform_supported() || domain!=EditDomain::GitHubWorkflows || t.workflow_recovery || t.saved_text_recovery || t.configuration_recovery)){return Err(invalid_owner())}
             ticket.as_mut().and_then(|t|t.agent_workflow_edit.take())
@@ -2445,7 +2445,7 @@ impl EditOwner {
             _ => return Err(invalid_owner()),
         };
         if workflow_recovery || saved_text_recovery || configuration_recovery { params["intent"] = json!("recover"); }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(handoff)=&reserved_version {params["reservedVersion"]=handoff.open_data(&mut publication)?;}
         let bytes = request_with_configuration_intent(domain, configuration_recovery, &id, 0, "open", params)?;
         let (commands, receiver) = mpsc::channel(1);
@@ -2468,29 +2468,29 @@ impl EditOwner {
             link.bind_native_code(installed.as_ref().ok_or_else(invalid_owner)?)?;
         }
         let session = Arc::new(Session { domain, registration, saved_text_recovery, configuration_recovery, image_prepare_profile, image_written: std::sync::atomic::AtomicUsize::new(0), id: id.clone(), commands, receiver: AsyncMutex::new(Some(receiver)), stop,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_identity,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             reserved_version,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_configuration,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_version_edit:std::sync::OnceLock::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_metadata_images:std::sync::OnceLock::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_metadata_images_prepare:std::sync::OnceLock::new(),
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             image_identity:(domain==EditDomain::MetadataImages).then(||Arc::new(())),
             #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             image_installed_census: if domain == EditDomain::MetadataImages { installed.as_ref().map(Arc::downgrade) } else { None },
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_metadata_text,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_version_prepare,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_initialization,
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_workflow_edit,
             #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             native_failure: Mutex::new(None),
@@ -2525,7 +2525,7 @@ impl EditOwner {
             input: Arc::new(AsyncMutex::new(Pipe::default())), output: Arc::new(AsyncMutex::new(Pipe::default())),
             error: Arc::new(AsyncMutex::new(Pipe::default())), driver: AsyncMutex::new(None), watchdog: AsyncMutex::new(None),
             manager: AsyncMutex::new(None), observer: AsyncMutex::new(None) });
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(handoff)=&session.reserved_version {handoff.bind(&session)?;}
         let admission = {
             let mut r = self.inner.lock();
@@ -2543,26 +2543,26 @@ impl EditOwner {
             }
             let now = Instant::now();
             let generation = r.generation.clone();
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_identity::before_claim(&self.inner, &r, &session, &project_id)?;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_configuration::before_claim(&self.inner,&r,&session,&project_id,&mut publication)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_metadata_text::before_claim(&self.inner,&r,&session,&project_id,&mut publication)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_version_prepare::before_claim(&self.inner,&r,&session,&project_id,&mut publication)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_initialization::before_claim(&self.inner,&r,&session,&project_id,&mut publication)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_workflow_edit::before_claim(&self.inner,&r,&session,&project_id,&mut publication)?;
             // Claim is permanent for this invocation BEFORE its projection or
             // queue can fail. No postclaim error is a negative admission fact.
             *claimed = true;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_identity::claim_entered(&session);
             r.active = Some(ActiveOwner { session: session.clone(), review_end: reserved_review_end(&session,now+REVIEW), phase_end: Some(reserved_review_end(&session,now+ACTIVE)), cleanup_start: None,
                 prepare_counters: None, claimed_seq: 0, opened: false, prepared: false, terminal: false, unknown: false,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 history: identity_history::Link::default(),
                 projection: EditProjection { domain, workflow: (domain == EditDomain::GitHubWorkflows).then(||
                     if workflow_recovery { workflow_wire::Details::recovery() } else { workflow_wire::Details::default() }),
@@ -2573,9 +2573,9 @@ impl EditOwner {
                     project_id, session_id: id.clone(), owner_generation: generation, phase: Phase::Opening,
                     review_remaining_ms: REVIEW.as_millis() as u32, checkout: None, prepared: None, apply_submitted: false,
                     core_outcome: None, native_reason: Reason::None, native_finality: NativeFinality::Pending, late_settled: false } });
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_identity::linked(&r);
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if agent_configuration::linked(&r).is_err()||agent_metadata_text::linked(&r).is_err()||agent_version_prepare::linked(&r).is_err()||agent_initialization::linked(&r).is_err()||agent_workflow_edit::linked(&r).is_err(){
                 // The permanent claim/installed original are never dropped by
                 // a failed link. Retain Unknown and register original cleanup.
@@ -2720,19 +2720,19 @@ impl EditOwner {
         agent_metadata:Option<&Arc<crate::service_metadata_text_requests::Entry>>,agent_version:Option<&Arc<crate::service_version_edit_prepare_requests::Entry>>,
         agent_images:Option<&Arc<crate::service_metadata_images_prepare_requests::Entry>>,agent_init:Option<&Arc<crate::service_initialization_requests::Entry>>,agent_workflow:Option<&Arc<crate::service_workflow_edit_requests::Entry>>)->Result<DomainStatus,BridgeError>{
         if agent_workflow.is_some()&&domain!=EditDomain::GitHubWorkflows{return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_workflow_edit::preclaim(&self.inner,session_id,agent_workflow,crate::service_workflow_edit_requests::Kind::Prepare)?;
         if agent_init.is_some()&&domain!=EditDomain::ProjectInitialization{return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_initialization::preclaim(&self.inner,session_id,agent_init,crate::service_initialization_requests::Kind::Prepare)?;
         if agent_images.is_some()&&domain!=EditDomain::MetadataImages{return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_metadata_images_prepare::preclaim(&self.inner,session_id,agent_images)?;
         if agent_version.is_some()&&domain!=EditDomain::ReleaseVersion{return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_version_prepare::preclaim(&self.inner,session_id,agent_version)?;
         if agent_metadata.is_some()&&domain!=EditDomain::MetadataText{return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_metadata_text::preclaim(&self.inner,session_id,agent_metadata,crate::service_metadata_text_requests::Kind::Prepare)?;
         if agent_config.is_some() && domain!=EditDomain::Configuration{return Err(invalid_owner());}
         if agent_action.is_some() && domain != EditDomain::ProjectIdentity { return Err(invalid_owner()); }
@@ -2766,7 +2766,7 @@ impl EditOwner {
             }
             match (domain, submission) {
                 (EditDomain::ProjectIdentity, Some(SavedTextSubmission::Identity(submission))) => {
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     if !agent_identity::prepare_allowed(a, &submission, agent_action, now) { self.inner.trigger_locked(&mut publication, &mut r, session_id, Reason::CallerLost, now); return Err(invalid_owner()); }
                     if counters != (0, 0) || !a.projection.identity.as_mut().is_some_and(|detail| detail.admit_submission(submission)) {
                         self.inner.trigger_locked(&mut publication, &mut r, session_id, Reason::CallerLost, now); return Err(invalid_owner());
@@ -2775,16 +2775,16 @@ impl EditOwner {
                 (EditDomain::ProjectInitialization, Some(SavedTextSubmission::Initialization(intent)))
                     if a.projection.initialization.as_ref().is_some_and(|detail| detail.intent == intent && detail.counters == counters && detail.can_prepare()) => {},
                 (EditDomain::MetadataText, Some(SavedTextSubmission::MetadataText(submission))) => {
-                    #[cfg(any(target_os="linux",target_os="macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     if a.session.agent_metadata_text.is_some(){agent_configuration::memory::metadata_submission(&a.projection,&submission)?;}
                     let valid = a.projection.metadata_text.as_ref().is_some_and(|detail| detail.submission.is_none() && detail.normal_context().is_some_and(|context| submission.valid_for(context.platform)));
                     if !valid { self.inner.trigger_locked(&mut publication,&mut r, session_id, Reason::CallerLost, now); return Err(invalid_owner()); }
                     if let Some(detail) = a.projection.metadata_text.as_mut() { detail.submission = Some(submission); }
                 },
                 (EditDomain::ReleaseVersion, Some(SavedTextSubmission::ReleaseVersion(submission))) => {
-                    #[cfg(any(target_os="linux",target_os="macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     if a.session.agent_version_prepare.is_some(){agent_configuration::memory::version_prepare_submission(&a.projection,&submission)?;}
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     if let Some(handoff)=&a.session.reserved_version {if !handoff.values(&submission.values)||submission.intent!=version_wire::Intent::Edit{return Err(invalid_owner());}
                         handoff.publication(&mut publication,ReservedVersionStep::Prepare)?;}
                     let valid = a.projection.release_version.as_ref().is_some_and(|detail| detail.recovery.is_none() && detail.submission.is_none() && submission.valid());
@@ -2812,21 +2812,21 @@ impl EditOwner {
                         .is_some_and(|checkout| checkout.view.state == workflow_wire::RecoveryState::Recoverable) => {},
                 _ => return Err(invalid_owner()),
             }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_identity::actions::consume(a, agent_action, crate::agent_identity_requests::actions::Kind::Prepare) {
                 self.inner.trigger_locked(&mut publication, &mut r, session_id, Reason::CallerLost, now); return Err(invalid_owner());
             }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_configuration::consume(a,agent_config,crate::service_configuration_requests::Kind::Prepare,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_metadata_text::consume(a,agent_metadata,crate::service_metadata_text_requests::Kind::Prepare,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_version_prepare::consume(a,agent_version,&mut publication)?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_initialization::consume(a,agent_init,crate::service_initialization_requests::Kind::Prepare,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_workflow_edit::consume(a,agent_workflow,crate::service_workflow_edit_requests::Kind::Prepare,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_metadata_images_prepare::consume(a,agent_images,&mut publication)?;
             a.prepare_counters = Some(counters);
             a.claimed_seq = 1;
@@ -2926,14 +2926,14 @@ impl EditOwner {
         agent_config:Option<&Arc<crate::service_configuration_requests::Entry>>,agent_version:Option<&VersionEditClaim>,
         agent_metadata:Option<&Arc<crate::service_metadata_text_requests::Entry>>,agent_images:Option<&MetadataImagesClaim>,agent_init:Option<&Arc<crate::service_initialization_requests::Entry>>,agent_workflow:Option<&Arc<crate::service_workflow_edit_requests::Entry>>)->Result<DomainStatus,BridgeError>{
         if agent_workflow.is_some()&&(domain!=EditDomain::GitHubWorkflows||recovery_intent){return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_workflow_edit::preclaim(&self.inner,session_id,agent_workflow,crate::service_workflow_edit_requests::Kind::Apply)?;
         if agent_init.is_some()&&(domain!=EditDomain::ProjectInitialization||recovery_intent){return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_initialization::preclaim(&self.inner,session_id,agent_init,crate::service_initialization_requests::Kind::Apply)?;
         if agent_images.is_some()&&(domain!=EditDomain::MetadataImages||recovery_intent){return Err(invalid_owner())}
         if agent_metadata.is_some()&&(domain!=EditDomain::MetadataText||recovery_intent){return Err(invalid_owner())}
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         agent_metadata_text::preclaim(&self.inner,session_id,agent_metadata,crate::service_metadata_text_requests::Kind::Apply)?;
         if agent_version.is_some()&&(domain!=EditDomain::ReleaseVersion||recovery_intent){return Err(invalid_owner());}
         if agent_config.is_some()&&(domain!=EditDomain::Configuration||recovery_intent){return Err(invalid_owner());}
@@ -2972,7 +2972,7 @@ impl EditOwner {
             let generation = r.generation.clone();
             let a = r.active.as_mut().filter(|a| a.session.domain == domain && a.session.id == session_id && a.projection.owner_generation == generation).ok_or_else(invalid_owner)?;
             if a.projection.phase != Phase::Reviewing || !a.prepared { return Err(invalid_owner()); }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_identity::apply_allowed(a, agent_action, now) { self.inner.trigger_locked(&mut publication, &mut r, session_id, Reason::CallerLost, now); return Err(invalid_owner()); }
             if domain == EditDomain::Configuration && a.session.configuration_recovery != recovery_intent { return Err(invalid_owner()); }
             if a.session.registration != registration || a.projection.plan_token() != Some(plan_token) {
@@ -2986,25 +2986,25 @@ impl EditOwner {
                 not(feature = "development-runtime"), not(feature = "ubuntu-runtime-publisher"), not(feature = "macos-installed-installer"),
                 target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
             installed_macos_observation::retire(&a.session);
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_identity::actions::consume(a, agent_action, crate::agent_identity_requests::actions::Kind::Start) {
                 self.inner.trigger_locked(&mut publication, &mut r, session_id, Reason::CallerLost, now); return Err(invalid_owner());
             }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_version_edit::consume(a,agent_version){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             agent_version_prepare::apply_publication(a,&mut publication)?;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Some(handoff)=&a.session.reserved_version {handoff.publication(&mut publication,ReservedVersionStep::Apply)?;}
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_configuration::consume(a,agent_config,crate::service_configuration_requests::Kind::Apply,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_metadata_text::consume(a,agent_metadata,crate::service_metadata_text_requests::Kind::Apply,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_initialization::consume(a,agent_init,crate::service_initialization_requests::Kind::Apply,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_workflow_edit::consume(a,agent_workflow,crate::service_workflow_edit_requests::Kind::Apply,&mut publication){return Err(invalid_owner());}
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !agent_metadata_images_prepare::apply_allowed(a)||!agent_metadata_images::consume(a,agent_images,&mut publication){return Err(invalid_owner());}
             a.projection.apply_submitted = true; // Consume BEFORE send/acquisition.
             a.projection.phase = Phase::Applying;
@@ -3243,9 +3243,9 @@ async fn write_requests(inner: Arc<Inner>, owner: Arc<Session>) -> WriteEnd {
             _ = stop.changed() => break,
             next = receiver.recv() => match next { Some(bytes) => bytes, None => { failed = true; break; } },
         };
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if version_reserve::wait_command(&owner).await.is_err(){inner.trigger(&owner.id,Reason::CallerLost,Instant::now());failed=true;break;}
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if agent_configuration::wait_command(&owner).await.is_err()||agent_metadata_text::wait_command(&owner).await.is_err()||agent_version_prepare::wait_command(&owner).await.is_err()||agent_initialization::wait_command(&owner).await.is_err()||agent_workflow_edit::wait_command(&owner).await.is_err(){inner.trigger(&owner.id,Reason::CallerLost,Instant::now());failed=true;break;}
         if sent >= 3 || bytes.len() > edit_request_limit(owner.domain, sent) { failed = true; break; }
         sent += 1;
@@ -3340,30 +3340,30 @@ async fn read_output<T: AsyncRead + Unpin + OriginalClose>(inner: Arc<Inner>, ow
                     if discard { break; }
                     let response_limit = match owner.domain {
                         EditDomain::Configuration => {
-                            #[cfg(any(target_os="linux",target_os="macos"))]
+                            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                             if owner.agent_configuration.is_some() { crate::protocol::CONFIGURATION_AGENT_FRAME_BYTES }
                             else { wire::RESPONSE_LIMIT }
-                            #[cfg(not(any(target_os="linux",target_os="macos")))]
+                            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                             { wire::RESPONSE_LIMIT }
                         },
                         EditDomain::GitHubWorkflows => workflow_wire::RESPONSE_LIMIT,
                         EditDomain::MetadataText => {
-                            #[cfg(any(target_os="linux",target_os="macos"))]
+                            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                             if owner.agent_metadata_text.is_some(){crate::service_metadata_text_protocol::NATIVE_FRAME_BYTES}else{metadata_wire::RESPONSE_LIMIT}
-                            #[cfg(not(any(target_os="linux",target_os="macos")))]
+                            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                             {metadata_wire::RESPONSE_LIMIT}
                         },
                         EditDomain::ReleaseVersion => {
-                            #[cfg(any(target_os="linux",target_os="macos"))]
+                            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                             if owner.agent_version_prepare.is_some(){crate::service_version_edit_prepare_protocol::FRAME_BYTES}else{version_wire::RESPONSE_LIMIT}
-                            #[cfg(not(any(target_os="linux",target_os="macos")))]
+                            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                             {version_wire::RESPONSE_LIMIT}
                         },
                         EditDomain::MetadataImages => if owner.image_prepare_profile { crate::service_metadata_images_prepare_protocol::FRAME_BYTES } else { images_wire::RESPONSE_LIMIT },
                         EditDomain::ProjectInitialization => initialization_wire::RESPONSE_LIMIT,
                         EditDomain::ProjectIdentity => identity_wire::RESPONSE_LIMIT,
                     };
-                    #[cfg(any(target_os="linux",target_os="macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     if (owner.agent_configuration.is_some()||owner.agent_metadata_text.is_some()||owner.agent_version_prepare.is_some()||owner.agent_workflow_edit.is_some()||owner.image_prepare_profile) && frame.len() >= response_limit {
                         discard=true;failed=true;frame.clear();
                         inner.trigger(&owner.id,Reason::OutputLimit,Instant::now());inner.unknown(&owner.id);
@@ -3378,23 +3378,23 @@ async fn read_output<T: AsyncRead + Unpin + OriginalClose>(inner: Arc<Inner>, ow
                         let parsed = if count <= 3 {
                             match owner.domain {
                                 EditDomain::Configuration => {
-                                    #[cfg(any(target_os="linux",target_os="macos"))]
+                                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                                     if owner.agent_configuration.is_some() { wire::decode_agent_configuration(&frame, &owner.id) }
                                     else { wire::decode_with_intent(&frame, &owner.id, owner.configuration_recovery) }
-                                    #[cfg(not(any(target_os="linux",target_os="macos")))]
+                                    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                                     { wire::decode_with_intent(&frame, &owner.id, owner.configuration_recovery) }
                                 },
                                 EditDomain::GitHubWorkflows => workflow_wire::decode(&frame, &owner.id),
                                 EditDomain::MetadataText => {
-                                    #[cfg(any(target_os="linux",target_os="macos"))]
+                                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                                     if owner.agent_metadata_text.is_some(){metadata_wire::decode_agent_metadata(&frame,&owner.id)}else{metadata_wire::decode_with_intent(&frame,&owner.id,owner.saved_text_recovery)}
-                                    #[cfg(not(any(target_os="linux",target_os="macos")))]
+                                    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                                     {metadata_wire::decode_with_intent(&frame,&owner.id,owner.saved_text_recovery)}
                                 },
                                 EditDomain::ReleaseVersion => {
-                                    #[cfg(any(target_os="linux",target_os="macos"))]
+                                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                                     if owner.agent_version_prepare.is_some(){version_wire::decode_agent_version(&frame,&owner.id)}else{version_wire::decode_with_intent(&frame,&owner.id,owner.saved_text_recovery)}
-                                    #[cfg(not(any(target_os="linux",target_os="macos")))]
+                                    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                                     {version_wire::decode_with_intent(&frame,&owner.id,owner.saved_text_recovery)}
                                 },
                                 EditDomain::MetadataImages => if owner.image_prepare_profile { images_wire::decode_cli_import(&frame, &owner.id) } else { images_wire::decode(&frame, &owner.id) },
@@ -3495,15 +3495,15 @@ fn terminal_admissible(a: &ActiveOwner, seq: u32, plan_token: Option<&str>, core
 }
 
 fn accept_frame(inner: &Inner, owner: &Session, frame: ChildFrame) {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let (mut publication, refused_publication) = match agent_version_prepare::frame_publication(inner, owner, &frame) {
         Ok(Some(owned)) => (EditPublication { owned: Some(owned), borrowed: None }, false),
         Ok(None) => (inner.mandatory_publication(), false),
         Err(_) => (inner.mandatory_publication(), true),
     };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let (mut publication, refused_publication) = (inner.mandatory_publication(), false);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let reserved_current=owner.reserved_version.as_ref().is_none_or(|h|h.check_document(publication.ticket()).is_ok());
     let result = (|| {
     let mut r = inner.lock();
@@ -3512,7 +3512,7 @@ fn accept_frame(inner: &Inner, owner: &Session, frame: ChildFrame) {
     let Some(a) = r.active.as_mut().filter(|a| a.session.id == owner.id) else { return; };
     let mut invalid = a.terminal || frame.domain() != owner.domain || a.projection.domain != owner.domain
         || (refused_publication && a.cleanup_start.is_none());
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     { invalid |= !reserved_current; if !invalid&&version_reserve::frame(owner,&frame,&mut publication).is_err(){invalid=true;}
       if !invalid&&((a.cleanup_start.is_none()&&(agent_configuration::frame(a,&frame,&mut publication).is_err()||agent_metadata_text::frame(a,&frame,&mut publication).is_err()||agent_initialization::frame(a,&frame,&mut publication).is_err()||agent_workflow_edit::frame(a,&frame,&mut publication).is_err()))||agent_version_prepare::frame(a,&frame,&mut publication).is_err()||agent_metadata_images::frame(a,&frame,&mut publication).is_err()||agent_metadata_images_prepare::frame(a,&frame,&mut publication).is_err()){invalid=true;} }
     let mut terminal = false;
@@ -3844,29 +3844,29 @@ fn accept_frame(inner: &Inner, owner: &Session, frame: ChildFrame) {
 }
 
 fn reserved_review_end(owner:&Session,end:Instant)->Instant {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let Some(h)=&owner.reserved_version{return end.min(h.work_end());}
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let _ = owner;
     end
 }
 fn reserved_cleanup_end(owner:&Session,end:Instant)->Instant {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let Some(h)=&owner.reserved_version{return h.cleanup_end(end);}
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let _ = owner;
     end
 }
 fn reserved_poll_end(owner:&Session,end:Instant)->Instant {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if owner.reserved_version.is_some()||owner.agent_configuration.is_some()||owner.agent_version_edit.get().is_some()||owner.agent_metadata_images.get().is_some()||owner.agent_metadata_images_prepare.get().is_some()||owner.agent_metadata_text.is_some()||owner.agent_version_prepare.is_some()||owner.agent_initialization.is_some()||owner.agent_workflow_edit.is_some(){return end.min(Instant::now()+Duration::from_millis(100));}
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let _ = owner;
     end
 }
 fn clock_endpoint(inner: &Inner, owner: &Session) -> Option<Instant> {
     loop {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if let Some(handoff)=&owner.reserved_version {if !*owner.stop.borrow()&&handoff.ready().is_err(){inner.trigger(&owner.id,Reason::CallerLost,Instant::now());}}
         inner.expire(owner, Instant::now());
         let (phase, review, applying, cleanup, unknown) = {
@@ -3881,18 +3881,18 @@ fn clock_endpoint(inner: &Inner, owner: &Session) -> Option<Instant> {
                 if !owner.force_due.swap(true, Ordering::SeqCst) { owner.wake.notify_waiters(); }
                 if unknown { None } else { Some(reserved_cleanup_end(owner,start + FINALIZATION)) }
             } else { Some(reserved_cleanup_end(owner,start + SOFT_STOP)) };
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let end=match owner.agent_version_edit.get(){
                 Some(link) if !unknown=>end.map(|end|link.lease.cleanup_poll_end(end,now)),
                 _=>end,
             };
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let end=if (owner.agent_metadata_images.get().is_some()||owner.agent_metadata_images_prepare.get().is_some())&&!unknown{end.map(|end|end.min(now+Duration::from_millis(100)))}else{end};
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let end=match &owner.agent_version_prepare {Some(link) if !unknown=>end.map(|end|link.cleanup_poll_end(end,now)),_=>end};
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let end=match &owner.agent_initialization{Some(link) if !unknown=>end.map(|end|link.cleanup_poll_end(end,now)),_=>end};
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let end=match &owner.agent_workflow_edit{Some(link) if !unknown=>end.map(|end|link.cleanup_poll_end(end,now)),_=>end};
             end
         } else {
@@ -4825,7 +4825,7 @@ async fn observe_final(inner: Arc<Inner>, owner: Arc<Session>) {
         return;
     }
     let mut publication = inner.mandatory_publication();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let reserved_current=owner.reserved_version.as_ref().is_none_or(|h|h.check_document(publication.ticket()).is_ok());
     let result = (|| {
     let mut r = inner.lock();
@@ -4835,22 +4835,22 @@ async fn observe_final(inner: Arc<Inner>, owner: Arc<Session>) {
     if expired && !a.unknown { drop(r); inner.unknown_published(&mut publication, &owner.id); r = inner.lock(); }
     if let Some(mut a) = r.active.take() {
         if !Arc::ptr_eq(&a.session, &owner) { r.active = Some(a); guard.completed = true; return; }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if !version_reserve::retired(&owner,&mut publication,reserved_current){
             if a.projection.native_reason==Reason::None{a.projection.native_reason=Reason::CallerLost;}
             if owner.resource_unknown.load(Ordering::SeqCst){a.unknown=true;}
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let configuration_chain_current=agent_configuration::retirement_publication(&mut a,&mut publication);
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let metadata_chain_current=agent_metadata_text::retirement_publication(&mut a,&mut publication);
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let version_prepare_current=agent_version_prepare::retirement_publication(&mut a,&mut publication);
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let initialization_chain_current=agent_initialization::retirement_publication(&mut a,&mut publication);
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let workflow_edit_chain_current=agent_workflow_edit::retirement_publication(&mut a,&mut publication);
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let images_chain_current=agent_metadata_images::retirement_publication(&mut a,&mut publication);
         if a.projection.core_outcome.as_ref().is_some_and(|core| core.journal == Journal::RecoveryRequired) {
             // IDs only, bounded by the native 64-project picker registry. No
@@ -4923,7 +4923,7 @@ async fn observe_final(inner: Arc<Inner>, owner: Arc<Session>) {
         }
         r.last = Some(a.projection); // Atomic active -> one terminal projection.
         inner.bump(&mut r, &mut publication);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         { identity_history::retired(&inner, &r, &a.session, &a.history, a.unknown);
           agent_identity::actions::retired(&r, &a.session, a.unknown);
           agent_configuration::retired(&r,&a.session,a.unknown,configuration_chain_current);
@@ -4931,7 +4931,7 @@ async fn observe_final(inner: Arc<Inner>, owner: Arc<Session>) {
           agent_metadata_text::retired(&r,&a.session,a.unknown,metadata_chain_current);
           agent_version_prepare::retired(&r,&a.session,a.unknown,version_prepare_current);
           agent_initialization::retired(&r,&a.session,a.unknown,initialization_chain_current);
-          #[cfg(any(target_os="linux",target_os="macos"))]
+          #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
           agent_workflow_edit::retired(&r,&a.session,a.unknown,workflow_edit_chain_current);
           agent_metadata_images::retired(&r,&a.session,a.unknown,images_chain_current); agent_metadata_images_prepare::retired(&r,&a.session,a.unknown); }
     }

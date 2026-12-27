@@ -131,19 +131,19 @@ struct ShellState {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] exit_observer: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 struct RelayBook { handle: Option<tauri::async_runtime::JoinHandle<()>>, settled: bool,
-    #[cfg(any(target_os="linux",target_os="macos"))] version_reserve: Arc<crate::asset_session::ReserveRelay>,
-    #[cfg(any(target_os="linux",target_os="macos"))] upload_key:Arc<crate::asset_session::UploadKeyRelay> }
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] version_reserve: Arc<crate::asset_session::ReserveRelay>,
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] upload_key:Arc<crate::asset_session::UploadKeyRelay> }
 
 #[tauri::command]
 fn application_read_status(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         crate::asset_session::application_service::empty_request(request_body(&request)?)?;
         serde_json::to_value(state.document.application_read_status()?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (request, state); Err(BridgeError::unavailable("CLI read access is not supported on this platform yet.")) }
 }
 
@@ -151,7 +151,7 @@ fn application_read_status(webview: Webview, request: tauri::ipc::Request<'_>, s
 async fn allow_application_read(app: tauri::AppHandle, webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let (id, expected) = crate::asset_session::application_service::allow_request(request_body(&request)?)?;
         let id = id.to_owned();
@@ -159,7 +159,7 @@ async fn allow_application_read(app: tauri::AppHandle, webview: Webview, request
         let status = state.document.allow_application_read(&id, expected, &app_data).await?;
         serde_json::to_value(status).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (app, request, state); Err(BridgeError::unavailable("CLI read access is not supported on this platform yet.")) }
 }
 
@@ -167,12 +167,12 @@ async fn allow_application_read(app: tauri::AppHandle, webview: Webview, request
 fn revoke_application_read(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         crate::asset_session::application_service::empty_request(request_body(&request)?)?;
         serde_json::to_value(state.document.revoke_application_read()?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (request, state); Err(BridgeError::unavailable("CLI read access is not supported on this platform yet.")) }
 }
 
@@ -552,7 +552,7 @@ async fn prepare_apple_provisioning(app: tauri::AppHandle, webview: Webview, req
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err(crate::apple_provisioning_protocol::invalid()); };
     let value = crate::apple_provisioning_protocol::raw_request(bytes)?;
     let app_data = app.path().app_local_data_dir().map_err(|_| BridgeError::unavailable("The application's private data folder is unavailable."))?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if value.get("intent").is_some(){
         let q=crate::asset_session::apple_provisioning::agent::prepare::address(value)?;
         return state.document.prepare_agent_apple(webview.label(),q,&app_data).await;
@@ -1333,7 +1333,7 @@ fn request_body<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<&'a Value, B
         tauri::ipc::InvokeBody::Raw(_) => Err(BridgeError::invalid()),
     }
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn version_edit_agent_request_body(body:&tauri::ipc::InvokeBody)->Result<Value,BridgeError>{
     match body {
         tauri::ipc::InvokeBody::Raw(bytes)=>crate::asset_session::agent_version_edit::raw_request(bytes),
@@ -1520,9 +1520,9 @@ async fn open_config_edit(webview: Webview, request: tauri::ipc::Request<'_>, st
     let window = edit_window(&webview)?;
     let args = match edit_commands::configuration_open(request_body(&request)?)? {
         edit_commands::ConfigurationOpen::Agent(args)=>{
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             return state.document.agent_configuration_command(window,args.origin,crate::service_configuration_requests::Kind::Read);
-            #[cfg(not(any(target_os="linux",target_os="macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             {let _=args;return Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."));}
         },
         edit_commands::ConfigurationOpen::Edit(args) => args,
@@ -1543,9 +1543,9 @@ async fn prepare_config_edit(webview: Webview, request: tauri::ipc::Request<'_>,
     let window = edit_window(&webview)?;
     let args = match edit_commands::configuration_prepare(request_body(&request)?)? {
         edit_commands::ConfigurationPrepare::Agent(args)=>{
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             return state.document.agent_configuration_command(window,args.origin,crate::service_configuration_requests::Kind::Prepare);
-            #[cfg(not(any(target_os="linux",target_os="macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             {let _=args;return Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."));}
         },
         edit_commands::ConfigurationPrepare::Edit(args) => args,
@@ -1564,9 +1564,9 @@ async fn apply_config_edit(webview: Webview, request: tauri::ipc::Request<'_>, s
     let window = edit_window(&webview)?;
     let args = match edit_commands::configuration_apply(request_body(&request)?)? {
         edit_commands::ConfigurationApply::Agent(args)=>{
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             return state.document.agent_configuration_command(window,args.origin,crate::service_configuration_requests::Kind::Apply);
-            #[cfg(not(any(target_os="linux",target_os="macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             {let _=args;return Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."));}
         },
         edit_commands::ConfigurationApply::Edit(args) => args,
@@ -1614,7 +1614,7 @@ async fn config_edit_status(webview: Webview, request: tauri::ipc::Request<'_>, 
 async fn project_initialization_open(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::project_initialization_edit_protocol::InitializationStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let (q,input)=crate::asset_session::agent_initialization::raw_request(bytes,crate::service_initialization_requests::Kind::Open)?;
         drop(request); // release original RAW bytes/tree before Session/reader install
@@ -1627,7 +1627,7 @@ async fn project_initialization_open(webview: Webview, request: tauri::ipc::Requ
 async fn project_initialization_prepare(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::project_initialization_edit_protocol::InitializationStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let (q,input)=crate::asset_session::agent_initialization::raw_request(bytes,crate::service_initialization_requests::Kind::Prepare)?;
         drop(request); // release original RAW bytes/tree before Session/reader install
@@ -1640,7 +1640,7 @@ async fn project_initialization_prepare(webview: Webview, request: tauri::ipc::R
 async fn project_initialization_apply(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::project_initialization_edit_protocol::InitializationStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let (q,input)=crate::asset_session::agent_initialization::raw_request(bytes,crate::service_initialization_requests::Kind::Apply)?;
         drop(request); // release original RAW bytes/tree before Session/reader install
@@ -1668,7 +1668,7 @@ async fn project_initialization_status(webview: Webview, request: tauri::ipc::Re
 async fn github_workflow_edit_open(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<WorkflowEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let (q,input)=crate::asset_session::agent_workflow_edit::raw_request(bytes,crate::service_workflow_edit_requests::Kind::Open)?;
         drop(request); // Original bounded RAW graph ends before the native step.
@@ -1689,7 +1689,7 @@ async fn github_workflow_edit_open(webview: Webview, request: tauri::ipc::Reques
 async fn github_workflow_edit_prepare(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<WorkflowEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let (q,input)=crate::asset_session::agent_workflow_edit::raw_request(bytes,crate::service_workflow_edit_requests::Kind::Prepare)?;
         drop(request); // Original bounded RAW graph ends before the native step.
@@ -1710,7 +1710,7 @@ async fn github_workflow_edit_prepare(webview: Webview, request: tauri::ipc::Req
 async fn github_workflow_edit_apply(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<WorkflowEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let (q,input)=crate::asset_session::agent_workflow_edit::raw_request(bytes,crate::service_workflow_edit_requests::Kind::Apply)?;
         drop(request); // Original bounded RAW graph ends before the native step.
@@ -1771,9 +1771,9 @@ async fn metadata_text_observe(webview: Webview, request: tauri::ipc::Request<'_
     let _window=edit_window(&webview)?;
     let body = request_body(&request)?;
     if request_body(&request)?.get("intent").and_then(Value::as_str)==Some("agent-metadata-text"){
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_read(_window,args.origin).await;}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         return Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."));
     }
     let args = metadata_text_commands::open(body)?;
@@ -1804,9 +1804,9 @@ async fn metadata_text_edit_open(webview: Webview, request: tauri::ipc::Request<
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
     if request_body(&request)?.get("intent").and_then(Value::as_str)==Some("agent-metadata-text"){
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_command(window,args.origin,crate::service_metadata_text_requests::Kind::Open);}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         return Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."));
     }
     let args = match metadata_text_commands::open_request(request_body(&request)?)? {
@@ -1825,9 +1825,9 @@ async fn metadata_text_edit_prepare(webview: Webview, request: tauri::ipc::Reque
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
     if request_body(&request)?.get("intent").and_then(Value::as_str)==Some("agent-metadata-text"){
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_command(window,args.origin,crate::service_metadata_text_requests::Kind::Prepare);}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         return Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."));
     }
     let args = match metadata_text_commands::prepare_request(request_body(&request)?)? {
@@ -1846,9 +1846,9 @@ async fn metadata_text_edit_apply(webview: Webview, request: tauri::ipc::Request
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
     if request_body(&request)?.get("intent").and_then(Value::as_str)==Some("agent-metadata-text"){
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {let args=metadata_text_commands::agent(request_body(&request)?)?;return state.document.agent_metadata_text_command(window,args.origin,crate::service_metadata_text_requests::Kind::Apply);}
-        #[cfg(not(any(target_os="linux",target_os="macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         return Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."));
     }
     let body = request_body(&request)?;
@@ -1946,7 +1946,7 @@ async fn metadata_images_recovery_open(webview: Webview, request: tauri::ipc::Re
 async fn metadata_images_edit_prepare(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<MetadataImagesEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let value=crate::asset_session::agent_metadata_images::raw_request(bytes)?;
         if value.get("intent").is_some(){
@@ -1962,7 +1962,7 @@ async fn metadata_images_edit_prepare(webview: Webview, request: tauri::ipc::Req
 async fn metadata_images_edit_apply(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<MetadataImagesEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let tauri::ipc::InvokeBody::Raw(bytes)=request.body(){
         let value=crate::asset_session::agent_metadata_images::raw_request(bytes)?;
         if value.get("intent").is_some(){
@@ -1972,7 +1972,7 @@ async fn metadata_images_edit_apply(webview: Webview, request: tauri::ipc::Reque
     }
     let args = edit_commands::apply(request_body(&request)?)?;
     not_closing(&state)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if state.bridge.edits.images_has_lease(&args.session_id){return state.document.apply_images_permitted(window,&args.session_id,&args.plan_token,None)}
     state.bridge.apply_metadata_images_edit(&state.document, window, &args.session_id, &args.plan_token)
 }
@@ -1995,112 +1995,112 @@ async fn metadata_images_edit_status(webview: Webview, request: tauri::ipc::Requ
 async fn agent_local_check_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_local_check_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent local checks are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_local_check(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_local_checks::Allow = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_local_check(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent local checks are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_local_check(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_local_check(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent local checks are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_upload_key_access(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body(){tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         crate::asset_session::agent_upload_key::decode_empty(raw)?;
         serde_json::to_value(state.document.agent_upload_key_access(window)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Upload-key delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_upload_key(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body(){tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         let args=crate::asset_session::agent_upload_key::decode_allow(raw)?;
         serde_json::to_value(state.document.allow_agent_upload_key(window,args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Upload-key delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_upload_key(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body(){tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         let args=crate::asset_session::agent_upload_key::decode_revoke(raw)?;
         serde_json::to_value(state.document.revoke_agent_upload_key(window,args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Upload-key delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn agent_version_edit_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let body=version_edit_agent_request_body(request.body())?;
         if body.get("intent").is_some(){let args=crate::asset_session::agent_version_prepare::status_request(body)?;
             return serde_json::to_value(state.document.agent_version_prepare_status(args.as_ref())?).map_err(|_|BridgeError::protocol());}
         let args=crate::asset_session::agent_version_edit::status_request(body)?;serde_json::to_value(state.document.agent_version_edit_status(args.as_ref())?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(request,state);Err(BridgeError::unavailable("Version delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_version_edit_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let args=crate::asset_session::agent_version_edit::allow_request(version_edit_agent_request_body(request.body())?)?;serde_json::to_value(state.document.allow_agent_version_edit_apply(window,args)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Version delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_version_edit(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let body=version_edit_agent_request_body(request.body())?;
         if body.get("intent").is_some(){let origin=crate::asset_session::agent_version_prepare::open_request(body)?;
             return serde_json::to_value(state.document.cancel_agent_version_prepare(window,&origin)?).map_err(|_|BridgeError::protocol());}
         let args=crate::asset_session::agent_version_edit::revoke_request(body)?;serde_json::to_value(state.document.revoke_agent_version_edit(window,args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Version delegation is unavailable on this platform."))}
 }
 
@@ -2108,27 +2108,27 @@ async fn revoke_agent_version_edit(webview:Webview,request:tauri::ipc::Request<'
 async fn agent_initialization_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Initialization delegation has no fixture admission."));
     edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=edit_commands::agent_initialization_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_initialization_status(q.as_ref())?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(request,state);Err(BridgeError::unavailable("Initialization delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_initialization(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Initialization delegation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=edit_commands::agent_initialization_allow(request_body(&request)?)?;serde_json::to_value(state.document.allow_agent_initialization(window,q)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Initialization delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_initialization(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Initialization delegation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=edit_commands::agent_initialization_query(request_body(&request)?)?;serde_json::to_value(state.document.revoke_agent_initialization(window,q)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Initialization delegation is unavailable on this platform."))}
 }
 
@@ -2136,27 +2136,27 @@ async fn revoke_agent_initialization(webview:Webview,request:tauri::ipc::Request
 async fn agent_workflow_edit_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("WorkflowEdit delegation has no fixture admission."));
     edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=edit_commands::agent_workflow_edit_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_workflow_edit_status(q.as_ref())?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(request,state);Err(BridgeError::unavailable("WorkflowEdit delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_workflow_edit(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("WorkflowEdit delegation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=edit_commands::agent_workflow_edit_allow(request_body(&request)?)?;serde_json::to_value(state.document.allow_agent_workflow_edit(window,q)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("WorkflowEdit delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_workflow_edit(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("WorkflowEdit delegation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=edit_commands::agent_workflow_edit_query(request_body(&request)?)?;serde_json::to_value(state.document.revoke_agent_workflow_edit(window,q)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("WorkflowEdit delegation is unavailable on this platform."))}
 }
 
@@ -2164,27 +2164,27 @@ async fn revoke_agent_workflow_edit(webview:Webview,request:tauri::ipc::Request<
 async fn agent_configuration_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let origin=edit_commands::agent_configuration_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_configuration_status(origin.as_ref())?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(request,state);Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_configuration_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let args=edit_commands::agent_configuration_allow(request_body(&request)?)?;serde_json::to_value(state.document.allow_agent_configuration_apply(window,args)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_configuration(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let args=edit_commands::agent_configuration_query(request_body(&request)?)?;serde_json::to_value(state.document.revoke_agent_configuration(window,args)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Configuration delegation is unavailable on this platform."))}
 }
 
@@ -2193,14 +2193,14 @@ async fn revoke_agent_configuration(webview:Webview,request:tauri::ipc::Request<
 async fn agent_metadata_images_prepare_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Image preparation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let tauri::ipc::InvokeBody::Raw(bytes)=request.body()else{return Err(BridgeError::invalid())};
         let value=crate::asset_session::agent_metadata_images::raw_request(bytes)?;
         let _=window;let q=crate::asset_session::agent_metadata_images::status_request(value)?;
         serde_json::to_value(state.document.agent_metadata_images_prepare_status(q.as_ref())?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Image preparation is unavailable on this platform."))}
 }
 
@@ -2208,14 +2208,14 @@ async fn agent_metadata_images_prepare_status(webview:Webview,request:tauri::ipc
 async fn agent_metadata_images_inspect(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Image preparation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let tauri::ipc::InvokeBody::Raw(bytes)=request.body()else{return Err(BridgeError::invalid())};
         let value=crate::asset_session::agent_metadata_images::raw_request(bytes)?;
         not_closing(&state)?;let args=crate::asset_session::agent_metadata_images_prepare::inspect_request(value)?;
         serde_json::to_value(state.document.inspect_agent_metadata_images(window,args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Image preparation is unavailable on this platform."))}
 }
 
@@ -2223,14 +2223,14 @@ async fn agent_metadata_images_inspect(webview:Webview,request:tauri::ipc::Reque
 async fn agent_metadata_images_prepare_cancel(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Image preparation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let tauri::ipc::InvokeBody::Raw(bytes)=request.body()else{return Err(BridgeError::invalid())};
         let value=crate::asset_session::agent_metadata_images::raw_request(bytes)?;
         let _=window;let q=crate::asset_session::agent_metadata_images::status_request(value)?.ok_or_else(BridgeError::invalid)?;
         serde_json::to_value(state.document.cancel_agent_metadata_images_preparation(&q)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Image preparation is unavailable on this platform."))}
 }
 
@@ -2238,7 +2238,7 @@ async fn agent_metadata_images_prepare_cancel(webview:Webview,request:tauri::ipc
 async fn agent_metadata_images_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Image delegation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _=window;
         let tauri::ipc::InvokeBody::Raw(bytes)=request.body()else{return Err(BridgeError::invalid())};
@@ -2246,14 +2246,14 @@ async fn agent_metadata_images_status(webview:Webview,request:tauri::ipc::Reques
         let arg=crate::asset_session::agent_metadata_images::status_request(value)?;
         serde_json::to_value(state.document.agent_metadata_images_status(arg.as_ref())?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Prepared-image delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_metadata_images_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Image delegation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _=window;
         let tauri::ipc::InvokeBody::Raw(bytes)=request.body()else{return Err(BridgeError::invalid())};
@@ -2261,14 +2261,14 @@ async fn allow_agent_metadata_images_apply(webview:Webview,request:tauri::ipc::R
         let arg=crate::asset_session::agent_metadata_images::allow_request(value)?;
         serde_json::to_value(state.document.allow_agent_metadata_images_apply(window,arg)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Prepared-image delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_metadata_images(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Image delegation has no fixture admission."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _=window;
         let tauri::ipc::InvokeBody::Raw(bytes)=request.body()else{return Err(BridgeError::invalid())};
@@ -2276,34 +2276,34 @@ async fn revoke_agent_metadata_images(webview:Webview,request:tauri::ipc::Reques
         let arg=crate::asset_session::agent_metadata_images::revoke_request(value)?;
         serde_json::to_value(state.document.revoke_agent_metadata_images(arg)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Prepared-image delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn agent_metadata_text_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let origin=metadata_text_commands::agent_status(request_body(&request)?)?;serde_json::to_value(state.document.agent_metadata_text_status(origin.as_ref())?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(request,state);Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_metadata_text_apply(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let args=metadata_text_commands::agent_allow(request_body(&request)?)?;serde_json::to_value(state.document.allow_agent_metadata_text_apply(window,args)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_metadata_text(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let args=metadata_text_commands::agent_query(request_body(&request)?)?;serde_json::to_value(state.document.revoke_agent_metadata_text(window,args)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,request,state);Err(BridgeError::unavailable("Metadata text delegation is unavailable on this platform."))}
 }
 
@@ -2311,210 +2311,210 @@ async fn revoke_agent_metadata_text(webview:Webview,request:tauri::ipc::Request<
 async fn agent_version_reserve_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body() {tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         crate::asset_session::decode_agent_version_reserve_empty(raw)?;
         serde_json::to_value(state.document.agent_version_reserve_access(window)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _=(window,request,state); Err(BridgeError::unavailable("Agent version reservation is unavailable on this platform.")) }
 }
 #[tauri::command]
 async fn agent_version_reserve_review_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state,Forbidden,observed,BridgeError::unavailable("Source review has no fixture admission."));
     let window=edit_window(&webview)?;let raw=match request.body(){tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=crate::asset_session::decode_agent_version_reserve_review_status(raw)?;serde_json::to_value(state.document.agent_version_reserve_review_status(window,q.as_ref())?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,raw,state);Err(BridgeError::invalid())}
 }
 #[tauri::command]
 async fn cancel_agent_version_reserve_review(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state,Forbidden,observed,BridgeError::unavailable("Source review has no fixture admission."));
     let window=edit_window(&webview)?;let raw=match request.body(){tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {let q=crate::asset_session::decode_agent_version_reserve_review_status(raw)?.ok_or_else(BridgeError::invalid)?;serde_json::to_value(state.document.cancel_agent_version_reserve_review(window,&q)?).map_err(|_|BridgeError::protocol())}
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {let _=(window,raw,state);Err(BridgeError::invalid())}
 }
 #[tauri::command]
 async fn allow_agent_version_reserve(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body() {tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         let args=crate::asset_session::decode_agent_version_reserve_allow(raw)?;
         serde_json::to_value(state.document.allow_agent_version_reserve(window, args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _=(window,request,state); Err(BridgeError::unavailable("Agent version reservation is unavailable on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_version_reserve(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body() {tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         crate::asset_session::decode_agent_version_reserve_empty(raw)?;
         serde_json::to_value(state.document.revoke_agent_version_reserve(window)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _=(window,request,state); Err(BridgeError::unavailable("Agent version reservation is unavailable on this platform.")) }
 }
 #[tauri::command]
 async fn agent_git_index_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_git_index_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Git index changes are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_git_index(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body() {tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         let args=crate::asset_session::agent_git_index::decode_allow(raw)?;
         serde_json::to_value(state.document.allow_agent_git_index(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Git index changes are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_git_index(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_git_index(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Git index changes are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_git_commit_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_git_commit_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Git commits are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_git_commit(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body() {tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         let args=crate::asset_session::agent_git_index::decode_commit_allow(raw)?;
         serde_json::to_value(state.document.allow_agent_git_commit(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Git commits are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_git_commit(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_git_commit(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Git commits are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_git_repository_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         crate::asset_session::agent_git_index::decode_repository_empty(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_git_repository_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent local Git repository changes are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_git_repository(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body() {tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         let args=crate::asset_session::agent_git_index::decode_repository_allow(raw)?;
         serde_json::to_value(state.document.allow_agent_git_repository(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent local Git repository changes are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_git_repository(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         crate::asset_session::agent_git_index::decode_repository_empty(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_git_repository(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent local Git repository changes are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_git_remote_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         crate::asset_session::agent_git_index::decode_repository_empty(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_git_remote_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent remote Git actions are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_git_remote(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let raw=match request.body() {tauri::ipc::InvokeBody::Raw(bytes)=>bytes.as_slice(),_=>return Err(BridgeError::invalid())};
         let args=crate::asset_session::agent_git_index::decode_remote_allow(raw)?;
         serde_json::to_value(state.document.allow_agent_git_remote(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent remote Git actions are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_git_remote(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         crate::asset_session::agent_git_index::decode_repository_empty(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_git_remote(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent remote Git actions are not supported on this platform.")) }
 }
 // The largest action is the original bounded copied Doctor draft. RAW only;
 // Tauri JSON has already lost duplicate-field evidence and is not accepted.
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn tool_setup_request_bytes<'a>(request:&'a tauri::ipc::Request<'_>)->Result<&'a [u8],BridgeError>{
     match request.body(){tauri::ipc::InvokeBody::Raw(bytes) if bytes.len()<=crate::environment_diagnostics_protocol::REQUEST_LIMIT=>Ok(bytes),_=>Err(BridgeError::invalid())}
 }
@@ -2522,64 +2522,64 @@ fn tool_setup_request_bytes<'a>(request:&'a tauri::ipc::Request<'_>)->Result<&'a
 async fn agent_tool_setup_access(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state,Forbidden,observed,BridgeError::new("sg1_fixture_refused","This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]{
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]{
         let _args:crate::asset_session::agent_identity::Empty=crate::asset_session::agent_tool_setup::decode(tool_setup_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_tool_setup_access(window)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_tool_setup(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state,Forbidden,observed,BridgeError::new("sg1_fixture_refused","This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]{
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]{
         serde_json::to_value(state.document.allow_agent_tool_setup(window,tool_setup_request_bytes(&request)?)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_tool_setup(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state,Forbidden,observed,BridgeError::new("sg1_fixture_refused","This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]{
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]{
         let args:crate::asset_session::agent_tool_setup::Revoke=crate::asset_session::agent_tool_setup::decode(tool_setup_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_tool_setup(window,args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
 }
 #[tauri::command]
 async fn agent_tool_setup_request_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state,Forbidden,observed,BridgeError::new("sg1_fixture_refused","This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]{
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]{
         let args:crate::service_tool_setup_protocol::Query=crate::asset_session::agent_tool_setup::decode(tool_setup_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_tool_setup_request_status(window,args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]{let _=(window,request,state);Err(BridgeError::unavailable("Tool delegation is not supported on this platform."))}
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 type GithubActionMainAccess = crate::service_github_action_protocol::activity::MainAccess;
-#[cfg(not(any(target_os="linux",target_os="macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 type GithubActionMainAccess = Value;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 type GithubActionMainStatus = crate::service_github_action_protocol::Status;
-#[cfg(not(any(target_os="linux",target_os="macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 type GithubActionMainStatus = Value;
 #[tauri::command]
 async fn agent_github_action_access(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<GithubActionMainAccess,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))] {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] {
         let _args:crate::asset_session::agent_identity::Empty=crate::asset_session::agent_github_action::decode(project_identity_request_bytes(&request)?)?;
         state.document.agent_github_action_access(window)
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn allow_agent_github_action(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<GithubActionMainAccess,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))] {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] {
         let bytes=match request.body() {
             tauri::ipc::InvokeBody::Raw(bytes) if bytes.len()<=16*1024+512=>bytes.as_slice(),
             _=>return Err(BridgeError::invalid()),
@@ -2590,153 +2590,153 @@ async fn allow_agent_github_action(webview:Webview,request:tauri::ipc::Request<'
         drop(request);
         state.document.allow_agent_github_action(window,args)
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_github_action(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<GithubActionMainAccess,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))] {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] {
         let _args:crate::asset_session::agent_identity::Empty=crate::asset_session::agent_github_action::decode(project_identity_request_bytes(&request)?)?;
         state.document.revoke_agent_github_action(window)
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn agent_github_action_request_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<GithubActionMainStatus,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))] {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] {
         let args:crate::service_github_action_protocol::Query=crate::asset_session::agent_github_action::decode(project_identity_request_bytes(&request)?)?;
         state.document.agent_github_action_request_status(window,&args)
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] {let _=(window,request,state);Err(BridgeError::unavailable("GitHub delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn revoke_agent_store_preparation(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_store::preparation::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_store_preparation(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Store delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_store_preparation_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_store::preparation::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_store_preparation_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Store delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_store_prepare(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_store::preparation::AllowPrepare = crate::asset_session::agent_store::preparation::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_store_prepare(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Store delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_store_preparation_start(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_store::preparation::AllowStart = crate::asset_session::agent_store::preparation::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_store_preparation_start(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Store delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_store_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_store::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_store_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Store delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_store(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_store::Allow = crate::asset_session::agent_store::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_store(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Store delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_store(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_store::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_store(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Store delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_local_history_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_local_history::AccessQuery = crate::asset_session::agent_local_history::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_local_history_access(window,args.exact())?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Local history delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_local_history(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_local_history::Allow = crate::asset_session::agent_local_history::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_local_history(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Local history delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_local_history(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_local_history::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_local_history(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Local history delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_apple_provisioning_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let bytes=project_identity_request_bytes(&request)?;
         let value=crate::apple_provisioning_protocol::raw_request(bytes)?;
@@ -2747,14 +2747,14 @@ async fn agent_apple_provisioning_access(webview: Webview, request: tauri::ipc::
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::apple_provisioning::agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_apple_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Apple CLI delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_apple_provisioning(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let bytes=project_identity_request_bytes(&request)?;
         let value=crate::apple_provisioning_protocol::raw_request(bytes)?;
@@ -2765,14 +2765,14 @@ async fn allow_agent_apple_provisioning(webview: Webview, request: tauri::ipc::R
         let args: crate::asset_session::apple_provisioning::agent::Allow = crate::asset_session::apple_provisioning::agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_apple(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Apple CLI delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_apple_provisioning(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let bytes=project_identity_request_bytes(&request)?;
         let value=crate::apple_provisioning_protocol::raw_request(bytes)?;
@@ -2783,14 +2783,14 @@ async fn revoke_agent_apple_provisioning(webview: Webview, request: tauri::ipc::
         let args: crate::asset_session::apple_provisioning::agent::Revoke = crate::asset_session::apple_provisioning::agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_apple(window,args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Apple CLI delegation is not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_apple_provisioning_request_status(webview:Webview,request:tauri::ipc::Request<'_>,state:State<'_,ShellState>)->Result<Value,BridgeError>{
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window=edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]{
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]{
         let bytes=project_identity_request_bytes(&request)?;
         let value=crate::apple_provisioning_protocol::raw_request(bytes)?;
         if value.get("intent").is_some(){
@@ -2801,91 +2801,91 @@ async fn agent_apple_provisioning_request_status(webview:Webview,request:tauri::
         let args:crate::service_apple_provisioning_protocol::Query=crate::asset_session::apple_provisioning::agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_apple_request_status(window,&args)?).map_err(|_|BridgeError::protocol())
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]{let _=(window,request,state);Err(BridgeError::unavailable("Apple CLI delegation is unavailable on this platform."))}
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]{let _=(window,request,state);Err(BridgeError::unavailable("Apple CLI delegation is unavailable on this platform."))}
 }
 #[tauri::command]
 async fn agent_android_build_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_android_build_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Android builds are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_android_build(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_android_build::Allow = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_android_build(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Android builds are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_android_build(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_android_build(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent Android builds are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn agent_ios_archive_access(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_ios_archive_access(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent iOS archives are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_ios_archive(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args: crate::asset_session::agent_ios_archive::Allow = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_ios_archive(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent iOS archives are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_ios_archive(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let _args: crate::asset_session::agent_identity::Empty = crate::asset_session::agent_identity::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_ios_archive(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent iOS archives are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_identity_action(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let args: agent::actions::Allow = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_identity_action(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Delegated identity edits are not supported on this platform.")) }
 }
 
@@ -2893,13 +2893,13 @@ async fn allow_agent_identity_action(webview: Webview, request: tauri::ipc::Requ
 async fn agent_identity_action_status(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let args: agent::IntentRequest = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_identity_action_status(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Delegated identity edits are not supported on this platform.")) }
 }
 
@@ -2907,13 +2907,13 @@ async fn agent_identity_action_status(webview: Webview, request: tauri::ipc::Req
 async fn revoke_agent_identity_action(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let args: agent::IntentRequest = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_identity_action(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Delegated identity edits are not supported on this platform.")) }
 }
 
@@ -2921,72 +2921,72 @@ async fn revoke_agent_identity_action(webview: Webview, request: tauri::ipc::Req
 async fn agent_identity_status(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let _args: agent::Empty = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.agent_identity_status(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent identity requests are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn allow_agent_identity(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let args: agent::PermitRequest = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.allow_agent_identity(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent identity requests are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn revoke_agent_identity(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let _args: agent::Empty = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.revoke_agent_identity(window)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent identity requests are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn decline_agent_identity(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let args: agent::IntentRequest = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.decline_agent_identity(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent identity requests are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn review_agent_identity(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let args: agent::IntentRequest = agent::decode(project_identity_request_bytes(&request)?)?;
         serde_json::to_value(state.document.review_agent_identity(window, args)?).map_err(|_| BridgeError::protocol())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent identity requests are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn prepare_agent_identity(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let result = (|| { let args: agent::PrepareRequest = agent::decode(project_identity_request_bytes(&request)?)?;
@@ -2995,14 +2995,14 @@ async fn prepare_agent_identity(webview: Webview, request: tauri::ipc::Request<'
         if result.is_err() { state.bridge.edits.retire_identity_request(window); }
         result
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent identity requests are not supported on this platform.")) }
 }
 #[tauri::command]
 async fn apply_agent_identity(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<Value, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         use crate::asset_session::agent_identity as agent;
         let result = (|| { let args: agent::ApplyRequest = agent::decode(project_identity_request_bytes(&request)?)?;
@@ -3011,7 +3011,7 @@ async fn apply_agent_identity(webview: Webview, request: tauri::ipc::Request<'_>
         if result.is_err() { state.bridge.edits.retire_identity_request(window); }
         result
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (window, request, state); Err(BridgeError::unavailable("Agent identity requests are not supported on this platform.")) }
 }
 #[tauri::command]
@@ -3058,7 +3058,7 @@ async fn project_identity_status(webview: Webview, request: tauri::ipc::Request<
 async fn release_version_edit_open(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<ReleaseVersionEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         if matches!(request.body(),tauri::ipc::InvokeBody::Raw(_)){
             let q=crate::asset_session::agent_version_prepare::open_request(version_edit_agent_request_body(request.body())?)?;
@@ -3081,7 +3081,7 @@ async fn release_version_edit_open(webview: Webview, request: tauri::ipc::Reques
 async fn release_version_edit_prepare(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<ReleaseVersionEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         if matches!(request.body(),tauri::ipc::InvokeBody::Raw(_)){
             let (q,counters)=crate::asset_session::agent_version_prepare::prepare_request(version_edit_agent_request_body(request.body())?)?;
@@ -3115,18 +3115,18 @@ async fn release_version_edit_prepare(webview: Webview, request: tauri::ipc::Req
 async fn release_version_edit_apply(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<ReleaseVersionEditStatus, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::new("sg1_fixture_refused", "This fixture does not admit that action."));
     let window = edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if matches!(request.body(),tauri::ipc::InvokeBody::Raw(_)) {
         let origin=crate::asset_session::agent_version_edit::apply_request(version_edit_agent_request_body(request.body())?)?;
         return state.document.apply_agent_version_edit(window,&origin);
     }
     let body = request_body(&request);
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if state.bridge.edits.version_preparation_active(){
         let args=body.and_then(edit_commands::apply)?;
         return state.document.apply_version_edit_permitted(window,&args.session_id,&args.plan_token,None);
     }
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if body.as_ref().is_ok_and(|v|v.get("intent").is_none()&&v["sessionId"].as_str().is_some_and(|id|state.bridge.edits.version_edit_has_lease(id))) {
         let args=body.and_then(edit_commands::apply)?;
         return state.document.apply_version_edit_permitted(window,&args.session_id,&args.plan_token,None);
@@ -3209,20 +3209,20 @@ async fn version_enrollment_confirm(app: tauri::AppHandle, webview: Webview, req
 async fn agent_version_enrollment_review(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_enrollment_protocol::Status, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Counter enrollment has no fixture admission."));
     edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args:crate::asset_session::agent_github_action::enrollment::ReviewArgs =
             crate::asset_session::agent_github_action::decode(project_identity_request_bytes(&request)?)?;
         state.document.agent_version_enrollment_review(args).await
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _=(request,state); Err(BridgeError::unavailable("Counter enrollment delegation is unavailable.")) }
 }
 #[tauri::command]
 async fn agent_version_enrollment_confirm(app: tauri::AppHandle, webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_enrollment_protocol::Status, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Counter enrollment has no fixture admission."));
     edit_window(&webview)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let args:crate::asset_session::agent_github_action::enrollment::ConnectArgs =
             crate::asset_session::agent_github_action::decode(project_identity_request_bytes(&request)?)?;
@@ -3230,7 +3230,7 @@ async fn agent_version_enrollment_confirm(app: tauri::AppHandle, webview: Webvie
             crate::version_enrollment_protocol::refused(crate::version_enrollment_protocol::Reason::RuntimeUnavailable)))?;
         state.document.agent_version_enrollment_confirm(args, &location).await
     }
-    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _=(app,request,state); Err(BridgeError::unavailable("Counter enrollment delegation is unavailable.")) }
 }
 #[tauri::command]
@@ -3252,23 +3252,23 @@ fn version_reserve_command(name: &str, webview: &Webview, request: &tauri::ipc::
 async fn version_reserve_status(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Version reservations have no fixture admission."));
     version_reserve_command("version_reserve_status", &webview, &request)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     { Ok(state.document.version_reserve_status()) }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = state; Err(crate::version_reserve_protocol::unavailable()) }
 }
 #[tauri::command]
 async fn version_reserve_review(webview: Webview, request: tauri::ipc::Request<'_>, state: State<'_, ShellState>) -> Result<crate::version_reserve_protocol::Status, BridgeError> {
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Version reservations have no fixture admission."));
     let command=version_reserve_command("version_reserve_review", &webview, &request)?;
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if let crate::version_reserve_protocol::Command::AgentReview(origin)=&command {
         return state.document.review_requested_version_reservation(edit_window(&webview)?,origin).await;
     }
     let crate::version_reserve_protocol::Command::Review(input)=command else{return Err(BridgeError::invalid())};
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     { state.document.review_version_reservation(input).await }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (input, state); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
 }
 #[tauri::command]
@@ -3276,13 +3276,13 @@ async fn version_reserve_start(app: tauri::AppHandle, webview: Webview, request:
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Version reservations have no fixture admission."));
     let crate::version_reserve_protocol::Command::Reserve { project_id, review_id } = version_reserve_command("version_reserve_start", &webview, &request)?
         else { return Err(BridgeError::invalid()); };
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         // Fixed native app-data location only; no renderer path or CLI grant.
         let location = app.path().app_local_data_dir().map_err(|_| crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable()))?;
         state.document.reserve_version(&project_id, &review_id, &location).await
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (app, project_id, review_id, state); Err(crate::version_reserve_protocol::not_started(crate::version_reserve_protocol::unavailable())) }
 }
 #[tauri::command]
@@ -3290,9 +3290,9 @@ async fn version_reserve_cancel(webview: Webview, request: tauri::ipc::Request<'
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Version reservations have no fixture admission."));
     let crate::version_reserve_protocol::Command::Cancel(id) = version_reserve_command("version_reserve_cancel", &webview, &request)?
         else { return Err(BridgeError::invalid()); };
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     { state.document.cancel_version_reserve(&id) }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (id, state); Err(crate::version_reserve_protocol::unavailable()) }
 }
 #[tauri::command]
@@ -3300,9 +3300,9 @@ async fn version_reserve_edit(webview: Webview, request: tauri::ipc::Request<'_>
     fixture_command!(state, Forbidden, observed, BridgeError::unavailable("Version reservations have no fixture admission."));
     let crate::version_reserve_protocol::Command::Edit { project_id, reservation_id } = version_reserve_command("version_reserve_edit", &webview, &request)?
         else { return Err(BridgeError::invalid()); };
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     { state.document.edit_reserved_version(&project_id, &reservation_id) }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     { let _ = (project_id, reservation_id, state); Err(crate::version_reserve_protocol::unavailable()) }
 }
 
@@ -4280,9 +4280,9 @@ fn trusted_document(url: &tauri::Url) -> bool {
         && url.query().is_none() && url.fragment().is_none() && matches!(url.path(), "" | "/")
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct RepositorySummaryRelayGuard { document: DocumentBinding, closed: bool }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for RepositorySummaryRelayGuard {
     fn drop(&mut self) { if !self.closed { self.document.repository_summary_relay_lost(); } }
 }
@@ -4322,13 +4322,13 @@ struct ToolAcquisitionRelayGuard { document: DocumentBinding, closed: bool }
 impl Drop for ToolAcquisitionRelayGuard {
     fn drop(&mut self) { if !self.closed { self.document.tool_acquisition_relay_lost(); } }
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct AgentStoreRelayGuard {document:DocumentBinding,closed:bool}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for AgentStoreRelayGuard{fn drop(&mut self){if !self.closed{self.document.agent_store_relay_lost();self.document.agent_tool_setup_relay_lost();}}}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct AgentAppleRelayGuard {document:DocumentBinding,closed:bool}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for AgentAppleRelayGuard{fn drop(&mut self){if !self.closed{self.document.agent_apple_relay_lost();}}}
 struct AndroidBuildRelayGuard { document: DocumentBinding, closed: bool }
 impl Drop for AndroidBuildRelayGuard {
@@ -4342,43 +4342,43 @@ struct ArtifactInspectionRelayGuard { document: DocumentBinding, closed: bool }
 impl Drop for ArtifactInspectionRelayGuard {
     fn drop(&mut self) { if !self.closed { self.document.artifact_inspection_relay_lost(); } }
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct GitIndexRelayGuard { document: DocumentBinding, closed: bool }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for GitIndexRelayGuard {fn drop(&mut self){if !self.closed {self.document.git_index_relay_lost();}}}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct IdentityActionsRelayGuard { document: DocumentBinding, closed: bool }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for IdentityActionsRelayGuard {
     fn drop(&mut self) { if !self.closed { self.document.identity_actions_relay_lost(); } }
 }
 
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct VersionReserveRelayGuard { document:DocumentBinding, slot:Arc<crate::asset_session::ReserveRelay>, closed:bool }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for VersionReserveRelayGuard {fn drop(&mut self){if !self.closed {self.slot.lost(&self.document);}}}
 
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct GitHubActionRelayGuard {document:DocumentBinding,closed:bool}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for GitHubActionRelayGuard {fn drop(&mut self){if !self.closed {self.document.github_action_agent_relay_closed();}}}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct PlayCleanupRelayGuard {document:DocumentBinding,closed:bool}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for PlayCleanupRelayGuard {fn drop(&mut self){if !self.closed {self.document.play_cleanup_agent_relay_closed();}}}
 
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct UploadKeyRelayGuard {document:DocumentBinding,slot:Arc<crate::asset_session::UploadKeyRelay>,closed:bool}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for UploadKeyRelayGuard {fn drop(&mut self){if !self.closed{self.slot.lost(&self.document);}}}
 #[deny(unused_variables, unused_assignments)]
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct VersionEditAgentRelayGuard(crate::asset_session::DocumentBinding);
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for VersionEditAgentRelayGuard{fn drop(&mut self){self.0.agent_version_edit_relay_lost();}}
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct ConfigurationAgentRelayGuard(crate::asset_session::DocumentBinding);
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for ConfigurationAgentRelayGuard{fn drop(&mut self){self.0.agent_configuration_relay_lost();self.0.agent_initialization_relay_lost();self.0.agent_workflow_edit_relay_lost();self.0.agent_metadata_text_relay_lost();self.0.agent_metadata_images_relay_lost();}}
 
 fn serialized_status_changed<T: serde::Serialize>(sent: &mut Option<Vec<u8>>, status: &T) -> bool {
@@ -4393,25 +4393,25 @@ fn serialized_status_changed<T: serde::Serialize>(sent: &mut Option<Vec<u8>>, st
 }
 
 fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBinding, mut stop: watch::Receiver<bool>,
-    #[cfg(any(target_os="linux",target_os="macos"))] reserve:Arc<crate::asset_session::ReserveRelay>,
-    #[cfg(any(target_os="linux",target_os="macos"))] upload_key:Arc<crate::asset_session::UploadKeyRelay>) -> (tauri::async_runtime::JoinHandle<()>, oneshot::Sender<()>) {
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] reserve:Arc<crate::asset_session::ReserveRelay>,
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] upload_key:Arc<crate::asset_session::UploadKeyRelay>) -> (tauri::async_runtime::JoinHandle<()>, oneshot::Sender<()>) {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let reserve_guard=VersionReserveRelayGuard {document:document.clone(),slot:reserve.clone(),closed:false};
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let play_cleanup_guard=PlayCleanupRelayGuard{document:document.clone(),closed:false};
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let github_action_guard=GitHubActionRelayGuard{document:document.clone(),closed:false};
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let upload_key_guard=UploadKeyRelayGuard {document:document.clone(),slot:upload_key.clone(),closed:false};
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let identity_actions_guard = IdentityActionsRelayGuard { document: document.clone(), closed: false };
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let git_index_guard = GitIndexRelayGuard { document: document.clone(), closed: false };
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let repository_summary_guard = RepositorySummaryRelayGuard { document: document.clone(), closed: false };
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let configuration_guard=ConfigurationAgentRelayGuard(document.clone());
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let version_edit_guard=VersionEditAgentRelayGuard(document.clone());
     let mut revisions = edits.subscribe();
     let mut assets = document.subscribe();
@@ -4433,9 +4433,9 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
     let mut project_recovery = document.project_recovery_subscribe();
     let project_recovery_guard = ProjectRecoveryRelayGuard { document: document.clone(), closed: false };
     let mut android_build = document.android_build_subscribe();
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let agent_store_guard=AgentStoreRelayGuard{document:document.clone(),closed:false};
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let agent_apple_guard=AgentAppleRelayGuard{document:document.clone(),closed:false};
     let android_build_guard = AndroidBuildRelayGuard { document: document.clone(), closed: false }; // Before spawn/unpolled task loss.
     let mut tool_acquisition = document.tool_acquisition_subscribe();
@@ -4448,19 +4448,19 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
     let removal_notice=document.removal_notice_runtime();
     let (start, enter) = oneshot::channel();
     let handle = tauri::async_runtime::spawn(async move {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut identity_actions_guard = identity_actions_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut reserve_guard=reserve_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut play_cleanup_guard=play_cleanup_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut github_action_guard=github_action_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut upload_key_guard=upload_key_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut git_index_guard = git_index_guard;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut repository_summary_guard = repository_summary_guard;
         let mut local_history_guard = local_history_guard;
         let mut local_history_revision = None;
@@ -4482,40 +4482,40 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
         let mut local_store_reconcile_relay_failed = false;
         let mut preflight_guard = preflight_guard;
         let mut android_build_guard = android_build_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut agent_store_guard=agent_store_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut agent_apple_guard=agent_apple_guard;
         let mut tool_acquisition_guard = tool_acquisition_guard;
         let mut project_recovery_guard = project_recovery_guard;
         let mut artifact_inspection_guard = artifact_inspection_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let _configuration_guard=configuration_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let _version_edit_guard=version_edit_guard;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut version_edit_key=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut version_prepare_key=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut version_reserve_review_key=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut apple_prepare_key=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut configuration_revision=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut initialization_agent_revision=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut workflow_edit_agent_revision=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut metadata_text_revision=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut metadata_images_agent_snapshot=None;
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let mut metadata_images_prepare_key=None;
         let mut ios_archive_guard = ios_archive_guard;
         if enter.await.is_err() { return; }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let application_history = app.state::<ShellState>().bridge.application_service.clone();
         let mut initialization_revision = None;
         let mut metadata_revision = None;
@@ -4562,53 +4562,53 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
         let mut removal_notice_open=removal_notice.is_some();
         loop {
             if *stop.borrow() {
-                #[cfg(any(target_os="linux",target_os="macos"))] {
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] {
                     document.play_cleanup_agent_relay_closed(); play_cleanup_guard.closed=true; document.github_action_agent_relay_closed();github_action_guard.closed=true; agent_store_guard.closed=true;agent_apple_guard.closed=true;
                     reserve.close(&document); reserve.join_finished(&document).await; reserve_guard.closed=true;
                     upload_key.close(&document); upload_key.join_finished(&document).await; upload_key_guard.closed=upload_key.returned().await;
                 }
-                #[cfg(any(target_os = "linux", target_os = "macos"))] { identity_actions_guard.closed = true; git_index_guard.closed = true; repository_summary_guard.closed = true; } preflight_guard.closed = true; apple_provisioning_guard.closed = true; local_store_guard.closed = true; local_store_prepare_guard.closed = true; local_store_execute_guard.closed = true; local_store_reconcile_guard.closed = true; local_history_guard.closed = true; android_build_guard.closed = true; project_recovery_guard.closed = true; ios_archive_guard.closed = true; artifact_inspection_guard.closed = true; tool_acquisition_guard.closed = true; return; }
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] { identity_actions_guard.closed = true; git_index_guard.closed = true; repository_summary_guard.closed = true; } preflight_guard.closed = true; apple_provisioning_guard.closed = true; local_store_guard.closed = true; local_store_prepare_guard.closed = true; local_store_execute_guard.closed = true; local_store_reconcile_guard.closed = true; local_history_guard.closed = true; android_build_guard.closed = true; project_recovery_guard.closed = true; ios_archive_guard.closed = true; artifact_inspection_guard.closed = true; tool_acquisition_guard.closed = true; return; }
             #[cfg(all(target_os="macos",target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"),feature="macos-installed-desktop-image"))]
             document.finish_macos_maintenance(app.clone());
             // Optional history performs bounded synchronous service IO only
             // here, with no Document/Edit registry/Host inbox mutex held. This
             // SAME retained relay owns the call; no detached writer is created.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let _ = application_history.publish_identity_history();
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(status)=document.agent_version_edit_status(None){
                 let key=(status.grant_id.clone(),status.live,status.request.as_ref().map(|r|(r.origin.request_id.clone(),r.revision,r.phase)));
                 if version_edit_key.as_ref()!=Some(&key){
                     let _=app.emit_to(MAIN_WINDOW,"mrk:agent-version-edit",&status);version_edit_key=Some(key);
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_version_reserve_review_status(MAIN_WINDOW,None){
                 let key=(status.origin.clone(),status.revision);
                 if version_reserve_review_key.as_ref()!=Some(&key){let _=app.emit_to(MAIN_WINDOW,"mrk:agent-version-reserve-review",&status);version_reserve_review_key=Some(key);}
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_version_prepare_status(None){
                 let key=(status.origin.clone(),status.revision);
                 if version_prepare_key.as_ref()!=Some(&key){
                     let _=app.emit_to(MAIN_WINDOW,"mrk:agent-version-edit",serde_json::json!({"kind":"preparation","request":status}));version_prepare_key=Some(key);
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_initialization_relay(){
                 let key=(status.service_instance.clone(),status.request.as_ref().map(|s|(s.origin.clone(),s.revision)));
                 if initialization_agent_revision.as_ref()!=Some(&key){
                     let _=app.emit_to(MAIN_WINDOW,crate::service_initialization_protocol::EVENT,&status);initialization_agent_revision=Some(key);
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_workflow_edit_relay(){
                 let key=(status.service_instance.clone(),status.request.as_ref().map(|s|(s.origin.clone(),s.revision)));
                 if workflow_edit_agent_revision.as_ref()!=Some(&key){
                     let _=app.emit_to(MAIN_WINDOW,crate::service_workflow_edit_protocol::EVENT,&status);workflow_edit_agent_revision=Some(key);
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_configuration_relay(){
                 let key=(status.service_instance.clone(),status.revision);
                 if configuration_revision.as_ref()!=Some(&key){
@@ -4616,7 +4616,7 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
                     configuration_revision=Some(key);
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_metadata_text_relay(){
                 let key=(status.service_instance.clone(),status.revision);
                 if metadata_text_revision.as_ref()!=Some(&key){
@@ -4624,7 +4624,7 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
                     metadata_text_revision=Some(key);
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_metadata_images_relay(){
                 let mut comparison=status.clone();comparison.remaining_ms=0;
                 if metadata_images_agent_snapshot.as_ref()!=Some(&comparison){
@@ -4632,7 +4632,7 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
                     metadata_images_agent_snapshot=Some(comparison);
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(Some(status))=document.agent_metadata_images_prepare_status(None){
                 let key=(status.origin.clone(),status.revision);
                 if metadata_images_prepare_key.as_ref()!=Some(&key){
@@ -4642,32 +4642,32 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
             }
             // Fixed DATA tap in this SAME retained relay; no new task, Git
             // command, status IPC, Store write or native read is introduced.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             document.service_repository_summary_tick();
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             document.service_identity_actions_tick();
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             document.play_cleanup_agent_tick();
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             document.github_action_agent_tick(app.path().app_local_data_dir().ok());
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             upload_key.tick(&document, &app).await;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             match app.path().app_local_data_dir() {
                 Ok(location)=>reserve.tick(&document,&location).await,
                 Err(_)=>reserve.lost(&document),
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             match app.path().app_local_data_dir() {Ok(location)=>document.service_git_index_tick(&location),Err(_)=>document.git_index_relay_lost()};
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !preflight_relay_failed { document.service_local_checks_tick(); }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !android_build_relay_failed { document.service_android_builds_tick(); }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             document.service_store_tick();
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             document.service_apple_provisioning_tick();
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if let Ok(access)=document.agent_apple_prepare_access(MAIN_WINDOW){
                 if let Some(status)=access.status{
                     let key=(status.origin.clone(),status.revision);
@@ -4677,9 +4677,9 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
                     }
                 }
             }
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             document.service_tool_setup_tick();
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             if !ios_archive_relay_failed { document.service_ios_archives_tick(); }
             // status() releases its native locks before any renderer callback.
             // Events are best effort: the UI subscribes then fetches status and
@@ -4919,7 +4919,7 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
             if !android_build_relay_failed {
                 match document.android_toolchain_catalog_status() {
                     Ok(status) => {
-                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                         application_history.publish_android_tools_catalogue(&status); // Original status has dropped native locks.
                         if android_catalog_revision != Some(status.status_revision) {
                             android_catalog_revision = Some(status.status_revision);
@@ -5037,12 +5037,12 @@ fn start_relay(app: tauri::AppHandle, edits: EditOwner, document: DocumentBindin
             tokio::select! {
                 biased;
                 result = stop.changed() => { if result.is_err() { return; } if *stop.borrow() {
-                #[cfg(any(target_os="linux",target_os="macos"))] {
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] {
                     document.play_cleanup_agent_relay_closed(); play_cleanup_guard.closed=true; document.github_action_agent_relay_closed();github_action_guard.closed=true; agent_store_guard.closed=true;agent_apple_guard.closed=true;
                     reserve.close(&document); reserve.join_finished(&document).await; reserve_guard.closed=true;
                     upload_key.close(&document); upload_key.join_finished(&document).await; upload_key_guard.closed=upload_key.returned().await;
                 }
-                #[cfg(any(target_os = "linux", target_os = "macos"))] { identity_actions_guard.closed = true; git_index_guard.closed = true; repository_summary_guard.closed = true; } preflight_guard.closed = true; apple_provisioning_guard.closed = true; local_store_guard.closed = true; local_store_prepare_guard.closed = true; local_store_execute_guard.closed = true; local_store_reconcile_guard.closed = true; local_history_guard.closed = true; android_build_guard.closed = true; project_recovery_guard.closed = true; ios_archive_guard.closed = true; artifact_inspection_guard.closed = true; tool_acquisition_guard.closed = true; return; } },
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] { identity_actions_guard.closed = true; git_index_guard.closed = true; repository_summary_guard.closed = true; } preflight_guard.closed = true; apple_provisioning_guard.closed = true; local_store_guard.closed = true; local_store_prepare_guard.closed = true; local_store_execute_guard.closed = true; local_store_reconcile_guard.closed = true; local_history_guard.closed = true; android_build_guard.closed = true; project_recovery_guard.closed = true; ios_archive_guard.closed = true; artifact_inspection_guard.closed = true; tool_acquisition_guard.closed = true; return; } },
                 result = revisions.changed() => { if result.is_err() { return; } },
                 result = assets.changed() => { if result.is_err() { return; } },
                 result = diagnostics.changed() => { if result.is_err() { return; } },
@@ -5093,17 +5093,17 @@ async fn settle_relay(app: &tauri::AppHandle) -> bool {
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn start_exit_observer(app: tauri::AppHandle, document: DocumentBinding,
-    #[cfg(any(target_os="linux",target_os="macos"))] reserve:Arc<crate::asset_session::ReserveRelay>,
-    #[cfg(any(target_os="linux",target_os="macos"))] upload_key:Arc<crate::asset_session::UploadKeyRelay>) -> (tauri::async_runtime::JoinHandle<()>, oneshot::Sender<()>) {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] reserve:Arc<crate::asset_session::ReserveRelay>,
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] upload_key:Arc<crate::asset_session::UploadKeyRelay>) -> (tauri::async_runtime::JoinHandle<()>, oneshot::Sender<()>) {
     let (start, enter) = oneshot::channel();
     let handle = tauri::async_runtime::spawn(async move {
         if enter.await.is_err() { return; }
         loop {
             // Borrow/join the SAME retained continuation before can_exit.
             // Neither continuation nor this join ever acquires RelayBook.
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             reserve.join_finished(&document).await;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             upload_key.join_finished(&document).await;
             // One fixed app-level exit observer. can_exit only observes the
             // already-ended original quit coordinator; it starts no dialog or
@@ -5118,7 +5118,7 @@ fn start_exit_observer(app: tauri::AppHandle, document: DocumentBinding,
                 if !crate::asset_session::macos_removal::settle_notice_for_exit(&app,&document).await
                     ||!document.can_exit(){return;}
                 if !settle_relay(&app).await || !document.can_exit() { return; }
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 {
                     // Every original edit is finished and the SAME relay was
                     // positively joined above. Drain captured terminal facts
@@ -5130,9 +5130,9 @@ fn start_exit_observer(app: tauri::AppHandle, document: DocumentBinding,
                     document.drain_android_builds_for_exit();
                     document.drain_agent_store_for_exit();
                     document.drain_agent_tool_setup_for_exit();
-                    #[cfg(any(target_os="linux",target_os="macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     document.drain_agent_apple_for_exit();
-                    #[cfg(any(target_os="linux",target_os="macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                     document.drain_ios_archives_for_exit();
                     app.state::<ShellState>().bridge.application_service.drain_identity_history_for_exit();
                     let report = app.state::<ShellState>().bridge.application_service.shutdown().await;
@@ -6463,8 +6463,8 @@ fn builder() -> tauri::Builder<tauri::Wry> {
                 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] picker: Arc::new(AtomicBool::new(false)),
                 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))] closing: AtomicBool::new(false),
                 exit_ready: AtomicBool::new(false), relay_stop, relay: AsyncMutex::new(RelayBook { handle: None, settled: false,
-                    #[cfg(any(target_os="linux",target_os="macos"))] version_reserve:Arc::new(crate::asset_session::ReserveRelay::new()),
-                    #[cfg(any(target_os="linux",target_os="macos"))] upload_key:Arc::new(crate::asset_session::UploadKeyRelay::new()) }),
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] version_reserve:Arc::new(crate::asset_session::ReserveRelay::new()),
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] upload_key:Arc::new(crate::asset_session::UploadKeyRelay::new()) }),
                 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] exit_observer: Mutex::new(None),
             });
             #[cfg(all(test, debug_assertions, feature = "desktop-shell", feature = "development-runtime", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -6646,21 +6646,21 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             // Both observer bodies wait behind barriers until their ORIGINAL
             // handles have been stored in the application, not an invoke.
             let mut book = state.relay.try_lock().map_err(|_| "The original event relay could not be retained.")?;
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let reserve=book.version_reserve.clone(); // Rooted before either enter barrier.
-            #[cfg(any(target_os="linux",target_os="macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let upload_key=book.upload_key.clone();
             let (handle, start) = start_relay(app.handle().clone(), bridge.edits.clone(), document.clone(), stop_receiver,
-                #[cfg(any(target_os="linux",target_os="macos"))] reserve.clone(),
-                #[cfg(any(target_os="linux",target_os="macos"))] upload_key.clone());
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] reserve.clone(),
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] upload_key.clone());
             book.handle = Some(handle); drop(book);
             let _ = start.send(());
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             {
                 let mut book = state.exit_observer.lock().map_err(|_| "The original exit observer could not be retained.")?;
                 let (handle, start) = start_exit_observer(app.handle().clone(), document,
-                    #[cfg(any(target_os="linux",target_os="macos"))] reserve,
-                    #[cfg(any(target_os="linux",target_os="macos"))] upload_key);
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] reserve,
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] upload_key);
                 *book = Some(handle); drop(book);
                 let _ = start.send(());
             }

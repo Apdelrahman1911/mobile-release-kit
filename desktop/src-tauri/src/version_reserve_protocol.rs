@@ -43,7 +43,7 @@ impl Review {
 pub(crate) enum Command {
     Status,
     Review(Review),
-    #[cfg(any(target_os="linux",target_os="macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     AgentReview(crate::service_version_reserve_review_protocol::Query),
     Reserve {
         project_id: String,
@@ -69,7 +69,7 @@ pub(crate) fn decode(name: &str, raw: &[u8]) -> Result<Command, BridgeError> {
         return Ok(Command::Status);
     }
     if name == "version_reserve_review" {
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if v.get("intent").is_some(){return crate::asset_session::decode_agent_version_reserve_review_start(v).map(Command::AgentReview)}
         let input: Review = serde_json::from_value(v).map_err(|_| BridgeError::invalid())?;
         return if input.valid() {

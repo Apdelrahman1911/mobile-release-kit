@@ -3,7 +3,7 @@ use super::*;
 use serde_json::json;
 
 fn project(number: u8) -> ProjectBinding {
-    ProjectBinding { project_id:crate::service_protocol::Id::parse(&format!("{number:032x}")).unwrap(), canonical_root:"/inert/project".into(), device:1, inode:2 }
+    ProjectBinding { project_id:crate::service_protocol::Id::parse(&format!("{number:032x}")).unwrap(), canonical_root:crate::test_absolute_path!("/inert/project").into(), device:1, inode:2 }
 }
 fn review(kind:wire::Kind) -> wire::Review {
     wire::Review::Files(wire::FileReview { action:kind, expected_revision:"a".repeat(64), paths:vec!["a.txt".into()],

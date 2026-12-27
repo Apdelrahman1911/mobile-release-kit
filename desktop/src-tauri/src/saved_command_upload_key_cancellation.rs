@@ -216,14 +216,7 @@ pub(in crate::saved_command_owner) fn cancelled_no_go_writer(
     }
 }
 
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(
-        target_os = "macos",
-        target_pointer_width = "64",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    )
-))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
     NoGo,
@@ -236,28 +229,14 @@ enum Target {
 
 /// Non-Clone original native quorum, minted only AFTER the existing actual
 /// observer/driver/manager/SH-tail joins. It cannot publish, Bind or regenerate.
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(
-        target_os = "macos",
-        target_pointer_width = "64",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    )
-))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 pub(crate) struct UploadKeyCancelledNative {
     original: Weak<Session>,
     preparation: Weak<UploadKeyPreparation>,
     target: Target,
 }
 
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(
-        target_os = "macos",
-        target_pointer_width = "64",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    )
-))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 impl UploadKeyRun {
     fn cancellation_target(&self, target: Target) -> bool {
         let owner = &self.session;
@@ -475,14 +454,7 @@ impl UploadKeyRun {
     }
 }
 
-#[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    all(
-        target_os = "macos",
-        target_pointer_width = "64",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    )
-))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 impl UploadKeyCancelledNative {
     pub(crate) fn matches(
         &self,

@@ -23,9 +23,9 @@ pub(super) fn assigned<'a>(state:&'a DocumentState,key:&RecordKey,kind:Kind,nati
             &&a.context_revision==native.revision&&a.kind==kind&&a.availability==AssignmentAvailability::Available){return None}
     if state.session&&!encrypted_mode(state){return state.records.iter().find(|r|r.key==*key&&r.payload.kind==kind
         &&!r.mutation_pending&&r.payload.usable_source()).map(|r|&r.payload)}
-    #[cfg(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {vault::assigned_payload(state,key,kind,native)}
-    #[cfg(not(any(all(target_os="linux",target_arch="x86_64",target_env="gnu"),all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     {None}
 }
 fn platform(value:Platform)->Result<wire::SecretPlatform,BridgeError>{match value{Platform::Android=>Ok(wire::SecretPlatform::Android),

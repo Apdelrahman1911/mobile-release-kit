@@ -202,10 +202,9 @@ impl DocumentBinding {
             .map_err(|_| public(Error::Conflict))?;
         if registration != g.native.registration_generation
             || root.path != g.native.canonical_root
-            || !root
+            || root
                 .identity
-                .posix()
-                .is_ok_and(|v| v.service_identity() == (g.native.device, g.native.inode))
+                .service_identity() != (g.native.device, g.native.inode)
         {
             return Err(public(Error::Conflict));
         }

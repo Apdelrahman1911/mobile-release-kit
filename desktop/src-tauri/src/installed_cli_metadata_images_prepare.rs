@@ -115,7 +115,7 @@ pub(super) fn output(r: &p::Response, q: &c::Query, json: bool) -> Result<(u8, V
     Ok((code, b))
 }
 fn execute(a: Parsed) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let body = if a.prepare {
             let stdin = std::io::stdin();
@@ -155,7 +155,7 @@ fn execute(a: Parsed) -> Result<(u8, Vec<u8>), Error> {
         })();
         Ok(result.unwrap_or_else(|_|{let mut b=if a.json{serde_json::to_vec(&serde_json::json!({"ok":false,"error":"state_unknown","origin":a.origin,"doNotReplay":true})).unwrap_or_default()}else{format!("Acknowledgement unconfirmed. Do not repeat Read/Prepare. {receipt}").into_bytes()};b.push(b'\n');(6,b)}))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = a;
         Err(Error::UnsupportedPlatform)

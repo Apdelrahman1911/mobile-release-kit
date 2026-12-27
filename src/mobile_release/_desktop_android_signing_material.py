@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 import json
 import select
+import sys
+import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -174,6 +176,38 @@ class CapturedAndroidBuildValues(Mapping[str, str]):
         return self
 
 
+def _wait_windows_pipe(fd: int) -> None:
+    """Bounded readiness yield for Windows pipe fds where select() only accepts sockets."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        import msvcrt
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        peek = kernel32.PeekNamedPipe
+        peek.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        peek.restype = wintypes.BOOL
+
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+        available = wintypes.DWORD(0)
+        ok = peek(handle, None, 0, None, ctypes.byref(available), None)
+        if ok:
+            if available.value > 0:
+                return
+        elif ctypes.get_last_error() == 109:  # ERROR_BROKEN_PIPE: let poll() observe EOF.
+            return
+    except (OSError, AttributeError, ValueError):
+        pass
+    time.sleep(0.01)
+
+
 def read_material(source, request) -> PrivateAndroidMaterial:
     """Consume one exact private frame using the original nonblocking stdin.
 
@@ -189,6 +223,9 @@ def read_material(source, request) -> PrivateAndroidMaterial:
         source.guard.check()
         _require(source.fd is not None)
         if not source.buffer:
+            if sys.platform == "win32":
+                _wait_windows_pipe(source.fd)
+                return
             try:
                 select.select([source.fd], [], [], 0.05)
             except (OSError, ValueError) as error:

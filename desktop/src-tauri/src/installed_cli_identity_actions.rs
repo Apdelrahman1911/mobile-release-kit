@@ -173,7 +173,7 @@ pub(super) fn run(args: Vec<OsString>) -> u8 {
     }
 }
 fn execute(parsed: Parsed) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let (query, body, mutating) = match parsed.command {
             Command::Prepare(q) => (q.clone(), p::RequestBody::IdentityPrepare(q), true),
@@ -203,7 +203,7 @@ fn execute(parsed: Parsed) -> Result<(u8, Vec<u8>), Error> {
             result
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = parsed;
         Err(Error::UnsupportedPlatform)

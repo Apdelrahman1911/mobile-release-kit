@@ -359,8 +359,6 @@ impl DocumentBinding {
         }
         let (device, inode) = root
             .identity
-            .posix()
-            .map_err(|_| p::unavailable())?
             .service_identity();
         Ok((
             review.identity.clone(),

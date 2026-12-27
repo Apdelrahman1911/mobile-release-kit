@@ -2,16 +2,37 @@
 
 ## Status and scope
 
-Mobile Release Kit Desktop `0.2.15` ships a unified 3-platform desktop candidate
+Mobile Release Kit Desktop `0.2.15` implements **Full 3-OS Feature Parity**
 across **macOS** (Apple Silicon `arm64`, built/signed/notarized on `ubuntu-24.04`
-and live-verified on `macos-26`, with macOS 15.0 & Intel `x86_64` compatibility
-cross-builds), **Windows x64** (`.msi` + unsigned `.msix`, DPAPI vault,
-`mrk` CLI, N-1 upgrade, Android local build/sign, and elevated maintenance
-allowlist), and **Linux x86_64** (`.deb`, `.rpm`, and portable `.tar.gz`
-targeting `glibc >= 2.39`, Btrfs root support, and D-Bus Secret Service vault).
+with `ios-linux/darwinkit@v1.2.6` and live-verified on `macos-26` with
+`ui-test-actions@v5.9.1`, plus macOS 15.0 & Intel `x86_64` compatibility
+cross-builds), **Windows x64** (`.msi` + unsigned `.msix`, per-user DPAPI vault
+with `CRYPTPROTECT_UI_FORBIDDEN` and NTFS owner-only ACLs, NTFS-private
+application state, authenticated Named-Pipe `mrk` CLI / Application Service /
+agent bridges, Apple App Store Connect provisioning, N-1 upgrade,
+`windows-msvc-x86_64` local Android build & upload-key signing with direct JVM
+`gradle-launcher` launch and zero `cmd.exe` shell execution, and elevated
+maintenance allowlist), and **Linux x86_64** (`.deb`, `.rpm`, and portable
+`.tar.gz` targeting `glibc >= 2.39`, Btrfs root support, D-Bus Secret Service
+vault, Unix-socket `mrk` CLI / Application Service / agent bridges, Apple App
+Store Connect provisioning, and `linux-gnu-x86_64` local Android build &
+upload-key signing). **Only local `xcodebuild` iOS Archive/Export remains
+macOS-only** (`#19`, `#201`, `#202`, `#203`, `#204`).
 See the platform guides ([macOS](guides/macos.md), [Windows](guides/windows.md),
 [Linux](guides/linux.md)), [verification](guides/verification.md), and
 [CHANGELOG.md](../CHANGELOG.md) for current install and release details.
+
+### 3-OS Capability Parity Matrix
+
+| Capability | macOS (`arm64` / `x86_64`) | Linux (`x86_64`) | Windows (`x64`) |
+| --- | --- | --- | --- |
+| OS-backed encrypted credential vault | macOS login Keychain | D-Bus Secret Service | Windows DPAPI (`CryptProtectData`, `CRYPTPROTECT_UI_FORBIDDEN`, NTFS owner-only ACLs) |
+| Credential formats (JKS, Firebase JSON/XML plist, P8, P12, mobileprovision, Google Service Account JSON) | Supported | Supported | Supported |
+| Apple App Store Connect provisioning (Bundle IDs, keys, certs, P12, profiles) (`#203`) | Supported | Supported | Supported |
+| Local Android build & upload-key signing (`#201`, `#202`) | Supported (`macos-arm64`, `macos-x86_64`) | Supported (`linux-gnu-x86_64`) | Supported (`windows-msvc-x86_64`, direct JVM launch, zero `cmd.exe`) |
+| Local `xcodebuild` iOS Archive / Export | **Supported (macOS-only)** | Not available (requires Xcode) | Not available (requires Xcode) |
+| Application Service & CLI/Agent bridge transport | Unix domain sockets | Unix domain sockets | Authenticated Windows Named Pipes |
+| Store Console & Direct Store Delivery (`#79`) | Supported | Supported | Supported |
 
 The detailed design sections and foundation table below preserve the original
 protocol, trust-boundary, and native-custody specifications authored during
@@ -411,9 +432,9 @@ small:
 
 | Target and host | Allowed observations | Still not checked |
 | --- | --- | --- |
-| Android on qualified GNU/Linux or macOS | Git, Java runtime and Java compiler versions | Gradle/AGP compatibility, SDK packages, signing tools, project commands |
-| iOS on qualified macOS | Selected developer installation, Git, and complete Xcode version/build against core policy | Signing, profiles, schemes, archives, Store access |
-| iOS on Linux; Windows; artifact-validation diagnostics | Explicit host/scope unavailable result | No fallback execution or cross-platform claim |
+| Android on qualified macOS, GNU/Linux, or Windows x64 | Git, Java runtime and Java compiler versions (with local Android build & upload-key signing gated separately across all 3 OSes) | Gradle/AGP compatibility, SDK packages, signing tools, project commands |
+| iOS on qualified macOS | Selected developer installation, Git, and complete Xcode version/build against core policy (local `xcodebuild` iOS Archive/Export is macOS-only) | Signing, profiles, schemes, archives, Store access |
+| iOS `xcodebuild` on Linux or Windows; artifact-validation diagnostics | Explicit host/scope unavailable result (Apple App Store Connect provisioning remains available on all 3 OSes without Xcode) | No fallback execution or cross-platform Xcode claim |
 
 Linux uses only the admitted system Git and the matching Java alternatives pair
 under `/usr/lib/jvm`. macOS uses the existing selected developer installation and
@@ -703,10 +724,9 @@ standalone distribution**:
 
 Supply provenance, accepted redistribution notices, real native custody,
 loader/import behavior, installer publication and clean-install checks remain
-separate requirements. Other Linux environments and the macOS/Windows installed
-runtime backends still need their own implementation and native evidence.
-An unavailable runtime is an actionable limitation, never a fallback to a
-project-selected executable or the user's ambient Python installation.
+separate requirements. Installed macOS, Linux, and Windows backends all enforce
+explicit runtime/custody checks and never fall back to a project-selected
+executable or the user's ambient Python installation.
 
 The renderer receives typed commands, not general filesystem or shell access.
 Native selection and root binding stay in Rust. UI content is local, with a
@@ -775,9 +795,10 @@ Terminal output alone never proves that the original processes, readers and
 closes settled. Unknown resource custody prevents another case from starting.
 
 This profile cannot enable diagnostics in a production constructor. Native
-window/document behavior, installed runtime custody, Windows support and
-standalone packages remain separate qualification requirements. Passing its
-workflow is not a claim that the Desktop application is complete.
+window/document behavior, installed runtime custody, and hardware acceptance
+across macOS, Linux, and Windows remain separate qualification requirements.
+Passing its workflow is not a claim that the Desktop application has completed
+physical-hardware release acceptance.
 
 Keep build outputs/cache roots task-owned, serialize memory-intensive compiles,
 and record concise source-bound results. Close only owned finished workers and
@@ -786,17 +807,25 @@ caches, required dependencies, other worktrees, credentials, or release evidence
 
 ## Remaining release gates
 
-Core cross-platform desktop implementation (OS-backed vaults on macOS/Windows/Linux,
-configuration/version/metadata transactional saving, local Android build/sign,
-GitHub sign-in, Direct Store Delivery `#79`, capability restrictions `#82`,
-retained-data removal `#83`, installed `mrk` CLI `#80`, and 3-OS packaging with
-GitHub build-provenance attestations) is complete in Desktop `0.2.15`. Remaining
-owner-gated items before public release publication are:
+Core cross-platform desktop implementation (OS-backed vaults on macOS login
+Keychain, Linux Secret Service, and Windows DPAPI with `CRYPTPROTECT_UI_FORBIDDEN`
+and NTFS owner-only ACLs; configuration/version/metadata transactional saving;
+local Android build and upload-key signing on macOS, Linux, and Windows `#201`/`#202`;
+3-OS Apple App Store Connect provisioning `#203`; Application Service and
+CLI/Agent bridges over Unix domain sockets on macOS/Linux and authenticated
+Windows Named Pipes on Windows; GitHub sign-in; Direct Store Delivery `#79`;
+capability restrictions `#82`; retained-data removal `#83`; installed `mrk` CLI
+`#80`; pinned `darwinkit@v1.2.6` and `ui-test-actions@v5.9.1` `#204`; and 3-OS
+packaging with GitHub build-provenance attestations) is implemented in source.
+Only local `xcodebuild` iOS Archive/Export remains macOS-only. Remaining
+owner-gated and physical-hardware items before public release publication are:
 
-1. Owner GitHub App permission trimming (`#70`/`#71`) and Windows PFX
-   Authenticode certificate provisioning (`#22`/`#32`).
-2. Real-hardware / owner acceptance sign-off across target platforms (`#58`–`#66`,
-   `#84`) and explicit owner authorization for tag/release publication (`#69`).
+1. Owner release/version/channel decisions (`#18`, `#20`), GitHub App permission
+   trimming (`#70`/`#71`), and Windows PFX Authenticode certificate
+   provisioning (`#22`/`#32`).
+2. Real-hardware / owner acceptance sign-off across target platforms (`#24`,
+   `#58`, `#59`, `#61`, `#63`, `#64`, `#84`, `#85`) and explicit owner
+   authorization for tag/release publication (`#69`).
 
 All Store mutations remain explicit preview-and-confirm operations with
 manual-public-release guardrails (no automatic public release is in scope).

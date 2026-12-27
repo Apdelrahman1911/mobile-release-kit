@@ -165,7 +165,7 @@ pub(super) fn run(args: Vec<OsString>) -> u8 {
     code
 }
 fn execute(options: Parsed) -> Result<(u8, Vec<u8>), Error> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let path = application_data()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -236,7 +236,7 @@ fn execute(options: Parsed) -> Result<(u8, Vec<u8>), Error> {
             }
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = options;
         Err(Error::UnsupportedPlatform)

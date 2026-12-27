@@ -85,15 +85,19 @@ async function run() {
   await settle();
   if (globalThis.fixturePlatform) {
     const mac = globalThis.fixturePlatform === 'macos';
-    if (!mac && document.getElementById('apple-signing-setup-title'))
-      throw Error('Unexpected Apple signing setup');
+    const appleSetupSummary = [...document.querySelectorAll('summary')].find(node =>
+      node.textContent.includes('Apple setup · Bundle ID and signing'));
+    if (!appleSetupSummary)
+      throw Error('Missing Apple provisioning setup disclosure');
+    appleSetupSummary.click();
+    await wait(() => Boolean(document.getElementById('apple-signing-setup-title')), 'Apple signing setup');
     await click('Build & release');
     await click('Local Builds');
     if (Boolean(document.getElementById('release-ios-build')) !== mac)
       throw Error('Incorrect iOS archive visibility');
-    if (Boolean(document.getElementById('release-android-build')) !== (globalThis.fixturePlatform !== 'windows'))
+    if (!document.getElementById('release-android-build'))
       throw Error('Incorrect Android build visibility');
-    if (document.body.textContent.includes('Sign locally with my upload key') !== (globalThis.fixturePlatform !== 'windows'))
+    if (!document.body.textContent.includes('Sign locally with my upload key'))
       throw Error('Incorrect Android signing visibility');
     await click('Store Release');
     if (!document.getElementById('release-store-operations')) throw Error('Store operations missing');
