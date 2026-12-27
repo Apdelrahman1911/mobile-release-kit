@@ -265,20 +265,24 @@ class WindowsAdmission:
     def live_count(self) -> int:
         return len(self.live_slots) + int(self.current_iterator is not None)
 
-    def _path_identity(self, full_path: str, *, directory: bool, stable_contents: bool = True) -> tuple[int, ...]:
+    def _path_identity(self, full_path: str, *, directory: bool, stable_contents: bool = True,
+                       check_dacl: bool = True) -> tuple[int, ...]:
         if os.name == "nt" and sys.platform == "win32" and os.lstat is _REAL_OS_LSTAT:
             from . import _windows_ntfs_custody as win_ntfs
             return win_ntfs.stat_path_nofollow_identity(
-                full_path, directory=directory, stable_contents=stable_contents
+                full_path, directory=directory, stable_contents=stable_contents,
+                require_immutable_dacl=check_dacl,
             )
         return win_identity(os.lstat(full_path), directory=directory,
                             stable_contents=stable_contents, path=full_path)
 
-    def _fd_identity(self, number: int, *, directory: bool = False, stable_contents: bool = True) -> tuple[int, ...]:
+    def _fd_identity(self, number: int, *, directory: bool = False, stable_contents: bool = True,
+                     check_dacl: bool = True) -> tuple[int, ...]:
         if os.name == "nt" and sys.platform == "win32" and os.fstat is _REAL_OS_FSTAT:
             from . import _windows_ntfs_custody as win_ntfs
             return win_ntfs.stat_identity_from_fd(
-                number, directory=directory, stable_contents=stable_contents
+                number, directory=directory, stable_contents=stable_contents,
+                require_immutable_dacl=check_dacl,
             )
         return win_identity(os.fstat(number), directory=directory, stable_contents=stable_contents)
 
@@ -409,9 +413,9 @@ class WindowsAdmission:
         self.owner()
         tool = self.tools
         self.platform()
-        for ancestor in win_ancestors(tool.binding.root):
+        for idx, ancestor in enumerate(win_ancestors(tool.binding.root)):
             tool._point()
-            ident = self._path_identity(ancestor, directory=True, stable_contents=False)
+            ident = self._path_identity(ancestor, directory=True, stable_contents=False, check_dacl=idx > 0)
             self.ancestors.append((ancestor, ident))
         root_ident = self.ancestors[-1][1]
         _need(root_ident[:5] == tool.binding.identity)
@@ -444,9 +448,9 @@ class WindowsAdmission:
         tool = self.tools
         self.platform()
         _need(tool.profile is not None and self.manifest_record is not None and bool(self.ancestors))
-        for ancestor, expected in self.ancestors:
+        for idx, (ancestor, expected) in enumerate(self.ancestors):
             tool._point()
-            _need(self._path_identity(ancestor, directory=True, stable_contents=False) == expected)
+            _need(self._path_identity(ancestor, directory=True, stable_contents=False, check_dacl=idx > 0) == expected)
         _need(self.ancestors[-1][1][:5] == tool.binding.identity)
         for dir_path, expected in self.directories.items():
             tool._point()

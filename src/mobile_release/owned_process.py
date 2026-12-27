@@ -369,6 +369,7 @@ def _run_owned_windows(
                 stopped_reason = "timeout"
                 break
             time.sleep(0.02)
+        already_terminated = False
         if stopped_reason is not None or proc.poll() is None:
             if stopped_reason is None:
                 if cancellation is not None and cancellation.cancelled:
@@ -378,8 +379,11 @@ def _run_owned_windows(
                 else:
                     stopped_reason = "timeout"
             contained = _terminate_tree()
+            already_terminated = True
             for thread in threads:
                 thread.join(timeout=2)
+                if thread.is_alive():
+                    contained = False
             if not contained and cancellation is not None:
                 cancellation.lifetime_ledger._command_contained = False
             if stopped_reason == "cancelled":
@@ -390,8 +394,16 @@ def _run_owned_windows(
         # Ensure any lingering descendants in the Job Object are terminated once the root exits.
         if job_assigned:
             job.terminate(0)
+        already_terminated = True
+        threads_contained = True
         for thread in threads:
             thread.join(timeout=5)
+            if thread.is_alive():
+                threads_contained = False
+        if not threads_contained:
+            if cancellation is not None:
+                cancellation.lifetime_ledger._command_contained = False
+            raise ProcessError("owned command output drain did not settle", dispatched=True, contained=False, cleanup_complete=False)
         if exceeded[0]:
             raise ProcessError("owned command exceeded output limit", dispatched=True, contained=True)
         raw_out = b"".join(out_chunks) if capture else None
@@ -402,27 +414,28 @@ def _run_owned_windows(
         else:
             stdout_val, stderr_val = raw_out, raw_err
         return subprocess.CompletedProcess(args, proc.returncode, stdout_val, stderr_val)
-    except (ProcessError, ProcessInterrupted):
-        raise
-    except OSError as error:
-        if proc is not None and proc.poll() is None:
+    except BaseException as error:
+        contained = True
+        if proc is not None and not already_terminated and (proc.poll() is None or job_assigned):
             contained = _terminate_tree()
-            if not contained and cancellation is not None:
-                cancellation.lifetime_ledger._command_contained = False
-        else:
-            contained = True
-        raise ProcessError(
-            f"owned command failed to execute: {error.strerror or type(error).__name__}",
-            dispatched=dispatched, contained=contained,
-        ) from None
-    except BaseException:
-        if proc is not None and proc.poll() is None:
-            contained = _terminate_tree()
-            if not contained and cancellation is not None:
-                cancellation.lifetime_ledger._command_contained = False
+            already_terminated = True
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(timeout=2)
+                if thread.is_alive():
+                    contained = False
+        if not contained and cancellation is not None:
+            cancellation.lifetime_ledger._command_contained = False
+        if isinstance(error, (ProcessError, ProcessInterrupted)):
+            raise
+        if isinstance(error, OSError):
+            raise ProcessError(
+                f"owned command failed to execute: {error.strerror or type(error).__name__}",
+                dispatched=dispatched, contained=contained,
+            ) from None
         raise
     finally:
-        if proc is not None and not threads:
+        if proc is not None:
             for pipe in (proc.stdout, proc.stderr):
                 if pipe is not None:
                     try:
@@ -547,6 +560,11 @@ def run_owned(
         # Complete nonzero results remain ordinary policy DATA. This seam
         # changes neither the C/A/W owner nor its original cleanup allowance.
     if sys.platform == "win32":
+        if cleanup or execution_scope is not None or journal_binding is not None or _evidence is not None:
+            raise ProcessError(
+                "unsupported Windows owned-command cleanup or scope argument",
+                dispatched=False, contained=True,
+            )
         return _run_owned_windows(argv, environ=environ, cwd=cwd, timeout=timeout, capture=capture,
                                   text=text, output_limit=output_limit, cancellation=cancellation,
                                   on_start=on_start)

@@ -10,7 +10,7 @@
 use std::ffi::{c_void, OsStr};
 use std::fs::File;
 use std::io;
-use std::mem::{size_of, zeroed};
+use std::mem::{offset_of, size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
 use std::path::{Component, Path, Prefix};
@@ -731,15 +731,29 @@ fn verify_dacl_for_user(
             return Err(io::Error::last_os_error());
         }
         // SAFETY: Every ACE begins with an `ACE_HEADER` within the validated ACL.
-        let ace_type = unsafe { u32::from((*ace_ptr.cast::<S::ACE_HEADER>()).AceType) };
-        match ace_type {
+        let header = unsafe { *ace_ptr.cast::<S::ACE_HEADER>() };
+        let ace_size = usize::from(header.AceSize);
+        match u32::from(header.AceType) {
             SS::ACCESS_ALLOWED_ACE_TYPE => {
-                // SAFETY: AceType == ACCESS_ALLOWED_ACE_TYPE guarantees ACCESS_ALLOWED_ACE layout.
+                if ace_size < size_of::<S::ACCESS_ALLOWED_ACE>() {
+                    return Ok(false);
+                }
+                // SAFETY: AceType == ACCESS_ALLOWED_ACE_TYPE and AceSize >= sizeof(ACCESS_ALLOWED_ACE).
                 let trustee_sid = unsafe {
                     let allow = ace_ptr.cast::<S::ACCESS_ALLOWED_ACE>();
                     addr_of!((*allow).SidStart) as S::PSID
                 };
-                // SAFETY: `trustee_sid` points inside the validated ACE; comparison SIDs are live.
+                // SAFETY: `trustee_sid` lies within the validated ACE header bounds.
+                let sid_ok = unsafe {
+                    S::IsValidSid(trustee_sid) != 0
+                        && offset_of!(S::ACCESS_ALLOWED_ACE, SidStart)
+                            .saturating_add(S::GetLengthSid(trustee_sid) as usize)
+                            <= ace_size
+                };
+                if !sid_ok {
+                    return Ok(false);
+                }
+                // SAFETY: `trustee_sid` is validated and bounded inside the ACE; comparison SIDs are live.
                 let allowed = unsafe {
                     S::EqualSid(trustee_sid, user_sid.as_psid()) != 0
                         || S::EqualSid(trustee_sid, system_sid.as_ptr()) != 0
@@ -749,7 +763,11 @@ fn verify_dacl_for_user(
                     return Ok(false);
                 }
             }
-            SS::ACCESS_DENIED_ACE_TYPE => {}
+            SS::ACCESS_DENIED_ACE_TYPE => {
+                if ace_size < size_of::<S::ACCESS_DENIED_ACE>() {
+                    return Ok(false);
+                }
+            }
             _ => {
                 // Fail closed on any unrecognized/callback/object ACE type.
                 return Ok(false);
@@ -887,9 +905,13 @@ pub fn verify_immutable_or_owner_only_dacl(file: &File) -> io::Result<bool> {
         {
             return Ok(false);
         }
+        let ace_size = usize::from(header.AceSize);
         match u32::from(header.AceType) {
             SS::ACCESS_ALLOWED_ACE_TYPE => {
-                // SAFETY: AceType == ACCESS_ALLOWED_ACE_TYPE guarantees ACCESS_ALLOWED_ACE layout.
+                if ace_size < size_of::<S::ACCESS_ALLOWED_ACE>() {
+                    return Ok(false);
+                }
+                // SAFETY: AceType == ACCESS_ALLOWED_ACE_TYPE and AceSize >= sizeof(ACCESS_ALLOWED_ACE).
                 let (mask, trustee_sid) = unsafe {
                     let allow = ace_ptr.cast::<S::ACCESS_ALLOWED_ACE>();
                     ((*allow).Mask, addr_of!((*allow).SidStart) as S::PSID)
@@ -897,10 +919,20 @@ pub fn verify_immutable_or_owner_only_dacl(file: &File) -> io::Result<bool> {
                 if mask & !(generic | FS::FILE_ALL_ACCESS) != 0 {
                     return Ok(false);
                 }
+                // SAFETY: `trustee_sid` lies within the validated ACE header bounds.
+                let sid_ok = unsafe {
+                    S::IsValidSid(trustee_sid) != 0
+                        && offset_of!(S::ACCESS_ALLOWED_ACE, SidStart)
+                            .saturating_add(S::GetLengthSid(trustee_sid) as usize)
+                            <= ace_size
+                };
+                if !sid_ok {
+                    return Ok(false);
+                }
                 if flags & S::INHERIT_ONLY_ACE != 0 {
                     continue;
                 }
-                // SAFETY: `trustee_sid` points inside the validated ACE; comparison SIDs are live.
+                // SAFETY: `trustee_sid` is validated and bounded inside the ACE; comparison SIDs are live.
                 let trusted = unsafe {
                     S::EqualSid(trustee_sid, user_sid.as_psid()) != 0
                         || S::EqualSid(trustee_sid, system_sid.as_ptr()) != 0
@@ -926,7 +958,10 @@ pub fn verify_immutable_or_owner_only_dacl(file: &File) -> io::Result<bool> {
                 }
             }
             SS::ACCESS_DENIED_ACE_TYPE => {
-                // SAFETY: AceType == ACCESS_DENIED_ACE_TYPE guarantees ACCESS_DENIED_ACE layout.
+                if ace_size < size_of::<S::ACCESS_DENIED_ACE>() {
+                    return Ok(false);
+                }
+                // SAFETY: AceType == ACCESS_DENIED_ACE_TYPE and AceSize >= sizeof(ACCESS_DENIED_ACE).
                 let mask = unsafe { (*ace_ptr.cast::<S::ACCESS_DENIED_ACE>()).Mask };
                 if mask & !(generic | FS::FILE_ALL_ACCESS) != 0 {
                     return Ok(false);

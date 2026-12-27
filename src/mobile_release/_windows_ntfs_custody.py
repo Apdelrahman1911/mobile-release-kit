@@ -15,6 +15,7 @@ from typing import Any
 
 from ._desktop_android_build_protocol import ProtocolError, _WINDOWS_RESERVED_NAMES, _windows_path
 
+FILE_ATTRIBUTE_READONLY = 0x00000001
 FILE_ATTRIBUTE_DIRECTORY = 0x00000010
 FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
 
@@ -28,19 +29,44 @@ FILE_SHARE_DELETE = 0x00000004
 FILE_SHARE_ALL = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
 
 FILE_LIST_DIRECTORY = 0x00000001
+FILE_WRITE_DATA = 0x00000002
+FILE_APPEND_DATA = 0x00000004
+FILE_WRITE_EA = 0x00000010
+FILE_DELETE_CHILD = 0x00000040
 FILE_READ_ATTRIBUTES = 0x00000080
+FILE_WRITE_ATTRIBUTES = 0x00000100
 DELETE = 0x00010000
 READ_CONTROL = 0x00020000
+WRITE_DAC = 0x00040000
+WRITE_OWNER = 0x00080000
 FILE_GENERIC_READ = 0x00120089
 FILE_GENERIC_WRITE = 0x00120116
+FILE_GENERIC_EXECUTE = 0x001200A0
+FILE_ALL_ACCESS = 0x001F01FF
+GENERIC_ALL = 0x10000000
+GENERIC_EXECUTE = 0x20000000
+GENERIC_WRITE = 0x40000000
+GENERIC_READ = 0x80000000
+
+OBJECT_INHERIT_ACE = 0x01
+CONTAINER_INHERIT_ACE = 0x02
+NO_PROPAGATE_INHERIT_ACE = 0x04
+INHERIT_ONLY_ACE = 0x08
+INHERITED_ACE = 0x10
 
 CREATE_NEW = 1
 OPEN_EXISTING = 3
 OPEN_ALWAYS = 4
 
+FileBasicInfo = 0
 FileDispositionInfo = 4
 FileIdInfo = 18
+FileDispositionInfoEx = 21
 
+FILE_DISPOSITION_DELETE = 0x00000001
+FILE_DISPOSITION_POSIX_SEMANTICS = 0x00000002
+
+PIPE_NOWAIT = 0x00000001
 FILE_TYPE_PIPE = 3
 
 ERROR_SUCCESS = 0
@@ -48,9 +74,12 @@ ERROR_FILE_NOT_FOUND = 2
 ERROR_PATH_NOT_FOUND = 3
 ERROR_ACCESS_DENIED = 5
 ERROR_LOCK_VIOLATION = 33
+ERROR_NOT_SUPPORTED = 50
 ERROR_FILE_EXISTS = 80
+ERROR_INVALID_PARAMETER = 87
 ERROR_BROKEN_PIPE = 109
 ERROR_ALREADY_EXISTS = 183
+ERROR_NO_DATA = 232
 
 LOCKFILE_FAIL_IMMEDIATELY = 0x00000001
 LOCKFILE_EXCLUSIVE_LOCK = 0x00000002
@@ -188,6 +217,28 @@ class _Win32Api:
                 ("DeleteFile", ctypes.c_ubyte),
             ]
 
+        class FILE_DISPOSITION_INFO_EX(ctypes.Structure):
+            _fields_ = [
+                ("Flags", wintypes.DWORD),
+            ]
+
+        class FILE_BASIC_INFO(ctypes.Structure):
+            _fields_ = [
+                ("CreationTime", ctypes.c_int64),
+                ("LastAccessTime", ctypes.c_int64),
+                ("LastWriteTime", ctypes.c_int64),
+                ("ChangeTime", ctypes.c_int64),
+                ("FileAttributes", wintypes.DWORD),
+            ]
+
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
         class SECURITY_ATTRIBUTES(ctypes.Structure):
             _fields_ = [
                 ("nLength", wintypes.DWORD),
@@ -245,6 +296,9 @@ class _Win32Api:
         self.BY_HANDLE_FILE_INFORMATION = BY_HANDLE_FILE_INFORMATION
         self.FILE_ID_INFO = FILE_ID_INFO
         self.FILE_DISPOSITION_INFO = FILE_DISPOSITION_INFO
+        self.FILE_DISPOSITION_INFO_EX = FILE_DISPOSITION_INFO_EX
+        self.FILE_BASIC_INFO = FILE_BASIC_INFO
+        self.GUID = GUID
         self.SECURITY_ATTRIBUTES = SECURITY_ATTRIBUTES
         self.OVERLAPPED = OVERLAPPED
         self.ACL_SIZE_INFORMATION = ACL_SIZE_INFORMATION
@@ -336,8 +390,39 @@ class _Win32Api:
         ]
         k32.PeekNamedPipe.restype = wintypes.BOOL
 
+        k32.SetNamedPipeHandleState.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        k32.SetNamedPipeHandleState.restype = wintypes.BOOL
+
+        k32.WriteFile.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        k32.WriteFile.restype = wintypes.BOOL
+
         k32.GetCurrentProcess.argtypes = []
         k32.GetCurrentProcess.restype = wintypes.HANDLE
+
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.POINTER(GUID),
+            wintypes.DWORD,
+            wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole32.CoTaskMemFree.restype = None
+        self.shell32 = shell32
+        self.ole32 = ole32
 
         a32.OpenProcessToken.argtypes = [
             wintypes.HANDLE,
@@ -762,14 +847,23 @@ def verify_owner_only_dacl(handle: int) -> bool:
             return False
 
         sid_offset = api.ACCESS_ALLOWED_ACE.SidStart.offset
+        min_ace_size = ctypes.sizeof(api.ACCESS_ALLOWED_ACE)
         for idx in range(ace_count):
             ace_ptr = ctypes.c_void_p(0)
             if not api.a32.GetAce(dacl_ptr, idx, ctypes.byref(ace_ptr)) or not ace_ptr.value:
                 raise _win_error(ctypes.get_last_error(), "GetAce failed")
             header = api.ACE_HEADER.from_address(ace_ptr.value)
             ace_type = int(header.AceType)
+            ace_size = int(header.AceSize)
             if ace_type == ACCESS_ALLOWED_ACE_TYPE:
+                if ace_size < min_ace_size:
+                    return False
                 trustee_sid = ctypes.c_void_p(ace_ptr.value + sid_offset)
+                if not api.a32.IsValidSid(trustee_sid):
+                    return False
+                sid_len = int(api.a32.GetLengthSid(trustee_sid))
+                if sid_len < 8 or sid_offset + sid_len > ace_size:
+                    return False
                 allowed = (
                     bool(api.a32.EqualSid(trustee_sid, ctypes.byref(user_sid_buf)))
                     or bool(api.a32.EqualSid(trustee_sid, system_sid))
@@ -778,6 +872,8 @@ def verify_owner_only_dacl(handle: int) -> bool:
                 if not allowed:
                     return False
             elif ace_type == ACCESS_DENIED_ACE_TYPE:
+                if ace_size < min_ace_size:
+                    return False
                 continue
             else:
                 return False
@@ -796,6 +892,201 @@ def verify_owner_only_dacl_fd(fd: int) -> bool:
     import msvcrt
 
     return verify_owner_only_dacl(int(msvcrt.get_osfhandle(fd)))
+
+
+def verify_immutable_or_owner_only_dacl(handle: int) -> bool:
+    """Verify open handle is owned by SYSTEM/Administrators/TrustedInstaller or current user,
+    and grants zero write/append/delete/ACL-modify rights to any non-trusted trustee."""
+    api = _api()
+    ctypes = api.ctypes
+    wintypes = api.wintypes
+    if not _valid_handle(handle):
+        raise OSError(errno.EBADF, "invalid Win32 handle")
+
+    user_sid_bytes = _query_token_sid_bytes(TokenUser)
+    user_sid_buf = ctypes.create_string_buffer(user_sid_bytes, len(user_sid_bytes))
+    try:
+        token_owner_bytes = _query_token_sid_bytes(TokenOwner)
+        token_owner_buf = ctypes.create_string_buffer(token_owner_bytes, len(token_owner_bytes))
+    except OSError:
+        token_owner_buf = None
+
+    system_sid = ctypes.c_void_p(0)
+    admins_sid = ctypes.c_void_p(0)
+    ti_sid = ctypes.c_void_p(0)
+    sd_ptr = ctypes.c_void_p(0)
+    try:
+        if not api.a32.ConvertStringSidToSidW("S-1-5-18", ctypes.byref(system_sid)) or not system_sid.value:
+            raise _win_error(ctypes.get_last_error(), "ConvertStringSidToSidW(SYSTEM) failed")
+        if not api.a32.ConvertStringSidToSidW("S-1-5-32-544", ctypes.byref(admins_sid)) or not admins_sid.value:
+            raise _win_error(ctypes.get_last_error(), "ConvertStringSidToSidW(Administrators) failed")
+        if not api.a32.ConvertStringSidToSidW(
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            ctypes.byref(ti_sid),
+        ) or not ti_sid.value:
+            raise _win_error(ctypes.get_last_error(), "ConvertStringSidToSidW(TrustedInstaller) failed")
+
+        owner_sid = ctypes.c_void_p(0)
+        dacl_ptr = ctypes.c_void_p(0)
+        status = api.a32.GetSecurityInfo(
+            wintypes.HANDLE(handle),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            ctypes.byref(owner_sid),
+            None,
+            ctypes.byref(dacl_ptr),
+            None,
+            ctypes.byref(sd_ptr),
+        )
+        if status != ERROR_SUCCESS:
+            raise _win_error(int(status), "GetSecurityInfo failed")
+        if not sd_ptr.value:
+            raise OSError(errno.EINVAL, "null security descriptor from GetSecurityInfo")
+        if not owner_sid.value or not dacl_ptr.value:
+            return False
+
+        owner_ok = (
+            bool(api.a32.EqualSid(owner_sid, ctypes.byref(user_sid_buf)))
+            or bool(api.a32.EqualSid(owner_sid, system_sid))
+            or bool(api.a32.EqualSid(owner_sid, admins_sid))
+            or bool(api.a32.EqualSid(owner_sid, ti_sid))
+            or (token_owner_buf is not None and bool(api.a32.EqualSid(owner_sid, ctypes.byref(token_owner_buf))))
+        )
+        if not owner_ok:
+            return False
+
+        acl_info = api.ACL_SIZE_INFORMATION()
+        if not api.a32.GetAclInformation(
+            dacl_ptr,
+            ctypes.byref(acl_info),
+            ctypes.sizeof(acl_info),
+            AclSizeInformation,
+        ):
+            raise _win_error(ctypes.get_last_error(), "GetAclInformation failed")
+        ace_count = int(acl_info.AceCount)
+        if ace_count == 0 or ace_count > MAX_ACE_COUNT:
+            return False
+
+        allowed_flags = (
+            OBJECT_INHERIT_ACE
+            | CONTAINER_INHERIT_ACE
+            | NO_PROPAGATE_INHERIT_ACE
+            | INHERIT_ONLY_ACE
+            | INHERITED_ACE
+        )
+        generic = GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL
+        dangerous = (
+            DELETE
+            | FILE_DELETE_CHILD
+            | WRITE_DAC
+            | WRITE_OWNER
+            | FILE_WRITE_EA
+            | FILE_WRITE_ATTRIBUTES
+            | FILE_WRITE_DATA
+            | FILE_APPEND_DATA
+        )
+        sid_offset = api.ACCESS_ALLOWED_ACE.SidStart.offset
+        min_ace_size = ctypes.sizeof(api.ACCESS_ALLOWED_ACE)
+        for idx in range(ace_count):
+            ace_ptr = ctypes.c_void_p(0)
+            if not api.a32.GetAce(dacl_ptr, idx, ctypes.byref(ace_ptr)) or not ace_ptr.value:
+                raise _win_error(ctypes.get_last_error(), "GetAce failed")
+            header = api.ACE_HEADER.from_address(ace_ptr.value)
+            ace_type = int(header.AceType)
+            ace_flags = int(header.AceFlags)
+            ace_size = int(header.AceSize)
+            if ace_flags & ~allowed_flags:
+                return False
+            if (ace_flags & (NO_PROPAGATE_INHERIT_ACE | INHERIT_ONLY_ACE)) and not (
+                ace_flags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)
+            ):
+                return False
+            if ace_type == ACCESS_ALLOWED_ACE_TYPE:
+                if ace_size < min_ace_size:
+                    return False
+                ace = api.ACCESS_ALLOWED_ACE.from_address(ace_ptr.value)
+                mask = int(ace.Mask)
+                if mask & ~(generic | FILE_ALL_ACCESS):
+                    return False
+                trustee_sid = ctypes.c_void_p(ace_ptr.value + sid_offset)
+                if not api.a32.IsValidSid(trustee_sid):
+                    return False
+                sid_len = int(api.a32.GetLengthSid(trustee_sid))
+                if sid_len < 8 or sid_offset + sid_len > ace_size:
+                    return False
+                if ace_flags & INHERIT_ONLY_ACE:
+                    continue
+                trusted = (
+                    bool(api.a32.EqualSid(trustee_sid, ctypes.byref(user_sid_buf)))
+                    or bool(api.a32.EqualSid(trustee_sid, system_sid))
+                    or bool(api.a32.EqualSid(trustee_sid, admins_sid))
+                    or bool(api.a32.EqualSid(trustee_sid, ti_sid))
+                )
+                if trusted:
+                    continue
+                effective = mask & ~generic
+                if mask & GENERIC_READ:
+                    effective |= FILE_GENERIC_READ
+                if mask & GENERIC_WRITE:
+                    effective |= FILE_GENERIC_WRITE
+                if mask & GENERIC_EXECUTE:
+                    effective |= FILE_GENERIC_EXECUTE
+                if mask & GENERIC_ALL:
+                    effective |= FILE_ALL_ACCESS
+                if effective & dangerous:
+                    return False
+            elif ace_type == ACCESS_DENIED_ACE_TYPE:
+                if ace_size < min_ace_size:
+                    return False
+                ace = api.ACCESS_ALLOWED_ACE.from_address(ace_ptr.value)
+                if int(ace.Mask) & ~(generic | FILE_ALL_ACCESS):
+                    return False
+            else:
+                return False
+        return True
+    finally:
+        if sd_ptr.value:
+            api.k32.LocalFree(sd_ptr)
+        if ti_sid.value:
+            api.k32.LocalFree(ti_sid)
+        if admins_sid.value:
+            api.k32.LocalFree(admins_sid)
+        if system_sid.value:
+            api.k32.LocalFree(system_sid)
+
+
+def verify_immutable_or_owner_only_dacl_fd(fd: int) -> bool:
+    _require_win32()
+    import msvcrt
+
+    return verify_immutable_or_owner_only_dacl(int(msvcrt.get_osfhandle(fd)))
+
+
+def default_user_temp_dir() -> str:
+    """Resolve current user's LocalAppData\\Temp via SHGetKnownFolderPath (safe under env_clear())."""
+    api = _api()
+    ctypes = api.ctypes
+    # FOLDERID_LocalAppData = {F1B32785-6FBA-4FCF-9D55-7B8E7F157091}
+    guid = api.GUID(
+        0xF1B32785,
+        0x6FBA,
+        0x4FCF,
+        (ctypes.c_ubyte * 8)(0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91),
+    )
+    path_ptr = ctypes.c_void_p(0)
+    hr = int(api.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(path_ptr)))
+    if hr != 0 or not path_ptr.value:
+        raise OSError(errno.ENOENT, f"SHGetKnownFolderPath(LocalAppData) failed: {hr:#x}")
+    try:
+        local_app_data = ctypes.wstring_at(path_ptr.value)
+    finally:
+        api.ole32.CoTaskMemFree(path_ptr)
+    temp_dir = validate_windows_local_path(local_app_data.rstrip("\\") + "\\Temp")
+    try:
+        create_private_dir(temp_dir)
+    except FileExistsError:
+        pass
+    return temp_dir
 
 
 def lock_exclusive_nonblocking(handle: int) -> bool:
@@ -839,50 +1130,94 @@ def unlock_file(handle: int) -> None:
         raise _win_error(ctypes.get_last_error(), "UnlockFileEx failed")
 
 
+def _mark_handle_delete(api: _Win32Api, handle: int, *, clear_readonly: bool = False) -> None:
+    ctypes = api.ctypes
+    if clear_readonly:
+        _, _, _, attrs, _, _, _, _ = handle_file_info(handle)
+        if attrs & FILE_ATTRIBUTE_READONLY:
+            if not verify_owner_only_dacl(handle):
+                raise PermissionError(errno.EACCES, "refused clearing readonly on non-owner-only file")
+            basic = api.FILE_BASIC_INFO(0, 0, 0, 0, (attrs & ~FILE_ATTRIBUTE_READONLY) or 0x80)
+            if not api.k32.SetFileInformationByHandle(
+                api.wintypes.HANDLE(handle),
+                FileBasicInfo,
+                ctypes.byref(basic),
+                ctypes.sizeof(basic),
+            ):
+                raise _win_error(ctypes.get_last_error(), "SetFileInformationByHandle(FileBasicInfo) failed")
+    disp_ex = api.FILE_DISPOSITION_INFO_EX(Flags=FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS)
+    if api.k32.SetFileInformationByHandle(
+        api.wintypes.HANDLE(handle),
+        FileDispositionInfoEx,
+        ctypes.byref(disp_ex),
+        ctypes.sizeof(disp_ex),
+    ):
+        return
+    err = ctypes.get_last_error()
+    if err not in (ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED):
+        raise _win_error(err, "SetFileInformationByHandle(FileDispositionInfoEx) failed")
+    disposition = api.FILE_DISPOSITION_INFO(DeleteFile=1)
+    if not api.k32.SetFileInformationByHandle(
+        api.wintypes.HANDLE(handle),
+        FileDispositionInfo,
+        ctypes.byref(disposition),
+        ctypes.sizeof(disposition),
+    ):
+        raise _win_error(ctypes.get_last_error(), "SetFileInformationByHandle(FileDispositionInfo) failed")
+
+
 def delete_file_exact(path: str, *, expected_identity: tuple[int, int] | None = None) -> None:
-    """Delete a regular non-reparse file via FileDispositionInfo on an open handle."""
+    """Delete a regular non-reparse file via FileDispositionInfoEx (POSIX semantics) on an open handle."""
     api = _api()
     ctypes = api.ctypes
-    handle = open_handle_nofollow(
-        path, directory=False, read=False, write=False, create_new=False, delete_access=True
+    validated = validate_windows_local_path(path)
+    raw = api.k32.CreateFileW(
+        validated,
+        DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL,
+        FILE_SHARE_ALL,
+        None,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT,
+        None,
     )
+    handle = int(raw or 0)
+    if not _valid_handle(handle):
+        raise _win_error(ctypes.get_last_error(), "CreateFileW(delete_file_exact) failed")
     try:
-        if expected_identity is not None:
-            vol, ino, _ = file_id_info(handle)
-            if (vol, ino) != expected_identity:
-                raise PermissionError(errno.EACCES, "file identity changed before deletion")
-        disposition = api.FILE_DISPOSITION_INFO(DeleteFile=1)
-        if not api.k32.SetFileInformationByHandle(
-            api.wintypes.HANDLE(handle),
-            FileDispositionInfo,
-            ctypes.byref(disposition),
-            ctypes.sizeof(disposition),
-        ):
-            raise _win_error(ctypes.get_last_error(), "SetFileInformationByHandle(FileDispositionInfo) failed")
+        vol, ino, _, attrs, _, _, _, _ = handle_file_info(handle)
+        if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) or (attrs & FILE_ATTRIBUTE_DIRECTORY):
+            raise PermissionError(errno.EACCES, "refused reparse point or directory in delete_file_exact")
+        if expected_identity is not None and (vol, ino) != expected_identity:
+            raise PermissionError(errno.EACCES, "file identity changed before deletion")
+        _mark_handle_delete(api, handle, clear_readonly=True)
     finally:
         close_handle(handle)
 
 
 def remove_dir_exact(path: str, *, expected_identity: tuple[int, int] | None = None) -> None:
-    """Delete an empty non-reparse directory via FileDispositionInfo on an open handle."""
+    """Delete an empty non-reparse directory via FileDispositionInfoEx (POSIX semantics) on an open handle."""
     api = _api()
     ctypes = api.ctypes
-    handle = open_handle_nofollow(
-        path, directory=True, read=False, write=False, create_new=False, delete_access=True
+    validated = validate_windows_local_path(path)
+    raw = api.k32.CreateFileW(
+        validated,
+        DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL,
+        FILE_SHARE_ALL,
+        None,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+        None,
     )
+    handle = int(raw or 0)
+    if not _valid_handle(handle):
+        raise _win_error(ctypes.get_last_error(), "CreateFileW(remove_dir_exact) failed")
     try:
-        if expected_identity is not None:
-            vol, ino, _ = file_id_info(handle)
-            if (vol, ino) != expected_identity:
-                raise PermissionError(errno.EACCES, "directory identity changed before deletion")
-        disposition = api.FILE_DISPOSITION_INFO(DeleteFile=1)
-        if not api.k32.SetFileInformationByHandle(
-            api.wintypes.HANDLE(handle),
-            FileDispositionInfo,
-            ctypes.byref(disposition),
-            ctypes.sizeof(disposition),
-        ):
-            raise _win_error(ctypes.get_last_error(), "SetFileInformationByHandle(FileDispositionInfo) failed")
+        vol, ino, _, attrs, _, _, _, _ = handle_file_info(handle)
+        if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) or not (attrs & FILE_ATTRIBUTE_DIRECTORY):
+            raise PermissionError(errno.EACCES, "refused reparse point or non-directory in remove_dir_exact")
+        if expected_identity is not None and (vol, ino) != expected_identity:
+            raise PermissionError(errno.EACCES, "directory identity changed before deletion")
+        _mark_handle_delete(api, handle, clear_readonly=True)
     finally:
         close_handle(handle)
 
@@ -963,8 +1298,58 @@ def peek_named_pipe(fd: int) -> tuple[int, bool]:
     raise _win_error(err, "PeekNamedPipe failed")
 
 
+def set_pipe_nowait(fd: int) -> None:
+    """Configure a Windows pipe FD for non-blocking PIPE_NOWAIT writes."""
+    _require_win32()
+    import msvcrt
+
+    api = _api()
+    ctypes = api.ctypes
+    handle = int(msvcrt.get_osfhandle(fd))
+    if not _valid_handle(handle):
+        raise OSError(errno.EBADF, "invalid Win32 pipe handle")
+    mode = api.wintypes.DWORD(PIPE_NOWAIT)
+    if not api.k32.SetNamedPipeHandleState(api.wintypes.HANDLE(handle), ctypes.byref(mode), None, None):
+        raise _win_error(ctypes.get_last_error(), "SetNamedPipeHandleState(PIPE_NOWAIT) failed")
+
+
+def write_pipe_nonblocking(fd: int, data: bytes) -> int:
+    """Write bytes to a PIPE_NOWAIT Windows pipe FD, raising BlockingIOError when pipe buffer is full."""
+    _require_win32()
+    import msvcrt
+
+    api = _api()
+    ctypes = api.ctypes
+    handle = int(msvcrt.get_osfhandle(fd))
+    if not _valid_handle(handle):
+        raise OSError(errno.EBADF, "invalid Win32 pipe handle")
+    if not data:
+        return 0
+    written = api.wintypes.DWORD(0)
+    buf = ctypes.create_string_buffer(data, len(data))
+    ok = api.k32.WriteFile(
+        api.wintypes.HANDLE(handle),
+        buf,
+        len(data),
+        ctypes.byref(written),
+        None,
+    )
+    if ok:
+        count = int(written.value)
+        if count == 0:
+            raise BlockingIOError(errno.EAGAIN, "Windows pipe buffer full")
+        return count
+    err = ctypes.get_last_error()
+    if err == ERROR_NO_DATA:
+        raise BlockingIOError(errno.EAGAIN, "Windows pipe buffer full")
+    if err == ERROR_BROKEN_PIPE:
+        raise BrokenPipeError(errno.EPIPE, "Windows pipe closed")
+    raise _win_error(err, "WriteFile(pipe) failed")
+
+
 def stat_identity_from_handle(
-    handle: int, *, directory: bool, stable_contents: bool = True
+    handle: int, *, directory: bool, stable_contents: bool = True,
+    require_immutable_dacl: bool = False,
 ) -> tuple[int, ...]:
     """Return canonical 64-bit volume + folded 128-bit inode identity tuple from a Win32 handle."""
     volume_64, folded_inode_64, _, attrs, links, size, mtime_ns, ctime_ns = handle_file_info(handle)
@@ -975,6 +1360,8 @@ def stat_identity_from_handle(
         raise PermissionError(errno.EACCES, "unexpected file/directory type")
     if not directory and links != 1:
         raise PermissionError(errno.EACCES, "hardlinked file refused")
+    if require_immutable_dacl and not verify_immutable_or_owner_only_dacl(handle):
+        raise PermissionError(errno.EACCES, "refused writable or untrusted NTFS DACL")
     mode = (stat.S_IFDIR | 0o777) if directory else (stat.S_IFREG | 0o666)
     base = (volume_64, folded_inode_64, mode, 0, 0)
     if stable_contents:
@@ -983,18 +1370,21 @@ def stat_identity_from_handle(
 
 
 def stat_identity_from_fd(
-    fd: int, *, directory: bool, stable_contents: bool = True
+    fd: int, *, directory: bool, stable_contents: bool = True,
+    require_immutable_dacl: bool = False,
 ) -> tuple[int, ...]:
     _require_win32()
     import msvcrt
 
     return stat_identity_from_handle(
-        int(msvcrt.get_osfhandle(fd)), directory=directory, stable_contents=stable_contents
+        int(msvcrt.get_osfhandle(fd)), directory=directory, stable_contents=stable_contents,
+        require_immutable_dacl=require_immutable_dacl,
     )
 
 
 def stat_path_nofollow_identity(
-    path: str, *, directory: bool, stable_contents: bool = True
+    path: str, *, directory: bool, stable_contents: bool = True,
+    require_immutable_dacl: bool = False,
 ) -> tuple[int, ...]:
     """Inspect a Windows path via a non-reparse handle (FILE_READ_ATTRIBUTES | READ_CONTROL)."""
     handle = open_handle_nofollow(
@@ -1002,7 +1392,8 @@ def stat_path_nofollow_identity(
     )
     try:
         return stat_identity_from_handle(
-            handle, directory=directory, stable_contents=stable_contents
+            handle, directory=directory, stable_contents=stable_contents,
+            require_immutable_dacl=require_immutable_dacl,
         )
     finally:
         close_handle(handle)

@@ -1060,10 +1060,17 @@ class AndroidBuildFiles:
                                   parent_record=parent_record)
         self.directories.append(record)
         if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
             number = self._open(record.slot, name, os.O_RDONLY, parent, directory=True)
             record.identity = _dir_identity_fd(number)
             identity = record.identity
-            self._require(identity["uid"] == self.uid
+            dacl_ok = (
+                win_ntfs.verify_owner_only_dacl_fd(number)
+                if cleanup
+                else win_ntfs.verify_immutable_or_owner_only_dacl_fd(number)
+            )
+            self._require(dacl_ok
+                          and identity["uid"] == self.uid
                           and identity["device"] == _dir_identity_fd(parent)["device"],
                           "work-retained" if cleanup else reason)
         else:
@@ -1082,11 +1089,17 @@ class AndroidBuildFiles:
         record = _FileRecord(parent, name, self._new_slot(cleanup=cleanup), parent_record=parent_record)
         self.file_records.append(record)
         if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
             before = _file_identity_at(parent, name)
             number = self._open(record.slot, name, os.O_RDONLY, parent, directory=False)
             record.identity = _file_identity_fd(number)
             identity = record.identity
-            self._require(identity == before and identity["uid"] == self.uid
+            dacl_ok = (
+                win_ntfs.verify_owner_only_dacl_fd(number)
+                if cleanup
+                else win_ntfs.verify_immutable_or_owner_only_dacl_fd(number)
+            )
+            self._require(dacl_ok and identity == before and identity["uid"] == self.uid
                           and identity["device"] == _dir_identity_fd(parent)["device"]
                           and identity["links"] == 1,
                           "work-retained" if cleanup else reason)

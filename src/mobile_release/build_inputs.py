@@ -979,6 +979,12 @@ def _default_scratch_parent() -> Path:
     message = "default scratch parent requires a bounded absolute lexical path"
     if sys.platform == "win32":
         selected = os.environ.get("TEMP") or os.environ.get("TMP")
+        if not selected:
+            from . import _windows_ntfs_custody as win_ntfs
+            try:
+                selected = win_ntfs.default_user_temp_dir()
+            except OSError:
+                raise BuildInputError("build inputs: " + message) from None
         _need(type(selected) is str and bool(selected), message)
         from ._desktop_android_build_protocol import ProtocolError, _windows_path
         try:
@@ -2629,31 +2635,44 @@ class _Project:
         from . import _windows_ntfs_custody as win_ntfs
         vol, _, raw_id = win_ntfs.file_id_info(int(msvcrt.get_osfhandle(self.fd)))
         lock_key = hashlib.sha256(vol.to_bytes(8, "little") + raw_id).hexdigest()
-        scratch_parent = str(_default_scratch_parent()).rstrip("\\")
-        lock_dir = f"{scratch_parent}\\mrk-project-locks-{win_ntfs.current_user_sid_hash()}"
+        lock_parent = _Directory(_default_scratch_parent(), self.guard)
+        lock_dir_slot = _FD(self.guard)
         try:
-            win_ntfs.create_private_dir(lock_dir)
-        except FileExistsError:
-            pass
-        dir_handle = win_ntfs.open_handle_nofollow(
-            lock_dir, directory=True, read=False, write=False, create_new=False
-        )
-        try:
-            _need(win_ntfs.verify_owner_only_dacl(dir_handle),
+            lock_parent.acquire()
+            lock_dir_name = f"mrk-project-locks-{win_ntfs.current_user_sid_hash()}"
+            lock_dir_path = _win_child_path(lock_parent.fd, lock_dir_name)
+            try:
+                win_ntfs.create_private_dir(lock_dir_path)
+            except FileExistsError:
+                pass
+            lock_dir_fd = lock_dir_slot.open(
+                lock_dir_name, os.O_RDONLY, dir_fd=lock_parent.fd, directory=True
+            )
+            _need(win_ntfs.verify_owner_only_dacl_fd(lock_dir_fd),
                   "Windows project lock directory is not owner-only")
+            lock_dir_id = _dir_identity_fd(lock_dir_fd)
+            _need(_dir_identity_at(lock_parent.fd, lock_dir_name) == lock_dir_id,
+                  "Windows project lock directory changed during acquisition")
+            slot = _FD(self.guard)
+            self._win_lock_slot = slot
+            lock_fd = slot.open(
+                f"{lock_key}.lock", os.O_RDWR, dir_fd=lock_dir_fd, directory=False,
+                private_dacl=True, open_always=True,
+            )
+            _need(win_ntfs.verify_owner_only_dacl_fd(lock_fd),
+                  "Windows project lock file is not owner-only")
+            lock_file_id = _file_identity_fd(lock_fd)
+            _need(lock_file_id["links"] == 1 and lock_file_id["device"] == lock_dir_id["device"],
+                  "Windows project lock file identity invalid")
+            _need(_dir_identity_fd(lock_dir_fd) == lock_dir_id
+                  and _dir_identity_at(lock_parent.fd, lock_dir_name) == lock_dir_id
+                  and win_ntfs.verify_owner_only_dacl_fd(lock_dir_fd),
+                  "Windows project lock directory changed after open")
+            if not win_ntfs.lock_exclusive_nonblocking(int(msvcrt.get_osfhandle(lock_fd))):
+                raise BlockingIOError("Windows project LockFileEx conflict")
         finally:
-            win_ntfs.close_handle(dir_handle)
-        lock_path = f"{lock_dir}\\{lock_key}.lock"
-        slot = _FD(self.guard)
-        self._win_lock_slot = slot
-        lock_fd = slot.open(
-            lock_path, os.O_RDWR, dir_fd=None, directory=False,
-            private_dacl=True, open_always=True,
-        )
-        _need(win_ntfs.verify_owner_only_dacl_fd(lock_fd),
-              "Windows project lock file is not owner-only")
-        if not win_ntfs.lock_exclusive_nonblocking(int(msvcrt.get_osfhandle(lock_fd))):
-            raise BlockingIOError("Windows project LockFileEx conflict")
+            lock_dir_slot.close()
+            lock_parent.close()
 
     def _close_windows_project_lock(self) -> None:
         slot = self._win_lock_slot
@@ -3186,7 +3205,9 @@ class BuildInputs:
               "terminal publication changed")
         _fsync_dir(meta)
         if sys.platform == "win32":
-            # Release our handle on _PENDING before _retire_terminal deletes it on NTFS.
+            # Release both handles on _PENDING (scratch.parent and self.slot) before
+            # _retire_terminal deletes _PENDING on NTFS.
+            self.scratch.parent.close()
             self.slot.close()
         _retire_terminal(self.project, terminal, found[0])
         self.creation["state"] = "RETIRED"

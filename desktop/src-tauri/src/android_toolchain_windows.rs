@@ -206,12 +206,19 @@ impl AndroidToolchainCustody {
         let root_str = windows_native_path(&self.profile.root).ok_or(Failure::Binding)?;
         let ancestor_paths = windows_ancestors(root_str).ok_or(Failure::Binding)?;
 
-        for ancestor_path in ancestor_paths {
+        for (idx, ancestor_path) in ancestor_paths.into_iter().enumerate() {
             checkpoint(end, &self.audit_cutoff, Some(stop))?;
             let dir = ntfs_private::open_dir_nofollow(&ancestor_path)
                 .map_err(|_| Failure::NativeUnavailable)?;
             let key = ntfs_private::file_key(&dir).map_err(|_| Failure::NativeUnavailable)?;
             if !key.is_dir() || key.is_reparse() {
+                let _ = ntfs_private::close_file(dir);
+                return Err(Failure::Unsafe);
+            }
+            if idx > 0
+                && !ntfs_private::verify_immutable_or_owner_only_dacl(&dir)
+                    .map_err(|_| Failure::Unsafe)?
+            {
                 let _ = ntfs_private::close_file(dir);
                 return Err(Failure::Unsafe);
             }
@@ -309,6 +316,9 @@ impl AndroidToolchainCustody {
             };
 
             let walk_dir = (|| -> Result<()> {
+                if let Some((_, key)) = &sub_dir {
+                    check_named_dir(&dir_path, key)?;
+                }
                 let read_dir =
                     std::fs::read_dir(&dir_path).map_err(|_| Failure::NativeUnavailable)?;
                 for entry in read_dir {
@@ -414,7 +424,9 @@ impl AndroidToolchainCustody {
             if let Some((handle, key)) = sub_dir {
                 let recheck = ntfs_private::file_key(&handle)
                     .ok()
-                    .is_some_and(|live| live.volume == key.volume && live.file_id == key.file_id);
+                    .is_some_and(|live| live.volume == key.volume && live.file_id == key.file_id)
+                    && check_named_dir(&dir_path, &key).is_ok()
+                    && ntfs_private::verify_immutable_or_owner_only_dacl(&handle).unwrap_or(false);
                 let closed = ntfs_private::close_file(handle).is_ok();
                 walk_dir?;
                 if !recheck {
@@ -456,7 +468,7 @@ impl AndroidToolchainCustody {
         rehash: bool,
     ) -> Result<()> {
         checkpoint(end, &self.audit_cutoff, stop)?;
-        for (path, file, expected) in &self.ancestors {
+        for (idx, (path, file, expected)) in self.ancestors.iter().enumerate() {
             checkpoint(end, &self.audit_cutoff, stop)?;
             let live = ntfs_private::file_key(file).map_err(|_| Failure::NativeUnavailable)?;
             if !live.is_dir()
@@ -465,6 +477,12 @@ impl AndroidToolchainCustody {
                 || live.file_id != expected.file_id
             {
                 return Err(Failure::Identity);
+            }
+            if idx > 0
+                && !ntfs_private::verify_immutable_or_owner_only_dacl(file)
+                    .map_err(|_| Failure::Unsafe)?
+            {
+                return Err(Failure::Unsafe);
             }
             check_named_dir(path, expected)?;
         }

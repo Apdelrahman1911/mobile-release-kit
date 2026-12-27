@@ -70,9 +70,17 @@ def memory_input(operation, frame, *, chunk=17, eof=False):
         result = bytes(pending[:count]); del pending[:count]
         return result
 
+    def peek(number):
+        if number != source.fd: raise AssertionError("foreign DATA peek")
+        if pending: return (min(chunk, len(pending)), False)
+        return (0, bool(eof))
+
+    from mobile_release import _windows_ntfs_custody as win_ntfs
     with patch.object(source, "poll", side_effect=lambda guard: _SavedCommandInput.poll(source, guard)), \
          patch.object(os, "fstat", return_value=SimpleNamespace(st_dev=1, st_ino=2, st_mode=source.identity[2])), \
-         patch.object(os, "read", side_effect=read), patch.object(private.select, "select", return_value=([], [], [])):
+         patch.object(os, "read", side_effect=read), patch.object(private.select, "select", return_value=([], [], [])), \
+         patch.object(win_ntfs, "peek_named_pipe", side_effect=peek), \
+         patch.object(private, "_wait_windows_pipe", side_effect=lambda _fd: None):
         yield source
 
 

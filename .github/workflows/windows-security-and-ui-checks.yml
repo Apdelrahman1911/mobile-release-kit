@@ -71,7 +71,7 @@ jobs:
       - name: Run Windows NTFS junction retained-data cleanup contract tests
         shell: bash
         env:
-          PYTHONPATH: src:tests:tests/desktop
+          PYTHONPATH: src;tests;tests/desktop
         run: python -B -Werror::SyntaxWarning -m unittest tests/desktop/test_retained_data_cleanup.py
 
   windows-ui-test-actions-smoke:

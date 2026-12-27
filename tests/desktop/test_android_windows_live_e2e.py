@@ -339,14 +339,16 @@ class WindowsSavedCommandPipeTests(unittest.TestCase):
             self.assertEqual(inp.stop_reason, "cancelled")
             self.assertTrue(guard.cancelled)
 
-        # 4. _Engine._acquire_output on win32 skips os.set_blocking
+        # 4. _Engine._acquire_output on win32 skips os.set_blocking and sets PIPE_NOWAIT
         from mobile_release._desktop_android_build_engine import _Engine as AndroidEngine
         eng = AndroidEngine(time.monotonic())
         with patch.object(engine_module.sys, "platform", "win32"), \
              patch.object(engine_module.os, "fstat", return_value=fake_stat), \
              patch.object(engine_module.os, "set_blocking", side_effect=AssertionError("os.set_blocking called"), create=True), \
-             patch.object(win_ntfs, "is_windows_pipe", return_value=True):
+             patch.object(win_ntfs, "is_windows_pipe", return_value=True), \
+             patch.object(win_ntfs, "set_pipe_nowait") as mock_nowait:
             eng._acquire_output(eng.output)
+            mock_nowait.assert_called_once_with(eng.output.number)
             self.assertTrue(eng.output.owned)
             self.assertEqual(eng.output.identity, (1, 2, stat.S_IFIFO | 0o600))
 
@@ -753,16 +755,24 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
             f"https://github.com/google/bundletool/releases/download/"
             f"{toolchain_policy.BUNDLETOOL_VERSION}/bundletool-all-{toolchain_policy.BUNDLETOOL_VERSION}.jar"
         )
-        try:
-            with urllib.request.urlopen(url, timeout=45) as resp:
-                data = resp.read(toolchain_policy.BUNDLETOOL_MAX_BYTES + 1)
-            if len(data) <= toolchain_policy.BUNDLETOOL_MAX_BYTES:
-                digest = hashlib.sha256(data).hexdigest()
-                if digest == toolchain_policy.BUNDLETOOL_SHA256:
-                    downloaded.write_bytes(data)
-                    return downloaded, digest, True
-        except Exception:
-            pass
+        last_error: Exception | None = None
+        for _ in range(2):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "mobile-release-kit-ci/1.0"})
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    data = resp.read(toolchain_policy.BUNDLETOOL_MAX_BYTES + 1)
+                if len(data) <= toolchain_policy.BUNDLETOOL_MAX_BYTES:
+                    digest = hashlib.sha256(data).hexdigest()
+                    if digest == toolchain_policy.BUNDLETOOL_SHA256:
+                        downloaded.write_bytes(data)
+                        return downloaded, digest, True
+                    last_error = RuntimeError(f"bundletool SHA-256 mismatch: {digest}")
+                else:
+                    last_error = RuntimeError("bundletool download exceeded size limit")
+            except Exception as exc:
+                last_error = exc
+        if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS") == "true":
+            raise RuntimeError(f"CI requires real pinned bundletool {toolchain_policy.BUNDLETOOL_VERSION}: {last_error}")
 
         # Offline fallback: compile a real tiny Java bundletool.jar with javac.exe + jar.exe.
         bt_build = cls.base / "mini-bt-build"
@@ -1091,17 +1101,27 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
         ).encode("ascii") + b"\n"
         return signing_material.PREFIX + header + b"".join(data for _, data in parts) + signing_material.SUFFIX
 
-    def _run_bootstrap(self, request_doc: dict, *, material: bytes | None = None) -> tuple[int, list[dict], bytes, bytes]:
+    def _run_bootstrap(
+        self, request_doc: dict, *, material: bytes | None = None, minimal_env: bool = False
+    ) -> tuple[int, list[dict], bytes, bytes]:
         request_line = json.dumps(
             request_doc, ensure_ascii=True, sort_keys=True, separators=(",", ":")
         ).encode("ascii") + b"\n"
 
-        env = {
-            "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows"),
-            "WINDIR": os.environ.get("WINDIR", r"C:\Windows"),
-            "TEMP": str(self.base),
-            "TMP": str(self.base),
-        }
+        if minimal_env:
+            # Exact spawn_android_original() native Rust child environment (no TEMP/TMP/WINDIR).
+            env = {
+                "LANG": "C",
+                "LC_ALL": "C",
+                "SystemRoot": os.environ.get("SYSTEMROOT", r"C:\Windows"),
+            }
+        else:
+            env = {
+                "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows"),
+                "WINDIR": os.environ.get("WINDIR", r"C:\Windows"),
+                "TEMP": str(self.base),
+                "TMP": str(self.base),
+            }
         proc = subprocess.Popen(
             [sys.executable, "-I", "-S", "-B", str(BOOTSTRAP_PATH), str(self.core_src_dir)],
             stdin=subprocess.PIPE,
@@ -1165,7 +1185,8 @@ class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
             json.dumps(req_doc, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
         )
 
-        code, frames, raw_out, raw_err = self._run_bootstrap(req_doc)
+        # Use exact spawn_android_original() minimal env (no TEMP/TMP) to enforce native-env parity!
+        code, frames, raw_out, raw_err = self._run_bootstrap(req_doc, minimal_env=True)
         self.assertEqual(code, 0, f"stderr={raw_err!r}, frames={frames!r}")
         self.assertEqual(raw_err, b"")
         self.assertGreaterEqual(len(frames), 2)
