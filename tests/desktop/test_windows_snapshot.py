@@ -2405,3 +2405,63 @@ class WindowsSnapshotPureTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "snapshot_unavailable")
         self.assertEqual(fake._owned, [])
         self.assertEqual(len(fake.specs), 1)
+
+    def test_windows_named_text_and_release_version_observation(self):
+        with patch.object(sys, "platform", "win32"), patch.object(os, "name", "nt"), \
+             patch.object(os, "open", side_effect=AssertionError("fallback filesystem open")), \
+             patch.object(windows, "_new_native", side_effect=AssertionError("capability discovery loaded native")):
+            caps = api.capabilities()
+            methods = {row["method"]: row["available"] for row in caps["methods"]}
+            self.assertTrue(methods["metadata.text.observe"])
+            self.assertTrue(methods["release.version.observe"])
+
+        fake = _Fake()
+        cfg_bytes = json.dumps(_draft()).encode("utf-8")
+        ver_bytes = b"VERSION_NAME=2.3.4\nBUILD_NUMBER=17\n"
+        fake.config(cfg_bytes)
+        fake.add("release/version.properties", ver_bytes)
+        fake.add("release/store/android/en-US/title.txt", b"My Great App")
+        with patch.object(sys, "platform", "win32"), patch.object(os, "name", "nt"), \
+             patch.object(windows, "_new_native", return_value=fake):
+            meta = api.execute("metadata.text.observe", {
+                "root": fake.root, "platform": "android", "locale": "en-US",
+            })
+            self.assertEqual(fake._owned, [])
+            self.assertEqual(meta["locale"], "en-US")
+            by_id = {row["id"]: row for row in meta["fields"]}
+            self.assertEqual(by_id["title.txt"]["state"], "present")
+            self.assertEqual(by_id["title.txt"]["text"], "My Great App")
+            self.assertEqual(by_id["short_description.txt"]["state"], "absent")
+            self.assertEqual(by_id["full_description.txt"]["state"], "absent")
+
+            ver = api.execute("release.version.observe", {"root": fake.root})
+            self.assertEqual(fake._owned, [])
+            self.assertEqual(ver["version"], {"name": "2.3.4", "build": 17})
+            self.assertEqual(ver["savedConfig"]["bytes"], len(cfg_bytes))
+            self.assertEqual(ver["savedVersion"]["bytes"], len(ver_bytes))
+
+        # Portable alias must be refused as unsafe without returning partial text.
+        alias_fake = _Fake()
+        alias_fake.config(cfg_bytes)
+        alias_fake.add("release/store/android/en-US/title.txt", b"My Great App")
+        alias_fake.add("release/store/android/en-US/TITLE.TXT", b"Conflicting Alias")
+        with patch.object(sys, "platform", "win32"), patch.object(os, "name", "nt"), \
+             patch.object(windows, "_new_native", return_value=alias_fake):
+            with self.assertRaises(ApiError) as caught:
+                api.execute("metadata.text.observe", {
+                    "root": alias_fake.root, "platform": "android", "locale": "en-US",
+                })
+            self.assertEqual(caught.exception.code, "metadata_text_unsafe")
+            self.assertEqual(alias_fake._owned, [])
+
+        # Handle close failure must surface cleanup_unknown, never downgrade.
+        cleanup_fake = _Fake()
+        cleanup_fake.config(cfg_bytes)
+        cleanup_fake.add("release/version.properties", ver_bytes)
+        cleanup_fake.close_results[100] = False
+        with patch.object(sys, "platform", "win32"), patch.object(os, "name", "nt"), \
+             patch.object(windows, "_new_native", return_value=cleanup_fake):
+            with self.assertRaises(ApiError) as caught:
+                api.execute("release.version.observe", {"root": cleanup_fake.root})
+            self.assertEqual(caught.exception.code, "release_version_cleanup_unknown")
+            self.assertEqual(cleanup_fake._owned, [])

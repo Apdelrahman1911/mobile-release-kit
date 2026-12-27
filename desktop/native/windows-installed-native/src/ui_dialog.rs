@@ -12,8 +12,8 @@ const CLASS: &[u16] = &[77,82,75,46,79,114,105,103,105,110,97,108,68,105,97,108,
 
 fn file_options(kind: DialogKind) -> UiResult<FILEOPENDIALOGOPTIONS> {
     let choice = match kind {
-        DialogKind::Project => FOS_PICKFOLDERS,
-        DialogKind::Credential(_) => FOS_FILEMUSTEXIST,
+        DialogKind::Project | DialogKind::ProjectPathFolder | DialogKind::EvidenceFolder => FOS_PICKFOLDERS,
+        DialogKind::Credential(_) | DialogKind::ArtifactInput | DialogKind::MetadataImage | DialogKind::ProjectPathFile => FOS_FILEMUSTEXIST,
         DialogKind::Quit => return Err(UiError::State),
     };
     Ok(choice | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST
@@ -27,8 +27,28 @@ fn credential_filter(kind: CredentialKind) -> Common::COMDLG_FILTERSPEC {
         CredentialKind::AndroidKeystore => (w!("Android signing keystore"), w!("*.jks;*.keystore")),
         CredentialKind::AndroidFirebase => (w!("Android Firebase configuration"), w!("*.json")),
         CredentialKind::IosFirebase => (w!("iOS Firebase configuration"), w!("*.plist")),
+        CredentialKind::AscP8 => (w!("App Store Connect private key"), w!("*.p8")),
+        CredentialKind::GoogleServiceAccount => (w!("Google Play service account"), w!("*.json")),
+        CredentialKind::AppleP12 => (w!("Apple signing certificate"), w!("*.p12;*.pfx")),
+        CredentialKind::AppleProfile => (w!("Apple provisioning profile"), w!("*.mobileprovision")),
     };
     Common::COMDLG_FILTERSPEC { pszName: name, pszSpec: pattern }
+}
+fn dialog_filter(kind: DialogKind) -> Option<Common::COMDLG_FILTERSPEC> {
+    use windows::core::w;
+    match kind {
+        DialogKind::Credential(kind) => Some(credential_filter(kind)),
+        DialogKind::ArtifactInput => Some(Common::COMDLG_FILTERSPEC {
+            pszName: w!("Mobile build artifact"),
+            pszSpec: w!("*.aab;*.apk;*.ipa"),
+        }),
+        DialogKind::MetadataImage => Some(Common::COMDLG_FILTERSPEC {
+            pszName: w!("Store listing image"),
+            pszSpec: w!("*.png;*.jpg;*.jpeg"),
+        }),
+        DialogKind::Project | DialogKind::ProjectPathFolder | DialogKind::ProjectPathFile
+            | DialogKind::EvidenceFolder | DialogKind::Quit => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,9 +157,18 @@ impl Dialog {
                 DialogKind::Credential(CredentialKind::AndroidKeystore) => "Choose an Android signing keystore",
                 DialogKind::Credential(CredentialKind::AndroidFirebase) => "Choose an Android Firebase configuration",
                 DialogKind::Credential(CredentialKind::IosFirebase) => "Choose an iOS Firebase configuration",
+                DialogKind::Credential(CredentialKind::AscP8) => "Choose an App Store Connect private key",
+                DialogKind::Credential(CredentialKind::GoogleServiceAccount) => "Choose a Google Play service account JSON",
+                DialogKind::Credential(CredentialKind::AppleP12) => "Choose an Apple signing certificate",
+                DialogKind::Credential(CredentialKind::AppleProfile) => "Choose an Apple provisioning profile",
+                DialogKind::ArtifactInput => "Choose a mobile build artifact",
+                DialogKind::MetadataImage => "Choose a store listing image",
+                DialogKind::ProjectPathFolder => "Choose an existing folder inside the project",
+                DialogKind::ProjectPathFile => "Choose an existing file inside the project",
+                DialogKind::EvidenceFolder => "Choose a release evidence folder",
                 DialogKind::Quit => "Quit Mobile Release Kit?",
             }),
-            file_types: match kind { DialogKind::Credential(kind) => Some([credential_filter(kind)]), _ => None },
+            file_types: dialog_filter(kind).map(|filter| [filter]),
             instruction: wide("Quit and discard unsaved drafts?"),
             content: wide("Unsaved in-memory changes will be lost. Choose Cancel to keep working, or OK to stop this application's operations and wait for cleanup before quitting. Quitting does not undo completed file changes."),
             #[cfg(feature = "windows-installed-observation")]
@@ -170,7 +199,9 @@ impl Dialog {
         self.check()?;
         if !self.showing.get() || self.show_returned.get() { return Ok(None); }
         let window = match self.kind {
-            DialogKind::Project | DialogKind::Credential(_) => {
+            DialogKind::Project | DialogKind::Credential(_) | DialogKind::ArtifactInput
+                | DialogKind::MetadataImage | DialogKind::ProjectPathFolder | DialogKind::ProjectPathFile
+                | DialogKind::EvidenceFolder => {
                 let Some(ole) = self.ole.get() else { return Ok(None); };
                 let ole = ole.get()?;
                 if self.window_query_entered.replace(true) { return self.uncertain(); }
@@ -209,7 +240,9 @@ impl Dialog {
     fn close_on_sta(&self) {
         if self.check().is_err() || !self.showing.get() { return; }
         match self.kind {
-            DialogKind::Project | DialogKind::Credential(_) => {
+            DialogKind::Project | DialogKind::Credential(_) | DialogKind::ArtifactInput
+                | DialogKind::MetadataImage | DialogKind::ProjectPathFolder | DialogKind::ProjectPathFile
+                | DialogKind::EvidenceFolder => {
                 if self.close_entered.replace(true) { return; }
                 let result = self.file.get().and_then(|file| file.get().ok()).map(|file| unsafe { file.Close(CANCEL) });
                 if result.is_none_or(|result| result.is_err()) { self.unknown.set(true); self.event(DialogEvent::Unknown); }
@@ -254,7 +287,12 @@ impl Dialog {
             if self.window.get().is_null() && !self.timer.get() && !self.unknown.get() { return self.no_native_object(error); }
             return self.uncertain();
         }
-        let result = match self.kind { DialogKind::Project | DialogKind::Credential(_) => self.choose_path(parent), DialogKind::Quit => self.quit(parent) };
+        let result = match self.kind {
+            DialogKind::Quit => self.quit(parent),
+            DialogKind::Project | DialogKind::Credential(_) | DialogKind::ArtifactInput
+                | DialogKind::MetadataImage | DialogKind::ProjectPathFolder | DialogKind::ProjectPathFile
+                | DialogKind::EvidenceFolder => self.choose_path(parent),
+        };
         if self.unknown.get() || result == Err(UiError::CleanupUnknown) { return self.uncertain(); }
         self.release_once()?;
         result.map(|selected| DialogResult { created: self.created.get(), response: self.response.get(), selected })
@@ -655,24 +693,37 @@ mod tests {
     #[test]
     fn credential_choosers_require_the_live_document_and_private_single_file_policy() -> UiResult<()> {
         for kind in [DialogKind::Project,
+            DialogKind::ProjectPathFolder,
+            DialogKind::EvidenceFolder,
+            DialogKind::ProjectPathFile,
+            DialogKind::ArtifactInput,
+            DialogKind::MetadataImage,
             DialogKind::Credential(CredentialKind::AndroidKeystore),
             DialogKind::Credential(CredentialKind::AndroidFirebase),
-            DialogKind::Credential(CredentialKind::IosFirebase)] {
+            DialogKind::Credential(CredentialKind::IosFirebase),
+            DialogKind::Credential(CredentialKind::AscP8),
+            DialogKind::Credential(CredentialKind::GoogleServiceAccount),
+            DialogKind::Credential(CredentialKind::AppleP12),
+            DialogKind::Credential(CredentialKind::AppleProfile)] {
             assert!(kind.requires_live_document());
             let options = file_options(kind)?;
             let privacy = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT | FOS_NODEREFERENCELINKS;
             assert_eq!(options & privacy, privacy);
             assert_eq!((options & FOS_ALLOWMULTISELECT).0, 0);
             let dialog = Dialog::new(kind, Arc::new(DialogControl::new()), Box::new(|_| {}));
-            if kind == DialogKind::Project {
+            if matches!(kind, DialogKind::Project | DialogKind::ProjectPathFolder | DialogKind::EvidenceFolder) {
                 assert_ne!((options & FOS_PICKFOLDERS).0, 0);
                 assert!(dialog.file_types.is_none());
             } else {
                 assert_eq!((options & FOS_PICKFOLDERS).0, 0);
                 assert_ne!((options & FOS_FILEMUSTEXIST).0, 0);
-                let filters = dialog.file_types.as_ref().ok_or(UiError::State)?;
-                assert_eq!(filters.len(), 1);
-                assert!(!filters[0].pszName.is_null() && !filters[0].pszSpec.is_null());
+                if kind == DialogKind::ProjectPathFile {
+                    assert!(dialog.file_types.is_none());
+                } else {
+                    let filters = dialog.file_types.as_ref().ok_or(UiError::State)?;
+                    assert_eq!(filters.len(), 1);
+                    assert!(!filters[0].pszName.is_null() && !filters[0].pszSpec.is_null());
+                }
             }
             // Pre-creation STOP is retained in the same original control and
             // cannot post to any native window for these newly admitted kinds.

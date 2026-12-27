@@ -29,7 +29,7 @@ const sha = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}
 const label = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(v);
 const projectId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 const version = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9 ._+-]{1,128}$/.test(v);
-const hosts = ['macos-arm64', 'macos-x86_64', 'linux-x86_64', 'unsupported'];
+const hosts = ['macos-arm64', 'macos-x86_64', 'linux-x86_64', 'windows-x86_64', 'unsupported'];
 const actions = ['check-project-requirements', 'refresh-registered-tools', 'choose-registered-copy', 'use-selected-copy',
   'choose-jdk', 'choose-sdk', 'choose-gradle', 'inspect-sources', 'review-protected-copy', 'review-source-problem',
   'check-tool-service', 'register-tool-service', 'open-tool-service-settings', 'reconcile-setup', 'wait-for-setup',
@@ -63,7 +63,7 @@ export function parseToolPreparationPlan(value: unknown): ToolPreparationPlan | 
     if (!assurance || assurance.writesPerformed !== false || assurance.projectCodeExecuted !== false || assurance.downloadsPlanned !== 0 ||
         assurance.executionAuthorized !== false || assurance.releaseReadiness !== 'not-assessed') return null;
     const policy = v.policy === null ? null : fields(v.policy, ['host', 'jdkVendor', 'jdk', 'gradle', 'agp', 'sdkPlatform', 'sdkBuildTools', 'distributionUrl', 'distributionSha256']);
-    if (v.policy !== null && (!policy || policy.host !== context.host || !['macos-arm64', 'macos-x86_64'].includes(policy.host as string) ||
+    if (v.policy !== null && (!policy || policy.host !== context.host || !['macos-arm64', 'macos-x86_64', 'linux-x86_64', 'windows-x86_64'].includes(policy.host as string) ||
         !['jdkVendor', 'jdk', 'gradle', 'agp', 'sdkPlatform', 'sdkBuildTools'].every((key) => version(policy[key])) ||
         !sha(policy.distributionSha256) || typeof policy.distributionUrl !== 'string' || policy.distributionUrl.length > 256 ||
         !/^https:\/\/(services|downloads)\.gradle\.org\/distributions\/gradle-[0-9.]+-bin\.zip$/.test(policy.distributionUrl))) return null;

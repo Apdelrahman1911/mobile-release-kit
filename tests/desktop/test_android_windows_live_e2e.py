@@ -1728,5 +1728,180 @@ class WindowsOwnedProcessContainmentTests(unittest.TestCase):
                 self.assertFalse(caught.exception.dispatched)
 
 
+@unittest.skipUnless(sys.platform == "win32", "live bundled libcrypto-3.dll signing runs on Windows only")
+class LiveWindowsLibcryptoTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from mobile_release import _windows_libcrypto as libcrypto
+
+        with libcrypto._CACHE_LOCK:
+            libcrypto._LIB_CACHE.clear()
+        self._temp_dir: tempfile.TemporaryDirectory[str] | None = None
+        self._exe_patch = None
+        exe_dir = Path(sys.executable).resolve(strict=True).parent
+        direct = exe_dir / "libcrypto-3.dll"
+        if not direct.is_file():
+            # Standard CPython Windows installs (e.g. GitHub Actions setup-python)
+            # store libcrypto-3.dll under <prefix>\DLLs; stage a real copy in an
+            # owner-only temp runtime dir so production locate_bundled_libcrypto()
+            # remains strictly pinned to sys.executable's parent directory.
+            dlls_candidate = exe_dir / "DLLs" / "libcrypto-3.dll"
+            if not dlls_candidate.is_file():
+                self.skipTest("libcrypto-3.dll is not present in this Windows Python installation")
+            self._temp_dir = tempfile.TemporaryDirectory(
+                prefix="mrk-win-libcrypto-", ignore_cleanup_errors=True
+            )
+            staged_dir = Path(self._temp_dir.name) / "runtime"
+            win_ntfs.create_private_dir(str(staged_dir))
+            staged_exe = staged_dir / "python.exe"
+            shutil.copy2(sys.executable, staged_exe)
+            shutil.copy2(dlls_candidate, staged_dir / "libcrypto-3.dll")
+            for extra in ("vcruntime140.dll", "vcruntime140_1.dll"):
+                extra_src = exe_dir / extra
+                if extra_src.is_file():
+                    shutil.copy2(extra_src, staged_dir / extra)
+            self._exe_patch = patch.object(sys, "executable", str(staged_exe))
+            self._exe_patch.start()
+
+    def tearDown(self) -> None:
+        from mobile_release import _windows_libcrypto as libcrypto
+
+        if self._exe_patch is not None:
+            self._exe_patch.stop()
+        with libcrypto._CACHE_LOCK:
+            libcrypto._LIB_CACHE.clear()
+        if self._temp_dir is not None:
+            self._temp_dir.cleanup()
+
+    def test_live_es256_and_rs256_sign_and_verify_with_bundled_libcrypto(self) -> None:
+        import base64
+        from mobile_release import _windows_libcrypto as libcrypto
+        from mobile_release import asc_transport, play_dashboard_auth
+
+        # Disposable synthetic test-only P-256 and RSA-2048 keys (same fixtures as unit tests).
+        SYNTHETIC_P256_PEM = b"""-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgx1K6kB/kbW0ezwuN
+7/L4hhBhVa5EA+mS9y/dU+5pDOehRANCAASHk10/pkokL3lX4pfJNGnbAEUuhpXs
+OU+fgx6uwilweY7Rq+1dmJZ4b0sU8UBYU55CmVWB/6C4H1I6hkgsiUBj
+-----END PRIVATE KEY-----
+"""
+        SYNTHETIC_RSA_PEM = b"""-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC9kD1EqRJadIGg
+Esyc3H66O97KFNV5aBITsTNjVW+7vnELiudq3Snqy2lsX1pWwoKAEoaeBeXkZwDK
+JF9viIrIxb+c7HF5MWpj058BJzqK6VbKL2s5lWu4Pm1Iy8W2VrDj9E8EVbDIl0KS
+eXihzVf/H1brnQCaEkRDP5mDBhgtZaIaeBMo3YJcDOkmND75TmMiVfOV+mX2jo03
+AqRr8YMlbUW4gcIkQ1Ba56ppIGv0nBGayuqSuUjM2ARvgR7F0LaPT/M4yNR0blBV
+7NBQzJR7+4hglmvI91Q2potvE+kAKLC2v0cV5L8rEamdmwy6ow563ZkV54wQTGYY
+xYY5o5HTAgMBAAECggEAAaK5nVbPCWYqcIfJewkisCEc6FCv8p5xPCeoVDAnDL/A
+3I+TFfkPOlm/wj6RO0HedfjdneNDM33WdXOxvcha1CYOeyv/9kpw9Ji0pYX94yxK
+f3ORmKWSSpXfEYeUtZrxGcvEQe1okZu7yVmFsssatGUNxXZBrYcElG+aceMB2SA7
+0GXraP8pyx1TM7+WMPZ3zPTK3QpWs5ntm/dm2F3dXOoYAn2KQFUg8N0nlF43hiu6
+NNxsaaPH8nyLR3DUxpm/XfL2CTHF82NMNmO8JgsRuHn4COYRnLPzwV3PNCfeZ1eo
+nysL6OnZ/fRAhpYFKPiCEcDKDlsrAhRN5lBJbTYq6QKBgQD6cF/oeKi1+XAsinW7
+SQF9eHsLTnYgXc+LloRdD3bhZWk6tpvAwjxIqcvkoHhVnCGhNVX/CzY2DyLArD3z
+aA7qKHJNjQKsgU7T+cpf3OdRCjtrG4BNLU3XNqar69jyDb2iH5aPath/VVhnj/dW
+Vu9p/AIpUUvyfDV/O/7CPg/vDwKBgQDBxdEHANurKCU+LGCci3E4kGnMTQIzWdKV
+U4qg2wMdmqxViTOaqXc7ohy14XgppnovmS2ccPebOm7tNMmbtAdWloMqw/2+/8vO
+SnYnDLdtYa0Bnli9AjLuht7eeNqSjkXQXBKtgdX+mHhUs4zc3DCyDfooAnH20hCu
+4sFsV9aw/QKBgQCoEPP8IcUu4ifKbF0YA6VxW4JPkycpD2uyBJ/th+xC1Piqg1PB
+J1indvOzCZHX+gCDnDSLBS4rVzr+TFkC2Wlw8RXMP3504A5TqUWL0caWlyRK+9i9
+clLTxARUSeF8h4Ykn8g9lPmXcmHyliXplkvzN0EIE1vBbmPEcDHGjznINwKBgCiy
+6M1kw762RuRBI+WdcCFmS6JqhkzMz+snSdWxSn08UHgCwkD42R9AVHFrMvbkjYNT
+0/2oyIjlBAl0befzLxtjr5ca5T/psB/bCef3xssFmfXeEVtZi+MHluX5Ukc39Lfn
+rtCclZrM4XFA6RQ2d0/ema0vnkouIuzomaGs7V3tAoGBAJsfDJqONcrhyW+0rrb0
+VB6M6ZHR4mai2GMXDHosro3FFPxKpVWHEr3KSjQOqNx8Mzd4chjUJFlTsBnMeEam
+qZpni++3IuyzvL/TFNLGyvQo92cR2b8AvXrjdDF69us1GAexjHZGdTu1996TBeDs
+aUBMkYtWjTKzjA4pT21NPKLG
+-----END PRIVATE KEY-----
+"""
+
+        # 1. ES256 (App Store Connect P-256)
+        p256_spki = libcrypto.extract_p256_public_der(SYNTHETIC_P256_PEM)
+        self.assertGreater(len(p256_spki), 64)
+        es_msg = b"eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJ0ZXN0In0"
+        es_sig = libcrypto.sign_es256_p1363(SYNTHETIC_P256_PEM, es_msg)
+        self.assertEqual(len(es_sig), 64)
+        s_int = int.from_bytes(es_sig[32:], "big")
+        self.assertTrue(1 <= s_int <= libcrypto.P256_ORDER // 2)
+        der_sig = asc_transport._jose_signature_to_der(es_sig)
+        self.assertTrue(libcrypto.verify_es256_der(p256_spki, es_msg, der_sig))
+        self.assertFalse(libcrypto.verify_es256_der(p256_spki, b"tampered", der_sig))
+
+        # Full AscCredentials + AscTransport JWT minting & verification
+        creds = asc_transport.AscCredentials(
+            "ABCDEFGHIJ", "12345678-1234-1234-1234-123456789abc", SYNTHETIC_P256_PEM
+        )
+        transport = asc_transport.AscTransport(creds, clock=lambda: 1_700_000_000.0, http=lambda *_: (204, {}, b""))
+        jwt = transport.bearer_token()
+        hdr, claims, sig_b64 = jwt.split(".")
+        raw_sig = base64.urlsafe_b64decode(sig_b64 + "=" * (-len(sig_b64) % 4))
+        self.assertTrue(creds.verify((hdr + "." + claims).encode("ascii"), raw_sig))
+
+        # 2. RS256 (Google Play Service Account RSA-2048)
+        self.assertEqual(libcrypto.validate_rsa_private_key(SYNTHETIC_RSA_PEM), 2048)
+        rsa_spki = libcrypto.extract_public_key_der(SYNTHETIC_RSA_PEM)
+        rs_msg = b"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ0ZXN0In0"
+        rs_sig = libcrypto.sign_rs256(SYNTHETIC_RSA_PEM, rs_msg)
+        self.assertEqual(len(rs_sig), 256)
+        self.assertTrue(libcrypto.verify_rs256(rsa_spki, rs_msg, rs_sig))
+        self.assertFalse(libcrypto.verify_rs256(rsa_spki, b"tampered", rs_sig))
+
+        # Full Play ServiceAccountTokenProvider assertion signing
+        sa_doc = json.dumps({
+            "type": "service_account",
+            "project_id": "example-project",
+            "private_key_id": "a" * 40,
+            "private_key": SYNTHETIC_RSA_PEM.decode("ascii"),
+            "client_email": "release@example-project.iam.gserviceaccount.com",
+            "client_id": "123456789012345678901",
+            "token_uri": play_dashboard_auth.TOKEN_ENDPOINT,
+        }).encode("ascii")
+        account = play_dashboard_auth.parse_service_account(sa_doc)
+        assertion = play_dashboard_auth._service_account_assertion(account, (play_dashboard_auth.PLAY_SCOPE,), 1000)
+        a_hdr, a_claims, a_sig_b64 = assertion.split(".")
+        a_sig = base64.urlsafe_b64decode(a_sig_b64 + "=" * (-len(a_sig_b64) % 4))
+        self.assertTrue(libcrypto.verify_rs256(rsa_spki, (a_hdr + "." + a_claims).encode("ascii"), a_sig))
+
+        # 3. Cross-algorithm and malformed key refusal
+        with self.assertRaises(libcrypto.WindowsLibcryptoError):
+            libcrypto.sign_es256_p1363(SYNTHETIC_RSA_PEM, es_msg)
+        with self.assertRaises(libcrypto.WindowsLibcryptoError):
+            libcrypto.sign_rs256(SYNTHETIC_P256_PEM, rs_msg)
+        with self.assertRaises(libcrypto.WindowsLibcryptoError):
+            libcrypto.validate_rsa_private_key(SYNTHETIC_P256_PEM)
+        with self.assertRaises(libcrypto.WindowsLibcryptoError):
+            libcrypto.sign_rs256(b"not-a-valid-pem", rs_msg)
+
+    def test_live_windows_metadata_text_and_release_version_observe(self) -> None:
+        from mobile_release import api
+
+        caps = api.execute("capabilities", {})
+        methods = {row["method"]: row["available"] for row in caps["methods"]}
+        self.assertTrue(methods["metadata.text.observe"])
+        self.assertTrue(methods["release.version.observe"])
+
+        with tempfile.TemporaryDirectory(prefix="mrk-win-observe-", ignore_cleanup_errors=True) as tmpdir:
+            proj = Path(tmpdir).resolve(strict=True) / "proj-observe"
+            (proj / "release" / "metadata" / "android" / "en-US").mkdir(parents=True)
+            cfg_data, cfg_raw, ver_raw = build_project_config_and_version()
+            cfg_data["metadata"] = {"root": "release/metadata", "androidLocales": ["en-US"], "iosLocales": []}
+            cfg_bytes = json.dumps(cfg_data, indent=2).encode("utf-8")
+            (proj / "release" / "mobile-release.json").write_bytes(cfg_bytes)
+            (proj / "release" / "version.properties").write_bytes(ver_raw)
+            (proj / "release" / "metadata" / "android" / "en-US" / "title.txt").write_bytes(b"Live Windows Title")
+
+            meta = api.execute("metadata.text.observe", {
+                "root": str(proj), "platform": "android", "locale": "en-US",
+            })
+            by_id = {row["id"]: row for row in meta["fields"]}
+            self.assertEqual(by_id["title.txt"]["state"], "present")
+            self.assertEqual(by_id["title.txt"]["text"], "Live Windows Title")
+            self.assertEqual(by_id["short_description.txt"]["state"], "absent")
+
+            ver = api.execute("release.version.observe", {"root": str(proj)})
+            self.assertEqual(ver["version"], {"name": "1.2.3", "build": 42})
+            self.assertEqual(ver["savedConfig"]["bytes"], len(cfg_bytes))
+            self.assertEqual(ver["savedVersion"]["bytes"], len(ver_raw))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ import math
 import os
 import select
 import stat
+import sys
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -47,9 +48,14 @@ class EnvironmentInput:
         require(not self.acquired and self.fd is None and not self.close_claimed)
         self.fd = 0  # Claim the fixed original standard pipe before inspection.
         value = os.fstat(0)
-        require(stat.S_ISFIFO(value.st_mode))
-        self.identity = (value.st_dev, value.st_ino, value.st_mode)
-        os.set_blocking(0, False)
+        if sys.platform == "win32":
+            from ._windows_ntfs_custody import is_windows_pipe
+            require(stat.S_ISFIFO(value.st_mode) or is_windows_pipe(0))
+            self.identity = (value.st_dev, value.st_ino, value.st_mode)
+        else:
+            require(stat.S_ISFIFO(value.st_mode))
+            self.identity = (value.st_dev, value.st_ino, value.st_mode)
+            os.set_blocking(0, False)
         self.acquired = True
 
     def bind(self, guard: DefaultCancellation) -> None:
@@ -88,10 +94,20 @@ class EnvironmentInput:
                 raise ProtocolError("Original diagnostics input changed")
             limit = 1 if self.active else min(64 * 1024, REQUEST_LIMIT + 1 - len(self.buffer))
             require(limit > 0)
-            try:
-                chunk = os.read(self.fd, limit)
-            except BlockingIOError:
-                return
+            if sys.platform == "win32":
+                from ._windows_ntfs_custody import peek_named_pipe
+                available, broken = peek_named_pipe(self.fd)
+                if broken:
+                    self.stop()
+                    return
+                if available == 0:
+                    return
+                chunk = os.read(self.fd, min(limit, available))
+            else:
+                try:
+                    chunk = os.read(self.fd, limit)
+                except BlockingIOError:
+                    return
             if not chunk or self.active:
                 self.stop()
                 return
@@ -120,11 +136,22 @@ class EnvironmentInput:
                 self.request_returned = True
                 return request
             require(self.fd is not None)
-            try:
-                select.select([self.fd], [], [], 0.05)
-            except (OSError, ValueError) as error:
-                self.stop()
-                self.guard._abort(error)
+            if sys.platform == "win32":
+                from ._windows_ntfs_custody import peek_named_pipe
+                try:
+                    available, broken = peek_named_pipe(self.fd)
+                except (OSError, ValueError) as error:
+                    self.stop()
+                    self.guard._abort(error)
+                else:
+                    if available == 0 and not broken:
+                        time.sleep(0.01)
+            else:
+                try:
+                    select.select([self.fd], [], [], 0.05)
+                except (OSError, ValueError) as error:
+                    self.stop()
+                    self.guard._abort(error)
 
     def close(self) -> None:
         self._owner()

@@ -107,6 +107,7 @@ pub(crate) enum Profile {
     #[serde(rename = "linux-gnu-aarch64")] LinuxArm64,
     #[serde(rename = "macos-x86_64")] MacosX64,
     #[serde(rename = "macos-arm64")] MacosArm64,
+    #[serde(rename = "windows-msvc-x86_64")] WindowsX64,
 }
 impl Profile {
     pub(crate) fn current() -> Option<Self> {
@@ -114,6 +115,7 @@ impl Profile {
         else if cfg!(all(target_os = "linux", target_env = "gnu", target_arch = "aarch64")) { Some(Self::LinuxArm64) }
         else if cfg!(all(target_os = "macos", target_arch = "x86_64")) { Some(Self::MacosX64) }
         else if cfg!(all(target_os = "macos", target_arch = "aarch64")) { Some(Self::MacosArm64) }
+        else if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) { Some(Self::WindowsX64) }
         else { None }
     }
 }
@@ -134,11 +136,32 @@ pub(crate) fn request(operation: &str, generation: &str, context: &Context, prof
     if !token(operation) || !token(generation) || !context.valid() || match context.action {
         Action::Inspect => review_stamp.is_some(), Action::Recover => !review_stamp.is_some_and(sha),
     } { return Err(invalid()); }
-    let identity = project.identity.posix().map_err(|_| invalid())?.preflight_identity();
+    let (identity, project_root_str, cwd_str) = match profile {
+        Profile::WindowsX64 => {
+            let crate::asset_source::ProjectIdentity::Windows { .. } = project.identity else { return Err(invalid()); };
+            let (device, inode) = project.identity.service_identity();
+            let identity = crate::offline_preflight_protocol::RootIdentity {
+                device: device.to_string(),
+                inode: inode.to_string(),
+                mode: 0o040777,
+                uid: 0,
+                gid: 0,
+            };
+            let pr = crate::android_build_protocol::windows_native_path(&project.path).ok_or_else(invalid)?;
+            let cw = crate::android_build_protocol::windows_native_path(cwd).ok_or_else(invalid)?;
+            (identity, pr, cw)
+        }
+        Profile::LinuxX64 | Profile::LinuxArm64 | Profile::MacosX64 | Profile::MacosArm64 => {
+            let identity = project.identity.posix().map_err(|_| invalid())?.preflight_identity();
+            let pr = native_path(&project.path).ok_or_else(invalid)?;
+            let cw = native_path(cwd).ok_or_else(invalid)?;
+            (identity, pr, cw)
+        }
+    };
     if identity.inode == "0" || identity.mode & 0o170000 != 0o040000 { return Err(invalid()); }
     let value = json!({"protocol":PROTOCOL,"operationId":operation,"ownerGeneration":generation,"context":context,
-        "native":{"profile":profile,"projectRoot":native_path(&project.path).ok_or_else(invalid)?,
-            "rootIdentity":identity,"cwd":native_path(cwd).ok_or_else(invalid)?,"reviewStamp":review_stamp}});
+        "native":{"profile":profile,"projectRoot":project_root_str,
+            "rootIdentity":identity,"cwd":cwd_str,"reviewStamp":review_stamp}});
     check_value(&value).map_err(|_| invalid())?;
     let mut bytes = bounded(&value, REQUEST_LIMIT - 1).map_err(|_| invalid())?; bytes.push(b'\n'); Ok(bytes)
 }

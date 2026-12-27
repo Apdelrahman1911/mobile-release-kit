@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createNativeApi } from '../src/bridge.ts';
 import { previewApi } from '../src/preview.ts';
-import { EnvironmentDiagnosticsController, diagnosticsOwnerReason } from '../src/environmentDiagnosticsController.ts';
+import { EnvironmentDiagnosticsController, diagnosticsAvailabilityText, diagnosticsOwnerReason } from '../src/environmentDiagnosticsController.ts';
 import { selectionDiagnosticGuidance } from '../src/environmentDiagnosticsGuidance.ts';
 import { diagnosticsProjectionProgress, diagnosticsStatusProgress, ENVIRONMENT_DIAGNOSTICS_EVENT,
   environmentDiagnosticsError, environmentDiagnosticsRequestFits, parseEnvironmentDiagnosticsStatus } from '../src/environmentDiagnosticsProtocol.ts';
@@ -16,11 +16,11 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 const flush = async () => { for (let index = 0; index < 14; index += 1) await Promise.resolve(); };
 const request = () => ({ ...CONTEXT, draft: { current: true, android: { enabled: true }, ios: { enabled: true } } });
 function core(context = CONTEXT, host = 'linux') {
-  const ids = host === 'linux' ? context.platform === 'android' ? ['git', 'java', 'javac'] : ['git', 'xcode'] :
+  const ids = host !== 'macos' ? context.platform === 'android' ? ['git', 'java', 'javac'] : ['git', 'xcode'] :
     context.platform === 'android' ? ['developer-selection', 'git', 'java', 'javac'] : ['developer-selection', 'git', 'xcode'];
-  const mismatch = host === 'linux' && context.platform === 'ios';
+  const mismatch = host !== 'macos' && context.platform === 'ios';
   const checks = ids.map((id) => ({ id, state: mismatch ? 'not-run' : 'completed', reason: mismatch ? 'host-mismatch' : 'observed',
-    version: mismatch || id === 'developer-selection' ? null : id === 'git' ? '2.45.1' : id === 'xcode' ? '26.3' : '21.0.5',
+    version: mismatch || id === 'developer-selection' ? null : id === 'git' ? (host === 'windows' ? '2.47.1.windows.2' : '2.45.1') : id === 'xcode' ? '26.3' : '21.0.5',
     build: !mismatch && id === 'xcode' ? '17C529' : null, returnCode: mismatch ? null : 0,
     baseline: id === 'xcode' ? { kind: 'exact-pin', version: '26.3', build: '17C529' } : id === 'java' || id === 'javac'
       ? { kind: 'workflow-reference', version: '21', build: null } : { kind: 'no-local-policy', version: null, build: null },
@@ -93,14 +93,21 @@ test('closed request admission rejects execution overrides, bad counters, tokens
   assert.equal(environmentDiagnosticsRequestFits('environment_diagnostics_status', { retry: true }), false);
 });
 
-test('fixed Linux/macOS rosters preserve complete negative observations and Java workflow-reference meaning', () => {
-  for (const host of ['linux', 'macos']) for (const platform of ['android', 'ios']) {
+test('fixed Linux/macOS/Windows rosters preserve complete negative observations and Java workflow-reference meaning', () => {
+  for (const host of ['linux', 'macos', 'windows']) for (const platform of ['android', 'ios']) {
     const context = { ...CONTEXT, platform }, result = core(context, host);
     const row = finished({ context, result, outcome: result.outcome });
     assert.deepEqual(parseEnvironmentDiagnosticsStatus(status(1, null, row)), status(1, null, row));
-    if (host === 'linux' && platform === 'ios') assert.equal(result.commandsAttempted, 0);
+    if (host !== 'macos' && platform === 'ios') assert.equal(result.commandsAttempted, 0);
     for (const check of result.checks.filter((item) => item.id === 'java' || item.id === 'javac')) assert.equal(check.assessment, 'no-local-policy');
   }
+  const winIosBad = core({ ...CONTEXT, platform: 'ios' }, 'windows');
+  winIosBad.checks[0] = { ...winIosBad.checks[0], state: 'completed', reason: 'observed', version: '2.47.1.windows.2', returnCode: 0, assessment: 'no-local-policy' };
+  winIosBad.commandsAttempted = 1; winIosBad.outcome = 'complete'; winIosBad.lifetime.commands = 1; winIosBad.lifetime.commandDispatched = true; winIosBad.assurance.toolsAttempted = true;
+  assert.equal(parseEnvironmentDiagnosticsStatus(status(1, null, finished({ context: winIosBad.context, result: winIosBad }))), null);
+  const winAndroidDetail = core(CONTEXT, 'windows');
+  winAndroidDetail.checks[0].selectionDiagnostic = { stage: 'contents', reason: 'directory-group-write' };
+  assert.equal(parseEnvironmentDiagnosticsStatus(status(1, null, finished({ context: CONTEXT, result: winAndroidDetail }))), null);
   const result = core({ ...CONTEXT, platform: 'ios' }, 'macos');
   result.checks[2].build = '17C530'; result.checks[2].assessment = 'mismatch';
   result.checks[1] = { ...result.checks[1], reason: 'nonzero-exit', returnCode: 1, version: null, assessment: 'not-assessed' };
@@ -583,4 +590,12 @@ test('a display exception cannot latch a diagnostics status read', async () => {
   try { await h.controller.checkStatus(); } finally { off(); }
   assert.equal(h.controller.startReason(), null);
   h.controller.dispose();
+});
+
+test('unsupported-platform diagnostics copy stays neutral across desktop platforms', () => {
+  assert.equal(
+    diagnosticsAvailabilityText['unsupported-platform'],
+    'Build-tool diagnostics are unavailable in this desktop runtime profile.',
+  );
+  assert.doesNotMatch(diagnosticsAvailabilityText['unsupported-platform'], /Windows and other unsupported|host profile/i);
 });

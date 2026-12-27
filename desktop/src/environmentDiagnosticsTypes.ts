@@ -30,7 +30,7 @@ export interface EnvironmentCheck {
 }
 export interface EnvironmentDiagnosticsResult {
   schemaVersion: 1; policyVersion: 'environment-diagnostics-v1'; context: EnvironmentDiagnosticsContext;
-  hostPlatform: 'linux' | 'macos'; outcome: EnvironmentDiagnosticsOutcome; checks: EnvironmentCheck[]; commandsAttempted: number;
+  hostPlatform: 'linux' | 'macos' | 'windows'; outcome: EnvironmentDiagnosticsOutcome; checks: EnvironmentCheck[]; commandsAttempted: number;
   // Immutable core observations, NOT authority for native finality or new work.
   lifetime: { complete: boolean; fatal: boolean; contained: boolean; commandDispatched: boolean | null; commands: number;
     inputClosed: boolean; handlersRestored: boolean; toolDescriptorsClosed: boolean; stopObserved: 'none' | 'cancelled' | 'timed-out' };

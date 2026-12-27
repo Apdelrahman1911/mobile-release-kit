@@ -86,7 +86,10 @@ class OfflinePreflightRun:
 
     def run(self) -> None:
         self.guard.check()
-        host = "linux" if sys.platform == "linux" else "macos" if sys.platform == "darwin" else None
+        host = ("linux" if sys.platform == "linux"
+                else "macos" if sys.platform == "darwin"
+                else "windows" if sys.platform == "win32"
+                else None)
         require(PROFILES[self.request.native["profile"]][0] == host and os.getcwd() == self.request.native["cwd"])
         self.invocation_attempted = True
         with invocation_custody(self.root, mode="build", cancellation=self.guard) as invocation:

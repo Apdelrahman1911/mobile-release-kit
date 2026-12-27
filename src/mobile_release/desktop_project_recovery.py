@@ -49,7 +49,10 @@ class ProjectRecoveryRun:
         require(not self._run_claimed)
         self._run_claimed = True
         self.guard.check()
-        host = "linux" if sys.platform.startswith("linux") else "macos" if sys.platform == "darwin" else None
+        host = ("linux" if sys.platform.startswith("linux")
+                else "macos" if sys.platform == "darwin"
+                else "windows" if sys.platform == "win32"
+                else None)
         require(PROFILES[self.request.native["profile"]][0] == host and os.getcwd() == self.request.native["cwd"])
         selected = self.request.context
         identity = self.request.native["rootIdentity"]

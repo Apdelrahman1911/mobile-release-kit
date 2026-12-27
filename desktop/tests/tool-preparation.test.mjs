@@ -55,6 +55,10 @@ test('closed planning projection rejects positive authority, incoherent reuse, o
   const url = plan(); url.policy.distributionUrl += '?redirect=another'; bads.push(url);
   const wrongCopy = plan({ reusable: [copy()] }); wrongCopy.reusable[0].catalogGeneration++; bads.push(wrongCopy);
   for (const value of bads) assert.equal(parseToolPreparationPlan(value), null);
+  for (const host of ['linux-x86_64', 'windows-x86_64']) {
+    const crossOs = plan(); crossOs.context.host = host; crossOs.policy.host = host;
+    assert.deepEqual(parseToolPreparationPlan(crossOs), crossOs);
+  }
   assert.equal(getters, 0);
 });
 

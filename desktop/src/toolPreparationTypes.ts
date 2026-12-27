@@ -1,7 +1,7 @@
 import type { SelectAndroidToolchain } from './androidToolchainCatalogTypes.ts';
 import type { AndroidToolSourceRole } from './androidToolSources.ts';
 
-export type ToolPreparationHost = 'macos-arm64' | 'macos-x86_64' | 'linux-x86_64' | 'unsupported';
+export type ToolPreparationHost = 'macos-arm64' | 'macos-x86_64' | 'linux-x86_64' | 'windows-x86_64' | 'unsupported';
 export interface ToolPreparationContext {
   projectId: string; sessionId: string; observationRevision: number;
   savedConfigSha256: string; requirementsSha256: string; host: ToolPreparationHost;

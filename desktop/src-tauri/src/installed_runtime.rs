@@ -46,6 +46,7 @@ const RETAINED_COUNT: usize = PREFIX_COUNT + 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase { New, Inspecting, InspectedOnly, PassivePreparing, PassivePrepared, ConfigurationPreparing, ConfigurationPrepared,
     GitHubWorkflowPreparing, GitHubWorkflowPrepared, GitHubReadOnlyPreparing, GitHubReadOnlyPrepared, GitHubPreflightPreparing, GitHubPreflightPrepared, GitHubReleasePreparing, GitHubReleasePrepared, MetadataTextPreparing, MetadataTextPrepared, ReleaseVersionPreparing, ReleaseVersionPrepared, MetadataImagesPreparing, MetadataImagesPrepared,
+    ProjectInitializationPreparing, ProjectInitializationPrepared, ProjectIdentityPreparing, ProjectIdentityPrepared, ArtifactInspectionPreparing, ArtifactInspectionPrepared,
     EnvironmentDiagnosticsPreparing, EnvironmentDiagnosticsPrepared, OfflinePreflightPreparing, OfflinePreflightPrepared, ProjectRecoveryPreparing, ProjectRecoveryPrepared,
     Retained, Auditing, Refused, Settling, Settled, Unknown }
 
@@ -53,7 +54,7 @@ enum Phase { New, Inspecting, InspectedOnly, PassivePreparing, PassivePrepared, 
 // renderer argument or extensible runtime interface. Keep the existing edit
 // facades stable; the slot, original ledger and sealed profile must agree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InstalledEditDomain { Configuration, GitHubWorkflows, GitHubReadOnly, GitHubPreflight, GitHubRelease, MetadataText, ReleaseVersion, MetadataImages, EnvironmentDiagnostics, OfflinePreflight, ProjectRecovery }
+enum InstalledEditDomain { Configuration, GitHubWorkflows, GitHubReadOnly, GitHubPreflight, GitHubRelease, MetadataText, ReleaseVersion, MetadataImages, ProjectInitialization, ProjectIdentity, ArtifactInspection, EnvironmentDiagnostics, OfflinePreflight, ProjectRecovery }
 impl InstalledEditDomain {
     fn preparing(self) -> Phase { match self {
         Self::Configuration => Phase::ConfigurationPreparing, Self::GitHubWorkflows => Phase::GitHubWorkflowPreparing,
@@ -63,6 +64,9 @@ impl InstalledEditDomain {
         Self::MetadataText => Phase::MetadataTextPreparing,
         Self::ReleaseVersion => Phase::ReleaseVersionPreparing,
         Self::MetadataImages => Phase::MetadataImagesPreparing,
+        Self::ProjectInitialization => Phase::ProjectInitializationPreparing,
+        Self::ProjectIdentity => Phase::ProjectIdentityPreparing,
+        Self::ArtifactInspection => Phase::ArtifactInspectionPreparing,
         Self::EnvironmentDiagnostics => Phase::EnvironmentDiagnosticsPreparing, Self::OfflinePreflight => Phase::OfflinePreflightPreparing, Self::ProjectRecovery => Phase::ProjectRecoveryPreparing,
     } }
     fn prepared(self) -> Phase { match self {
@@ -73,6 +77,9 @@ impl InstalledEditDomain {
         Self::MetadataText => Phase::MetadataTextPrepared,
         Self::ReleaseVersion => Phase::ReleaseVersionPrepared,
         Self::MetadataImages => Phase::MetadataImagesPrepared,
+        Self::ProjectInitialization => Phase::ProjectInitializationPrepared,
+        Self::ProjectIdentity => Phase::ProjectIdentityPrepared,
+        Self::ArtifactInspection => Phase::ArtifactInspectionPrepared,
         Self::EnvironmentDiagnostics => Phase::EnvironmentDiagnosticsPrepared, Self::OfflinePreflight => Phase::OfflinePreflightPrepared, Self::ProjectRecovery => Phase::ProjectRecoveryPrepared,
     } }
 }
@@ -85,6 +92,9 @@ enum InstalledEditProfile {
     MetadataText(crate::runtime::MetadataTextInstalledProfile),
     ReleaseVersion(crate::runtime::ReleaseVersionInstalledProfile),
     MetadataImages(crate::runtime::MetadataImagesInstalledProfile),
+    ProjectInitialization(crate::runtime::ProjectInitializationInstalledProfile),
+    ProjectIdentity(crate::runtime::ProjectIdentityInstalledProfile),
+    ArtifactInspection(crate::runtime::ArtifactInspectionInstalledProfile),
     EnvironmentDiagnostics(crate::runtime::EnvironmentDiagnosticsInstalledProfile),
     OfflinePreflight(crate::runtime::OfflinePreflightInstalledProfile),
     ProjectRecovery(crate::runtime::ProjectRecoveryInstalledProfile),
@@ -98,6 +108,9 @@ impl InstalledEditProfile {
         Self::MetadataText(_) => InstalledEditDomain::MetadataText,
         Self::ReleaseVersion(_) => InstalledEditDomain::ReleaseVersion,
         Self::MetadataImages(_) => InstalledEditDomain::MetadataImages,
+        Self::ProjectInitialization(_) => InstalledEditDomain::ProjectInitialization,
+        Self::ProjectIdentity(_) => InstalledEditDomain::ProjectIdentity,
+        Self::ArtifactInspection(_) => InstalledEditDomain::ArtifactInspection,
         Self::EnvironmentDiagnostics(_) => InstalledEditDomain::EnvironmentDiagnostics, Self::OfflinePreflight(_) => InstalledEditDomain::OfflinePreflight, Self::ProjectRecovery(_) => InstalledEditDomain::ProjectRecovery,
     } }
     fn selection(&self) -> Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> { match self {
@@ -108,6 +121,9 @@ impl InstalledEditProfile {
         Self::MetadataText(profile) => profile.selection(),
         Self::ReleaseVersion(profile) => profile.selection(),
         Self::MetadataImages(profile) => profile.selection(),
+        Self::ProjectInitialization(profile) => profile.selection(),
+        Self::ProjectIdentity(profile) => profile.selection(),
+        Self::ArtifactInspection(profile) => profile.selection(),
         Self::EnvironmentDiagnostics(profile) => profile.selection(), Self::OfflinePreflight(profile) => profile.selection(), Self::ProjectRecovery(profile) => profile.selection(),
     } }
     fn accepts_platform(&self, sysname: &[u8], machine: &[u8], release: &[u8]) -> bool { match self {
@@ -119,6 +135,9 @@ impl InstalledEditProfile {
         Self::MetadataText(profile) => profile.accepts_platform(sysname, machine, release),
         Self::ReleaseVersion(profile) => profile.accepts_platform(sysname, machine, release),
         Self::MetadataImages(profile) => profile.accepts_platform(sysname, machine, release),
+        Self::ProjectInitialization(profile) => profile.accepts_platform(sysname, machine, release),
+        Self::ProjectIdentity(profile) => profile.accepts_platform(sysname, machine, release),
+        Self::ArtifactInspection(profile) => profile.accepts_platform(sysname, machine, release),
         Self::EnvironmentDiagnostics(profile) => profile.accepts_platform(sysname, machine, release),
         Self::OfflinePreflight(profile) => profile.accepts_platform(sysname, machine, release),
         Self::ProjectRecovery(profile) => profile.accepts_platform(sysname, machine, release),
@@ -162,6 +181,9 @@ impl CustodyObservation {
             Phase::MetadataTextPreparing => "metadataTextPreparing", Phase::MetadataTextPrepared => "metadataTextPrepared",
             Phase::ReleaseVersionPreparing => "releaseVersionPreparing", Phase::ReleaseVersionPrepared => "releaseVersionPrepared",
             Phase::MetadataImagesPreparing => "metadataImagesPreparing", Phase::MetadataImagesPrepared => "metadataImagesPrepared",
+            Phase::ProjectInitializationPreparing => "projectInitializationPreparing", Phase::ProjectInitializationPrepared => "projectInitializationPrepared",
+            Phase::ProjectIdentityPreparing => "projectIdentityPreparing", Phase::ProjectIdentityPrepared => "projectIdentityPrepared",
+            Phase::ArtifactInspectionPreparing => "artifactInspectionPreparing", Phase::ArtifactInspectionPrepared => "artifactInspectionPrepared",
             Phase::EnvironmentDiagnosticsPreparing => "environmentDiagnosticsPreparing", Phase::EnvironmentDiagnosticsPrepared => "environmentDiagnosticsPrepared",
             Phase::OfflinePreflightPreparing => "offlinePreflightPreparing", Phase::OfflinePreflightPrepared => "offlinePreflightPrepared",
             Phase::ProjectRecoveryPreparing => "projectRecoveryPreparing", Phase::ProjectRecoveryPrepared => "projectRecoveryPrepared",
@@ -505,7 +527,7 @@ impl OriginalDescriptorBook {
     pub(crate) fn settle_originals(&mut self) -> CloseOutcome {
         self.settlement_started = true; // Absorbing: even empty/positive settlement disables transfer.
         if matches!(self.phase, Phase::Inspecting | Phase::PassivePreparing | Phase::ConfigurationPreparing | Phase::GitHubWorkflowPreparing | Phase::GitHubReadOnlyPreparing
-            | Phase::MetadataTextPreparing | Phase::ReleaseVersionPreparing | Phase::MetadataImagesPreparing | Phase::EnvironmentDiagnosticsPreparing | Phase::OfflinePreflightPreparing | Phase::ProjectRecoveryPreparing | Phase::GitHubPreflightPreparing | Phase::GitHubReleasePreparing) { self.mark_interrupted(); }
+            | Phase::MetadataTextPreparing | Phase::ReleaseVersionPreparing | Phase::MetadataImagesPreparing | Phase::ProjectInitializationPreparing | Phase::ProjectIdentityPreparing | Phase::ArtifactInspectionPreparing | Phase::EnvironmentDiagnosticsPreparing | Phase::OfflinePreflightPreparing | Phase::ProjectRecoveryPreparing | Phase::GitHubPreflightPreparing | Phase::GitHubReleasePreparing) { self.mark_interrupted(); }
         if !self.unknown { self.phase = Phase::Settling; }
         for index in (0..self.records.len()).rev() {
             let _ = self.close_one(SlotId(index)); // Continue every independent known original.
@@ -542,7 +564,7 @@ impl OriginalDescriptorBook {
 
     fn begin(&mut self, operation: Operation, end: Instant, stop: &watch::Receiver<bool>) -> AdmissionResult<()> {
         if !matches!(self.phase, Phase::Inspecting | Phase::PassivePreparing | Phase::ConfigurationPreparing | Phase::GitHubWorkflowPreparing | Phase::GitHubReadOnlyPreparing
-            | Phase::MetadataTextPreparing | Phase::ReleaseVersionPreparing | Phase::MetadataImagesPreparing | Phase::EnvironmentDiagnosticsPreparing | Phase::OfflinePreflightPreparing | Phase::ProjectRecoveryPreparing | Phase::GitHubPreflightPreparing | Phase::GitHubReleasePreparing | Phase::Retained | Phase::Auditing)
+            | Phase::MetadataTextPreparing | Phase::ReleaseVersionPreparing | Phase::MetadataImagesPreparing | Phase::ProjectInitializationPreparing | Phase::ProjectIdentityPreparing | Phase::ArtifactInspectionPreparing | Phase::EnvironmentDiagnosticsPreparing | Phase::OfflinePreflightPreparing | Phase::ProjectRecoveryPreparing | Phase::GitHubPreflightPreparing | Phase::GitHubReleasePreparing | Phase::Retained | Phase::Auditing)
             || self.unknown || self.interrupted || self.settlement_started {
             return Err(AdmissionFailure::LedgerInvariant);
         }
@@ -1090,6 +1112,9 @@ impl InstalledEditRuntimeSlots {
             InstalledEditDomain::MetadataText => "The metadata text installed runtime failed original-custody inspection.",
             InstalledEditDomain::ReleaseVersion => "The saved-version installed runtime failed original-custody inspection.",
             InstalledEditDomain::MetadataImages => "The public-image installed runtime failed original-custody inspection.",
+            InstalledEditDomain::ProjectInitialization => "The project initialization installed runtime failed original-custody inspection.",
+            InstalledEditDomain::ProjectIdentity => "The project identity installed runtime failed original-custody inspection.",
+            InstalledEditDomain::ArtifactInspection => "The artifact inspection installed runtime failed original-custody inspection.",
             InstalledEditDomain::EnvironmentDiagnostics => "The build-tool diagnostics installed runtime failed original-custody inspection.",
             InstalledEditDomain::OfflinePreflight => "The saved offline-preflight installed runtime failed original-custody inspection.",
             InstalledEditDomain::ProjectRecovery => "The project recovery installed runtime failed original-custody inspection.",
@@ -1404,6 +1429,79 @@ impl OfflinePreflightRuntimeSlots {
         self.inner.settle_originals()
     }
     pub(crate) fn settled(&self) -> bool { self.inner.require_domain(InstalledEditDomain::OfflinePreflight).is_ok() && self.inner.settled() }
+}
+
+/// Domain-fixed storage inside the original EditOwner for project initialization.
+pub(crate) struct ProjectInitializationRuntimeSlots { inner: InstalledEditRuntimeSlots }
+impl ProjectInitializationRuntimeSlots {
+    pub(crate) fn new() -> Self { Self { inner: InstalledEditRuntimeSlots::new(InstalledEditDomain::ProjectInitialization) } }
+    pub(crate) fn inspect_once(&mut self, profile: crate::runtime::ProjectInitializationInstalledProfile,
+        end: Instant, stop: &watch::Receiver<bool>) -> Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> {
+        self.inner.inspect_once(InstalledEditProfile::ProjectInitialization(profile), end, stop)
+    }
+    pub(crate) fn never_started(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ProjectInitialization).is_ok() && self.inner.never_started() }
+    pub(crate) fn transfer_once(&mut self) -> AdmissionResult<()> {
+        self.inner.require_domain(InstalledEditDomain::ProjectInitialization)?; self.inner.transfer_once()
+    }
+    pub(crate) fn capability(&mut self) -> AdmissionResult<&mut InstalledEditRuntime> {
+        self.inner.require_domain(InstalledEditDomain::ProjectInitialization)?; self.inner.capability()
+    }
+    pub(crate) fn no_child_effect(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ProjectInitialization).is_ok() && self.inner.no_child_effect() }
+    pub(crate) fn mark_interrupted(&mut self) { self.inner.mark_interrupted(); }
+    pub(crate) fn settle_originals(&mut self) -> CloseOutcome {
+        if self.inner.require_domain(InstalledEditDomain::ProjectInitialization).is_err() { self.inner.mark_interrupted(); return CloseOutcome::Unknown; }
+        self.inner.settle_originals()
+    }
+    pub(crate) fn settled(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ProjectInitialization).is_ok() && self.inner.settled() }
+}
+
+/// Domain-fixed storage inside the original EditOwner for project identity edits.
+pub(crate) struct ProjectIdentityRuntimeSlots { inner: InstalledEditRuntimeSlots }
+impl ProjectIdentityRuntimeSlots {
+    pub(crate) fn new() -> Self { Self { inner: InstalledEditRuntimeSlots::new(InstalledEditDomain::ProjectIdentity) } }
+    pub(crate) fn inspect_once(&mut self, profile: crate::runtime::ProjectIdentityInstalledProfile,
+        end: Instant, stop: &watch::Receiver<bool>) -> Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> {
+        self.inner.inspect_once(InstalledEditProfile::ProjectIdentity(profile), end, stop)
+    }
+    pub(crate) fn never_started(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ProjectIdentity).is_ok() && self.inner.never_started() }
+    pub(crate) fn transfer_once(&mut self) -> AdmissionResult<()> {
+        self.inner.require_domain(InstalledEditDomain::ProjectIdentity)?; self.inner.transfer_once()
+    }
+    pub(crate) fn capability(&mut self) -> AdmissionResult<&mut InstalledEditRuntime> {
+        self.inner.require_domain(InstalledEditDomain::ProjectIdentity)?; self.inner.capability()
+    }
+    pub(crate) fn no_child_effect(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ProjectIdentity).is_ok() && self.inner.no_child_effect() }
+    pub(crate) fn mark_interrupted(&mut self) { self.inner.mark_interrupted(); }
+    pub(crate) fn settle_originals(&mut self) -> CloseOutcome {
+        if self.inner.require_domain(InstalledEditDomain::ProjectIdentity).is_err() { self.inner.mark_interrupted(); return CloseOutcome::Unknown; }
+        self.inner.settle_originals()
+    }
+    pub(crate) fn settled(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ProjectIdentity).is_ok() && self.inner.settled() }
+}
+
+/// Domain-fixed storage inside the original diagnostics owner for artifact inspection.
+pub(crate) struct ArtifactInspectionRuntimeSlots { inner: InstalledEditRuntimeSlots }
+impl ArtifactInspectionRuntimeSlots {
+    pub(crate) fn new() -> Self { Self { inner: InstalledEditRuntimeSlots::new(InstalledEditDomain::ArtifactInspection) } }
+    pub(crate) fn inspect_once(&mut self, profile: crate::runtime::ArtifactInspectionInstalledProfile,
+        end: Instant, stop: &watch::Receiver<bool>) -> Result<crate::runtime::VerifiedRuntime, crate::error::BridgeError> {
+        self.inner.inspect_once(InstalledEditProfile::ArtifactInspection(profile), end, stop)
+    }
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn never_started(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ArtifactInspection).is_ok() && self.inner.never_started() }
+    pub(crate) fn transfer_once(&mut self) -> AdmissionResult<()> {
+        self.inner.require_domain(InstalledEditDomain::ArtifactInspection)?; self.inner.transfer_once()
+    }
+    pub(crate) fn capability(&mut self) -> AdmissionResult<&mut InstalledEditRuntime> {
+        self.inner.require_domain(InstalledEditDomain::ArtifactInspection)?; self.inner.capability()
+    }
+    pub(crate) fn no_child_effect(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ArtifactInspection).is_ok() && self.inner.no_child_effect() }
+    pub(crate) fn mark_interrupted(&mut self) { self.inner.mark_interrupted(); }
+    pub(crate) fn settle_originals(&mut self) -> CloseOutcome {
+        if self.inner.require_domain(InstalledEditDomain::ArtifactInspection).is_err() { self.inner.mark_interrupted(); return CloseOutcome::Unknown; }
+        self.inner.settle_originals()
+    }
+    pub(crate) fn settled(&self) -> bool { self.inner.require_domain(InstalledEditDomain::ArtifactInspection).is_ok() && self.inner.settled() }
 }
 
 /// Recovery uses its own fixed source selection, not an offline/native permit.
@@ -2824,7 +2922,7 @@ mod pure_tests {
         // Test the real predicate as DATA, never mint an installed profile,
         // transferred original or capability from synthetic successful facts.
         for phase in [Phase::New, Phase::Inspecting, Phase::InspectedOnly, Phase::PassivePreparing, Phase::PassivePrepared,
-            Phase::ConfigurationPreparing, Phase::ConfigurationPrepared, Phase::GitHubWorkflowPreparing, Phase::GitHubWorkflowPrepared, Phase::GitHubReadOnlyPreparing, Phase::GitHubReadOnlyPrepared, Phase::MetadataTextPreparing, Phase::MetadataTextPrepared, Phase::ReleaseVersionPreparing, Phase::ReleaseVersionPrepared, Phase::MetadataImagesPreparing, Phase::MetadataImagesPrepared, Phase::Retained, Phase::Auditing,
+            Phase::ConfigurationPreparing, Phase::ConfigurationPrepared, Phase::GitHubWorkflowPreparing, Phase::GitHubWorkflowPrepared, Phase::GitHubReadOnlyPreparing, Phase::GitHubReadOnlyPrepared, Phase::MetadataTextPreparing, Phase::MetadataTextPrepared, Phase::ReleaseVersionPreparing, Phase::ReleaseVersionPrepared, Phase::MetadataImagesPreparing, Phase::MetadataImagesPrepared, Phase::ProjectInitializationPreparing, Phase::ProjectInitializationPrepared, Phase::ProjectIdentityPreparing, Phase::ProjectIdentityPrepared, Phase::ArtifactInspectionPreparing, Phase::ArtifactInspectionPrepared, Phase::Retained, Phase::Auditing,
             Phase::EnvironmentDiagnosticsPreparing, Phase::EnvironmentDiagnosticsPrepared, Phase::OfflinePreflightPreparing, Phase::OfflinePreflightPrepared, Phase::ProjectRecoveryPreparing, Phase::ProjectRecoveryPrepared,
             Phase::Refused, Phase::Settling, Phase::Settled, Phase::Unknown] {
             for transferred in [false, true] { for ready in [false, true] { for claimed in [false, true] {
@@ -2859,6 +2957,7 @@ mod pure_tests {
 
         for wrong in [InstalledEditDomain::Configuration, InstalledEditDomain::GitHubWorkflows,
             InstalledEditDomain::MetadataText, InstalledEditDomain::ReleaseVersion, InstalledEditDomain::MetadataImages,
+            InstalledEditDomain::ProjectInitialization, InstalledEditDomain::ProjectIdentity, InstalledEditDomain::ArtifactInspection,
             InstalledEditDomain::EnvironmentDiagnostics, InstalledEditDomain::OfflinePreflight, InstalledEditDomain::ProjectRecovery, InstalledEditDomain::GitHubPreflight, InstalledEditDomain::GitHubRelease] {
             let mut other = GitHubReadOnlyRuntimeSlots { inner: InstalledEditRuntimeSlots::new(wrong) };
             assert!(!other.never_started() && !other.no_child_effect() && !other.settled());
@@ -2975,8 +3074,10 @@ mod pure_tests {
         assert_eq!(config.settle_originals(), CloseOutcome::Unknown);
         assert_eq!(workflow.settle_originals(), CloseOutcome::Unknown);
         for domain in [InstalledEditDomain::Configuration, InstalledEditDomain::GitHubWorkflows, InstalledEditDomain::GitHubReadOnly, InstalledEditDomain::MetadataText, InstalledEditDomain::ReleaseVersion, InstalledEditDomain::MetadataImages,
+            InstalledEditDomain::ProjectInitialization, InstalledEditDomain::ProjectIdentity, InstalledEditDomain::ArtifactInspection,
             InstalledEditDomain::EnvironmentDiagnostics, InstalledEditDomain::OfflinePreflight, InstalledEditDomain::ProjectRecovery, InstalledEditDomain::GitHubPreflight, InstalledEditDomain::GitHubRelease] {
             for other in [InstalledEditDomain::Configuration, InstalledEditDomain::GitHubWorkflows, InstalledEditDomain::GitHubReadOnly, InstalledEditDomain::MetadataText, InstalledEditDomain::ReleaseVersion, InstalledEditDomain::MetadataImages,
+                InstalledEditDomain::ProjectInitialization, InstalledEditDomain::ProjectIdentity, InstalledEditDomain::ArtifactInspection,
                 InstalledEditDomain::EnvironmentDiagnostics, InstalledEditDomain::OfflinePreflight, InstalledEditDomain::ProjectRecovery, InstalledEditDomain::GitHubPreflight, InstalledEditDomain::GitHubRelease] {
                 if domain == other { continue; }
                 let mut slots = InstalledEditRuntimeSlots::new(domain);
@@ -3062,9 +3163,11 @@ mod pure_tests {
     }
     pub(super) fn all_edit_claim_domains_require_their_own_preparation_once() {
         for domain in [InstalledEditDomain::Configuration, InstalledEditDomain::GitHubWorkflows, InstalledEditDomain::GitHubReadOnly, InstalledEditDomain::MetadataText, InstalledEditDomain::ReleaseVersion, InstalledEditDomain::MetadataImages,
+            InstalledEditDomain::ProjectInitialization, InstalledEditDomain::ProjectIdentity, InstalledEditDomain::ArtifactInspection,
             InstalledEditDomain::EnvironmentDiagnostics, InstalledEditDomain::OfflinePreflight, InstalledEditDomain::ProjectRecovery, InstalledEditDomain::GitHubPreflight, InstalledEditDomain::GitHubRelease] {
             for phase in [Phase::New, Phase::Inspecting, Phase::InspectedOnly, Phase::PassivePreparing, Phase::PassivePrepared,
                 Phase::ConfigurationPreparing, Phase::ConfigurationPrepared, Phase::GitHubWorkflowPreparing, Phase::GitHubWorkflowPrepared, Phase::GitHubReadOnlyPreparing, Phase::GitHubReadOnlyPrepared, Phase::MetadataTextPreparing, Phase::MetadataTextPrepared, Phase::ReleaseVersionPreparing, Phase::ReleaseVersionPrepared, Phase::MetadataImagesPreparing, Phase::MetadataImagesPrepared,
+                Phase::ProjectInitializationPreparing, Phase::ProjectInitializationPrepared, Phase::ProjectIdentityPreparing, Phase::ProjectIdentityPrepared, Phase::ArtifactInspectionPreparing, Phase::ArtifactInspectionPrepared,
                 Phase::EnvironmentDiagnosticsPreparing, Phase::EnvironmentDiagnosticsPrepared, Phase::OfflinePreflightPreparing, Phase::OfflinePreflightPrepared, Phase::ProjectRecoveryPreparing, Phase::ProjectRecoveryPrepared, Phase::GitHubPreflightPreparing, Phase::GitHubPreflightPrepared, Phase::GitHubReleasePreparing, Phase::GitHubReleasePrepared,
                 Phase::Retained, Phase::Auditing, Phase::Refused, Phase::Settling, Phase::Settled, Phase::Unknown] {
                 for transferred in [false, true] { for ready in [false, true] { for claimed in [false, true] {
@@ -3110,7 +3213,8 @@ mod pure_tests {
     }
     #[test]
     fn installed_tools_and_offline_pending_acquisitions_or_preparations_retain_unknown() {
-        for domain in [InstalledEditDomain::EnvironmentDiagnostics, InstalledEditDomain::OfflinePreflight, InstalledEditDomain::ProjectRecovery] {
+        for domain in [InstalledEditDomain::EnvironmentDiagnostics, InstalledEditDomain::OfflinePreflight, InstalledEditDomain::ProjectRecovery,
+            InstalledEditDomain::ProjectInitialization, InstalledEditDomain::ProjectIdentity, InstalledEditDomain::ArtifactInspection] {
             let mut slots = InstalledEditRuntimeSlots::new(domain);
             let original = slots.inspection.as_mut().unwrap();
             let pending = original.book.arm(Purpose::Payload).unwrap(); // Armed but never opened.

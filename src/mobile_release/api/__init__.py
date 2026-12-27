@@ -51,21 +51,23 @@ def metadata_text_observation_available() -> bool:
     loaded = sys.modules.get("mobile_release.api._metadata_text")
     if loaded is not None:
         return bool(loaded.metadata_text_observation_available())
-    return _posix_snapshot_supported()
+    return snapshot_available()
 
 
 def release_version_observation_available() -> bool:
     loaded = sys.modules.get("mobile_release.api._release_version")
     if loaded is not None:
         return bool(loaded.release_version_observation_available())
-    return _posix_snapshot_supported()
+    return snapshot_available()
 
 
 def candidate_evidence_observation_available() -> bool:
     loaded = sys.modules.get("mobile_release.api._candidate_evidence")
     if loaded is not None:
         return bool(loaded.candidate_evidence_observation_available())
-    return (sys.platform.startswith("linux") or sys.platform == "darwin") and _posix_snapshot_supported()
+    return ((sys.platform.startswith("linux") or sys.platform == "darwin") and _posix_snapshot_supported()) or (
+        sys.platform == "win32" and os.name == "nt"
+    )
 
 
 def capabilities() -> CapabilitiesResult:

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import threading
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
@@ -36,7 +38,15 @@ class _Iterator:
         self.budget.check()
         self.state = "attempted"
         try:
-            self.value = os.scandir(fd)
+            if sys.platform == "win32":
+                from . import _windows_ntfs_custody as win_ntfs
+                from .build_inputs import _win_fd_path
+                dir_path = _win_fd_path(fd)
+                if win_ntfs.fd_dir_identity(fd) != win_ntfs.path_dir_identity(dir_path):
+                    raise RuntimeError("Original traversal parent changed")
+                self.value = os.scandir(dir_path)
+            else:
+                self.value = os.scandir(fd)
             self.state = "open"
         except BaseException as error:
             # Do not infer no acquisition from an exception/absent return.
@@ -264,11 +274,13 @@ class OfflinePreflightBudget:
         self.charge("capture", selected, 8 * 1024 * 1024)
         return selected
 
-    def open_fd(self, name, flags: int, *, parent: int) -> int:
+    def open_fd(self, name, flags: int, *, parent: int, directory: bool = False) -> int:
         from .build_inputs import _FD
         self.check()
         slot = _FD(self.guard)
         self.slots.append(slot)  # Original record exists before acquisition.
+        if sys.platform == "win32":
+            return slot.open(name, flags, dir_fd=parent, directory=directory)
         return slot.open(name, flags, dir_fd=parent)
 
     def close_fd(self, number: int) -> None:
@@ -298,11 +310,228 @@ class OfflinePreflightBudget:
                 if original.close_state == "closed":
                     self.open_iterators -= 1
 
+    def _win_alias_check(self, parent_fd: int, name: str) -> None:
+        from .api._snapshot import _ReadProblem
+        key = unicodedata.normalize("NFC", name).casefold()
+        with self.entries(parent_fd) as entries:
+            for entry in entries:
+                if entry.name != name and unicodedata.normalize("NFC", entry.name).casefold() == key:
+                    raise _ReadProblem("snapshot.unsafe-file", "Named observation found a portable alias.")
+
+    def _read_windows(self, relative: str, *, limit: int, binary: bool,
+                      errors: str) -> str | bytes | None:
+        from . import _windows_ntfs_custody as win_ntfs
+        from .api._snapshot import _ReadProblem
+        from .build_inputs import _win_fd_path
+
+        admitted_limit = self.file_admission(self.root / relative, limit)
+        assert self.invocation is not None
+        root_fd, _ = self.invocation._offline_preflight_root(self.guard)
+        root_path = _win_fd_path(root_fd)
+        try:
+            root_ident = win_ntfs.stat_identity_from_fd(root_fd, directory=True, stable_contents=False)
+            if win_ntfs.stat_path_nofollow_identity(root_path, directory=True, stable_contents=False) != root_ident:
+                raise _ReadProblem("snapshot.changed", "Named root changed during observation.")
+        except _ReadProblem:
+            raise
+        except OSError as error:
+            raise _ReadProblem("snapshot.unsafe-file", "Named observation root could not be verified.") from error
+
+        parts = relative.split("/")
+        held_dirs: list[tuple[int, str, tuple[int, ...]]] = []
+        parent_fd, parent_path = root_fd, root_path
+        raw: bytes | None = None
+        try:
+            for index, name in enumerate(parts):
+                self.check()
+                self._win_alias_check(parent_fd, name)
+                try:
+                    child_path = win_ntfs.win_join_checked(parent_path, name)
+                    before = win_ntfs.path_entry_identity(child_path)
+                except PermissionError as error:
+                    raise _ReadProblem("snapshot.unsafe-file", "Named observation refused unsafe entry.") from error
+                except OSError as error:
+                    raise _ReadProblem("snapshot.unsafe-file", "Named observation failed on entry.") from error
+                if before is None:
+                    raw = None
+                    break
+                is_dir, before_meta = before
+                if index < len(parts) - 1:
+                    if not is_dir or before_meta["device"] != root_ident[0]:
+                        raise _ReadProblem("snapshot.unsafe-file", "Named parent must be a same-volume directory.")
+                    try:
+                        child_fd = self.open_fd(name, os.O_RDONLY, parent=parent_fd, directory=True)
+                    except FileNotFoundError as error:
+                        raise _ReadProblem("snapshot.changed", "Named parent disappeared during admission.") from error
+                    except PermissionError as error:
+                        raise _ReadProblem("snapshot.unsafe-file", "Named parent refused unsafe handle.") from error
+                    try:
+                        child_ident = win_ntfs.stat_identity_from_fd(child_fd, directory=True, stable_contents=False)
+                    except BaseException:
+                        self.close_fd(child_fd)
+                        raise
+                    held_dirs.append((child_fd, child_path, child_ident))
+                    if (child_ident[0], child_ident[1]) != (before_meta["device"], before_meta["inode"]):
+                        raise _ReadProblem("snapshot.changed", "Named parent changed during admission.")
+                    parent_fd, parent_path = child_fd, child_path
+                    continue
+
+                if is_dir or before_meta["device"] != root_ident[0] or before_meta.get("links") != 1:
+                    raise _ReadProblem("snapshot.unsafe-file", "Named leaf must be a single-link regular file.")
+                try:
+                    file_fd = self.open_fd(name, os.O_RDONLY, parent=parent_fd, directory=False)
+                except FileNotFoundError as error:
+                    raise _ReadProblem("snapshot.changed", "Named file disappeared during admission.") from error
+                except PermissionError as error:
+                    raise _ReadProblem("snapshot.unsafe-file", "Named file refused unsafe handle.") from error
+                try:
+                    file_ident = win_ntfs.stat_identity_from_fd(file_fd, directory=False, stable_contents=True)
+                    if (file_ident[0], file_ident[1]) != (before_meta["device"], before_meta["inode"]):
+                        raise _ReadProblem("snapshot.changed", "Named file changed before reading.")
+                    file_size = file_ident[6]
+                    if file_size > admitted_limit:
+                        if relative != "release/mobile-release.json":
+                            self.fail()
+                        raise _ReadProblem("snapshot.file-size", "Named file exceeded its size bound.")
+                    blocks: list[bytes] = []
+                    total = 0
+                    while True:
+                        chunk_limit = min(65_536, admitted_limit + 1 - total)
+                        self.read_request(chunk_limit)
+                        chunk = os.read(file_fd, chunk_limit)
+                        if not chunk:
+                            break
+                        blocks.append(chunk)
+                        total += len(chunk)
+                        if total > admitted_limit:
+                            if relative != "release/mobile-release.json":
+                                self.fail()
+                            raise _ReadProblem("snapshot.file-size", "Named file exceeded its size bound.")
+                    after_ident = win_ntfs.stat_identity_from_fd(file_fd, directory=False, stable_contents=True)
+                    after_path = win_ntfs.stat_path_nofollow_identity(child_path, directory=False, stable_contents=True)
+                    if total != file_size or after_ident != file_ident or after_path != file_ident:
+                        raise _ReadProblem("snapshot.changed", "Named file changed during reading.")
+                    raw = b"".join(blocks)
+                finally:
+                    self.close_fd(file_fd)
+
+            if win_ntfs.stat_identity_from_fd(root_fd, directory=True, stable_contents=False) != root_ident:
+                raise _ReadProblem("snapshot.changed", "Named root changed during observation.")
+            for dir_fd, dir_path, dir_ident in held_dirs:
+                if (win_ntfs.stat_identity_from_fd(dir_fd, directory=True, stable_contents=False) != dir_ident
+                        or win_ntfs.stat_path_nofollow_identity(dir_path, directory=True, stable_contents=False) != dir_ident):
+                    raise _ReadProblem("snapshot.changed", "Original named parent changed.")
+        finally:
+            first_error = None
+            for dir_fd, _, _ in reversed(held_dirs):
+                try:
+                    self.close_fd(dir_fd)
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+            if first_error is not None:
+                raise first_error
+
+        self.checkpoint()
+        if raw is None or binary:
+            return raw
+        try:
+            return raw.decode("utf-8", errors=errors).replace("\r\n", "\n").replace("\r", "\n")
+        except UnicodeError as error:
+            raise _ReadProblem("snapshot.encoding", "Named file is not valid UTF-8.") from error
+
+    def _walk_windows(self, root: Path, *, discovery: bool) -> list[Path]:
+        from . import _windows_ntfs_custody as win_ntfs
+        from .build_inputs import _win_fd_path
+        from .discovery import _ignored_path
+
+        self.checkpoint()
+        relative = self.relative(root)
+        if relative != "." and len(relative.split("/")) > 32:
+            self.fail()
+        assert self.invocation is not None
+        root_fd, _ = self.invocation._offline_preflight_root(self.guard)
+        root_path = _win_fd_path(root_fd)
+        root_ident = win_ntfs.stat_identity_from_fd(root_fd, directory=True, stable_contents=False)
+        values = self.list("path")
+        held_prefix: list[tuple[int, str, tuple[int, ...]]] = []
+
+        def visit(fd: int, dir_path: str, parent: Path, depth: int) -> None:
+            self.check()
+            if depth > 32:
+                self.fail()
+            with self.entries(fd) as entries:
+                for entry in entries:
+                    path = parent / entry.name
+                    self.relative(path)
+                    if discovery and _ignored_path(self.root, path):
+                        continue
+                    child_path = win_ntfs.win_join_checked(dir_path, entry.name)
+                    lstat_info = os.lstat(child_path)
+                    is_reparse = bool(
+                        stat.S_ISLNK(lstat_info.st_mode)
+                        or (getattr(lstat_info, "st_file_attributes", 0) & win_ntfs.FILE_ATTRIBUTE_REPARSE_POINT)
+                    )
+                    is_dir = not is_reparse and stat.S_ISDIR(lstat_info.st_mode)
+                    if is_dir and depth >= 32:
+                        self.fail()
+                    values.append(path)
+                    if not is_dir:
+                        continue  # Never follow a symlink or junction directory.
+                    before = win_ntfs.stat_path_nofollow_identity(child_path, directory=True, stable_contents=False)
+                    if before[0] != root_ident[0]:
+                        raise RuntimeError("Original traversal crossed NTFS volume boundary")
+                    child = self.open_fd(entry.name, os.O_RDONLY, parent=fd, directory=True)
+                    try:
+                        if win_ntfs.stat_identity_from_fd(child, directory=True, stable_contents=False) != before:
+                            raise RuntimeError("Original traversal parent changed")
+                        visit(child, child_path, path, depth + 1)
+                        if (win_ntfs.stat_identity_from_fd(child, directory=True, stable_contents=False) != before
+                                or win_ntfs.stat_path_nofollow_identity(child_path, directory=True, stable_contents=False) != before):
+                            raise RuntimeError("Original traversal parent changed")
+                    finally:
+                        self.close_fd(child)
+
+        try:
+            start_fd, start_path = root_fd, root_path
+            if relative != ".":
+                for name in relative.split("/"):
+                    self.check()
+                    self._win_alias_check(start_fd, name)
+                    next_path = win_ntfs.win_join_checked(start_path, name)
+                    before = win_ntfs.stat_path_nofollow_identity(next_path, directory=True, stable_contents=False)
+                    if before[0] != root_ident[0]:
+                        raise RuntimeError("Original traversal crossed NTFS volume boundary")
+                    child_fd = self.open_fd(name, os.O_RDONLY, parent=start_fd, directory=True)
+                    try:
+                        if win_ntfs.stat_identity_from_fd(child_fd, directory=True, stable_contents=False) != before:
+                            raise RuntimeError("Original traversal parent changed")
+                    except BaseException:
+                        self.close_fd(child_fd)
+                        raise
+                    held_prefix.append((child_fd, next_path, before))
+                    start_fd, start_path = child_fd, next_path
+            visit(start_fd, start_path, root, 0 if relative == "." else len(relative.split("/")))
+        finally:
+            first_error = None
+            for dir_fd, _, _ in reversed(held_prefix):
+                try:
+                    self.close_fd(dir_fd)
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+            if first_error is not None:
+                raise first_error
+        self.checkpoint()
+        return values
+
     def read(self, path: Path, *, limit: int, binary: bool = False,
              errors: str = "strict") -> str | bytes | None:
         from .api._snapshot import borrowed_preflight_reads, _ReadProblem
         self.checkpoint()
         relative = self.relative(path)
+        if sys.platform == "win32":
+            return self._read_windows(relative, limit=limit, binary=binary, errors=errors)
         try:
             with borrowed_preflight_reads(self) as reader:
                 raw = reader.read(relative, limit=limit, binary=True)
@@ -321,6 +550,8 @@ class OfflinePreflightBudget:
 
     def walk(self, root: Path, *, discovery: bool = False) -> list[Path]:
         """Incremental original-fd traversal; policy filtering stays in callers."""
+        if sys.platform == "win32":
+            return self._walk_windows(root, discovery=discovery)
         from .api._snapshot import borrowed_preflight_reads, _named_identity
         from .discovery import _ignored_path
         self.checkpoint()

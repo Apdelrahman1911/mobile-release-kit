@@ -107,8 +107,19 @@ pub(crate) struct RootIdentity {
 /// Only called with the private evidence registry, never a renderer path.
 pub(crate) fn params(root: &RegisteredRoot) -> Result<Value, BridgeError> {
     let path = root.path.to_str().ok_or_else(invalid)?;
-    if path.len() > 4096 || !root.path.is_absolute() || root.path.components().count() > 129 { return Err(invalid()); }
-    let identity = root.identity.posix().map_err(|_| invalid())?.evidence_identity();
+    if path.len() > 4096 || root.path.components().count() > 129 { return Err(invalid()); }
+    let identity = match &root.identity {
+        crate::asset_source::ProjectIdentity::Posix(posix) => {
+            if !root.path.is_absolute() { return Err(invalid()); }
+            posix.evidence_identity()
+        }
+        crate::asset_source::ProjectIdentity::Windows { .. } => {
+            if crate::android_build_protocol::windows_native_path(&root.path).is_none() { return Err(invalid()); }
+            let (device, inode) = root.identity.service_identity();
+            if inode == 0 { return Err(invalid()); }
+            RootIdentity { device: device.to_string(), inode: inode.to_string(), mode: 0o040777, uid: 0, gid: 0 }
+        }
+    };
     let value = json!({"root":path,"expectedRoot":identity});
     value_bounds(&value, 3, 8 * 1024).map_err(|_| invalid())?;
     Ok(value)

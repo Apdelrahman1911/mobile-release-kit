@@ -218,7 +218,9 @@ def validate_result(value: object, request_context: object | None = None) -> dic
 # file descriptor, tool permission, effective budget or source observation.
 REQUEST_LIMIT = 32 * KIB
 RESPONSE_LIMIT = TRANSPORT_LIMIT
-PROFILES = frozenset(("macos-arm64", "macos-x86_64"))
+_MACOS_PROFILES = frozenset(("macos-arm64", "macos-x86_64"))
+_WINDOWS_PROFILE = "windows-msvc-x86_64"
+PROFILES = frozenset(("macos-arm64", "macos-x86_64", "linux-gnu-x86_64", _WINDOWS_PROFILE))
 OUTCOMES = frozenset(("complete", "refused", "cancelled", "timed-out", "failed", "unknown"))
 REASONS = frozenset(("none", "cancelled", "context-changed", "document-lost", "shutdown", "timed-out",
     "protocol-error", "runtime-unavailable", "intent-expired", "stale-intent", "saved-config-missing",
@@ -231,9 +233,15 @@ _DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,19})\Z")
 _SIGNED = re.compile(r"(?:0|-?[1-9][0-9]{0,18})\Z")
 
 
-def _path(value: object) -> str:
-    from ._desktop_preflight_protocol import _path as saved_path
+def _path(value: object, *, windows: bool = False) -> str:
     require(_utf8(value, 4096))
+    if windows:
+        from ._desktop_android_build_protocol import ProtocolError as AndroidProtocolError, _windows_path
+        try:
+            return _windows_path(value)
+        except (AndroidProtocolError, ValueError):
+            raise ProtocolError("artifact inspection path refused") from None
+    from ._desktop_preflight_protocol import _path as saved_path
     try:
         return saved_path(value)
     except ValueError:
@@ -267,9 +275,13 @@ def original_identity(value: object, kind: str) -> dict:
 def native(value: object, wanted: dict) -> dict:
     value = _keys(value, ("profile", "projectRoot", "rootIdentity", "cwd", "originals", "tools",
                           "parentDescriptorReservation"))
-    require(type(value["profile"]) is str and value["profile"] in PROFILES
+    profile = value["profile"]
+    require(type(profile) is str and profile in PROFILES
             and integer(value["parentDescriptorReservation"], 192)
             and type(value["originals"]) is list and 1 <= len(value["originals"]) <= 3)
+    is_windows = profile == _WINDOWS_PROFILE
+    is_macos = profile in _MACOS_PROFILES
+    sep = "\\" if is_windows else "/"
     originals = []
     selected = wanted["selections"]
     for role, row in zip(("artifact", "archive", "dsyms"), value["originals"]):
@@ -278,22 +290,33 @@ def native(value: object, wanted: dict) -> dict:
                 and _text(row["selectionId"], _TOKEN, 32) and row["selectionId"] == selected[role]
                 and type(row["kind"]) is str and row["kind"] in ("file", "directory")
                 and (role != "artifact" or row["kind"] == "file"))
-        path = _path(row["path"])
-        label = path.rsplit("/", 1)[-1]
+        path = _path(row["path"], windows=is_windows)
+        label = path.rsplit(sep, 1)[-1]
         require(_utf8(label, 255) and label not in (".", "..") and not any(c in label for c in "/\\"))
         originals.append({**row, "path": path, "identity": original_identity(row["identity"], row["kind"])})
     require(len(originals) == sum(token is not None for token in selected.values()))
     tools = _keys(value["tools"], ("android", "ios"))
-    require(tools["ios"] is None or type(tools["ios"]) is str and tools["ios"] == "macos-artifact-ios-system-v1")
+    require(tools["ios"] is None
+            or (is_macos and type(tools["ios"]) is str and tools["ios"] == "macos-artifact-ios-system-v1"))
     if tools["android"] is not None:
-        from .android_build_tools_macos import binding
+        if is_macos:
+            from .android_build_tools_macos import binding as parse_android_binding
+        else:
+            from .android_build_tools import _binding as parse_android_binding
         try:
-            binding(tools["android"])  # Existing full registered Mac binding parser.
+            parsed_binding = parse_android_binding(tools["android"])
         except ValueError:
             raise ProtocolError("artifact inspection tool binding refused") from None
+        expected_android_profile = (
+            "android-local-windows-msvc-x86_64-v1" if is_windows
+            else "android-local-linux-gnu-x86_64-v1" if not is_macos
+            else f"android-registered-{profile}-v1"
+        )
+        require(parsed_binding.profile == expected_android_profile)
     require((wanted["format"] == "aab" and tools["ios"] is None)
             or (wanted["format"] == "ipa" and tools["android"] is None))
-    return {**value, "projectRoot": _path(value["projectRoot"]), "cwd": _path(value["cwd"]),
+    return {**value, "projectRoot": _path(value["projectRoot"], windows=is_windows),
+            "cwd": _path(value["cwd"], windows=is_windows),
             "rootIdentity": root_identity(value["rootIdentity"]), "originals": originals, "tools": dict(tools)}
 
 

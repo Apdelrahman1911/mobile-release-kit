@@ -12,7 +12,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 RUST = ROOT / "desktop" / "src-tauri" / "src"
 LINUX = 'all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")'
-MAC = 'all(target_os = "macos", target_arch = "aarch64")'
+MAC = 'all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))'
+WINDOWS = 'all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")'
 
 
 def between(source, first, last):
@@ -38,7 +39,7 @@ class ImagePersistentCensusSourceTests(unittest.TestCase):
 
     def test_both_supported_profiles_visit_the_persistent_session_and_every_loan(self):
         before_module = self.production.split("mod persistent_memory {", 1)[0]
-        self.assertIn(f"#[cfg(any({LINUX},\n    {MAC}))]", before_module)
+        self.assertIn(f"#[cfg(any({LINUX}, {MAC}, {WINDOWS}))]", before_module)
         document = method(self.production, "document")
         for call in ("self.records(&state.records)?", "self.assignments(&state.assignments)?",
                      "self.context(context)?", "self.vault_session(session)?"):
@@ -60,6 +61,7 @@ class ImagePersistentCensusSourceTests(unittest.TestCase):
         self.assertIn("persistent_memory::persistent_bytes(state)", wrapper)
         self.assertIn(LINUX, wrapper)
         self.assertIn(MAC, wrapper)
+        self.assertIn(WINDOWS, wrapper)
         self.assertIn("Err(Reason::UnsupportedPlatform)", wrapper)
 
     def test_identity_capacity_and_store_refusal_do_not_refund_unknown_backing(self):

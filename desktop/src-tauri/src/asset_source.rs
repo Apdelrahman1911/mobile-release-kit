@@ -697,7 +697,9 @@ mod linux {
             FileKind::AndroidFirebase => suffix.eq_ignore_ascii_case(b"json"),
             FileKind::IosFirebase => suffix.eq_ignore_ascii_case(b"plist"),
             FileKind::AscP8 => suffix.eq_ignore_ascii_case(b"p8"),
-            FileKind::AppleP12 | FileKind::AppleProfile | FileKind::GoogleServiceAccount => return Err(Reason::UnsupportedPlatform),
+            FileKind::GoogleServiceAccount => suffix.eq_ignore_ascii_case(b"json"),
+            FileKind::AppleP12 => suffix.eq_ignore_ascii_case(b"p12") || suffix.eq_ignore_ascii_case(b"pfx"),
+            FileKind::AppleProfile => suffix.eq_ignore_ascii_case(b"mobileprovision"),
         };
         if !matches || !leaf.contains(&b'.') { return Err(Reason::UnsupportedFormat); } Ok(())
     }
@@ -1001,6 +1003,70 @@ mod linux {
         book.finish(result, stop)
     }
 
+    fn artifact_identity(s: &FileStat, kind: crate::artifact_inspection_protocol::Kind) -> Result<crate::artifact_inspection_protocol::OriginalIdentity, Reason> {
+        use crate::artifact_inspection_protocol::OriginalIdentity;
+        let observed = OriginalIdentity {
+            device: s.st_dev.to_string(),
+            inode: s.st_ino.to_string(),
+            mode: s.st_mode,
+            uid: s.st_uid,
+            gid: s.st_gid,
+            nlink: s.st_nlink.to_string(),
+            bytes: u64::try_from(s.st_size).map_err(|_| Reason::SourceRefused)?.to_string(),
+            mtime_seconds: s.st_mtime.to_string(),
+            mtime_nanos: u32::try_from(s.st_mtime_nsec).map_err(|_| Reason::SourceRefused)?,
+            ctime_seconds: s.st_ctime.to_string(),
+            ctime_nanos: u32::try_from(s.st_ctime_nsec).map_err(|_| Reason::SourceRefused)?,
+            flags: 0,
+        };
+        if !observed.valid(kind) { return Err(Reason::SourceRefused); }
+        Ok(observed)
+    }
+    /// Same existing SourceBook, retained OUTSIDE the worker by its OriginalWork.
+    /// Captures no artifact bytes and creates no continuous descriptor lease.
+    pub(crate) fn probe_artifact(book: &mut SourceBook, root: &RegisteredRoot, path: PathBuf,
+        role: crate::artifact_inspection_protocol::Role, stop: &mut dyn FnMut() -> bool) -> Result<ArtifactProbe, Reason> {
+        use crate::artifact_inspection_protocol::{self as wire, Kind, Role};
+        if path.capacity() > PATH_LIMIT { return Err(Reason::Capacity); }
+        let root_identity = root.identity.posix()?;
+        let root_parts = parts(&root.path)?;
+        let selected = parts(&path)?;
+        let (name, parents) = selected.split_last().ok_or(Reason::SourceRefused)?;
+        let label = std::str::from_utf8(name).ok().filter(|s| wire::label(s)).ok_or(Reason::SourceRefused)?.to_owned();
+        if label.capacity() > 255 { return Err(Reason::Capacity); }
+        if role == Role::Artifact {
+            let ext = name.rsplit(|byte| *byte == b'.').next().ok_or(Reason::UnsupportedFormat)?;
+            if !name.contains(&b'.') || !(ext.eq_ignore_ascii_case(b"aab") || ext.eq_ignore_ascii_case(b"apk") || ext.eq_ignore_ascii_case(b"ipa")) {
+                return Err(Reason::UnsupportedFormat);
+            }
+        }
+        let capacity = roster_limit([root_parts.len(), parents.len()], 1)?;
+        book.begin(capacity, 0)?;
+        let result = (|| {
+            book.root(stop)?;
+            let project = book.chain(&root_parts, stop)?;
+            if book.directory(*project.last().ok_or(Reason::SourceRefused)?)? != root_identity { return Err(Reason::SourceChanged); }
+            let chain = book.chain(parents, stop)?;
+            let parent = *chain.last().ok_or(Reason::SourceRefused)?;
+            checkpoint(stop)?;
+            let before = stat::fstatat(book.fd(parent)?, OsStr::from_bytes(name), AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|_| Reason::SourceRefused)?;
+            checkpoint(stop)?;
+            let kind = match before.st_mode & SFlag::S_IFMT.bits() {
+                v if v == SFlag::S_IFREG.bits() => Kind::File,
+                v if v == SFlag::S_IFDIR.bits() && role != Role::Artifact => Kind::Directory,
+                _ => return Err(Reason::SourceRefused),
+            };
+            let expected = artifact_identity(&before, kind)?;
+            let leaf = book.child_policy(parent, name, kind == Kind::File, LeafPolicy::Artifact, stop)?;
+            checkpoint(stop)?;
+            let held = stat::fstat(book.fd(leaf)?).map_err(|_| Reason::SourceRefused)?;
+            checkpoint(stop)?;
+            if artifact_identity(&held, kind)? != expected { return Err(Reason::SourceChanged); }
+            Ok(ArtifactProbe { path: path.clone(), label, kind, identity: expected })
+        })();
+        book.finish(result, stop)
+    }
+
     struct ProjectPathSpelling<'a> { components: Vec<&'a [u8]>, root_depth: usize, relative_path: String }
     fn project_path_spelling<'a>(root: &Path, path: &'a Path, field: ProjectPathField) -> Result<ProjectPathSpelling<'a>, Reason> {
         // Compare exact admitted component bytes BEFORE any SourceBook effect.
@@ -1237,8 +1303,10 @@ mod linux {
             for bad in ["/fictional/p8", "/fictional/key.pem", "/fictional/key.p8.p12"] {
                 assert!(suffix(FileKind::AscP8, Path::new(bad)).is_err());
             }
-            assert_eq!(suffix(FileKind::AppleP12, Path::new("/fictional/certificate.p12")), Err(Reason::UnsupportedPlatform));
-            assert_eq!(suffix(FileKind::AppleProfile, Path::new("/fictional/app.mobileprovision")), Err(Reason::UnsupportedPlatform));
+            assert!(suffix(FileKind::AppleP12, Path::new("/fictional/certificate.p12")).is_ok());
+            assert!(suffix(FileKind::AppleP12, Path::new("/fictional/certificate.pfx")).is_ok());
+            assert!(suffix(FileKind::AppleProfile, Path::new("/fictional/app.mobileprovision")).is_ok());
+            assert!(suffix(FileKind::GoogleServiceAccount, Path::new("/fictional/play.json")).is_ok());
         }
         #[test]
         fn unconfirmed_originals_are_not_relabelled_as_known_settlement() {
@@ -1255,9 +1323,7 @@ mod linux {
     }
 }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-pub(crate) use linux::{SourceBook, capture, probe_project, probe_project_path, suffix, path_hint};
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-pub(crate) use linux::capture_public_images;
+pub(crate) use linux::{SourceBook, capture, capture_public_images, probe_artifact, probe_project, probe_project_path, suffix, path_hint};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) use linux::{probe_project_excluding_vault, probe_project_excluding_private_roots, probe_vault_exclusion,
     probe_application_directory_exclusion};
@@ -1285,7 +1351,7 @@ pub(crate) use macos::assert_installed_macos_images_source_contract;
 #[path = "asset_source_windows.rs"]
 mod windows;
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-pub(crate) use windows::{SourceBook, capture, probe_project, probe_project_excluding_vault,
+pub(crate) use windows::{SourceBook, capture, capture_public_images, probe_artifact, probe_project, probe_project_excluding_vault,
     probe_project_excluding_private_roots, probe_vault_exclusion, probe_application_directory_exclusion,
     probe_project_path, suffix, path_hint};
 
@@ -1305,9 +1371,9 @@ mod unsupported {
     all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 pub(crate) use unsupported::{SourceBook, capture, probe_project, probe_project_path, suffix, path_hint};
 
-// Public-image platform adapters are purpose-specific. A Mac/Windows project
-// probe or a credential picker never qualifies this new multi-file operation.
-#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+// Public-image platform adapters are purpose-specific. A project probe or a
+// credential picker never qualifies this separate multi-file operation.
+#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
 pub(crate) fn capture_public_images(_: &mut SourceBook, _: Vec<PathBuf>, _: &RegisteredRoot, _: usize,
     _: &mut dyn FnMut() -> bool, _: &mut dyn FnMut(Reason)) -> Result<CapturedPublicImageBatch, Reason> { Err(Reason::UnsupportedPlatform) }
 
@@ -1362,10 +1428,19 @@ mod tests {
         let posix = DirectoryIdentity::synthetic_evidence_identity();
         assert!(ProjectIdentity::Posix(posix).posix().is_ok_and(|actual| actual == posix));
         assert!(original != ProjectIdentity::Posix(posix));
-        let mut root = RegisteredRoot { path: PathBuf::from(if cfg!(windows) { r"C:\inert-project" } else { "/inert-project" }),
+        let posix_root = RegisteredRoot { path: PathBuf::from(if cfg!(windows) { r"C:\inert-project" } else { "/inert-project" }),
             identity: ProjectIdentity::Posix(posix) };
-        assert!(crate::candidate_evidence_protocol::params(&root).is_ok());
-        root.identity = original;
-        assert!(crate::candidate_evidence_protocol::params(&root).is_err());
+        assert!(crate::candidate_evidence_protocol::params(&posix_root).is_ok());
+        let win_root = RegisteredRoot { path: PathBuf::from(r"C:\inert-project"), identity: original.clone() };
+        let win_params = crate::candidate_evidence_protocol::params(&win_root).unwrap();
+        assert_eq!(win_params["expectedRoot"]["mode"], 0o040777);
+        assert_eq!(win_params["expectedRoot"]["uid"], 0);
+        assert_eq!(win_params["expectedRoot"]["gid"], 0);
+        // Cross-platform POSIX path with Windows identity and zero Windows file_id are refused.
+        let mismatched = RegisteredRoot { path: PathBuf::from("/inert-project"), identity: original };
+        assert!(crate::candidate_evidence_protocol::params(&mismatched).is_err());
+        let zero_id = RegisteredRoot { path: PathBuf::from(r"C:\inert-project"),
+            identity: ProjectIdentity::Windows { volume: 1, file_id: [0; 16] } };
+        assert!(crate::candidate_evidence_protocol::params(&zero_id).is_err());
     }
 }

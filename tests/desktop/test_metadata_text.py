@@ -98,6 +98,7 @@ def inert_observation(values, *, reader_failure=None, root_changed=False):
             inventory.note("snapshot.changed", "inert changed original ancestor")
 
     with no_io(), patch.object(api, "metadata_text_observation_available", return_value=True), \
+            patch.object(snapshot, "windows_snapshot_available", return_value=False), \
             patch.object(snapshot, "_root_handles", side_effect=root_scope), \
             patch.object(snapshot, "_named_text_reads", side_effect=reader.scope):
         yield reader

@@ -1450,6 +1450,183 @@ class InitTransactionTests(unittest.TestCase):
             self.assert_no_state(root)
 
 
+class WindowsEditCustodyParityTests(unittest.TestCase):
+    """Targeted unit tests for Windows edit bootstrap, paths, pipes, and NTFS transaction custody."""
+
+    def test_config_edit_bootstrap_accepts_win32_nt_for_all_seven_domains(self) -> None:
+        import ast
+        from types import ModuleType, SimpleNamespace
+
+        source = Path(__file__).resolve().parents[2] / "desktop" / "config_edit_bootstrap.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        body = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        program = compile(ast.Module(body=[body], type_ignores=[]), str(source), "exec")
+
+        domains = (
+            "configuration",
+            "github_workflows",
+            "metadata_text",
+            "release_version",
+            "metadata_images",
+            "project_initialization",
+            "project_identity",
+        )
+        for domain in domains:
+            with self.subTest(domain=domain):
+                argv = ["config_edit_bootstrap.py", "C:\\mrk\\core.zip"]
+                if domain != "configuration":
+                    argv.append(domain)
+                fake_sys = SimpleNamespace(
+                    argv=argv,
+                    platform="win32",
+                    path=[],
+                    flags=SimpleNamespace(isolated=1, no_site=1),
+                    dont_write_bytecode=True,
+                    version_info=(3, 12),
+                )
+                fake_os = SimpleNamespace(name="nt", path=SimpleNamespace(isabs=lambda p: p.startswith("C:\\")))
+                engine = ModuleType("mobile_release._desktop_edit_engine")
+                called = []
+                engine.main = lambda *, started, domain: (called.append((started, domain)), 41)[1]
+                ns = {"os": fake_os, "sys": fake_sys, "time": SimpleNamespace(monotonic=lambda: 9.0)}
+                exec(program, ns)
+                with patch.dict(sys.modules, {engine.__name__: engine}):
+                    code = ns["main"]()
+                self.assertEqual(code, 41)
+                self.assertEqual(called, [(9.0, domain)])
+                self.assertEqual(fake_sys.path, ["C:\\mrk\\core.zip"])
+
+        # Non-NT os.name under win32 must still refuse.
+        fake_sys = SimpleNamespace(
+            argv=["config_edit_bootstrap.py", "/inert/core.zip", "project_identity"],
+            platform="win32",
+            path=[],
+            flags=SimpleNamespace(isolated=1, no_site=1),
+            dont_write_bytecode=True,
+            version_info=(3, 12),
+        )
+        fake_os = SimpleNamespace(name="posix", path=os.path)
+        ns = {"os": fake_os, "sys": fake_sys, "time": SimpleNamespace(monotonic=lambda: 9.0)}
+        exec(program, ns)
+        self.assertEqual(ns["main"](), 78)
+
+    def test_edit_engine_and_images_protocol_validate_windows_roots(self) -> None:
+        from mobile_release import _desktop_edit_engine as edit_engine
+        from mobile_release import _desktop_images_protocol as img_proto
+        from mobile_release.config_edit import ConfigEditFailure
+
+        with patch.object(sys, "platform", "win32"):
+            self.assertEqual(str(edit_engine._root(r"C:\Users\dev\app")), r"C:\Users\dev\app")
+            self.assertTrue(img_proto._root(r"C:\Users\dev\app"))
+            for bad in (
+                "/posix/path",
+                r"\\server\share\app",
+                r"\\?\C:\Users\dev\app",
+                r"C:\Users\..\app",
+                r"C:\Users\CON\app",
+            ):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(ConfigEditFailure) as caught:
+                        edit_engine._root(bad)
+                    self.assertEqual(caught.exception.outcome.reason, "invalid_params")
+                    self.assertFalse(img_proto._root(bad))
+
+    def test_init_transaction_windows_rename_fstat_and_dacl_custody(self) -> None:
+        from types import SimpleNamespace
+        from mobile_release import _windows_ntfs_custody as win_ntfs
+        from mobile_release import init_transaction as tx
+
+        called = []
+        fake_msvcrt = SimpleNamespace(get_osfhandle=lambda fd: 777 + fd)
+        fake_info = (0x123456789ABCDEF0, 0xFEDCBA9876543210, b"\x01" * 16, 0x10, 1, 0, 1000, 2000)
+
+        with patch.object(sys, "platform", "win32"), \
+             patch.dict(sys.modules, {"msvcrt": fake_msvcrt}), \
+             patch.object(win_ntfs, "handle_file_info", return_value=fake_info), \
+             patch.object(win_ntfs, "verify_owner_only_dacl_fd", return_value=True), \
+             patch.object(win_ntfs, "atomic_publish_new", side_effect=lambda s, d: called.append((s, d))), \
+             patch("mobile_release.build_inputs._win_child_path", side_effect=lambda fd, n: f"C:\\proj\\{n}"):
+            st = tx._fstat(5, directory=True)
+            self.assertEqual(st.st_dev, 0x123456789ABCDEF0)
+            self.assertEqual(st.st_ino, 0xFEDCBA9876543210)
+            self.assertTrue(stat.S_ISDIR(st.st_mode))
+            tx._check_private_dir_owner(5, st, device=0x123456789ABCDEF0, message="private dir unsafe")
+            renamer = tx._rename_function()
+            renamer(10, "tmp.txt", 11, "final.txt")
+            self.assertEqual(called, [(r"C:\proj\tmp.txt", r"C:\proj\final.txt")])
+
+        with patch.object(sys, "platform", "win32"), \
+             patch.object(win_ntfs, "verify_owner_only_dacl_fd", return_value=False):
+            with self.assertRaises(ValidationError):
+                tx._check_private_dir_owner(5, st, device=0x123456789ABCDEF0, message="private dir unsafe")
+
+    def test_edit_control_uses_windows_pipe_primitives_on_win32(self) -> None:
+        import time
+        from types import SimpleNamespace
+        from mobile_release import _desktop_edit_control as ctrl
+        from mobile_release import _windows_ntfs_custody as win_ntfs
+        from mobile_release.cancellation import DefaultCancellation
+
+        inp = ctrl.EditInput(time.monotonic())
+        guard = DefaultCancellation(restore_error=ValidationError, restore_message="restore")
+        fake_stat = SimpleNamespace(st_dev=1, st_ino=2, st_mode=stat.S_IFREG | 0o600)
+        with patch.object(sys, "platform", "win32"), \
+             patch.object(os, "fstat", return_value=fake_stat), \
+             patch.object(win_ntfs, "is_windows_pipe", return_value=True) as is_pipe, \
+             patch.object(os, "set_blocking", side_effect=AssertionError("must not call set_blocking on win32")):
+            inp.acquire()
+            is_pipe.assert_called_once_with(0)
+        inp.bind(guard)
+        with patch.object(sys, "platform", "win32"), \
+             patch.object(os, "fstat", return_value=fake_stat), \
+             patch.object(win_ntfs, "peek_named_pipe", return_value=(0, False)):
+            inp.poll(guard)
+            self.assertFalse(inp.stopped)
+        with patch.object(sys, "platform", "win32"), \
+             patch.object(os, "fstat", return_value=fake_stat), \
+             patch.object(win_ntfs, "peek_named_pipe", return_value=(0, True)):
+            inp.poll(guard)
+            self.assertTrue(inp.stopped)
+            self.assertTrue(guard.cancelled)
+
+    def test_init_root_lease_admits_windows_nt_and_verifies_ntfs_identity(self) -> None:
+        from mobile_release import _windows_ntfs_custody as win_ntfs
+        from mobile_release import init_workspace_custody as custody
+        from mobile_release.cancellation import DefaultCancellation
+        from mobile_release.init_transaction import InitOperationFailure, TypedEditProfile
+
+        guard = DefaultCancellation(restore_error=ValidationError, restore_message="restore")
+        guard._activated = True
+        guard._borrowable = lambda: None
+        guard.check = lambda: None
+
+        win_root = Path(r"C:\Users\dev\app")
+        expected_id = {"device": 42, "inode": 99, "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0}
+        with patch.object(sys, "platform", "win32"), \
+             patch.object(os, "name", "nt"), \
+             patch.object(Path, "is_absolute", return_value=True), \
+             patch.object(win_ntfs, "validate_windows_local_path", side_effect=lambda p: p), \
+             patch.object(win_ntfs, "stat_identity_from_fd",
+                          return_value=(42, 99, stat.S_IFDIR | 0o777, 0, 0, 0x10)):
+            lease = custody.InitRootLease(
+                win_root,
+                cancellation=guard,
+                profile=TypedEditProfile.PROJECT_IDENTITY,
+                registered_identity=expected_id,
+            )
+            with patch.object(lease.directory, "acquire") as acquire, \
+                 patch.object(type(lease.directory), "fd", new_callable=lambda: property(lambda self: 401)), \
+                 patch.object(lease.directory, "check"):
+                lease.acquire()
+                acquire.assert_called_once_with()
+                self.assertTrue(lease._acquired)
+                with patch.object(win_ntfs, "stat_identity_from_fd",
+                                  return_value=(42, 100, stat.S_IFDIR | 0o777, 0, 0, 0x10)):
+                    with self.assertRaises(InitOperationFailure) as stale:
+                        lease.check()
+                    self.assertEqual(stale.exception.outcome.reason, "stale_revision")
+
+
 def child() -> None:
     root, mode, kind, label, when = Path(sys.argv[2]), *sys.argv[3:]
     signal.alarm(45)  # Last-resort self-limit; the parent also owns/kills this child.

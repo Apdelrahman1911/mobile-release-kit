@@ -16,8 +16,10 @@ CONSENT = "reviewed-project-build-input-recovery-v1"
 REQUEST_LIMIT, RESPONSE_LIMIT = 16 * 1024, 32 * 1024
 WORK_SECONDS, FINALITY_SECONDS = 120, 130
 SCOPE = "project-build-inputs-only"
+WINDOWS_PROFILE = "windows-msvc-x86_64"
 PROFILES = {"linux-gnu-x86_64": ("linux", "x86_64"), "linux-gnu-aarch64": ("linux", "aarch64"),
-            "macos-x86_64": ("macos", "x86_64"), "macos-arm64": ("macos", "arm64")}
+            "macos-x86_64": ("macos", "x86_64"), "macos-arm64": ("macos", "arm64"),
+            WINDOWS_PROFILE: ("windows", "x86_64")}
 REASONS = frozenset(("none", "cancelled", "context-changed", "document-lost", "shutdown", "timed-out",
     "protocol-error", "runtime-unavailable", "intent-expired", "stale-intent", "project-changed",
     "review-stale", "manual-required", "project-busy", "project-conflict", "recovery-incomplete",
@@ -128,6 +130,16 @@ def _path(value: object) -> str:
     return value
 
 
+def _native_path(profile: str, value: object) -> str:
+    if profile == WINDOWS_PROFILE:
+        from ._desktop_android_build_protocol import ProtocolError as AndroidProtocolError, _windows_path
+        try:
+            return _windows_path(value)
+        except AndroidProtocolError:
+            raise ProtocolError("Invalid project recovery protocol") from None
+    return _path(value)
+
+
 @dataclass(frozen=True)
 class ProjectRecoveryRequest:
     operation_id: str
@@ -151,8 +163,8 @@ def parse_request(raw: bytes) -> ProjectRecoveryRequest:
     selected = context(value["context"])
     native = _keys(value["native"], {"profile", "projectRoot", "rootIdentity", "cwd", "reviewStamp"})
     require(_enum(native["profile"], PROFILES))
-    _path(native["projectRoot"])
-    _path(native["cwd"])
+    _native_path(native["profile"], native["projectRoot"])
+    _native_path(native["profile"], native["cwd"])
     identity = _keys(native["rootIdentity"], {"device", "inode", "mode", "uid", "gid"})
     for key in ("device", "inode"):
         require(_text(identity[key], _DECIMAL) and int(identity[key]) <= 2**64 - 1)

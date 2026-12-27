@@ -88,8 +88,39 @@ def validate_metadata_text(params: object) -> MetadataValidationResult:
 
 
 def metadata_text_observation_available() -> bool:
-    # The staged Windows reader is deliberately not inherited by this seam.
-    return _snapshot.posix_snapshot_available()
+    return _snapshot.snapshot_available()
+
+
+def _observe_metadata_text_from_reader(reader: Any, platform: str, locale: str) -> MetadataObservationResult:
+    config = reader.read(CONFIG_PATH, limit=MAX_CONFIG_BYTES)
+    if config is None:
+        _refuse("config_missing")
+    if any(code == "metadata.secret-pattern" for code, _ in check_metadata_text("mobile-release.json", config).issues):
+        _refuse("sensitive")
+    selection = public_text_selection(config, platform, locale)
+    rows = []
+    originals = []
+    for identity, path in zip(selection.ids, selection.paths):
+        text = reader.read(path, limit=MAX_TEXT_BYTES)
+        if text is None:
+            rows.append({"id": identity, "path": path, "state": "absent"})
+            originals.append(None)
+        else:
+            if any(code == "metadata.secret-pattern" for code, _ in check_metadata_text(identity, text).issues):
+                _refuse("sensitive")
+            raw = text.encode("utf-8")
+            originals.append(raw)
+            rows.append({"id": identity, "path": path, "state": "present",
+                         "text": text, **content_digest(raw)})
+    result = {
+        "schemaVersion": 1, "platform": platform, "locale": locale,
+        "metadataRoot": selection.metadata_root,
+        "observationScope": "single-request-non-atomic",
+        "baseline": baseline(config.encode("utf-8"), selection.ids, tuple(originals)),
+        "fields": rows, "assurance": assurance("static-text"),
+    }
+    bounded_json_text(result, max_bytes=MAX_RESULT_BYTES, max_nodes=1024, max_depth=12)
+    return cast(MetadataObservationResult, result)
 
 
 def observe_metadata_text(params: object) -> MetadataObservationResult:
@@ -102,41 +133,19 @@ def observe_metadata_text(params: object) -> MetadataObservationResult:
         _refuse("unavailable")
     inventory = _snapshot._Inventory()
     try:
-        root = _snapshot.validate_root(supplied["root"])
-        with _snapshot._root_handles(root, inventory) as descriptor:
-            with _snapshot._named_text_reads(descriptor, inventory) as reader:
-                config = reader.read(CONFIG_PATH, limit=MAX_CONFIG_BYTES)
-                if config is None:
-                    _refuse("config_missing")
-                if any(code == "metadata.secret-pattern" for code, _ in check_metadata_text("mobile-release.json", config).issues):
-                    _refuse("sensitive")
-                selection = public_text_selection(config, platform, locale)
-                rows = []
-                originals = []
-                for identity, path in zip(selection.ids, selection.paths):
-                    text = reader.read(path, limit=MAX_TEXT_BYTES)
-                    if text is None:
-                        rows.append({"id": identity, "path": path, "state": "absent"})
-                        originals.append(None)
-                    else:
-                        if any(code == "metadata.secret-pattern" for code, _ in check_metadata_text(identity, text).issues):
-                            _refuse("sensitive")
-                        raw = text.encode("utf-8")
-                        originals.append(raw)
-                        rows.append({"id": identity, "path": path, "state": "present",
-                                     "text": text, **content_digest(raw)})
-                result = {
-                    "schemaVersion": 1, "platform": platform, "locale": locale,
-                    "metadataRoot": selection.metadata_root,
-                    "observationScope": "single-request-non-atomic",
-                    "baseline": baseline(config.encode("utf-8"), selection.ids, tuple(originals)),
-                    "fields": rows, "assurance": assurance("static-text"),
-                }
-                bounded_json_text(result, max_bytes=MAX_RESULT_BYTES, max_nodes=1024, max_depth=12)
+        if _snapshot.windows_snapshot_available():
+            from . import _snapshot_windows
+            with _snapshot_windows._named_text_reads(supplied["root"], inventory) as reader:
+                result = _observe_metadata_text_from_reader(reader, platform, locale)
+        else:
+            root = _snapshot.validate_root(supplied["root"])
+            with _snapshot._root_handles(root, inventory) as descriptor:
+                with _snapshot._named_text_reads(descriptor, inventory) as reader:
+                    result = _observe_metadata_text_from_reader(reader, platform, locale)
         # Root/ancestor rechecks and every original close must settle first.
         if inventory.partial:
             _refuse("changed" if any(item["code"] == "snapshot.changed" for item in inventory.issues) else "limit")
-        return cast(MetadataObservationResult, result)
+        return result
     except _snapshot._DescriptorCleanupError:
         _refuse("cleanup_unknown")
     except MetadataTextInputError as error:
@@ -147,6 +156,7 @@ def observe_metadata_text(params: object) -> MetadataObservationResult:
         if error.code.startswith("metadata_text_"):
             raise
         _refuse({"invalid_params": "invalid_params", "unsafe_path": "unsafe",
+                 "platform_unavailable": "unavailable",
                  "snapshot_unavailable": "unreadable"}.get(error.code, "unreadable"))
     except (ConfigurationError, UnicodeError, RecursionError):
         _refuse("limit")

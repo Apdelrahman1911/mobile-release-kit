@@ -22,8 +22,10 @@ WORK_SECONDS, FINALITY_SECONDS = 1800, 1810
 SCOPE = "saved-offline-android-no-core-build"
 LOCAL_SCOPE = "saved-local-android-project-checks"
 OPERATIONS = ("offline-preflight", "local-project-checks")
+WINDOWS_PROFILE = "windows-msvc-x86_64"
 PROFILES = {"linux-gnu-x86_64": ("linux", "x86_64"), "linux-gnu-aarch64": ("linux", "aarch64"),
-            "macos-x86_64": ("macos", "x86_64"), "macos-arm64": ("macos", "arm64")}
+            "macos-x86_64": ("macos", "x86_64"), "macos-arm64": ("macos", "arm64"),
+            WINDOWS_PROFILE: ("windows", "x86_64")}
 STATUSES = ("PASS", "FAIL", "MISSING", "BLOCKED", "INVALID", "SKIP", "MANUAL", "CONFIGURED", "NOT_APPLICABLE")
 CHECKS = ("version-source", "platform-selection", "android-module", "android-gradle-wrapper",
           "android-debug-identity", "workspace-private-output", "android-artifact", "preflight-early-exit",
@@ -115,6 +117,16 @@ def _path(value: object) -> str:
     return value
 
 
+def _native_path(profile: str, value: object) -> str:
+    if profile == WINDOWS_PROFILE:
+        from ._desktop_android_build_protocol import ProtocolError as AndroidProtocolError, _windows_path
+        try:
+            return _windows_path(value)
+        except AndroidProtocolError:
+            raise ProtocolError("Invalid saved offline-preflight protocol") from None
+    return _path(value)
+
+
 @dataclass(frozen=True)
 class PreflightRequest:
     operation_id: str
@@ -139,8 +151,8 @@ def parse_request(raw: bytes) -> PreflightRequest:
     selected = context(value["context"])
     native = _keys(value["native"], {"profile", "projectRoot", "rootIdentity", "cwd"})
     require(type(native["profile"]) is str and native["profile"] in PROFILES)
-    _path(native["projectRoot"])
-    _path(native["cwd"])
+    _native_path(native["profile"], native["projectRoot"])
+    _native_path(native["profile"], native["cwd"])
     identity = _keys(native["rootIdentity"], {"device", "inode", "mode", "uid", "gid"})
     for field in ("device", "inode"):
         require(type(identity[field]) is str and _DECIMAL.fullmatch(identity[field]) is not None

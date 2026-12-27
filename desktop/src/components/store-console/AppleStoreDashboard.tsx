@@ -91,6 +91,7 @@ import type {
   AscReviewStatus,
   AscTone,
 } from './appleStoreDashboardHelpers.ts';
+import { Icon } from '../Icon.tsx';
 import './AppleStoreDashboard.css';
 
 export interface AppleStoreDashboardProps {
@@ -419,10 +420,10 @@ function DashboardHeader({ store, state, app, versions }: {
         </div>
         <div className="asc-portfolio__meta">
           <span className="asc-meta-chip"><span>Version</span><strong>{version}</strong></span>
-          <span className="asc-meta-chip"><span>Status</span><Badge value={status} /></span>
+          <span className="asc-meta-chip"><span>Status</span><Badge value={status} tone={!app ? 'neutral' : undefined} /></span>
         </div>
         {appBundleId(app) && <p className="asc-portfolio__bundle technical-only">{appBundleId(app)}{appSku(app) ? ` · SKU ${appSku(app)}` : ''}</p>}
-        {apps.status === 'error' && <p className="asc-inline-error" role="alert">{apps.error?.message}</p>}
+        {state.selectedAppId && apps.status === 'error' && <p className="asc-inline-error" role="alert">{apps.error?.message}</p>}
       </div>
       <div className="asc-hero__actions">
         <button type="button" className="asc-button asc-button--primary"
@@ -1513,7 +1514,7 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
                 : (publish ? 'Review response before publishing' : 'Review response before deleting')}
             </h2>
           </div>
-          <button type="button" className="icon-button" aria-label="Close review approval" disabled={submitting} onClick={close}>×</button>
+          <button type="button" className="icon-button" aria-label="Close review approval" disabled={submitting} onClick={close}><Icon name="close" size={16} /></button>
         </div>
         <p id={descriptionId}>
           {success
@@ -1567,12 +1568,28 @@ function MutationDialog({ store, prepared, mutation, returnFocus }: {
   );
 }
 
+function SetupPrompt({ onRetry }: { readonly onRetry: () => void }): ReactNode {
+  return (
+    <div className="asc-empty" role="status">
+      <strong>Connect App Store Connect to view your apps</strong>
+      <span>Open Signing &amp; accounts to link an App Store Connect .p8 key, Key ID, and Issuer ID. Once linked, retry here to load your portfolio.</span>
+      <div className="asc-review__actions">
+        <button type="button" className="asc-button asc-button--secondary" onClick={onRetry}>Retry</button>
+      </div>
+    </div>
+  );
+}
+
 function AppSelectionPrompt({ state, store }: {
   readonly state: AscViewState;
   readonly store: AscController;
 }): ReactNode {
   if (state.apps.status === 'loading' || state.apps.status === 'idle') return <Skeleton rows={4} />;
   if (state.apps.status === 'error') {
+    const code = state.apps.error?.code;
+    if (code === 'asc_dashboard_unavailable' || code === 'runtime-unavailable') {
+      return <SetupPrompt onRetry={() => { void store.refresh('apps'); }} />;
+    }
     return <ErrorState error={state.apps.error ?? {
       code: 'apps-unavailable',
       message: 'The app portfolio could not be read.',

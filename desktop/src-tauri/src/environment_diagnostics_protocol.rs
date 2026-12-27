@@ -67,13 +67,14 @@ pub(crate) fn status_request(value: &Value) -> Result<(), BridgeError> {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Host { Linux, Macos }
+pub(crate) enum Host { Linux, Macos, Windows }
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 pub(crate) enum Profile {
     #[serde(rename = "linux-gnu-x86_64")] LinuxX64,
     #[serde(rename = "linux-gnu-aarch64")] LinuxArm64,
     #[serde(rename = "macos-x86_64")] MacosX64,
     #[serde(rename = "macos-arm64")] MacosArm64,
+    #[serde(rename = "windows-msvc-x86_64")] WindowsX64,
 }
 impl Profile {
     pub(crate) fn current() -> Option<Self> {
@@ -81,9 +82,16 @@ impl Profile {
         else if cfg!(all(target_os = "linux", target_env = "gnu", target_arch = "aarch64")) { Some(Self::LinuxArm64) }
         else if cfg!(all(target_os = "macos", target_arch = "x86_64")) { Some(Self::MacosX64) }
         else if cfg!(all(target_os = "macos", target_arch = "aarch64")) { Some(Self::MacosArm64) }
+        else if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) { Some(Self::WindowsX64) }
         else { None }
     }
-    pub(crate) fn host(self) -> Host { match self { Self::LinuxX64 | Self::LinuxArm64 => Host::Linux, _ => Host::Macos } }
+    pub(crate) fn host(self) -> Host {
+        match self {
+            Self::LinuxX64 | Self::LinuxArm64 => Host::Linux,
+            Self::MacosX64 | Self::MacosArm64 => Host::Macos,
+            Self::WindowsX64 => Host::Windows,
+        }
+    }
 }
 fn native_path(path: &Path) -> Option<&str> {
     let text = path.to_str()?;
@@ -94,13 +102,19 @@ fn native_path(path: &Path) -> Option<&str> {
     }
     Some(text)
 }
+fn native_path_for(profile: Profile, path: &Path) -> Option<&str> {
+    match profile {
+        Profile::WindowsX64 => crate::android_build_protocol::windows_native_path(path),
+        Profile::LinuxX64 | Profile::LinuxArm64 | Profile::MacosX64 | Profile::MacosArm64 => native_path(path),
+    }
+}
 pub(crate) fn request(run: &str, generation: &str, context: &Context, draft: &Value,
     profile: Profile, project: &Path, cwd: &Path) -> Result<Vec<u8>, BridgeError> {
     if !token(run) || !token(generation) || !context.valid() || !draft.is_object() { return Err(invalid()); }
     bounded(draft, DRAFT_LIMIT).map_err(|_| invalid())?;
     let value = json!({"protocol": PROTOCOL, "runId": run, "ownerGeneration": generation,
         "context": context, "draft": draft,
-        "native": {"profile": profile, "projectRoot": native_path(project).ok_or_else(invalid)?, "cwd": native_path(cwd).ok_or_else(invalid)?}});
+        "native": {"profile": profile, "projectRoot": native_path_for(profile, project).ok_or_else(invalid)?, "cwd": native_path_for(profile, cwd).ok_or_else(invalid)?}});
     check_value(&value).map_err(|_| invalid())?;
     let mut bytes = bounded(&value, REQUEST_LIMIT - 1).map_err(|_| invalid())?;
     bytes.push(b'\n'); Ok(bytes)
@@ -303,8 +317,8 @@ pub(crate) struct Terminal {
 fn roster(host: Host, platform: Platform) -> &'static [CheckId] {
     use CheckId::*;
     match (host, platform) {
-        (Host::Linux, Platform::Android) => &[Git, Java, Javac],
-        (Host::Linux, Platform::Ios) => &[Git, Xcode],
+        (Host::Linux | Host::Windows, Platform::Android) => &[Git, Java, Javac],
+        (Host::Linux | Host::Windows, Platform::Ios) => &[Git, Xcode],
         (Host::Macos, Platform::Android) => &[DeveloperSelection, Git, Java, Javac],
         (Host::Macos, Platform::Ios) => &[DeveloperSelection, Git, Xcode],
     }
@@ -339,7 +353,7 @@ impl Terminal {
             || self.lifetime.commands > self.commands_attempted || completed > self.lifetime.commands as usize
             || completed > 0 && self.lifetime.command_dispatched != Some(true)
             || !self.lifetime.consistent() || !self.assurance.valid(self.commands_attempted)
-            || host == Host::Linux && context.platform == Platform::Ios && self.commands_attempted != 0 { return false; }
+            || matches!(host, Host::Linux | Host::Windows) && context.platform == Platform::Ios && self.commands_attempted != 0 { return false; }
         // A completed observation requires an actual completed ordinary-owner
         // record even when a later command has left the aggregate ledger fatal.
         // Only an explicitly observed STOP permits that attempted-row label;
@@ -349,7 +363,7 @@ impl Terminal {
             CheckReason::TimedOut => self.lifetime.stop_observed != CoreStop::TimedOut,
             _ => false,
         }) { return false; }
-        if self.checks.iter().any(|c| c.reason == CheckReason::HostMismatch) && !(host == Host::Linux && context.platform == Platform::Ios) { return false; }
+        if self.checks.iter().any(|c| c.reason == CheckReason::HostMismatch) && !(matches!(host, Host::Linux | Host::Windows) && context.platform == Platform::Ios) { return false; }
         if let Some(global) = self.checks.iter().find(|c| matches!(c.reason, CheckReason::InvalidDraft | CheckReason::PlatformDisabled
             | CheckReason::HostMismatch | CheckReason::UnsupportedHost)).map(|c| c.reason) {
             if self.commands_attempted != 0 || self.checks.iter().any(|c| c.reason != global) { return false; }
@@ -606,10 +620,64 @@ pub(crate) mod tests {
     }
     #[test]
     fn version_grammars_do_not_turn_arbitrary_tool_output_into_ui_data() {
-        for (role, good, bad) in [(CheckId::Git,"2.43.0","2 private"), (CheckId::Java,"21.0.1+12-LTS","21/private"),
-            (CheckId::Javac,"1.8.0_431","21.1.2.3.4"), (CheckId::Xcode,"26.3","26.3-private")] {
+        for (role, good, bad) in [(CheckId::Git,"2.43.0","2 private"), (CheckId::Git,"2.47.1.windows.2","2.47.1\r\n"),
+            (CheckId::Java,"21.0.1+12-LTS","21/private"), (CheckId::Javac,"1.8.0_431","21.1.2.3.4"),
+            (CheckId::Xcode,"26.3","26.3-private")] {
             assert!(role_version(role,good)); assert!(!role_version(role,bad));
         }
         assert!(!build("17C529 private")); assert!(!build("17C529\n")); assert!(!role_version(CheckId::Xcode,"26.3\n"));
+    }
+    #[test]
+    fn windows_x64_profile_paths_and_rosters_follow_closed_contract() {
+        assert_eq!(serde_json::to_value(Profile::WindowsX64).unwrap(), json!("windows-msvc-x86_64"));
+        assert_eq!(Profile::WindowsX64.host(), Host::Windows);
+        assert_eq!(serde_json::to_value(Host::Windows).unwrap(), json!("windows"));
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        assert_eq!(Profile::current(), Some(Profile::WindowsX64));
+        let android = Context { platform: Platform::Android, ..context() };
+        let bytes = request(&"a".repeat(32), &"b".repeat(32), &android, &json!({}), Profile::WindowsX64,
+            Path::new(r"C:\Users\dev\project"), Path::new(r"C:\Program Files\Mobile Release Kit\versions\x86_64-pc-windows-msvc\abc")).unwrap();
+        let data = strict_json(&bytes[..bytes.len() - 1]).unwrap();
+        assert_eq!(data["native"], json!({"profile":"windows-msvc-x86_64","projectRoot":r"C:\Users\dev\project","cwd":r"C:\Program Files\Mobile Release Kit\versions\x86_64-pc-windows-msvc\abc"}));
+        for bad in ["/selected", r"\\server\share", r"C:\a\..\b", r"C:\CON", "C:/a/b", r"C:\a\\b"] {
+            assert!(request(&"a".repeat(32), &"b".repeat(32), &android, &json!({}), Profile::WindowsX64, Path::new(bad), Path::new(r"C:\neutral")).is_err(), "{bad}");
+        }
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &android, &json!({}), Profile::LinuxX64, Path::new(r"C:\selected"), Path::new("/neutral")).is_err());
+        let accepted_win = frame("accepted", 0, json!({"schemaVersion":1,"context":android,"hostPlatform":"windows"}));
+        assert!(matches!(decode(&accepted_win, &"a".repeat(32), &"b".repeat(32), &android, Host::Windows), Ok(Frame::Accepted)));
+        assert!(decode(&accepted_win, &"a".repeat(32), &"b".repeat(32), &android, Host::Linux).is_err());
+        let mut win_android = terminal(&android);
+        win_android["hostPlatform"] = json!("windows");
+        win_android["checks"][0]["version"] = json!("2.47.1.windows.2");
+        assert!(matches!(decode(&frame("terminal", 1, win_android.clone()), &"a".repeat(32), &"b".repeat(32), &android, Host::Windows), Ok(Frame::Terminal(_))));
+        let mut bad_detail = win_android;
+        bad_detail["checks"][0]["selectionDiagnostic"] = json!({"stage":"contents","reason":"directory-group-write"});
+        assert!(decode(&frame("terminal", 1, bad_detail), &"a".repeat(32), &"b".repeat(32), &android, Host::Windows).is_err());
+        let ios = context();
+        let win_ios = json!({"schemaVersion":1,"policyVersion":"environment-diagnostics-v1","context":ios,"hostPlatform":"windows",
+            "outcome":"unavailable","checks":[
+                {"id":"git","state":"not-run","reason":"host-mismatch","version":null,"build":null,"returnCode":null,
+                    "baseline":{"kind":"no-local-policy","version":null,"build":null},"assessment":"not-assessed","help":"Fixed core explanation"},
+                {"id":"xcode","state":"not-run","reason":"host-mismatch","version":null,"build":null,"returnCode":null,
+                    "baseline":{"kind":"exact-pin","version":"26.3","build":"17C529"},"assessment":"not-assessed","help":"Fixed core explanation"}
+            ],"commandsAttempted":0,
+            "lifetime":{"complete":true,"fatal":false,"contained":true,"commandDispatched":false,"commands":0,
+                "inputClosed":true,"handlersRestored":true,"toolDescriptorsClosed":true,"stopObserved":"none"},
+            "assurance":{"basis":"local-tool-observation","toolsAttempted":false,"projectCodeExecuted":false,"projectFilesRead":false,
+                "repositoryObserved":false,"sdkInspected":false,"credentialsRead":false,"storeContacted":false,
+                "dependencyCompleteness":"unknown","releaseReadiness":"unknown","toolCacheEffects":"possible"}});
+        assert!(matches!(decode(&frame("terminal", 1, win_ios.clone()), &"a".repeat(32), &"b".repeat(32), &ios, Host::Windows), Ok(Frame::Terminal(_))));
+        let mut bad_ios = win_ios;
+        bad_ios["checks"][0]["state"] = json!("completed");
+        bad_ios["checks"][0]["reason"] = json!("observed");
+        bad_ios["checks"][0]["version"] = json!("2.47.1.windows.2");
+        bad_ios["checks"][0]["returnCode"] = json!(0);
+        bad_ios["checks"][0]["assessment"] = json!("no-local-policy");
+        bad_ios["commandsAttempted"] = json!(1);
+        bad_ios["outcome"] = json!("complete");
+        bad_ios["lifetime"]["commands"] = json!(1);
+        bad_ios["lifetime"]["commandDispatched"] = json!(true);
+        bad_ios["assurance"]["toolsAttempted"] = json!(true);
+        assert!(decode(&frame("terminal", 1, bad_ios), &"a".repeat(32), &"b".repeat(32), &ios, Host::Windows).is_err());
     }
 }

@@ -59,13 +59,24 @@ def _root(value: str) -> Path:
     # Validate the exact original UTF-8 native registry string BEFORE Path can
     # normalize a double separator or dot component into different authority.
     try:
-        parts = value.split("/")
-        valid = (value.startswith("/") and not value.startswith("//")
-                 and len(value.encode("utf-8")) <= 4096 and 1 < len(parts) <= 128
-                 and all(part not in {"", ".", ".."} and len(part.encode("utf-8")) <= 255
-                         and not part.endswith((" ", "."))
-                         and not any(ord(c) < 32 or ord(c) == 127 or c in "\\:" for c in part)
-                         for part in parts[1:]))
+        if sys.platform == "win32":
+            from . import _windows_ntfs_custody as win_ntfs
+            if type(value) is not str or len(value.encode("utf-8")) > 4096:
+                valid = False
+            else:
+                try:
+                    checked = win_ntfs.validate_windows_local_path(value)
+                    valid = checked == value and len(Path(value).parts) <= 128
+                except OSError:
+                    valid = False
+        else:
+            parts = value.split("/")
+            valid = (value.startswith("/") and not value.startswith("//")
+                     and len(value.encode("utf-8")) <= 4096 and 1 < len(parts) <= 128
+                     and all(part not in {"", ".", ".."} and len(part.encode("utf-8")) <= 255
+                             and not part.endswith((" ", "."))
+                             and not any(ord(c) < 32 or ord(c) == 127 or c in "\\:" for c in part)
+                             for part in parts[1:]))
     except (AttributeError, UnicodeError):
         valid = False
     if not valid:
@@ -239,12 +250,19 @@ class _Engine:
             if terminal and self.input.reserved is not None:
                 self.input.reserved.check_clock(terminal=True)
             try:
-                count = os.write(1, remaining[:64 * 1024])
+                if sys.platform == "win32":
+                    from ._windows_ntfs_custody import write_pipe_nonblocking
+                    count = write_pipe_nonblocking(1, bytes(remaining[:64 * 1024]))
+                else:
+                    count = os.write(1, remaining[:64 * 1024])
                 if count <= 0:
                     raise ProtocolError("Edit output made no progress")
                 remaining = remaining[count:]
             except BlockingIOError:
-                select.select([], [1], [], 0.1)
+                if sys.platform == "win32":
+                    time.sleep(0.01)
+                else:
+                    select.select([], [1], [], 0.1)
 
     def run(self) -> None:
         self.guard.install()
@@ -252,7 +270,11 @@ class _Engine:
         self.guard._install_edit_source(self.input)
         # Fixed inherited standard descriptors, never renderer-controlled paths.
         self.output_owned = True
-        os.set_blocking(1, False)
+        if sys.platform == "win32":
+            from ._windows_ntfs_custody import set_pipe_nowait
+            set_pipe_nowait(1)
+        else:
+            os.set_blocking(1, False)
         self.error_owned = True
         self.guard.activate()
         request = self.input.request(0, None)

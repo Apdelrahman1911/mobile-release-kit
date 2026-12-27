@@ -120,6 +120,30 @@ class PreflightProtocolTests(unittest.TestCase):
             with self.assertRaises(wire.ProtocolError):
                 wire.parse_request(encoded(other))
 
+    def test_windows_profile_accepts_local_drive_paths_and_refuses_posix_or_unsafe_paths(self):
+        value = request_data()
+        value["native"] = {
+            "profile": "windows-msvc-x86_64",
+            "projectRoot": r"C:\inert\project",
+            "cwd": r"C:\inert\runtime",
+            "rootIdentity": {"device": "42", "inode": "99", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+        }
+        parsed = wire.parse_request(encoded(value))
+        self.assertEqual(parsed.native["profile"], "windows-msvc-x86_64")
+        self.assertEqual(parsed.native["projectRoot"], r"C:\inert\project")
+        self.assertEqual(parsed.native["cwd"], r"C:\inert\runtime")
+        for bad in ("/inert/project", r"\\server\share\project", r"C:\inert\..\project", r"C:\inert\CON"):
+            with self.subTest(bad=bad):
+                wrong = copy.deepcopy(value)
+                wrong["native"]["projectRoot"] = bad
+                with self.assertRaises(wire.ProtocolError):
+                    wire.parse_request(encoded(wrong))
+        # POSIX profile still refuses Windows paths.
+        posix_with_win = request_data()
+        posix_with_win["native"]["projectRoot"] = r"C:\inert\project"
+        with self.assertRaises(wire.ProtocolError):
+            wire.parse_request(encoded(posix_with_win))
+
     def test_all_nine_statuses_complete_negative_and_redaction(self):
         report = Report("PRIVATE_COMMAND", context={"path": "PRIVATE_PATH"})
         for index in range(137):
@@ -365,3 +389,30 @@ class PreflightServiceTests(unittest.TestCase):
         owner.project_started = True
         owner.project_owner = None
         self.assertFalse(owner._offline_preflight_closed(guard))
+
+    def test_windows_host_profile_dispatch_in_preflight_run(self):
+        raw = encoded(saved_data())
+        value = request_data(raw)
+        value["native"] = {
+            "profile": "windows-msvc-x86_64",
+            "projectRoot": r"C:\inert\project",
+            "cwd": r"C:\inert\runtime",
+            "rootIdentity": {"device": "42", "inode": "99", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+        }
+        req = wire.parse_request(encoded(value))
+        with inert_source() as (guard, source), ExitStack() as patches:
+            run = service.OfflinePreflightRun(req, guard, source)
+            @contextmanager
+            def custody(root, *, mode, cancellation):
+                original = InvocationCustody(root, mode, guard)
+                with patch.object(original, "require"), \
+                     patch.object(original, "project", return_value=nullcontext()), \
+                     patch.object(original, "_offline_preflight_root", return_value=(7, req.native["rootIdentity"])):
+                    yield original
+            patches.enter_context(patch.object(service, "invocation_custody", custody))
+            patches.enter_context(patch.object(service.sys, "platform", "win32"))
+            patches.enter_context(patch.object(service.os, "getcwd", return_value=r"C:\inert\runtime"))
+            patches.enter_context(patch.object(run.budget, "read", return_value=raw))
+            patches.enter_context(patch.object(service, "_preflight", return_value=Report("inert")))
+            run.run()
+            self.assertIsNotNone(run.report)

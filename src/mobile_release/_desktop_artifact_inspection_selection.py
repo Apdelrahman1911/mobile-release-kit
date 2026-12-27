@@ -42,6 +42,76 @@ def _identity(value: os.stat_result) -> dict:
             "ctimeSeconds": str(changed[0]), "ctimeNanos": changed[1], "flags": getattr(value, "st_flags", 0)}
 
 
+def _windows_current_user_uid() -> int:
+    """Match Rust ntfs_private::current_user_uid() (32-bit FNV-1a over TokenUser SID bytes)."""
+    from . import _windows_ntfs_custody as win_ntfs
+    sid = win_ntfs._query_token_sid_bytes(win_ntfs.TokenUser)
+    value = 0x811C9DC5
+    for byte in sid:
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    if value == 0:
+        return 1
+    if value == 0xFFFFFFFF:
+        return 0xFFFFFFFE
+    return value
+
+
+def _win_identity_from_info(info: tuple[int, int, bytes, int, int, int, int, int], *, directory: bool) -> dict:
+    """Match Rust asset_source_windows::windows_artifact_identity() field-for-field."""
+    from . import _windows_ntfs_custody as win_ntfs
+    volume_64, folded_inode_64, _, attrs, links, size, mtime_ns, ctime_ns = info
+    if attrs & win_ntfs.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise PermissionError("refused Windows reparse point")
+    if bool(attrs & win_ntfs.FILE_ATTRIBUTE_DIRECTORY) != directory:
+        raise PermissionError("Windows entry type did not match expected file/directory")
+    modified = divmod(mtime_ns, 1_000_000_000)
+    changed = divmod(ctime_ns, 1_000_000_000)
+    return {
+        "device": str(volume_64),
+        "inode": str(folded_inode_64),
+        "mode": 0o040700 if directory else 0o100600,
+        "uid": _windows_current_user_uid(),
+        "gid": 0,
+        "nlink": str(links),
+        "bytes": str(size),
+        "mtimeSeconds": str(modified[0]),
+        "mtimeNanos": modified[1],
+        "ctimeSeconds": str(changed[0]),
+        "ctimeNanos": changed[1],
+        "flags": attrs,
+    }
+
+
+def _identity_fd(fd: int, *, directory: bool = False) -> dict:
+    if sys.platform == "win32":
+        import msvcrt
+        from . import _windows_ntfs_custody as win_ntfs
+        info = win_ntfs.handle_file_info(int(msvcrt.get_osfhandle(fd)))
+        return _win_identity_from_info(info, directory=directory)
+    return _identity(os.fstat(fd))
+
+
+def _identity_path_exact(path: str, *, directory: bool = False) -> dict:
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        handle = win_ntfs.open_handle_nofollow(
+            path, directory=directory, read=False, write=False, create_new=False
+        )
+        try:
+            info = win_ntfs.handle_file_info(handle)
+        finally:
+            win_ntfs.close_handle(handle)
+        return _win_identity_from_info(info, directory=directory)
+    return _identity(os.lstat(path))
+
+
+def _identity_path(parent_fd: int, name: str, *, directory: bool = False) -> dict:
+    if sys.platform == "win32":
+        from .build_inputs import _win_child_path
+        return _identity_path_exact(_win_child_path(parent_fd, name), directory=directory)
+    return _identity(os.stat(name, dir_fd=parent_fd, follow_symlinks=False))
+
+
 @dataclass(frozen=True, slots=True)
 class ArtifactInspectionInputs:
     config: ReleaseConfig
@@ -75,6 +145,27 @@ class _SelectedOriginal:
         require(not self.acquired and self.identity is None)
         self.parent.acquire()
         self.files.point()
+        if sys.platform == "win32":
+            is_dir = self.kind == "directory"
+            try:
+                before = _identity_path(self.parent.fd, self.path.name, directory=is_dir)
+            except FileNotFoundError:
+                raise ArtifactInspectionRefused(self.role + "-missing") from None
+            except PermissionError:
+                raise ArtifactInspectionRefused(self.role + "-unsafe") from None
+            size = int(before["bytes"])
+            if (not is_dir and before["nlink"] != "1") or (not is_dir and size > self.maximum):
+                reason = ("input-limit" if self.role == "selection" and size > self.maximum else
+                          self.role + ("-too-large" if size > self.maximum else "-unsafe"))
+                raise ArtifactInspectionRefused(reason)
+            if self.expected is not None and before != self.expected:
+                raise ArtifactInspectionRefused(self.role + "-changed")
+            number = self.slot.open(self.path.name, os.O_RDONLY, dir_fd=self.parent.fd, directory=is_dir)
+            if _identity_fd(number, directory=is_dir) != before:
+                raise ArtifactInspectionRefused(self.role + "-changed")
+            self.identity, self.acquired = before, True
+            self.check()
+            return
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         if self.kind == "directory":
             flags |= os.O_DIRECTORY
@@ -103,8 +194,13 @@ class _SelectedOriginal:
         require(self.acquired and self.slot.number is not None and self.identity is not None)
         self.parent.check()
         try:
-            same = (_identity(os.fstat(self.slot.number)) == self.identity
-                    and _identity(os.stat(self.path.name, dir_fd=self.parent.fd, follow_symlinks=False)) == self.identity)
+            if sys.platform == "win32":
+                is_dir = self.kind == "directory"
+                same = (_identity_fd(self.slot.number, directory=is_dir) == self.identity
+                        and _identity_path(self.parent.fd, self.path.name, directory=is_dir) == self.identity)
+            else:
+                same = (_identity(os.fstat(self.slot.number)) == self.identity
+                        and _identity(os.stat(self.path.name, dir_fd=self.parent.fd, follow_symlinks=False)) == self.identity)
         except OSError:
             same = False
         if not same:
@@ -260,7 +356,10 @@ class ArtifactInspectionArtifact:
         require(type(self) is ArtifactInspectionArtifact and self.files.artifact is self
                 and operation._artifact is self and operation.snapshot is not None
                 and not self.files.close_claimed)
-        operation.snapshot_binding.origin(operation.snapshot._owner, operation.guard)
+        if sys.platform == "win32" and getattr(operation.snapshot, "_owner", None) is None:
+            operation.snapshot.check_origin(operation)
+        else:
+            operation.snapshot_binding.origin(operation.snapshot._owner, operation.guard)
         self.files.selected[0].check()
         operation.check_private_file(self._path, self.size, self.sha256, content=False)
 
@@ -334,6 +433,7 @@ class ArtifactInspectionFiles:
         self.close_claimed = self.close_complete = False
         self._work_record = None
         self._work_directory: _Directory | None = None
+        self._win_work_directory: _Directory | None = None
 
     def point(self) -> None:
         if self.operation.close_claimed or self.guard.depth:
@@ -376,6 +476,35 @@ class ArtifactInspectionFiles:
     def names(self, number: int, *, limit: int = MAX_NAMESPACE_ENTRIES) -> list[str]:
         self.point()
         require(type(limit) is int and 0 < limit <= MAX_NAMESPACE_ENTRIES)
+        if sys.platform == "win32":
+            from .build_inputs import _win_fd_path
+            self.known_number(number)
+            dir_path = _win_fd_path(number)
+            before = _identity_fd(number, directory=True)
+            require(_identity_path_exact(dir_path, directory=True) == before)
+            names, keys, total, normalized = [], set(), 0, 0
+            with os.scandir(dir_path) as entries:
+                for entry in entries:
+                    self.point()
+                    name = entry.name
+                    require(type(name) is str and 0 < len(name) <= 255 and name not in (".", "..")
+                            and not any(ord(char) < 32 or 127 <= ord(char) <= 159 or char in "/\\:" for char in name)
+                            and not name.endswith((".", " ")))
+                    raw = name.encode("utf-8", "strict")
+                    key = unicodedata.normalize("NFC", name).casefold()
+                    key_bytes = key.encode("utf-8", "strict")
+                    require(len(raw) <= 255 and len(names) < limit and key not in keys
+                            and total + len(raw) <= MAX_NAMESPACE_NAMES
+                            and normalized + len(key_bytes) <= MAX_NAMESPACE_NAMES)
+                    total += len(raw)
+                    normalized += len(key_bytes)
+                    self.operation.charge("directory-name-observations", len(raw) + len(key_bytes), 64 * MIB)
+                    keys.add(key)
+                    names.append(name)
+            require(_identity_fd(number, directory=True) == before
+                    and _identity_path_exact(dir_path, directory=True) == before)
+            self.point()
+            return names
         before = _identity(os.fstat(number))
         names, keys, total, normalized = [], set(), 0, 0
         with self.entries(number) as entries:
@@ -480,12 +609,18 @@ class ArtifactInspectionFiles:
     @property
     def work_path(self) -> Path:
         self.point()
+        if sys.platform == "win32" and self._work_record is None and self._win_work_directory is not None:
+            self._win_work_directory.check()
+            return self._win_work_directory.path
         require(self._work_record is not None and self._work_directory is not None
                 and self.operation.has_scratch(self._work_record) and not self._work_record[2]["removed"])
         self._work_directory.check()
         return self._work_directory.path
 
     def close_work_handles(self) -> None:
+        if self._win_work_directory is not None:
+            require(self.operation.dependents_settled())
+            self._win_work_directory.close()
         if self._work_directory is not None:
             require(self.operation.dependents_settled())
             self._work_directory.close()

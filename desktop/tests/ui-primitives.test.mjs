@@ -7,7 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
-import { Alert, ApprovalGuard, Badge, Button, DataTable } from '../src/ui/index.ts';
+import { Alert, ApprovalGuard, Badge, Button, DataTable, Dialog, DialogContent, DialogTitle } from '../src/ui/index.ts';
 
 const columns = [
   { accessorKey: 'name', header: 'Build', sortable: false },
@@ -49,6 +49,13 @@ test('Alert and Badge expose semantic tones, announce severity and hide decorati
   const badge = render(h(Badge, { tone: 'danger', dot: true }, 'Failed'));
   assert.match(badge, /\bui-badge--destructive\b/);
   assert.match(badge, /aria-hidden="true"><\/span>Failed/);
+});
+
+test('Dialog close button renders a crisp SVG icon instead of raw × text', () => {
+  const html = render(h(Dialog, { defaultOpen: true },
+    h(DialogContent, null, h(DialogTitle, null, 'Confirm release'))));
+  assert.match(html, /aria-label="Close"[^>]*><svg\b/);
+  assert.doesNotMatch(html, /aria-label="Close"[^>]*>(?:<span[^>]*>)?×/);
 });
 
 test('ApprovalGuard keeps protected controls disabled while approval is required or unavailable', () => {

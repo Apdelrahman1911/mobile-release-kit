@@ -16,10 +16,10 @@ use crate::{asset_source::RegisteredRoot, offline_preflight_protocol as wire, an
     error::BridgeError, runtime::{RuntimeConfig, VerifiedRuntime}, android_toolchain::AndroidToolchainProfile, asset_session::{IOSSigningMaterial, AndroidSigningMaterial, SelectedStoreMaterial}};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 use crate::{android_toolchain::AndroidToolchainCustody,
-    installed_runtime::{AdmissionFailure, AndroidDescriptorBudget, CloseOutcome, InstalledRuntimeCustody}};
+    installed_runtime::{AdmissionFailure, AndroidDescriptorBudget, ArtifactInspectionRuntimeSlots, CloseOutcome, InstalledRuntimeCustody}};
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 use crate::{android_toolchain::AndroidToolchainCustody,
-    installed_runtime_windows::{AndroidBuildRuntimeCustody, CloseOutcome, InspectionFailure as AdmissionFailure}};
+    installed_runtime_windows::{AndroidBuildRuntimeCustody, ArtifactInspectionRuntimeSlots, CloseOutcome, InspectionFailure as AdmissionFailure, OfflinePreflightRuntimeSlots, ProjectRecoveryRuntimeSlots}};
 #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
 use crate::installed_runtime::{OfflinePreflightRuntimeSlots, ProjectRecoveryRuntimeSlots};
 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -156,7 +156,9 @@ impl AndroidOriginalJoins {
 const ANDROID_NATIVE_QUALIFIED: bool = false;
 const ANDROID_RUNTIME_QUALIFIED: bool = false;
 const ANDROID_TOOLCHAIN_QUALIFIED: bool = false;
+#[cfg_attr(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")), allow(dead_code))]
 const RECOVERY_NATIVE_QUALIFIED: bool = false;
+#[cfg_attr(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")), allow(dead_code))]
 const RECOVERY_RUNTIME_QUALIFIED: bool = false;
 const RECOVERY_WORK: Duration = Duration::from_secs(120);
 const RECOVERY_HARD: Duration = Duration::from_secs(130);
@@ -1660,11 +1662,11 @@ struct Resources {
     acquisition: Option<JoinHandle<()>>, acquisition_joined: bool, acquisition_failed: bool,
     acquisition_started: bool, acquisition_error: Option<tokio::task::JoinError>,
     offline_selected: bool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     offline_installed: Option<Arc<Mutex<OfflinePreflightRuntimeSlots>>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     offline_settlement: Option<JoinHandle<CloseOutcome>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     offline_return: Option<Result<CloseOutcome, tokio::task::JoinError>>,
     offline_started: bool, offline_joined: bool, offline_failed: bool,
     history_selected: bool,
@@ -1684,19 +1686,19 @@ struct Resources {
     store_return: Option<Result<CloseOutcome,tokio::task::JoinError>>,
     store_started: bool, store_joined: bool, store_failed: bool,
     artifact_selected: bool,
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     artifact_installed: Option<Arc<Mutex<ArtifactInspectionRuntimeSlots>>>,
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     artifact_settlement: Option<JoinHandle<CloseOutcome>>,
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     artifact_return: Option<Result<CloseOutcome,tokio::task::JoinError>>,
     artifact_started: bool, artifact_joined: bool, artifact_failed: bool,
     recovery_selected: bool,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     recovery_installed: Option<Arc<Mutex<ProjectRecoveryRuntimeSlots>>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     recovery_settlement: Option<JoinHandle<CloseOutcome>>,
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     recovery_return: Option<Result<CloseOutcome, tokio::task::JoinError>>,
     recovery_started: bool, recovery_joined: bool, recovery_failed: bool,
     #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
@@ -2051,19 +2053,19 @@ fn native_worker_lost(book: &Resources, owner: &Session) {
         if let Some(native)=&book.store_installed {match native.lock(){Ok(mut slots)=>slots.mark_interrupted(),Err(error)=>error.into_inner().mark_interrupted()}}
         return;
     }
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if owner.domain==SavedCommandDomain::ArtifactInspection {
         if let Some(native)=&book.artifact_installed {match native.lock(){Ok(mut slots)=>slots.mark_interrupted(),Err(error)=>error.into_inner().mark_interrupted()}}
         return;
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if owner.domain == SavedCommandDomain::OfflinePreflight {
         if let Some(native) = &book.offline_installed {
             match native.lock() { Ok(mut slots) => slots.mark_interrupted(), Err(error) => error.into_inner().mark_interrupted() }
         }
         return;
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if owner.domain == SavedCommandDomain::ProjectRecovery {
         if let Some(native) = &book.recovery_installed {
             match native.lock() { Ok(mut slots) => slots.mark_interrupted(), Err(error) => error.into_inner().mark_interrupted() }
@@ -2799,13 +2801,13 @@ impl SavedCommandOwner {
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 store_installed: self.inner.store_installed_selected().then(||Arc::new(Mutex::new(StoreRuntimeSlots::new()))),
                 artifact_selected: self.inner.artifact_installed_selected(),
-                #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+                #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 artifact_installed: self.inner.artifact_installed_selected().then(||Arc::new(Mutex::new(ArtifactInspectionRuntimeSlots::new()))),
                 offline_selected: self.inner.offline_installed_selected(),
                 recovery_selected: self.inner.recovery_installed_selected(),
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 recovery_installed: self.inner.recovery_installed_selected().then(|| Arc::new(Mutex::new(ProjectRecoveryRuntimeSlots::new()))),
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 offline_installed: self.inner.offline_installed_selected().then(|| Arc::new(Mutex::new(OfflinePreflightRuntimeSlots::new()))),
                 #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 native: if self.inner.domain == SavedCommandDomain::AndroidBuild {
@@ -3356,11 +3358,11 @@ impl Inner {
             SavedCommandDomain::OfflinePreflight => self.offline_installed_selected(),
             SavedCommandDomain::AndroidBuild => self.android_installed_selected(None,selected),
             SavedCommandDomain::ProjectRecovery => {
-                // Ordinary exact Mac selection is separate from Android
+                // Ordinary exact platform selection is separate from Android
                 // catalog authority and never toggles qualification evidence.
-                #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+                #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 { self.recovery_installed_selected() }
-                #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 { RECOVERY_NATIVE_QUALIFIED && RECOVERY_RUNTIME_QUALIFIED && self.recovery_installed_selected() }
             },
             SavedCommandDomain::IOSArchive => self.ios_installed_selected(),
@@ -4191,7 +4193,7 @@ async fn join_with_clock<T>(slot: &mut Option<JoinHandle<T>>, inner: &Inner, own
     }
 }
 fn offline_installed_final(book: &Resources) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         if !book.offline_selected {
             return book.offline_installed.is_none() && !book.offline_started && !book.offline_joined && !book.offline_failed
@@ -4201,7 +4203,7 @@ fn offline_installed_final(book: &Resources) -> bool {
             && matches!(book.offline_return.as_ref(), Some(Ok(CloseOutcome::Settled)))
             && book.offline_installed.as_ref().is_some_and(|native| native.try_lock().is_ok_and(|slots| slots.settled()))
     }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { !book.offline_selected && !book.offline_started && !book.offline_joined && !book.offline_failed }
 }
 fn offline_worker_returned(started: bool, joined: bool, failed: bool, handle: bool, error: bool) -> bool {
@@ -4209,7 +4211,7 @@ fn offline_worker_returned(started: bool, joined: bool, failed: bool, handle: bo
     else if failed { !joined && handle && error }
     else { joined && !handle && !error }
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn offline_consumers_returned(book: &Resources, startup: &Startup, no_child_effect: bool) -> bool {
     if !offline_worker_returned(book.inspection_started, book.inspection_joined, book.inspection_failed,
             book.inspection.is_some(), book.inspection_error.is_some())
@@ -4234,14 +4236,14 @@ fn offline_installed_closure_ready(r: &Registry, owner: &Session, claimed: bool,
         && (!claimed || r.active.as_ref().is_some_and(|a| a.accepted && a.terminal
             && matches!(a.projection.result.as_ref(), Some(Terminal::OfflinePreflight(t)) if t.lifetime.settled())))
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn offline_installed_claim_clear(inner: &Inner, r: &Registry, owner: &Session, now: Instant) -> bool {
     owner.domain == SavedCommandDomain::OfflinePreflight && inner.offline_installed_selected()
         && final_clock_clear(r, owner, now) && !inner.poisoned.load(Ordering::SeqCst)
         && !r.stopping && !r.document_lost && !*owner.stop.borrow() && now < owner.clocks.work
         && Profile::current(owner.domain) == Some(owner.profile)
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn transfer_offline_installed(book: &Resources, inner: &Inner, owner: &Session) -> Result<(), BridgeError> {
     if !book.offline_selected || !book.inspection_started || !book.inspection_joined || book.inspection_failed
         || book.inspection.is_some() || book.inspection_error.is_some() || book.acquisition_started
@@ -4254,7 +4256,7 @@ fn transfer_offline_installed(book: &Resources, inner: &Inner, owner: &Session) 
     if !offline_installed_claim_clear(inner, &r, owner, now) { return Err(owner.domain.unavailable()); }
     slots.transfer_once().map_err(|_| BridgeError::cleanup_unknown())
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn acquire_offline_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex<OfflinePreflightRuntimeSlots>>) {
     if owner.domain != SavedCommandDomain::OfflinePreflight || !inner.offline_installed_selected() {
         inner.stop(owner, Reason::RuntimeUnavailable); return;
@@ -4279,6 +4281,13 @@ fn acquire_offline_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex<
         owner.observe_failure_at(Reason::RuntimeUnavailable, at, false);
         inner.stop(owner, Reason::RuntimeUnavailable); return;
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    {
+        let Ok(system_root) = capability.system_root() else {
+            inner.stop(owner, Reason::RuntimeUnavailable); return;
+        };
+        command.env("SystemRoot", system_root);
+    }
     let mut startup = match owner.startup.lock() { Ok(startup) => startup, Err(_) => { inner.unknown(owner); return; } };
     let mut r = inner.lock(); let now = Instant::now(); inner.advance_locked(&mut r, owner, now);
     if !offline_installed_claim_clear(inner, &r, owner, now) { return; }
@@ -4295,9 +4304,9 @@ fn acquire_offline_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex<
 }
 async fn settle_offline_installed(book: &mut Resources, inner: &Arc<Inner>, owner: &Arc<Session>) {
     if owner.domain != SavedCommandDomain::OfflinePreflight { return; }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = (book, inner, owner); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         let Some(native) = book.offline_installed.clone() else {
             if book.offline_selected { inner.unknown(owner); }
@@ -4341,7 +4350,14 @@ async fn settle_offline_installed(book: &mut Resources, inner: &Arc<Inner>, owne
                     Err(error) => { let mut slots = error.into_inner(); slots.mark_interrupted(); slots } };
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 { slots.settle_originals(&mut |first| original_owner.native_cleanup_expired(first)) }
-                #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                {
+                    let audit_ok = slots.no_child_effect()
+                        || slots.check_after_use(Instant::now() + SETTLEMENT).is_ok();
+                    let outcome = slots.settle_originals();
+                    if audit_ok { outcome } else { CloseOutcome::Unknown }
+                }
+                #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
                 { slots.settle_originals() }
             }));
             let _ = release.send(());
@@ -4359,7 +4375,7 @@ async fn settle_offline_installed(book: &mut Resources, inner: &Arc<Inner>, owne
 }
 
 fn recovery_installed_final(book: &Resources) -> bool {
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         if !book.recovery_selected {
             return book.recovery_installed.is_none() && !book.recovery_started && !book.recovery_joined && !book.recovery_failed
@@ -4369,7 +4385,7 @@ fn recovery_installed_final(book: &Resources) -> bool {
             && matches!(book.recovery_return.as_ref(), Some(Ok(CloseOutcome::Settled)))
             && book.recovery_installed.as_ref().is_some_and(|native| native.try_lock().is_ok_and(|slots| slots.settled()))
     }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { !book.recovery_selected && !book.recovery_started && !book.recovery_joined && !book.recovery_failed }
 }
 fn recovery_worker_returned(started: bool, joined: bool, failed: bool, handle: bool, error: bool) -> bool {
@@ -4377,7 +4393,7 @@ fn recovery_worker_returned(started: bool, joined: bool, failed: bool, handle: b
     else if failed { !joined && handle && error }
     else { joined && !handle && !error }
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn recovery_consumers_returned(book: &Resources, startup: &Startup, no_child_effect: bool) -> bool {
     if !recovery_worker_returned(book.inspection_started, book.inspection_joined, book.inspection_failed,
             book.inspection.is_some(), book.inspection_error.is_some())
@@ -4402,14 +4418,14 @@ fn recovery_installed_closure_ready(r: &Registry, owner: &Session, claimed: bool
         && (!claimed || r.active.as_ref().is_some_and(|a| a.accepted && a.terminal
             && matches!(a.projection.result.as_ref(), Some(Terminal::ProjectRecovery(t)) if t.lifetime.settled())))
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn recovery_installed_claim_clear(inner: &Inner, r: &Registry, owner: &Session, now: Instant) -> bool {
     owner.domain == SavedCommandDomain::ProjectRecovery && inner.recovery_installed_selected() && inner.qualified(owner.android_selection.as_ref())
         && final_clock_clear(r, owner, now) && !inner.poisoned.load(Ordering::SeqCst)
         && !r.stopping && !r.document_lost && !*owner.stop.borrow() && now < owner.clocks.work
         && Profile::current(owner.domain) == Some(owner.profile)
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn transfer_recovery_installed(book: &Resources, inner: &Inner, owner: &Session) -> Result<(), BridgeError> {
     if !book.recovery_selected || !book.inspection_started || !book.inspection_joined || book.inspection_failed
         || book.inspection.is_some() || book.inspection_error.is_some() || book.acquisition_started
@@ -4422,7 +4438,7 @@ fn transfer_recovery_installed(book: &Resources, inner: &Inner, owner: &Session)
     if !recovery_installed_claim_clear(inner, &r, owner, now) { return Err(owner.domain.unavailable()); }
     slots.transfer_once().map_err(|_| BridgeError::cleanup_unknown())
 }
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn acquire_recovery_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex<ProjectRecoveryRuntimeSlots>>) {
     if owner.domain != SavedCommandDomain::ProjectRecovery || !inner.recovery_installed_selected() {
         inner.stop(owner, Reason::RuntimeUnavailable); return;
@@ -4454,6 +4470,13 @@ fn acquire_recovery_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex
         owner.publish_native_failure(Some((AdmissionFailure::Native, Instant::now())));
         inner.stop(owner, Reason::RuntimeUnavailable); return;
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    {
+        let Ok(system_root) = capability.system_root() else {
+            inner.stop(owner, Reason::RuntimeUnavailable); return;
+        };
+        command.env("SystemRoot", system_root);
+    }
     let mut startup = match owner.startup.lock() { Ok(startup) => startup, Err(_) => { inner.unknown(owner); return; } };
     let mut r = inner.lock(); let now = Instant::now(); inner.advance_locked(&mut r, owner, now);
     if !recovery_installed_claim_clear(inner, &r, owner, now) { return; }
@@ -4470,9 +4493,9 @@ fn acquire_recovery_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex
 }
 async fn settle_recovery_installed(book: &mut Resources, inner: &Arc<Inner>, owner: &Arc<Session>) {
     if owner.domain != SavedCommandDomain::ProjectRecovery { return; }
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = (book, inner, owner); }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         let Some(native) = book.recovery_installed.clone() else {
             if book.recovery_selected { inner.unknown(owner); }
@@ -4511,7 +4534,14 @@ async fn settle_recovery_installed(book: &mut Resources, inner: &Arc<Inner>, own
                     Err(error) => { let mut slots = error.into_inner(); slots.mark_interrupted(); slots } };
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 { slots.settle_originals(&mut |first| original_owner.native_cleanup_expired(first)) }
-                #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                {
+                    let audit_ok = slots.no_child_effect()
+                        || slots.check_after_use(Instant::now() + SETTLEMENT).is_ok();
+                    let outcome = slots.settle_originals();
+                    if audit_ok { outcome } else { CloseOutcome::Unknown }
+                }
+                #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
                 { slots.settle_originals() }
             }));
             let _ = release.send(());
@@ -4529,7 +4559,7 @@ async fn settle_recovery_installed(book: &mut Resources, inner: &Arc<Inner>, own
 }
 
 fn artifact_installed_final(book: &Resources) -> bool {
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         if !book.artifact_selected {
             return book.artifact_installed.is_none() && !book.artifact_started && !book.artifact_joined && !book.artifact_failed
@@ -4539,7 +4569,7 @@ fn artifact_installed_final(book: &Resources) -> bool {
             && matches!(book.artifact_return.as_ref(), Some(Ok(CloseOutcome::Settled)))
             && book.artifact_installed.as_ref().is_some_and(|native| native.try_lock().is_ok_and(|slots| slots.settled()))
     }
-    #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { !book.artifact_selected && !book.artifact_started && !book.artifact_joined && !book.artifact_failed }
 }
 fn artifact_installed_closure_ready(r: &Registry, owner: &Session, claimed: bool, direct_returned: bool) -> bool {
@@ -4547,7 +4577,7 @@ fn artifact_installed_closure_ready(r: &Registry, owner: &Session, claimed: bool
         && (!claimed || r.active.as_ref().is_some_and(|a| a.accepted && a.terminal
             && matches!(a.projection.result.as_ref(), Some(Terminal::ArtifactInspection(t)) if t.lifetime.settled())))
 }
-#[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn artifact_installed_claim_clear(inner: &Inner, r: &Registry, owner: &Session, now: Instant) -> bool {
     owner.domain == SavedCommandDomain::ArtifactInspection && inner.artifact_installed_selected()
         && owner.artifact_tools.as_ref().is_none_or(|v|v.current()) && inner.qualified(owner.android_selection.as_ref())
@@ -4555,7 +4585,7 @@ fn artifact_installed_claim_clear(inner: &Inner, r: &Registry, owner: &Session, 
         && !r.stopping && !r.document_lost && !*owner.stop.borrow() && now < owner.clocks.work
         && Profile::current(owner.domain) == Some(owner.profile)
 }
-#[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn transfer_artifact_installed(book: &Resources, inner: &Inner, owner: &Session) -> Result<(), BridgeError> {
     if !book.artifact_selected || !book.inspection_started || !book.inspection_joined || book.inspection_failed
         || book.inspection.is_some() || book.inspection_error.is_some() || book.acquisition_started
@@ -4568,7 +4598,7 @@ fn transfer_artifact_installed(book: &Resources, inner: &Inner, owner: &Session)
     if !artifact_installed_claim_clear(inner, &r, owner, now) { return Err(owner.domain.unavailable()); }
     slots.transfer_once().map_err(|_| BridgeError::cleanup_unknown())
 }
-#[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
 fn acquire_artifact_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex<ArtifactInspectionRuntimeSlots>>) {
     if owner.domain != SavedCommandDomain::ArtifactInspection || !inner.artifact_installed_selected() {
         inner.stop(owner, Reason::RuntimeUnavailable); return;
@@ -4600,6 +4630,13 @@ fn acquire_artifact_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex
         owner.publish_native_failure(Some((AdmissionFailure::Native, Instant::now())));
         inner.stop(owner, Reason::RuntimeUnavailable); return;
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    {
+        let Ok(system_root) = capability.system_root() else {
+            inner.stop(owner, Reason::RuntimeUnavailable); return;
+        };
+        command.env("SystemRoot", system_root);
+    }
     let mut startup = match owner.startup.lock() { Ok(startup) => startup, Err(_) => { inner.unknown(owner); return; } };
     let mut r = inner.lock(); let now = Instant::now(); inner.advance_locked(&mut r, owner, now);
     if !artifact_installed_claim_clear(inner, &r, owner, now) { return; }
@@ -4616,9 +4653,9 @@ fn acquire_artifact_installed(inner: &Inner, owner: &Session, native: &Arc<Mutex
 }
 async fn settle_artifact_installed(book: &mut Resources, inner: &Arc<Inner>, owner: &Arc<Session>) {
     if owner.domain != SavedCommandDomain::ArtifactInspection { return; }
-    #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
     { let _ = (book, inner, owner); }
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     {
         let Some(native) = book.artifact_installed.clone() else {
             if book.artifact_selected { inner.unknown(owner); }
@@ -4649,7 +4686,14 @@ async fn settle_artifact_installed(book: &mut Resources, inner: &Arc<Inner>, own
                     Err(error) => { let mut slots = error.into_inner(); slots.mark_interrupted(); slots } };
                 #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
                 { slots.settle_originals(&mut |first| original_owner.native_cleanup_expired(first)) }
-                #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+                {
+                    let audit_ok = slots.no_child_effect()
+                        || slots.check_after_use(Instant::now() + SETTLEMENT).is_ok();
+                    let outcome = slots.settle_originals();
+                    if audit_ok { outcome } else { CloseOutcome::Unknown }
+                }
+                #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
                 { slots.settle_originals() }
             }));
             let _ = release.send(());
@@ -4971,11 +5015,11 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     let native = book.native.clone();
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     let ios_native = book.ios_native.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let offline_installed = book.offline_installed.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let recovery_installed = book.recovery_installed.clone();
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let artifact_installed = book.artifact_installed.clone();
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     let store_installed = book.store_installed.clone();
@@ -5096,11 +5140,18 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                     publish_macos_returned_failure(result.as_ref().err().map(|_|AdmissionFailure::Native),||slots.first_failure(),&mut|first|inspection_owner.publish_native_failure(first));
                     result
                 }
-                #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+                {
+                    if tools_inspection_owner.artifact_tools.is_some() { return Err(domain.unavailable()); }
+                    let native = artifact_installed.ok_or_else(|| domain.unavailable())?;
+                    let mut slots = native.lock().map_err(|_| BridgeError::cleanup_unknown())?;
+                    runtime.resolve_artifact_inspection_installed(&mut slots, end, &stop)
+                }
+                #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
                 {Err(domain.unavailable())}
             },
             SavedCommandDomain::OfflinePreflight => {
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 if let Some(native) = offline_installed {
                     let mut slots = native.lock().map_err(|_| {
                         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -5127,7 +5178,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                 result
             },
             SavedCommandDomain::ProjectRecovery => {
-                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                 if let Some(native) = recovery_installed {
                     let mut slots = native.lock().map_err(|_| {
                         #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -5228,9 +5279,9 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
         },
         (Context::ToolAcquisition(context),Profile::ToolAcquisition(profile))=>tool_acquisition::request(owner,&book,context,profile,&runtime),
         (Context::ArtifactInspection(context),Profile::ArtifactInspection(profile)) => {
-            #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+            #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
             { artifact_inputs::request(owner,&book,context,profile,&runtime) }
-            #[cfg(not(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+            #[cfg(not(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))))]
             {Err(owner.domain.unavailable())}
         },
         (Context::LocalReleaseHistory(context),Profile::LocalReleaseHistory(profile)) => local_history::request(owner,context,profile,&runtime),
@@ -5336,25 +5387,25 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
     let acquisition_native = book.native.clone();
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     let acquisition_ios = book.ios_native.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let offline_installed = book.offline_installed.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let recovery_installed = book.recovery_installed.clone();
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     let artifact_installed = book.artifact_installed.clone();
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     let store_installed = book.store_installed.clone();
     #[cfg(all(target_os="macos",target_pointer_width="64",any(target_arch="aarch64",target_arch="x86_64")))]
     let history_installed = book.history_installed.clone();
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if offline_installed.is_some() && transfer_offline_installed(&book, inner, owner).is_err() {
         inner.stop(owner, Reason::RuntimeUnavailable); return;
     }
-    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if recovery_installed.is_some() && transfer_recovery_installed(&book, inner, owner).is_err() {
         inner.stop(owner, Reason::RuntimeUnavailable); return;
     }
-    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
     if owner.domain==SavedCommandDomain::ArtifactInspection && transfer_artifact_installed(&book,inner,owner).is_err(){inner.stop(owner,Reason::RuntimeUnavailable);return;}
     #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
     if matches!(owner.domain,SavedCommandDomain::AppleProvisioning|SavedCommandDomain::LocalStorePrepare | SavedCommandDomain::LocalStoreReconcile|SavedCommandDomain::LocalStorePreflight) && store::transfer_installed(&book,inner,owner).is_err(){inner.stop(owner,Reason::RuntimeUnavailable);return;}
@@ -5398,12 +5449,12 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                     acquisition_inner.stop(&acquisition_owner,Reason::RuntimeUnavailable);
                 },
                 SavedCommandDomain::ArtifactInspection => {
-                    #[cfg(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))]
+                    #[cfg(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                     if let Some(native)=artifact_installed{drop(runtime);acquire_artifact_installed(&acquisition_inner,&acquisition_owner,&native);return;}
                     acquisition_inner.stop(&acquisition_owner,Reason::RuntimeUnavailable);
                 },
                 SavedCommandDomain::OfflinePreflight => {
-                    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                     if let Some(native) = offline_installed {
                         drop(runtime);
                         acquire_offline_installed(&acquisition_inner, &acquisition_owner, &native); return;
@@ -5411,7 +5462,7 @@ async fn start_original(inner: &Arc<Inner>, owner: &Arc<Session>) {
                     spawn_original(&acquisition_inner, &acquisition_owner, runtime);
                 },
                 SavedCommandDomain::ProjectRecovery => {
-                    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+                    #[cfg(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
                     if let Some(native) = recovery_installed {
                         drop(runtime);
                         acquire_recovery_installed(&acquisition_inner, &acquisition_owner, &native); return;

@@ -1224,5 +1224,279 @@ class ArtifactInspectionDataTests(unittest.TestCase):
         self.assertEqual(dict(os.environ), environment_before)
 
 
+class LinuxAndWindowsArtifactInspectionParityTests(unittest.TestCase):
+    """Protocol, bootstrap, memory, identity, and candidate-evidence parity for Linux & Windows."""
+
+    def test_linux_and_windows_profiles_parse_and_enforce_platform_boundaries(self):
+        self.assertIn("linux-gnu-x86_64", wire.PROFILES)
+        self.assertIn("windows-msvc-x86_64", wire.PROFILES)
+
+        def encoded(value):
+            return json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+
+        identity = {"device": "42", "inode": "99", "mode": 0o100600, "uid": 12345, "gid": 0,
+                    "nlink": "1", "bytes": "128", "mtimeSeconds": "1700000000", "mtimeNanos": 500,
+                    "ctimeSeconds": "1700000000", "ctimeNanos": 500, "flags": 0x20}
+
+        linux_req = {
+            "protocol": wire.PROTOCOL,
+            "operationId": "a" * 32,
+            "ownerGeneration": "b" * 32,
+            "context": context_data("aab"),
+            "native": {
+                "profile": "linux-gnu-x86_64",
+                "projectRoot": "/home/dev/project",
+                "rootIdentity": {"device": "42", "inode": "9", "mode": 0o40700, "uid": 1000, "gid": 1000},
+                "cwd": "/opt/mrk/runtime",
+                "parentDescriptorReservation": 24,
+                "originals": [{
+                    "selectionId": "1" * 32,
+                    "role": "artifact",
+                    "path": "/home/dev/project/app-release.aab",
+                    "kind": "file",
+                    "identity": identity,
+                }],
+                "tools": {"android": None, "ios": None},
+            },
+        }
+        parsed_linux = wire.parse_request(encoded(linux_req))
+        self.assertEqual(parsed_linux.native["profile"], "linux-gnu-x86_64")
+
+        win_req = {
+            "protocol": wire.PROTOCOL,
+            "operationId": "c" * 32,
+            "ownerGeneration": "d" * 32,
+            "context": context_data("aab"),
+            "native": {
+                "profile": "windows-msvc-x86_64",
+                "projectRoot": r"C:\Users\dev\project",
+                "rootIdentity": {"device": "42", "inode": "9", "mode": 0o40777, "uid": 0, "gid": 0},
+                "cwd": r"C:\Program Files\MobileReleaseKit\runtime",
+                "parentDescriptorReservation": 24,
+                "originals": [{
+                    "selectionId": "1" * 32,
+                    "role": "artifact",
+                    "path": r"C:\Users\dev\project\app-release.aab",
+                    "kind": "file",
+                    "identity": identity,
+                }],
+                "tools": {"android": None, "ios": None},
+            },
+        }
+        parsed_win = wire.parse_request(encoded(win_req))
+        self.assertEqual(parsed_win.native["profile"], "windows-msvc-x86_64")
+        self.assertEqual(parsed_win.native["originals"][0]["path"], r"C:\Users\dev\project\app-release.aab")
+
+        # Optional Linux/Windows Android toolchain bindings parse only on their matching profile.
+        linux_tool = {
+            "schemaVersion": 1,
+            "profile": "android-local-linux-gnu-x86_64-v1",
+            "root": "/opt/mobile-release-kit/android/sdk1",
+            "rootIdentity": {"device": "42", "inode": "7", "mode": 0o40755, "uid": 0, "gid": 0},
+            "inventorySha256": "e" * 64,
+        }
+        win_tool = {
+            "schemaVersion": 1,
+            "profile": "android-local-windows-msvc-x86_64-v1",
+            "root": r"C:\Program Files\MobileReleaseKit\android\sdk1",
+            "rootIdentity": {"device": "42", "inode": "7", "mode": 0o40777, "uid": 0, "gid": 0},
+            "inventorySha256": "f" * 64,
+        }
+        linux_with_tool = copy.deepcopy(linux_req)
+        linux_with_tool["native"]["tools"]["android"] = linux_tool
+        self.assertEqual(wire.parse_request(encoded(linux_with_tool)).native["tools"]["android"], linux_tool)
+
+        win_with_tool = copy.deepcopy(win_req)
+        win_with_tool["native"]["tools"]["android"] = win_tool
+        self.assertEqual(wire.parse_request(encoded(win_with_tool)).native["tools"]["android"], win_tool)
+
+        # Refusals: macOS iOS tools on Linux/Windows, wrong path styles, UNC/verbatim, cross-profile tools.
+        refusals = [
+            lambda: {**copy.deepcopy(linux_req), "context": context_data("ipa"),
+                     "native": {**copy.deepcopy(linux_req["native"]),
+                                "tools": {"android": None, "ios": "macos-artifact-ios-system-v1"}}},
+            lambda: {**copy.deepcopy(win_req), "context": context_data("ipa"),
+                     "native": {**copy.deepcopy(win_req["native"]),
+                                "tools": {"android": None, "ios": "macos-artifact-ios-system-v1"}}},
+            lambda: {**copy.deepcopy(win_req),
+                     "native": {**copy.deepcopy(win_req["native"]), "projectRoot": "/posix/not-windows"}},
+            lambda: {**copy.deepcopy(win_req),
+                     "native": {**copy.deepcopy(win_req["native"]), "projectRoot": r"\\server\share\proj"}},
+            lambda: {**copy.deepcopy(win_req),
+                     "native": {**copy.deepcopy(win_req["native"]), "projectRoot": r"\\?\C:\Users\dev\proj"}},
+            lambda: {**copy.deepcopy(linux_req),
+                     "native": {**copy.deepcopy(linux_req["native"]), "projectRoot": r"C:\Users\dev\proj"}},
+            lambda: {**copy.deepcopy(linux_req),
+                     "native": {**copy.deepcopy(linux_req["native"]),
+                                "tools": {"android": win_tool, "ios": None}}},
+            lambda: {**copy.deepcopy(win_req),
+                     "native": {**copy.deepcopy(win_req["native"]),
+                                "tools": {"android": linux_tool, "ios": None}}},
+        ]
+        for index, make_bad in enumerate(refusals):
+            with self.subTest(refusal=index), self.assertRaises(wire.ProtocolError):
+                wire.parse_request(encoded(make_bad()))
+
+    def test_artifact_inspection_bootstrap_accepts_linux_darwin_and_win32_nt(self):
+        import ast
+        import os
+        import sys
+        from pathlib import Path
+        from types import ModuleType, SimpleNamespace
+
+        source = Path(__file__).resolve().parents[2] / "desktop" / "artifact_inspection_bootstrap.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        body = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        program = compile(ast.Module(body=[body], type_ignores=[]), str(source), "exec")
+
+        cases = [
+            ("linux", "posix", "/inert/core.zip", "/inert/boot.py", True),
+            ("darwin", "posix", "/inert/core.zip", "/inert/boot.py", True),
+            ("win32", "nt", r"C:\mrk\core.zip", r"C:\mrk\boot.py", True),
+            ("win32", "posix", "/inert/core.zip", "/inert/boot.py", False),
+            ("freebsd", "posix", "/inert/core.zip", "/inert/boot.py", False),
+        ]
+        for plat, os_name, core_path, file_path, accepted in cases:
+            with self.subTest(platform=plat, os_name=os_name):
+                fake_sys = SimpleNamespace(
+                    argv=[file_path, core_path],
+                    platform=plat,
+                    path=[],
+                    flags=SimpleNamespace(isolated=1, no_site=1),
+                    dont_write_bytecode=True,
+                    version_info=(3, 12),
+                )
+                isabs = (lambda p: p.startswith("C:\\")) if os_name == "nt" else os.path.isabs
+                fake_os = SimpleNamespace(name=os_name, path=SimpleNamespace(isabs=isabs))
+                engine = ModuleType("mobile_release._desktop_artifact_inspection_engine")
+                engine.main = lambda *, started: 55
+                ns = {"os": fake_os, "sys": fake_sys, "time": SimpleNamespace(monotonic=lambda: 3.0), "__file__": file_path}
+                exec(program, ns)
+                with patch.dict(sys.modules, {engine.__name__: engine}):
+                    code = ns["main"]()
+                self.assertEqual(code, 55 if accepted else 78)
+
+    def test_windows_current_user_uid_matches_rust_fnv1a_and_linux_meminfo_reads(self):
+        import sys
+        from mobile_release import _desktop_artifact_inspection_selection as sel
+        from mobile_release import _windows_ntfs_custody as win_ntfs
+        from mobile_release import desktop_artifact_inspection as service
+
+        # Matches Rust ntfs_private::current_user_uid() bit-for-bit.
+        sample_sid = b"\x01\x05\x00\x00\x00\x00\x00\x05\x15\x00\x00\x00"
+        expected = 0x811C9DC5
+        for byte in sample_sid:
+            expected = ((expected ^ byte) * 0x01000193) & 0xFFFFFFFF
+        with patch.object(win_ntfs, "_query_token_sid_bytes", return_value=sample_sid):
+            self.assertEqual(sel._windows_current_user_uid(), expected)
+            self.assertNotIn(sel._windows_current_user_uid(), (0, 0xFFFFFFFF))
+
+        if sys.platform.startswith("linux"):
+            avail = service._linux_available_memory_bytes(check=lambda: None)
+            self.assertIsNotNone(avail)
+            self.assertGreater(avail, 0)
+
+    def test_candidate_evidence_windows_ntfs_reader_and_availability(self):
+        import os
+        import stat
+        import sys
+        import tempfile
+        from pathlib import Path
+        from mobile_release import _windows_ntfs_custody as win_ntfs
+        from mobile_release import api
+        from mobile_release.api import _candidate_evidence as ce
+        from mobile_release.api import _snapshot as snap
+        from mobile_release.api.contracts import ApiError
+
+        with patch.object(sys, "platform", "win32"), patch.object(os, "name", "nt"):
+            self.assertTrue(snap.windows_snapshot_available())
+            self.assertTrue(ce.candidate_evidence_observation_available())
+            self.assertTrue(api.candidate_evidence_observation_available())
+
+        # Exercise Windows _observe_selected_evidence with real temp files and mocked NTFS handle API.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "operation").mkdir()
+            (base / "candidate-manifest.json").write_text("{}", encoding="utf-8")
+            win_root = r"C:\Users\dev\evidence"
+            dir_ident = (42, 100, stat.S_IFDIR | 0o777, 0, 0, 0x10)
+            handles_to_path: dict[int, Path] = {}
+            next_handle = [500]
+            closed_handles: list[int] = []
+
+            def map_win_path(p: str) -> Path:
+                if p.upper() == "C:\\":
+                    return base
+                rel = p[len(win_root):].lstrip("\\").replace("\\", "/") if p.startswith(win_root) else ""
+                return base / rel if rel else base
+
+            def fake_open_handle(path: str, *, directory: bool, read: bool, write: bool, create_new: bool, **_kw) -> int:
+                real = map_win_path(path)
+                if not real.exists():
+                    raise FileNotFoundError(path)
+                h = next_handle[0]
+                next_handle[0] += 1
+                handles_to_path[h] = real
+                return h
+
+            def fake_open_fd(path: str, *, directory: bool, read: bool, write: bool, create_new: bool, **_kw) -> int:
+                real = map_win_path(path)
+                return os.open(real, os.O_RDONLY)
+
+            def fake_stat_handle(h: int, *, directory: bool, stable_contents: bool = True, **_kw):
+                return dir_ident
+
+            def fake_stat_fd(fd: int, *, directory: bool, stable_contents: bool = True, **_kw):
+                st = os.fstat(fd)
+                return (42, st.st_ino, stat.S_IFREG | 0o666, 0, 0, 1, st.st_size, st.st_mtime_ns, st.st_ctime_ns, 0x20)
+
+            def fake_stat_path(path: str, *, directory: bool, stable_contents: bool = True, **_kw):
+                if directory:
+                    return dir_ident
+                st = os.lstat(map_win_path(path))
+                return (42, st.st_ino, stat.S_IFREG | 0o666, 0, 0, 1, st.st_size, st.st_mtime_ns, st.st_ctime_ns, 0x20)
+
+            params = {
+                "root": win_root,
+                "expectedRoot": {"device": "42", "inode": "100", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+            }
+            with patch.object(sys, "platform", "win32"), \
+                 patch.object(os, "name", "nt"), \
+                 patch.object(win_ntfs, "open_handle_nofollow", side_effect=fake_open_handle), \
+                 patch.object(win_ntfs, "open_fd_nofollow", side_effect=fake_open_fd), \
+                 patch.object(win_ntfs, "stat_identity_from_handle", side_effect=fake_stat_handle), \
+                 patch.object(win_ntfs, "stat_identity_from_fd", side_effect=fake_stat_fd), \
+                 patch.object(win_ntfs, "stat_path_nofollow_identity", side_effect=fake_stat_path), \
+                 patch.object(win_ntfs, "close_handle", side_effect=closed_handles.append):
+                result = ce.observe_candidate_evidence(params)
+                self.assertEqual(result["outcome"], "invalid")
+                self.assertEqual(result["documents"][0], {"kind": "manifest", "state": "invalid"})
+                self.assertEqual(result["documents"][1], {"kind": "receipt", "state": "missing"})
+                self.assertEqual(result["documents"][2], {"kind": "intent", "state": "missing"})
+                self.assertEqual(len(closed_handles), len(handles_to_path))
+
+                # Mismatched expectedRoot must refuse with artifacts_changed.
+                bad_params = {
+                    "root": win_root,
+                    "expectedRoot": {"device": "42", "inode": "999", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+                }
+                with self.assertRaises(ApiError) as changed:
+                    ce.observe_candidate_evidence(bad_params)
+                self.assertEqual(changed.exception.code, "artifacts_changed")
+
+            # Handle close failure must surface artifacts_cleanup_unknown.
+            with patch.object(sys, "platform", "win32"), \
+                 patch.object(os, "name", "nt"), \
+                 patch.object(win_ntfs, "open_handle_nofollow", side_effect=fake_open_handle), \
+                 patch.object(win_ntfs, "open_fd_nofollow", side_effect=fake_open_fd), \
+                 patch.object(win_ntfs, "stat_identity_from_handle", side_effect=fake_stat_handle), \
+                 patch.object(win_ntfs, "stat_identity_from_fd", side_effect=fake_stat_fd), \
+                 patch.object(win_ntfs, "stat_path_nofollow_identity", side_effect=fake_stat_path), \
+                 patch.object(win_ntfs, "close_handle", side_effect=OSError("close failed")):
+                with self.assertRaises(ApiError) as cleanup_err:
+                    ce.observe_candidate_evidence(params)
+                self.assertEqual(cleanup_err.exception.code, "artifacts_cleanup_unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

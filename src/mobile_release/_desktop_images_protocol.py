@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from typing import Any
 
 from ._desktop_engine import ProtocolError, _check_values, _constant, _pairs
@@ -24,13 +25,20 @@ TOKEN = re.compile(r"[0-9a-f]{32}\Z")
 
 def _root(value: object) -> bool:
     # Match the native writer's bounded private root, not a renderer field.
-    if type(value) is not str or not value.startswith("/") or len(value) > 4096:
+    if type(value) is not str or len(value) > 4096:
         return False
     try:
-        return (len(value.encode("utf-8")) <= 4096
-                and not any(ord(char) < 32 or ord(char) == 127 for char in value))
+        if len(value.encode("utf-8")) > 4096 or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            return False
     except UnicodeError:
         return False
+    if sys.platform == "win32":
+        from . import _windows_ntfs_custody as win_ntfs
+        try:
+            return win_ntfs.validate_windows_local_path(value) == value
+        except OSError:
+            return False
+    return value.startswith("/")
 
 
 def request_limit(sequence: int) -> int:
