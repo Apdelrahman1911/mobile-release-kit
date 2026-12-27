@@ -1,14 +1,34 @@
 //! Read-only Windows project and credential-source custody, not a write backend.
 use super::*;
+use std::io::Read;
 use mrk_windows_installed_native as native;
 
 // The existing operation owns this book outside its blocking worker. Native
 // output cells/handles survive a worker panic or uncertain completion here.
-pub(crate) struct SourceBook { project: native::ProjectBook }
+pub(crate) struct SourceBook {
+    project: native::ProjectBook,
+    ntfs_begun: bool,
+    ntfs_settled: bool,
+}
 impl SourceBook {
-    pub(crate) fn new() -> Self { Self { project: native::ProjectBook::new() } }
-    pub(crate) fn settled(&self) -> bool { self.project.settled() }
-    pub(crate) fn not_started(&self) -> bool { self.project.never_started() }
+    pub(crate) fn new() -> Self {
+        Self { project: native::ProjectBook::new(), ntfs_begun: false, ntfs_settled: false }
+    }
+    pub(crate) fn settled(&self) -> bool {
+        if self.ntfs_begun { self.ntfs_settled } else { self.project.settled() }
+    }
+    pub(crate) fn not_started(&self) -> bool {
+        !self.ntfs_begun && self.project.never_started()
+    }
+    fn begin_ntfs(&mut self) -> Result<(), Reason> {
+        if self.ntfs_begun || !self.project.never_started() { return Err(Reason::CleanupUnknown); }
+        self.ntfs_begun = true;
+        Ok(())
+    }
+    fn finish_ntfs(&mut self, all_closed: bool) -> Result<(), Reason> {
+        if all_closed { self.ntfs_settled = true; Ok(()) }
+        else { self.ntfs_settled = false; Err(Reason::CleanupUnknown) }
+    }
     pub(crate) fn retained_bytes(&self) -> Option<usize> { Some(std::mem::size_of::<Self>()) }
     pub(crate) fn retire_application_probe(&mut self) -> bool { self.settled() || self.not_started() }
     #[cfg(test)]
@@ -212,7 +232,7 @@ pub(crate) fn suffix(kind: FileKind, path: &Path) -> Result<(), Reason> {
         FileKind::AndroidKeystore => &["jks", "keystore"],
         FileKind::AndroidFirebase => &["json"],
         FileKind::IosFirebase => &["plist"],
-        FileKind::AppleP12 => &["p12"],
+        FileKind::AppleP12 => &["p12", "pfx"],
         FileKind::AppleProfile => &["mobileprovision"],
         FileKind::AscP8 => &["p8"],
         FileKind::GoogleServiceAccount => &["json"],
@@ -242,10 +262,441 @@ pub(crate) fn capture(book: &mut SourceBook, path: PathBuf, roots: &[RegisteredR
     Ok(CapturedSource { bytes: captured.bytes, origin: Arc::new(captured.origin) })
 }
 
-// A credential source is not a metadata descendant-selector or a write lease.
-// That separate picker route remains refused before native acquisition.
-pub(crate) fn probe_project_path(_: &mut SourceBook, _: &RegisteredRoot, _: PathBuf, _: ProjectPathField,
-    _: &mut dyn FnMut() -> bool) -> Result<ProjectPathProbe, Reason> { Err(Reason::UnsupportedPlatform) }
+fn ntfs_file_identity(key: native::ntfs_private::NtfsFileKey, uid: u32) -> FileIdentity {
+    FileIdentity {
+        common: DirectoryIdentity::vault_original(key.volume, key.inode, key.attributes, uid, 0),
+        nlink: key.links,
+        size: key.size,
+        mtime: key.modified,
+        ctime: key.changed,
+    }
+}
+
+fn close_tracked_files(handles: &mut Vec<std::fs::File>, failed: &mut dyn FnMut(Reason)) -> bool {
+    let mut all_closed = true;
+    while let Some(file) = handles.pop() {
+        if native::ntfs_private::close_file(file).is_err() {
+            all_closed = false;
+            failed(Reason::CleanupUnknown);
+        }
+    }
+    all_closed
+}
+
+fn open_windows_dir_chain_tracked(
+    path: &Path,
+    uid: u32,
+    handles: &mut Vec<std::fs::File>,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<(Vec<DirectoryIdentity>, Vec<native::ntfs_private::NtfsFileKey>), Reason> {
+    use std::path::Component;
+    if stop() { return Err(Reason::UserCancelled); }
+    path_hint(path)?;
+    let mut built = PathBuf::new();
+    let mut chain = Vec::new();
+    let mut keys = Vec::new();
+    for component in path.components() {
+        if stop() { return Err(Reason::UserCancelled); }
+        match component {
+            Component::Prefix(prefix) => { built.push(prefix.as_os_str()); }
+            Component::RootDir | Component::Normal(_) => {
+                built.push(component.as_os_str());
+                let file = native::ntfs_private::open_dir_nofollow(&built).map_err(|_| Reason::SourceRefused)?;
+                let key = match native::ntfs_private::file_key(&file) {
+                    Ok(key) => key,
+                    Err(_) => { handles.push(file); return Err(Reason::SourceRefused); }
+                };
+                handles.push(file);
+                if !key.is_dir() || key.is_reparse() { return Err(Reason::SourceRefused); }
+                chain.push(ntfs_dir_identity(key, uid));
+                keys.push(key);
+            }
+            Component::CurDir | Component::ParentDir => return Err(Reason::SourceRefused),
+        }
+    }
+    if chain.is_empty() { return Err(Reason::SourceRefused); }
+    Ok((chain, keys))
+}
+
+fn windows_artifact_identity(key: native::ntfs_private::NtfsFileKey, uid: u32) -> Result<crate::artifact_inspection_protocol::OriginalIdentity, Reason> {
+    use crate::artifact_inspection_protocol::{Kind, OriginalIdentity};
+    if !key.is_regular() || key.is_reparse() || key.links != 1 || key.inode == 0 {
+        return Err(Reason::SourceRefused);
+    }
+    let mtime_nanos = u32::try_from(key.modified.1).map_err(|_| Reason::SourceRefused)?;
+    let ctime_nanos = u32::try_from(key.changed.1).map_err(|_| Reason::SourceRefused)?;
+    let observed = OriginalIdentity {
+        device: key.volume.to_string(),
+        inode: key.inode.to_string(),
+        mode: 0o100600,
+        uid,
+        gid: 0,
+        nlink: key.links.to_string(),
+        bytes: key.size.to_string(),
+        mtime_seconds: key.modified.0.to_string(),
+        mtime_nanos,
+        ctime_seconds: key.changed.0.to_string(),
+        ctime_nanos,
+        flags: key.attributes,
+    };
+    if !observed.valid(Kind::File) { return Err(Reason::SourceRefused); }
+    Ok(observed)
+}
+
+fn windows_artifact_suffix(path: &Path) -> Result<String, Reason> {
+    path_hint(path)?;
+    let leaf = path.file_name().and_then(|v| v.to_str()).ok_or(Reason::SourceRefused)?;
+    if !crate::artifact_inspection_protocol::label(leaf) { return Err(Reason::SourceRefused); }
+    let ext = path.extension().and_then(|v| v.to_str()).ok_or(Reason::UnsupportedFormat)?;
+    if !(ext.eq_ignore_ascii_case("aab") || ext.eq_ignore_ascii_case("apk") || ext.eq_ignore_ascii_case("ipa")) {
+        return Err(Reason::UnsupportedFormat);
+    }
+    let mut label = String::new();
+    label.try_reserve_exact(leaf.len()).map_err(|_| Reason::Capacity)?;
+    label.push_str(leaf);
+    if label.capacity() > 255 { return Err(Reason::Capacity); }
+    Ok(label)
+}
+
+/// Same existing SourceBook, retained OUTSIDE the worker by its OriginalWork.
+/// Enforces non-reparse regular file, `.aab`/`.apk`/`.ipa` suffix, and owner/immutable DACL.
+pub(crate) fn probe_artifact(
+    book: &mut SourceBook,
+    root: &RegisteredRoot,
+    path: PathBuf,
+    role: crate::artifact_inspection_protocol::Role,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<ArtifactProbe, Reason> {
+    use crate::artifact_inspection_protocol::{Kind, Role};
+    if role != Role::Artifact { return Err(Reason::UnsupportedPlatform); }
+    if path.capacity() > PATH_LIMIT { return Err(Reason::Capacity); }
+    path_hint(&root.path)?;
+    let label = windows_artifact_suffix(&path)?;
+    let parent_path = path.parent().ok_or(Reason::SourceRefused)?;
+    path_hint(parent_path)?;
+    if stop() { return Err(Reason::UserCancelled); }
+    book.begin_ntfs()?;
+    let mut handles: Vec<std::fs::File> = Vec::new();
+    let result = (|| {
+        let uid = native::ntfs_private::current_user_uid().map_err(|_| Reason::SourceRefused)?;
+        let (root_chain, _) = open_windows_dir_chain_tracked(&root.path, uid, &mut handles, stop)?;
+        let actual_root = *root_chain.last().ok_or(Reason::SourceRefused)?;
+        if !matches_registered_windows(actual_root, root) { return Err(Reason::SourceChanged); }
+        let _ = open_windows_dir_chain_tracked(parent_path, uid, &mut handles, stop)?;
+        if stop() { return Err(Reason::UserCancelled); }
+        let before = native::ntfs_private::named_key(parent_path, &label)
+            .map_err(|_| Reason::SourceRefused)?
+            .ok_or(Reason::SourceRefused)?;
+        if !before.is_regular() || before.is_reparse() || before.links != 1 {
+            return Err(Reason::SourceRefused);
+        }
+        let file = native::ntfs_private::open_file_nofollow(&path, true, false, false)
+            .map_err(|_| Reason::SourceRefused)?;
+        let key = match native::ntfs_private::file_key(&file) {
+            Ok(key) => key,
+            Err(_) => { handles.push(file); return Err(Reason::SourceRefused); }
+        };
+        if key != before {
+            handles.push(file);
+            return Err(Reason::SourceChanged);
+        }
+        let dacl_ok = match native::ntfs_private::verify_immutable_or_owner_only_dacl(&file) {
+            Ok(ok) => ok,
+            Err(_) => { handles.push(file); return Err(Reason::SourceRefused); }
+        };
+        if !dacl_ok {
+            handles.push(file);
+            return Err(Reason::SourceRefused);
+        }
+        let identity = match windows_artifact_identity(key, uid) {
+            Ok(id) => id,
+            Err(reason) => { handles.push(file); return Err(reason); }
+        };
+        if stop() {
+            handles.push(file);
+            return Err(Reason::UserCancelled);
+        }
+        let after_handle = match native::ntfs_private::file_key(&file) {
+            Ok(k) => k,
+            Err(_) => { handles.push(file); return Err(Reason::SourceChanged); }
+        };
+        handles.push(file);
+        let after_named = native::ntfs_private::named_key(parent_path, &label)
+            .map_err(|_| Reason::SourceChanged)?
+            .ok_or(Reason::SourceChanged)?;
+        if after_handle != before || after_named != before {
+            return Err(Reason::SourceChanged);
+        }
+        Ok(ArtifactProbe { path: path.clone(), label, kind: Kind::File, identity })
+    })();
+    let all_closed = close_tracked_files(&mut handles, &mut |_| {});
+    book.finish_ntfs(all_closed)?;
+    if stop() { return Err(Reason::UserCancelled); }
+    result
+}
+
+fn windows_relative_under_root(root: &Path, path: &Path) -> Result<Option<String>, Reason> {
+    path_hint(root)?;
+    path_hint(path)?;
+    let root_str = root.to_str().ok_or(Reason::SourceRefused)?;
+    let path_str = path.to_str().ok_or(Reason::SourceRefused)?;
+    let root_parts: Vec<&str> = root_str.split('\\').filter(|s| !s.is_empty()).collect();
+    let path_parts: Vec<&str> = path_str.split('\\').filter(|s| !s.is_empty()).collect();
+    if path_parts.len() <= root_parts.len()
+        || !path_parts[..root_parts.len()].iter().zip(&root_parts).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    {
+        return Ok(None);
+    }
+    let relative = path_parts[root_parts.len()..].join("/");
+    if relative.is_empty() || relative.len() > PATH_LIMIT || relative.contains('\\')
+        || relative.chars().any(char::is_control)
+        || relative.split('/').any(|part| matches!(part, "" | "." | ".."))
+    {
+        return Err(Reason::SourceRefused);
+    }
+    Ok(Some(relative))
+}
+
+fn windows_project_path_spelling(root: &Path, path: &Path, field: ProjectPathField) -> Result<(Vec<String>, String), Reason> {
+    let Some(relative) = windows_relative_under_root(root, path)? else {
+        return Err(Reason::SourceRefused);
+    };
+    if !crate::release_version_protocol::relative_display_path(&relative)
+        || !field.accepts_basename(relative.rsplit('/').next().ok_or(Reason::SourceRefused)?)
+    {
+        return Err(Reason::SourceRefused);
+    }
+    let relative_path = crate::asset_commands::copy_text(&relative).map_err(|error| error.reason)?;
+    let tail: Vec<String> = relative.split('/').map(str::to_owned).collect();
+    Ok((tail, relative_path))
+}
+
+/// Validates a project-relative directory or file descendant on Windows using
+/// non-reparse NTFS handle traversal and explicit handle settlement.
+pub(crate) fn probe_project_path(
+    book: &mut SourceBook,
+    root: &RegisteredRoot,
+    path: PathBuf,
+    field: ProjectPathField,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<ProjectPathProbe, Reason> {
+    if path.capacity() > PATH_LIMIT { return Err(Reason::Capacity); }
+    let (tail, relative_path) = windows_project_path_spelling(&root.path, &path, field)?;
+    let (leaf_name, parent_tail) = tail.split_last().ok_or(Reason::SourceRefused)?;
+    if stop() { return Err(Reason::UserCancelled); }
+    book.begin_ntfs()?;
+    let mut handles: Vec<std::fs::File> = Vec::new();
+    let result = (|| {
+        let uid = native::ntfs_private::current_user_uid().map_err(|_| Reason::SourceRefused)?;
+        let (root_chain, root_keys) = open_windows_dir_chain_tracked(&root.path, uid, &mut handles, stop)?;
+        let actual_root = *root_chain.last().ok_or(Reason::SourceRefused)?;
+        let root_volume = root_keys.last().ok_or(Reason::SourceRefused)?.volume;
+        if !matches_registered_windows(actual_root, root) { return Err(Reason::SourceChanged); }
+        let mut current = root.path.clone();
+        for part in parent_tail {
+            if stop() { return Err(Reason::UserCancelled); }
+            current.push(part);
+            let dir = native::ntfs_private::open_dir_nofollow(&current).map_err(|_| Reason::SourceRefused)?;
+            let key = match native::ntfs_private::file_key(&dir) {
+                Ok(key) => key,
+                Err(_) => { handles.push(dir); return Err(Reason::SourceRefused); }
+            };
+            handles.push(dir);
+            if !key.is_dir() || key.is_reparse() || key.volume != root_volume {
+                return Err(Reason::SourceRefused);
+            }
+        }
+        let parent_dir = current.clone();
+        current.push(leaf_name);
+        if stop() { return Err(Reason::UserCancelled); }
+        let before = native::ntfs_private::named_key(&parent_dir, leaf_name)
+            .map_err(|_| Reason::SourceRefused)?
+            .ok_or(Reason::SourceRefused)?;
+        if before.is_reparse() || before.volume != root_volume {
+            return Err(Reason::SourceRefused);
+        }
+        if field.directory() {
+            if !before.is_dir() { return Err(Reason::SourceRefused); }
+            let leaf = native::ntfs_private::open_dir_nofollow(&current).map_err(|_| Reason::SourceRefused)?;
+            let key = match native::ntfs_private::file_key(&leaf) {
+                Ok(k) => k,
+                Err(_) => { handles.push(leaf); return Err(Reason::SourceRefused); }
+            };
+            handles.push(leaf);
+            if !key.is_dir() || key.is_reparse() || key.volume != before.volume || key.inode != before.inode {
+                return Err(Reason::SourceChanged);
+            }
+            let after = native::ntfs_private::named_key(&parent_dir, leaf_name)
+                .map_err(|_| Reason::SourceChanged)?
+                .ok_or(Reason::SourceChanged)?;
+            if after.volume != before.volume || after.inode != before.inode || !after.is_dir() {
+                return Err(Reason::SourceChanged);
+            }
+        } else {
+            if !before.is_regular() || before.links != 1 { return Err(Reason::SourceRefused); }
+            let leaf = native::ntfs_private::open_file_nofollow(&current, true, false, false)
+                .map_err(|_| Reason::SourceRefused)?;
+            let key = match native::ntfs_private::file_key(&leaf) {
+                Ok(k) => k,
+                Err(_) => { handles.push(leaf); return Err(Reason::SourceRefused); }
+            };
+            handles.push(leaf);
+            if key != before { return Err(Reason::SourceChanged); }
+            let after = native::ntfs_private::named_key(&parent_dir, leaf_name)
+                .map_err(|_| Reason::SourceChanged)?
+                .ok_or(Reason::SourceChanged)?;
+            if after != before { return Err(Reason::SourceChanged); }
+        }
+        Ok(ProjectPathProbe { relative_path })
+    })();
+    let all_closed = close_tracked_files(&mut handles, &mut |_| {});
+    book.finish_ntfs(all_closed)?;
+    if stop() { return Err(Reason::UserCancelled); }
+    result
+}
+
+/// Bounded read-only capture of non-reparse `.png`/`.jpg`/`.jpeg` public store
+/// listing images on Windows, retaining explicit handle settlement and source
+/// object exclusion metadata.
+pub(crate) fn capture_public_images(
+    book: &mut SourceBook,
+    paths: Vec<PathBuf>,
+    root: &RegisteredRoot,
+    byte_limit: usize,
+    stop: &mut dyn FnMut() -> bool,
+    failed: &mut dyn FnMut(Reason),
+) -> Result<CapturedPublicImageBatch, Reason> {
+    use sha2::{Digest, Sha256};
+    if !(1..=PUBLIC_IMAGE_FILES).contains(&paths.len())
+        || paths.capacity() > PUBLIC_IMAGE_FILES
+        || paths.iter().any(|path| path.capacity() > PATH_LIMIT)
+        || !(1..=PUBLIC_IMAGE_BATCH_BYTES).contains(&byte_limit)
+    {
+        return Err(Reason::MaterialLimit);
+    }
+    path_hint(&root.path)?;
+    let mut names = Vec::new();
+    names.try_reserve_exact(paths.len()).map_err(|_| Reason::Capacity)?;
+    let mut leaf_names = Vec::new();
+    leaf_names.try_reserve_exact(paths.len()).map_err(|_| Reason::Capacity)?;
+    for (ordinal, path) in paths.iter().enumerate() {
+        path_hint(path)?;
+        let leaf = path.file_name().and_then(|v| v.to_str()).ok_or(Reason::SourceRefused)?;
+        names.push(public_image_display_name(leaf.as_bytes(), ordinal)?);
+        leaf_names.push(leaf.to_owned());
+    }
+    book.begin_ntfs()?;
+    let mut dir_handles: Vec<std::fs::File> = Vec::new();
+    let mut file_handles: Vec<std::fs::File> = Vec::new();
+    let result = (|| {
+        let uid = native::ntfs_private::current_user_uid().map_err(|_| Reason::SourceRefused)?;
+        let (root_chain, _) = open_windows_dir_chain_tracked(&root.path, uid, &mut dir_handles, stop)?;
+        let root_id = *root_chain.last().ok_or(Reason::SourceRefused)?;
+        if !matches_registered_windows(root_id, root) { return Err(Reason::SourceChanged); }
+        let root_depth = root_chain.len() - 1;
+        let mut admitted = Vec::new();
+        admitted.try_reserve_exact(paths.len()).map_err(|_| Reason::Capacity)?;
+        let mut protected_sources = Vec::new();
+        protected_sources.try_reserve_exact(paths.len()).map_err(|_| Reason::Capacity)?;
+        let mut total = 0usize;
+        for (index, (path, leaf_name)) in paths.iter().zip(&leaf_names).enumerate() {
+            let parent_path = path.parent().ok_or(Reason::SourceRefused)?;
+            let (ancestry, _) = open_windows_dir_chain_tracked(parent_path, uid, &mut dir_handles, stop)?;
+            if stop() { return Err(Reason::UserCancelled); }
+            let before = native::ntfs_private::named_key(parent_path, leaf_name)
+                .map_err(|_| Reason::SourceRefused)?
+                .ok_or(Reason::SourceRefused)?;
+            if !before.is_regular() || before.is_reparse() || before.links != 1 {
+                return Err(Reason::SourceRefused);
+            }
+            let file = native::ntfs_private::open_file_nofollow(path, true, false, false)
+                .map_err(|_| Reason::SourceRefused)?;
+            let key = match native::ntfs_private::file_key(&file) {
+                Ok(k) => k,
+                Err(_) => { file_handles.push(file); return Err(Reason::SourceRefused); }
+            };
+            file_handles.push(file);
+            if key != before { return Err(Reason::SourceChanged); }
+            let file_id = ntfs_file_identity(key, uid);
+            if admitted.iter().any(|(_, prev, _, _): &(usize, FileIdentity, native::ntfs_private::NtfsFileKey, Vec<DirectoryIdentity>)|
+                prev.common.same_object(file_id.common))
+            {
+                return Err(Reason::SourceRefused);
+            }
+            let (_, next_total) = public_image_size(total, key.size)?;
+            total = next_total;
+            if total > byte_limit { return Err(Reason::MaterialLimit); }
+            let physical = ancestry.iter().position(|id| id.same_object(root_id));
+            let lexical = windows_relative_under_root(&root.path, path)?;
+            match (physical, lexical) {
+                (None, None) => {}
+                (Some(depth), Some(rel)) if depth == root_depth => protected_sources.push(rel),
+                _ => return Err(Reason::SourceRefused),
+            }
+            admitted.push((index, file_id, key, ancestry));
+        }
+        let mut images = Vec::new();
+        images.try_reserve_exact(paths.len()).map_err(|_| Reason::Capacity)?;
+        for ((path, display_name), (handle_index, file_id, expected_key, ancestry)) in paths.iter().zip(names).zip(&admitted) {
+            let (size, _) = public_image_size(0, expected_key.size)?;
+            let capacity = size.checked_add(1).ok_or(Reason::MaterialLimit)?;
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(capacity).map_err(|_| Reason::Capacity)?;
+            bytes.resize(capacity, 0);
+            let mut used = 0usize;
+            let mut hash = Sha256::new();
+            let file = file_handles.get_mut(*handle_index).ok_or(Reason::CleanupUnknown)?;
+            loop {
+                if stop() { return Err(Reason::UserCancelled); }
+                let end = capacity.min(used.saturating_add(1024 * 1024));
+                let read = file.read(&mut bytes[used..end]).map_err(|_| Reason::SourceRefused)?;
+                if stop() { return Err(Reason::UserCancelled); }
+                if read == 0 {
+                    if used != size { return Err(Reason::SourceChanged); }
+                    break;
+                }
+                let next = used.checked_add(read).ok_or(Reason::SourceChanged)?;
+                if next > size { return Err(Reason::SourceChanged); }
+                hash.update(&bytes[used..next]);
+                used = next;
+            }
+            bytes.truncate(size);
+            let item_id = public_image_token(stop)?;
+            if images.iter().any(|img: &CapturedPublicImage| img.item_id == item_id) {
+                return Err(Reason::SourceRefused);
+            }
+            images.push(CapturedPublicImage {
+                item_id,
+                display_name,
+                bytes,
+                sha256: format!("{:x}", hash.finalize()),
+                origin: PosixOriginWitness { path: path.clone(), ancestry: ancestry.clone(), leaf: *file_id },
+            });
+        }
+        // Terminal identity check on all held image handles before close.
+        for ((path, leaf_name), (handle_index, _, expected_key, _)) in paths.iter().zip(&leaf_names).zip(&admitted) {
+            if stop() { return Err(Reason::UserCancelled); }
+            let file = file_handles.get(*handle_index).ok_or(Reason::CleanupUnknown)?;
+            let after_handle = native::ntfs_private::file_key(file).map_err(|_| Reason::SourceChanged)?;
+            let parent_path = path.parent().ok_or(Reason::SourceChanged)?;
+            let after_named = native::ntfs_private::named_key(parent_path, leaf_name)
+                .map_err(|_| Reason::SourceChanged)?
+                .ok_or(Reason::SourceChanged)?;
+            if after_handle != *expected_key || after_named != *expected_key {
+                return Err(Reason::SourceChanged);
+            }
+        }
+        Ok(CapturedPublicImageBatch { images, protected_sources })
+    })();
+    if let Err(reason) = &result { failed(*reason); }
+    let files_closed = close_tracked_files(&mut file_handles, failed);
+    let dirs_closed = close_tracked_files(&mut dir_handles, failed);
+    book.finish_ntfs(files_closed && dirs_closed)?;
+    match result {
+        Err(reason) => Err(reason),
+        Ok(batch) => if stop() { failed(Reason::UserCancelled); Err(Reason::UserCancelled) } else { Ok(batch) },
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -264,8 +715,15 @@ mod tests {
         }
         assert!(suffix(FileKind::AscP8, Path::new(r"C:\private\AuthKey.p8")).is_ok());
         assert!(suffix(FileKind::AppleP12, Path::new(r"C:\private\dist.p12")).is_ok());
+        assert!(suffix(FileKind::AppleP12, Path::new(r"C:\private\dist.pfx")).is_ok());
         assert!(suffix(FileKind::AppleProfile, Path::new(r"C:\private\app.mobileprovision")).is_ok());
         assert!(suffix(FileKind::GoogleServiceAccount, Path::new(r"C:\private\play.json")).is_ok());
+        for path in [r"C:\build\app.aab", r"C:\build\app.APK", r"C:\build\app.ipa"] {
+            assert!(windows_artifact_suffix(Path::new(path)).is_ok());
+        }
+        for path in [r"C:\build\app.zip", r"C:\build\..\app.aab", r"\\server\build\app.aab", r"C:\build\app.aab:stream"] {
+            assert!(windows_artifact_suffix(Path::new(path)).is_err());
+        }
     }
     #[test]
     fn windows_source_refusals_preserve_no_acquisition_and_descendant_scope() {
@@ -273,8 +731,14 @@ mod tests {
         let path = PathBuf::from(r"C:\project");
         let root = RegisteredRoot { path: path.clone(), identity: ProjectIdentity::Windows { volume: 1, file_id: [1; 16] } };
         assert!(capture(&mut source, path.clone(), &[root.clone()], FileKind::AndroidFirebase, &mut || false).is_err());
-        assert!(probe_project_path(&mut source, &root, path, ProjectPathField::VersionSource, &mut || false).is_err());
+        assert!(probe_project_path(&mut source, &root, path.clone(), ProjectPathField::VersionSource, &mut || false).is_err());
+        assert!(probe_project_path(&mut source, &root, PathBuf::from(r"C:\project2\VERSION"), ProjectPathField::VersionSource, &mut || false).is_err());
+        assert!(probe_artifact(&mut source, &root, PathBuf::from(r"C:\build\app.zip"), crate::artifact_inspection_protocol::Role::Artifact, &mut || false).is_err());
+        assert!(capture_public_images(&mut source, vec![PathBuf::from(r"C:\images\bad.p12")], &root, PUBLIC_IMAGE_BATCH_BYTES, &mut || true, &mut |_| {}).is_err());
         assert!(source.not_started()); assert!(!source.settled());
+        let (_, relative) = windows_project_path_spelling(Path::new(r"C:\project"), Path::new(r"C:\project\config\release.json"), ProjectPathField::VersionSource).unwrap();
+        assert_eq!(relative, "config/release.json");
+        assert!(windows_project_path_spelling(Path::new(r"C:\project"), Path::new(r"C:\project2\VERSION"), ProjectPathField::VersionSource).is_err());
     }
     #[test]
     fn windows_source_unknown_dominates_stop_and_errors_remain_specific() {

@@ -56,6 +56,10 @@ pub(crate) mod windows_version {
         pub(crate) fn permits_with_original_session(self, name: &str, original_session: bool) -> bool {
             self.permits(name) || self == Self::Normal && name == "credentials.assess" && original_session
         }
+        #[allow(dead_code)]
+        pub(crate) fn compiled_anchor_valid(&self) -> bool {
+            *self == Self::Normal && VersionSpec::compiled().is_ok()
+        }
     }
 
     // CPython dynload_win.c passes512 wchar_t to GetModuleFileNameW and
@@ -182,10 +186,13 @@ pub(crate) mod windows_version {
 
     pub(crate) fn passive_method(name: &str) -> bool {
         matches!(name, "capabilities" | "catalog" | "project.snapshot"
-            | "config.validate" | "config.suggest" | "config.preview")
+            | "config.validate" | "config.suggest" | "config.preview"
+            | "environment.requirements" | "github.setup.propose" | "release.version.observe"
+            | "metadata.text.observe" | "metadata.text.validate"
+            | "artifacts.candidate.observe" | "release.evidence.observe")
     }
     pub(crate) fn installed_candidate_method(name: &str) -> bool {
-        passive_method(name) && name != "project.snapshot"
+        matches!(name, "capabilities" | "catalog" | "config.validate" | "config.suggest" | "config.preview")
     }
 
     #[derive(Debug)]
@@ -446,20 +453,25 @@ pub(crate) mod windows_version {
         #[test]
         fn windows_six_method_data_does_not_enable_any_production_profile() {
             // The scope predicate is DATA; only the separate compiled normal
-            // selector admits six methods. Preserve the five-method candidate.
-            for method in ["capabilities", "catalog", "project.snapshot", "config.validate", "config.suggest", "config.preview"] {
+            // selector admits the thirteen passive methods. Preserve the five-method candidate.
+            for method in ["capabilities", "catalog", "project.snapshot", "config.validate", "config.suggest", "config.preview",
+                "environment.requirements", "github.setup.propose", "release.version.observe",
+                "metadata.text.observe", "metadata.text.validate",
+                "artifacts.candidate.observe", "release.evidence.observe"] {
                 assert!(passive_method(method));
                 assert!(Selection::Normal.permits(method));
-                assert_eq!(Selection::HeadlessCandidate.permits(method), method != "project.snapshot");
+                assert_eq!(Selection::HeadlessCandidate.permits(method),
+                    matches!(method, "capabilities" | "catalog" | "config.validate" | "config.suggest" | "config.preview"));
                 assert!(!Selection::Closed.permits(method));
             }
             for method in ["", "project.snapshot ", "Config.Validate", "config.save", "credentials.assess",
-                "environment.requirements", "github.setup.propose", "release.version.observe", "metadata.text.observe",
-                "metadata.text.validate", "artifacts.candidate.observe", "release.evidence.observe", "environment.diagnostics", "android.build"] {
+                "environment.diagnostics", "android.build"] {
                 assert!(!passive_method(method));
                 assert!(!Selection::Normal.permits(method));
                 assert!(!Selection::HeadlessCandidate.permits(method));
             }
+            assert!(!Selection::Closed.compiled_anchor_valid());
+            assert!(!Selection::HeadlessCandidate.compiled_anchor_valid());
             #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc",
                 not(feature = "development-runtime"), not(feature = "desktop-shell"), not(feature = "windows-runtime-publisher")))]
             {
@@ -479,16 +491,32 @@ pub(crate) mod windows_version {
             let runtime = RuntimeConfig::packaged(PathBuf::from("Z:\\inert-never-opened"));
             let available = runtime.passive_installed_profile().is_ok();
             assert_eq!(runtime.windows_passive, Selection::Normal);
+            assert_eq!(Selection::Normal.compiled_anchor_valid(), available);
             assert_eq!(runtime.project_selection_profile_available(), available);
-            for method in ["capabilities", "catalog", "project.snapshot", "config.validate", "config.suggest", "config.preview"] {
+            for method in ["capabilities", "catalog", "project.snapshot", "config.validate", "config.suggest", "config.preview",
+                "environment.requirements", "github.setup.propose", "release.version.observe",
+                "metadata.text.observe", "metadata.text.validate",
+                "artifacts.candidate.observe", "release.evidence.observe"] {
                 assert_eq!(runtime.passive_method_available(method), available);
             }
-            for method in ["config.save", "credentials.assess", "environment.requirements", "github.setup.propose",
-                "artifacts.candidate.observe", "release.evidence.observe", "android.build"] { assert!(!runtime.passive_method_available(method)); }
-            assert!(!runtime.configuration_edit_profile_available());
-            assert!(!runtime.project_path_selection_profile_available());
-            assert!(!runtime.android_source_selection_profile_available());
-            assert!(!runtime.evidence_selection_profile_available());
+            for method in ["config.save", "credentials.assess", "environment.diagnostics", "android.build"] {
+                assert!(!runtime.passive_method_available(method));
+            }
+            assert_eq!(runtime.configuration_edit_profile_available(), available);
+            assert_eq!(runtime.github_workflow_edit_profile_available(), available);
+            assert_eq!(runtime.metadata_text_edit_profile_available(), available);
+            assert_eq!(runtime.release_version_edit_profile_available(), available);
+            assert_eq!(runtime.metadata_images_edit_profile_available(), available);
+            assert_eq!(runtime.metadata_images_selection_profile_available(), available);
+            assert_eq!(runtime.project_initialization_edit_profile_available(), available);
+            assert_eq!(runtime.project_identity_edit_profile_available(), available);
+            assert_eq!(runtime.environment_diagnostics_installed_profile_available(), available);
+            assert_eq!(runtime.artifact_inspection_installed_profile_available(), available);
+            assert_eq!(runtime.offline_preflight_installed_profile_available(), available);
+            assert_eq!(runtime.project_recovery_installed_profile_available(), available);
+            assert_eq!(runtime.project_path_selection_profile_available(), available);
+            assert_eq!(runtime.android_source_selection_profile_available(), available);
+            assert_eq!(runtime.evidence_selection_profile_available(), available);
             assert!(runtime.resolve(Instant::now()).is_err());
         }
     }

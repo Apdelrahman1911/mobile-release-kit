@@ -688,9 +688,33 @@ pub(crate) async fn run_owned_dialog(app: &tauri::AppHandle, owner: &Arc<Origina
             native::DialogKind::Credential(native::CredentialKind::AndroidFirebase),
         (DialogChoice::File(crate::credential_format::FileKind::IosFirebase), None) =>
             native::DialogKind::Credential(native::CredentialKind::IosFirebase),
+        (DialogChoice::File(crate::credential_format::FileKind::AscP8), None) =>
+            native::DialogKind::Credential(native::CredentialKind::AscP8),
+        (DialogChoice::File(crate::credential_format::FileKind::GoogleServiceAccount), None) =>
+            native::DialogKind::Credential(native::CredentialKind::GoogleServiceAccount),
+        (DialogChoice::File(crate::credential_format::FileKind::AppleP12), None) =>
+            native::DialogKind::Credential(native::CredentialKind::AppleP12),
+        (DialogChoice::File(crate::credential_format::FileKind::AppleProfile), None) =>
+            native::DialogKind::Credential(native::CredentialKind::AppleProfile),
+        (DialogChoice::ArtifactInput { role: crate::artifact_inspection_protocol::Role::Artifact, .. }, None) =>
+            native::DialogKind::ArtifactInput,
+        (DialogChoice::ProjectPath(field), Some(root)) if crate::asset_source::path_hint(&root).is_ok() => {
+            if field.directory() { native::DialogKind::ProjectPathFolder } else { native::DialogKind::ProjectPathFile }
+        }
+        (DialogChoice::ProjectPath(_), _) => { owner.gui.not_created(Reason::SourceRefused); return Err(Reason::SourceRefused); }
+        (DialogChoice::EvidenceFolder, None) => native::DialogKind::EvidenceFolder,
         (DialogChoice::Quit, None) => native::DialogKind::Quit,
         _ => { owner.gui.not_created(Reason::UnsupportedPlatform); return Err(Reason::UnsupportedPlatform); }
     };
+    run_owned_kind(app, owner, kind).await
+}
+pub(crate) async fn run_owned_images_dialog(app: &tauri::AppHandle, owner: &Arc<OriginalWork>) -> Result<Option<Vec<PathBuf>>, Reason> {
+    match run_owned_kind(app, owner, native::DialogKind::MetadataImage).await? {
+        Some(path) => Ok(Some(vec![path])),
+        None => Ok(None),
+    }
+}
+async fn run_owned_kind(app: &tauri::AppHandle, owner: &Arc<OriginalWork>, kind: native::DialogKind) -> Result<Option<PathBuf>, Reason> {
     let call = owner.gui.clone();
     {
         let mut facts = call.facts().ok_or(Reason::CleanupUnknown)?;

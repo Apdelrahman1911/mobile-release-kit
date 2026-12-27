@@ -277,9 +277,26 @@ impl QuitAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CredentialKind { AndroidKeystore, AndroidFirebase, IosFirebase }
+pub enum CredentialKind {
+    AndroidKeystore,
+    AndroidFirebase,
+    IosFirebase,
+    AscP8,
+    GoogleServiceAccount,
+    AppleP12,
+    AppleProfile,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DialogKind { Project, Credential(CredentialKind), Quit }
+pub enum DialogKind {
+    Project,
+    Credential(CredentialKind),
+    ArtifactInput,
+    MetadataImage,
+    ProjectPathFolder,
+    ProjectPathFile,
+    EvidenceFolder,
+    Quit,
+}
 impl DialogKind {
     fn requires_live_document(self) -> bool { self != Self::Quit }
 }
