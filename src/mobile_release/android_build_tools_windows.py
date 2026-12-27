@@ -44,6 +44,8 @@ MANIFEST_BUDGET = 2 * common.MAX_MANIFEST_BYTES
 _GRADLE_LAUNCHER = re.compile(r"gradle/lib/gradle-launcher(?:-[0-9][A-Za-z0-9_.+-]{0,63})?\.jar\Z")
 _COMPONENT = re.compile(r"[A-Za-z0-9_+@.,= -]{1,255}\Z")
 _need, _keys, _text, _integer = common._need, common._keys, common._text, common._integer
+_REAL_OS_LSTAT = os.lstat
+_REAL_OS_FSTAT = os.fstat
 
 
 def win_join(root: str, relative: str) -> str:
@@ -85,6 +87,15 @@ def win_identity(observed: os.stat_result, *, directory: bool = False, stable_co
     _need(not is_reparse_point(observed, path))
     _need(stat.S_ISDIR(observed.st_mode) if directory else stat.S_ISREG(observed.st_mode))
     _need(directory or observed.st_nlink == 1)
+    if (os.name == "nt" and sys.platform == "win32" and path is not None
+            and isinstance(observed, os.stat_result)):
+        from . import _windows_ntfs_custody as win_ntfs
+        try:
+            return win_ntfs.stat_path_nofollow_identity(
+                str(path), directory=directory, stable_contents=stable_contents
+            )
+        except OSError:
+            raise common.AndroidToolError() from None
     base = (observed.st_dev, observed.st_ino, observed.st_mode, observed.st_uid, observed.st_gid)
     attrs = (getattr(observed, "st_file_attributes", 0),)
     return base + ((observed.st_nlink, observed.st_size, observed.st_mtime_ns, observed.st_ctime_ns)
@@ -254,10 +265,27 @@ class WindowsAdmission:
     def live_count(self) -> int:
         return len(self.live_slots) + int(self.current_iterator is not None)
 
+    def _path_identity(self, full_path: str, *, directory: bool, stable_contents: bool = True) -> tuple[int, ...]:
+        if os.name == "nt" and sys.platform == "win32" and os.lstat is _REAL_OS_LSTAT:
+            from . import _windows_ntfs_custody as win_ntfs
+            return win_ntfs.stat_path_nofollow_identity(
+                full_path, directory=directory, stable_contents=stable_contents
+            )
+        return win_identity(os.lstat(full_path), directory=directory,
+                            stable_contents=stable_contents, path=full_path)
+
+    def _fd_identity(self, number: int, *, directory: bool = False, stable_contents: bool = True) -> tuple[int, ...]:
+        if os.name == "nt" and sys.platform == "win32" and os.fstat is _REAL_OS_FSTAT:
+            from . import _windows_ntfs_custody as win_ntfs
+            return win_ntfs.stat_identity_from_fd(
+                number, directory=directory, stable_contents=stable_contents
+            )
+        return win_identity(os.fstat(number), directory=directory, stable_contents=stable_contents)
+
     def _open_file(self, full_path: str, *, spec: common._FileSpec | None = None) -> _WinFileRecord:
         tool = self.tools
         tool._point()
-        before = win_identity(os.lstat(full_path), directory=False, path=full_path)
+        before = self._path_identity(full_path, directory=False)
         _need(tool._device is None or before[0] == tool._device)
         if spec is not None:
             _need(before[6] == spec.size)
@@ -265,9 +293,9 @@ class WindowsAdmission:
         self.file_records.append(record)
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
         number = record.slot.open(full_path, flags)
-        opened = win_identity(os.fstat(number), directory=False)
+        opened = self._fd_identity(number, directory=False)
         _need(same_open_file_identity(opened, before))
-        again = win_identity(os.lstat(full_path), directory=False, path=full_path)
+        again = self._path_identity(full_path, directory=False)
         _need(again == before)
         record.identity = before
         return record
@@ -277,8 +305,8 @@ class WindowsAdmission:
         tool._point()
         _need(record.slot.number is not None and record.slot.open_state == "OPEN"
               and record.slot.close_state == "NOT_ATTEMPTED" and record.identity is not None)
-        opened = win_identity(os.fstat(record.slot.number), directory=False)
-        named = win_identity(os.lstat(record.path), directory=False, path=record.path)
+        opened = self._fd_identity(record.slot.number, directory=False)
+        named = self._path_identity(record.path, directory=False)
         _need(named == record.identity and same_open_file_identity(opened, record.identity))
         if record.spec is not None:
             _need(named[6] == record.spec.size)
@@ -321,7 +349,7 @@ class WindowsAdmission:
         tool = self.tools
         tool._charge("tool-directory-iterators", 1, DESCRIPTOR_RECORDS)
         _need(self.current_iterator is None and self.live_count() < LIVE_DESCRIPTORS, "input-limit")
-        before = win_identity(os.lstat(dir_path), directory=True, path=dir_path)
+        before = self._path_identity(dir_path, directory=True)
         iterator = common._Entries(tool)
         tool.iterators.append(iterator)
         self.current_iterator = iterator
@@ -338,7 +366,7 @@ class WindowsAdmission:
                 _need(type(name) is str and name in expected and name not in names)
                 names.add(name)
             _need(names == expected)
-            _need(win_identity(os.lstat(dir_path), directory=True, path=dir_path) == before)
+            _need(self._path_identity(dir_path, directory=True) == before)
         except BaseException as error:
             primary = error
             tool._remember(error)
@@ -357,7 +385,7 @@ class WindowsAdmission:
               children: dict[str, set[str]], launch: set[str]) -> None:
         tool = self.tools
         dir_path = tool.binding.root if not relative else win_join(tool.binding.root, relative)
-        dir_ident = win_identity(os.lstat(dir_path), directory=True, path=dir_path)
+        dir_ident = self._path_identity(dir_path, directory=True)
         _need(tool._device is not None and dir_ident[0] == tool._device)
         self.directories[dir_path] = dir_ident
         self._inventory_names(dir_path, children[relative])
@@ -375,7 +403,7 @@ class WindowsAdmission:
                 _need(self._read_file(record, spec.size)[0] == spec.sha256)
                 if child not in launch:
                     self.retire(record)
-        _need(win_identity(os.lstat(dir_path), directory=True, path=dir_path) == dir_ident)
+        _need(self._path_identity(dir_path, directory=True) == dir_ident)
 
     def acquire(self) -> None:
         self.owner()
@@ -383,7 +411,7 @@ class WindowsAdmission:
         self.platform()
         for ancestor in win_ancestors(tool.binding.root):
             tool._point()
-            ident = win_identity(os.lstat(ancestor), directory=True, stable_contents=False, path=ancestor)
+            ident = self._path_identity(ancestor, directory=True, stable_contents=False)
             self.ancestors.append((ancestor, ident))
         root_ident = self.ancestors[-1][1]
         _need(root_ident[:5] == tool.binding.identity)
@@ -418,11 +446,11 @@ class WindowsAdmission:
         _need(tool.profile is not None and self.manifest_record is not None and bool(self.ancestors))
         for ancestor, expected in self.ancestors:
             tool._point()
-            _need(win_identity(os.lstat(ancestor), directory=True, stable_contents=False, path=ancestor) == expected)
+            _need(self._path_identity(ancestor, directory=True, stable_contents=False) == expected)
         _need(self.ancestors[-1][1][:5] == tool.binding.identity)
         for dir_path, expected in self.directories.items():
             tool._point()
-            _need(win_identity(os.lstat(dir_path), directory=True, path=dir_path) == expected)
+            _need(self._path_identity(dir_path, directory=True) == expected)
         for record in self.file_records:
             if record in self.disposed:
                 _need(record.slot.close_state == "CLOSED")

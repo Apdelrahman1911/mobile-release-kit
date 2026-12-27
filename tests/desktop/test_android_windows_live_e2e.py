@@ -1,0 +1,1336 @@
+"""Cross-platform Windows custody unit tests and LIVE Windows Android build+sign E2E tests.
+
+Cross-platform tests run on Linux, macOS, and Windows to verify:
+- Bit-for-bit Rust parity of 128-bit NTFS FileId folding (lo ^ hi.rotate_left(13), zero guard)
+- Windows Named Pipe / anonymous pipe non-blocking PeekNamedPipe control & EOF semantics
+- Windows NTFS custody helpers in build_inputs and _desktop_android_build_files
+- AAB fixture structural integrity (ZIP32 + required AAB entries + protobuf manifest)
+
+WindowsLiveAndroidBuildAndSignE2ETests runs on real Windows (win32) with a real JDK
+(java.exe, javac.exe, jar.exe, keytool.exe, jarsigner.exe), a real compiled
+org.gradle.launcher.GradleMain JAR, and the real desktop/android_build_bootstrap.py
+production entry point over real Windows stdin/stdout pipes.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+import urllib.request
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path, PureWindowsPath
+from unittest.mock import Mock, patch
+
+from mobile_release import (
+    _desktop_android_build_files as build_files,
+    _desktop_android_build_protocol as wire,
+    _desktop_android_build_selection as selection_module,
+    _desktop_android_signing_material as signing_material,
+    _desktop_saved_command_control as control,
+    _desktop_saved_command_engine as engine_module,
+    _windows_ntfs_custody as win_ntfs,
+    android_build_tools as common_tools,
+    android_build_tools_windows as win_tools,
+    android_zip,
+    android_zip_integrity,
+    build_inputs,
+    owned_process,
+    toolchain_policy,
+)
+from mobile_release._desktop_android_build_control import AndroidBuildInput
+from mobile_release.cancellation import DefaultCancellation
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BOOTSTRAP_PATH = REPO_ROOT / "desktop" / "android_build_bootstrap.py"
+SRC_DIR = REPO_ROOT / "src"
+
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    v = value & 0xFFFFFFFFFFFFFFFF
+    while True:
+        byte = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _pb_tag(field_number: int, wire_type: int) -> bytes:
+    return _pb_varint((field_number << 3) | wire_type)
+
+
+def _pb_bytes(field_number: int, data: bytes) -> bytes:
+    return _pb_tag(field_number, 2) + _pb_varint(len(data)) + data
+
+
+def _pb_str(field_number: int, text: str) -> bytes:
+    return _pb_bytes(field_number, text.encode("utf-8"))
+
+
+def _pb_varint_field(field_number: int, value: int) -> bytes:
+    return _pb_tag(field_number, 0) + _pb_varint(value)
+
+
+def build_proto_android_manifest(package: str, version_code: int, version_name: str) -> bytes:
+    """Encode a valid binary aapt.pb.XmlNode AndroidManifest.xml for real bundletool."""
+    # <application android:debuggable="false" />
+    debuggable_prim = _pb_varint_field(5, 0)  # Primitive.boolean_value = false
+    debuggable_item = _pb_bytes(7, debuggable_prim)  # Item.prim
+    debuggable_attr = (
+        _pb_str(1, ANDROID_NS)
+        + _pb_str(2, "debuggable")
+        + _pb_str(3, "false")
+        + _pb_bytes(5, debuggable_item)
+    )
+    app_elem = _pb_str(3, "application") + _pb_bytes(4, debuggable_attr)
+    app_node = _pb_bytes(1, app_elem)
+
+    # <manifest xmlns:android="..." package="..." android:versionCode="..." android:versionName="...">
+    ns_decl = _pb_str(1, "android") + _pb_str(2, ANDROID_NS)
+    pkg_attr = _pb_str(2, "package") + _pb_str(3, package)
+    vc_prim = _pb_varint_field(3, version_code)  # Primitive.int_decimal_value
+    vc_item = _pb_bytes(7, vc_prim)
+    vc_attr = (
+        _pb_str(1, ANDROID_NS)
+        + _pb_str(2, "versionCode")
+        + _pb_str(3, str(version_code))
+        + _pb_bytes(5, vc_item)
+    )
+    vn_attr = _pb_str(1, ANDROID_NS) + _pb_str(2, "versionName") + _pb_str(3, version_name)
+    manifest_elem = (
+        _pb_bytes(1, ns_decl)
+        + _pb_str(3, "manifest")
+        + _pb_bytes(4, pkg_attr)
+        + _pb_bytes(4, vc_attr)
+        + _pb_bytes(4, vn_attr)
+        + _pb_bytes(5, app_node)
+    )
+    return _pb_bytes(1, manifest_elem)
+
+
+def build_proto_bundle_config(bundletool_version: str = toolchain_policy.BUNDLETOOL_VERSION) -> bytes:
+    """Encode a minimal valid android.bundle.BundleConfig protobuf."""
+    bt = _pb_str(2, bundletool_version)
+    return _pb_bytes(1, bt)
+
+
+def build_aab_bytes(package: str, version_code: int, version_name: str) -> bytes:
+    """Build a valid ZIP32 Android App Bundle fixture passing android_zip_integrity + bundletool."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        entries = (
+            ("BundleConfig.pb", build_proto_bundle_config()),
+            ("base/manifest/AndroidManifest.xml", build_proto_android_manifest(package, version_code, version_name)),
+            ("base/dex/classes.dex", b"dex\n035\x00" + b"\x00" * 32),
+            ("base/lib/arm64-v8a/libapp.so", b"\x7fELF" + b"\x00" * 28),
+        )
+        for name, content in entries:
+            info = zipfile.ZipInfo(name, date_time=(2025, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.external_attr = 0
+            zf.writestr(info, content)
+    return buf.getvalue()
+
+
+def build_project_config_and_version(
+    *, upload_cert_sha256: str | None = None
+) -> tuple[dict[str, object], bytes, bytes]:
+    """Build schema-valid mobile-release.json and release/version.properties fixtures."""
+    android_section: dict[str, object] = {
+        "enabled": True,
+        "module": ":app",
+        "variant": "release",
+        "applicationId": "com.example.winlive",
+        "identityStatus": "unverified",
+    }
+    if upload_cert_sha256 is not None:
+        android_section["uploadCertificateSha256"] = upload_cert_sha256
+    config_data: dict[str, object] = {
+        "schemaVersion": 1,
+        "version": {
+            "source": "release/version.properties",
+            "nameKey": "VERSION_NAME",
+            "buildKey": "BUILD_NUMBER",
+        },
+        "source": {"candidateBranch": "main", "productionBranch": "main"},
+        "android": android_section,
+        "ios": {"enabled": False},
+        "metadata": {"root": "release/store", "androidLocales": ["en-US"], "iosLocales": []},
+        "services": {"androidFirebase": "disabled", "iosFirebase": "disabled"},
+        "projectChecks": {"preflight": [], "androidArtifact": [], "iosArtifact": []},
+    }
+    config_raw = (json.dumps(config_data, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    version_raw = b"VERSION_NAME=1.2.3\nBUILD_NUMBER=42\n"
+    return config_data, config_raw, version_raw
+
+
+class WindowsNtfsCustodyParityTests(unittest.TestCase):
+    """Cross-platform unit tests for _windows_ntfs_custody parity and source hygiene."""
+
+    def test_fold_file_id_128_matches_rust_ntfs_private_bit_for_bit(self) -> None:
+        # Exact Rust formula: lo ^ hi.rotate_left(13); 1 if mixed == 0 and file_id != 0.
+        def rust_ref(file_id: bytes) -> int:
+            lo = int.from_bytes(file_id[:8], "little")
+            hi = int.from_bytes(file_id[8:16], "little")
+            rot = ((hi << 13) | (hi >> (64 - 13))) & 0xFFFFFFFFFFFFFFFF
+            mixed = lo ^ rot
+            return 1 if mixed == 0 else mixed
+
+        vectors = [
+            b"\x01" + b"\x00" * 15,
+            b"\x00" * 8 + b"\x01" + b"\x00" * 7,
+            bytes(range(16)),
+            b"\xff" * 16,
+            (0xDEADBEEFCAFEBABE).to_bytes(8, "little") + (0xFEDCBA9876543210).to_bytes(8, "little"),
+            # High bits in top 13 bits of hi to verify exact wrap-around rotation:
+            (0x123456789ABCDEF0).to_bytes(8, "little") + (0xFFF8000000000001).to_bytes(8, "little"),
+        ]
+        for raw in vectors:
+            with self.subTest(raw=raw.hex()):
+                self.assertEqual(win_ntfs.fold_file_id_128(raw), rust_ref(raw))
+
+        # Exact collision vector: non-zero 128-bit ID where lo == hi.rotate_left(13) -> maps to 1.
+        hi = 0x0123456789ABCDEF
+        rot_hi = ((hi << 13) | (hi >> 51)) & 0xFFFFFFFFFFFFFFFF
+        colliding = rot_hi.to_bytes(8, "little") + hi.to_bytes(8, "little")
+        self.assertEqual(win_ntfs.fold_file_id_128(colliding), 1)
+
+        # All-zero 128-bit FileId fails closed.
+        with self.assertRaises(OSError):
+            win_ntfs.fold_file_id_128(b"\x00" * 16)
+
+        # Invalid lengths fail closed.
+        for bad in (b"", b"\x01" * 15, b"\x01" * 17):
+            with self.assertRaises(ValueError):
+                win_ntfs.fold_file_id_128(bad)
+
+    def test_windows_path_and_component_validation_rejects_traversal_ads_and_reserved(self) -> None:
+        self.assertEqual(win_ntfs.validate_windows_local_path(r"C:\Users\runner\proj"), r"C:\Users\runner\proj")
+        self.assertEqual(win_ntfs.win_join_checked(r"C:\proj", "app-release.aab"), r"C:\proj\app-release.aab")
+        for bad_path in (
+            r"\\server\share\file",
+            r"\\?\C:\proj",
+            r"relative\path",
+            r"C:\proj\..\escape",
+            r"C:\proj\file:ads",
+            r"C:\proj\CON",
+            r"C:\proj\CONIN$",
+            "C:\\proj\\COM\u00b9",
+            r"C:\proj\trailing.",
+            r"C:\proj\trailing ",
+        ):
+            with self.subTest(bad_path=bad_path), self.assertRaises(OSError):
+                win_ntfs.validate_windows_local_path(bad_path)
+        for bad_comp in ("", ".", "..", "a\\b", "a/b", "a:b", "NUL", "LPT1.txt", "bad.", "bad "):
+            with self.subTest(bad_comp=bad_comp), self.assertRaises(OSError):
+                win_ntfs.validate_windows_component(bad_comp)
+
+    def test_filetime_to_unix_ns_matches_epoch(self) -> None:
+        # 1970-01-01T00:00:00Z = 116444736000000000 100-ns ticks since 1601-01-01
+        ticks = 116444736000000000 + 10_000_000  # 1 second after Unix epoch
+        low = ticks & 0xFFFFFFFF
+        high = (ticks >> 32) & 0xFFFFFFFF
+        self.assertEqual(win_ntfs.filetime_to_unix_ns(low, high), 1_000_000_000)
+
+    def test_windows_ntfs_module_source_hygiene(self) -> None:
+        source = (SRC_DIR / "mobile_release" / "_windows_ntfs_custody.py").read_text(encoding="utf-8")
+        self.assertNotIn("ctypes.windll", source)
+        self.assertNotIn("shell=True", source)
+        self.assertNotIn("cmd.exe", source.lower())
+        self.assertIn('WinDLL("kernel32", use_last_error=True)', source)
+        self.assertIn('WinDLL("advapi32", use_last_error=True)', source)
+
+    def test_generated_aab_fixture_passes_core_zip_integrity(self) -> None:
+        raw = build_aab_bytes("com.example.winlive", 42, "1.2.3")
+        stream = io.BytesIO(raw)
+        observed = android_zip_integrity.inspect_zip_integrity(
+            stream, archive_bytes=len(raw), checkpoint=lambda: None
+        )
+        names = [entry.name for entry in observed.metadata.entries]
+        android_zip.require_aab_content_names(names)
+        self.assertIn("base/lib/arm64-v8a/libapp.so", names)
+
+    def test_live_e2e_config_and_version_fixtures_pass_saved_selection_policy(self) -> None:
+        cert_sha = "a1" * 32
+        for signed, cert in ((False, None), (True, cert_sha)):
+            with self.subTest(signed=signed):
+                cfg_data, cfg_raw, ver_raw = build_project_config_and_version(upload_cert_sha256=cert)
+                expected_cfg = {"bytes": len(cfg_raw), "sha256": hashlib.sha256(cfg_raw).hexdigest()}
+                parsed_data, selected = selection_module.select_saved_android_configuration(cfg_raw, expected_cfg)
+                self.assertEqual(parsed_data["android"]["applicationId"], "com.example.winlive")
+                validation = {
+                    "mode": "upload-signature" if signed else "structure-and-version",
+                    "uploadCertificateSha256": cert,
+                }
+                self.assertIs(selection_module.bind_saved_android_validation(selected, validation), signed)
+                expected_ver = {
+                    "source": "release/version.properties",
+                    "bytes": len(ver_raw),
+                    "sha256": hashlib.sha256(ver_raw).hexdigest(),
+                    "name": "1.2.3",
+                    "build": 42,
+                }
+                bound = selection_module.bind_saved_android_version(selected, ver_raw, expected_ver)
+                self.assertEqual((bound.release.name, bound.release.build), ("1.2.3", 42))
+
+
+class WindowsSavedCommandPipeTests(unittest.TestCase):
+    """Cross-platform unit tests for Windows PeekNamedPipe control in saved-command lifecycle."""
+
+    def test_acquire_poll_request_and_output_on_win32_never_call_set_blocking_or_select(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "test win pipe")
+        inp = AndroidBuildInput(time.monotonic())
+        fake_stat = types.SimpleNamespace(st_dev=1, st_ino=2, st_mode=stat.S_IFIFO | 0o600)
+
+        with patch.object(control.sys, "platform", "win32"), \
+             patch.object(control.os, "fstat", return_value=fake_stat), \
+             patch.object(control.os, "set_blocking", side_effect=AssertionError("os.set_blocking called on win32"), create=True), \
+             patch.object(win_ntfs, "is_windows_pipe", return_value=True):
+            inp.acquire()
+            self.assertTrue(inp.acquired)
+            self.assertEqual(inp.fd, 0)
+
+        inp.bind(guard)
+
+        # 1. Zero available bytes, not broken -> non-blocking immediate return (zero os.read)
+        with patch.object(control.sys, "platform", "win32"), \
+             patch.object(control.os, "fstat", return_value=fake_stat), \
+             patch.object(control.os, "read", side_effect=AssertionError("os.read called with 0 available")), \
+             patch.object(win_ntfs, "peek_named_pipe", return_value=(0, False)):
+            inp.poll(guard)
+            self.assertEqual(inp.stop_reason, "none")
+            self.assertEqual(bytes(inp.buffer), b"")
+
+        # 2. Available bytes -> reads min(limit, available)
+        with patch.object(control.sys, "platform", "win32"), \
+             patch.object(control.os, "fstat", return_value=fake_stat), \
+             patch.object(control.os, "read", return_value=b'{"hello":1}\n') as mock_read, \
+             patch.object(win_ntfs, "peek_named_pipe", return_value=(12, False)):
+            inp.poll(guard)
+            mock_read.assert_called_once_with(0, 12)
+            self.assertEqual(bytes(inp.buffer), b'{"hello":1}\n')
+
+        # 3. Broken pipe (ERROR_BROKEN_PIPE) -> clean EOF stop without os.read
+        with patch.object(control.sys, "platform", "win32"), \
+             patch.object(control.os, "fstat", return_value=fake_stat), \
+             patch.object(control.os, "read", side_effect=AssertionError("os.read called on broken pipe")), \
+             patch.object(win_ntfs, "peek_named_pipe", return_value=(0, True)):
+            inp.poll(guard)
+            self.assertEqual(inp.stop_reason, "cancelled")
+            self.assertTrue(guard.cancelled)
+
+        # 4. _Engine._acquire_output on win32 skips os.set_blocking
+        from mobile_release._desktop_android_build_engine import _Engine as AndroidEngine
+        eng = AndroidEngine(time.monotonic())
+        with patch.object(engine_module.sys, "platform", "win32"), \
+             patch.object(engine_module.os, "fstat", return_value=fake_stat), \
+             patch.object(engine_module.os, "set_blocking", side_effect=AssertionError("os.set_blocking called"), create=True), \
+             patch.object(win_ntfs, "is_windows_pipe", return_value=True):
+            eng._acquire_output(eng.output)
+            self.assertTrue(eng.output.owned)
+            self.assertEqual(eng.output.identity, (1, 2, stat.S_IFIFO | 0o600))
+
+    def test_request_on_win32_polls_peek_named_pipe_without_select(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "test win req")
+        inp = AndroidBuildInput(time.monotonic())
+        fake_stat = types.SimpleNamespace(st_dev=1, st_ino=2, st_mode=stat.S_IFIFO | 0o600)
+        cfg_data, cfg_raw, ver_raw = build_project_config_and_version()
+        req_doc = {
+            "protocol": wire.PROTOCOL,
+            "operationId": "a" * 32,
+            "ownerGeneration": "b" * 32,
+            "context": {
+                "platform": "android",
+                "operation": "android-build-inspect",
+                "projectId": "win-live-project",
+                "draftRevision": 1,
+                "baselineGeneration": 1,
+                "savedConfig": {"bytes": len(cfg_raw), "sha256": hashlib.sha256(cfg_raw).hexdigest()},
+                "savedVersion": {
+                    "source": "release/version.properties",
+                    "bytes": len(ver_raw),
+                    "sha256": hashlib.sha256(ver_raw).hexdigest(),
+                    "name": "1.2.3",
+                    "build": 42,
+                },
+                "artifactValidation": {"mode": "structure-and-version", "uploadCertificateSha256": None},
+            },
+            "native": {
+                "profile": wire.WINDOWS_PROFILE,
+                "projectRoot": r"C:\proj",
+                "rootIdentity": {"device": "999999999999", "inode": "888888888888", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+                "cwd": r"C:\cwd",
+                "toolchain": {
+                    "schemaVersion": 1,
+                    "profile": win_tools.PROFILE,
+                    "root": r"C:\tools\win-live-v1",
+                    "rootIdentity": {"device": "999999999999", "inode": "777777777777", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+                    "inventorySha256": "e" * 64,
+                },
+            },
+        }
+        payload = json.dumps(req_doc, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
+        pending = bytearray(payload)
+        peek_calls = [0]
+
+        def fake_peek(_fd: int) -> tuple[int, bool]:
+            peek_calls[0] += 1
+            if peek_calls[0] <= 3:
+                return 0, False
+            return len(pending), False
+
+        def fake_read(_fd: int, amount: int) -> bytes:
+            take = bytes(pending[:amount])
+            del pending[:amount]
+            return take
+
+        guard.install()
+        try:
+            with patch.object(control.sys, "platform", "win32"), \
+                 patch.object(control.os, "fstat", return_value=fake_stat), \
+                 patch.object(control.os, "read", side_effect=fake_read), \
+                 patch.object(control.select, "select", side_effect=AssertionError("select.select called on win32")), \
+                 patch.object(control.time, "sleep") as slept, \
+                 patch.object(win_ntfs, "is_windows_pipe", return_value=True), \
+                 patch.object(win_ntfs, "peek_named_pipe", side_effect=fake_peek):
+                inp.acquire()
+                guard._install_android_build_source(inp)
+                guard.activate()
+                parsed = inp.request()
+                self.assertEqual(parsed.operation_id, "a" * 32)
+                self.assertEqual(parsed.native["profile"], wire.WINDOWS_PROFILE)
+                self.assertGreaterEqual(slept.call_count, 1)
+        finally:
+            if inp.acquired and not inp.close_claimed:
+                with patch.object(control.os, "fstat", return_value=fake_stat), \
+                     patch.object(control.os, "close"):
+                    inp.close()
+            guard.restore()
+
+
+class WindowsCustodyLogicTests(unittest.TestCase):
+    """Cross-platform unit tests for Windows 64-bit FileIdInfo custody in build_inputs & files."""
+
+    def test_root_identity_wire_preserves_full_64bit_volume_and_folded_inode(self) -> None:
+        vol64 = 0x9876543210ABCDEF
+        ino64 = 0xFEDCBA9876543210
+        fake_ident = (vol64, ino64, stat.S_IFDIR | 0o777, 0, 0, 0x10)
+        with patch.object(build_inputs.sys, "platform", "win32"), \
+             patch.object(win_ntfs, "stat_identity_from_fd", return_value=fake_ident):
+            result = build_inputs._root_identity_wire(7)
+        self.assertEqual(
+            result,
+            {
+                "device": str(vol64),
+                "inode": str(ino64),
+                "mode": stat.S_IFDIR | 0o777,
+                "uid": 0,
+                "gid": 0,
+            },
+        )
+        self.assertGreater(int(result["device"]), 2**32)
+        self.assertGreater(int(result["inode"]), 2**32)
+
+    def test_store_namespace_admits_canonical_windows_drive_root_and_refuses_unc(self) -> None:
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "test ns")
+        with patch.object(build_inputs.sys, "platform", "win32"):
+            ns = build_inputs._StoreNamespace(Path(r"C:\proj\app"), guard, include_store=False)
+            self.assertEqual(ns.components, (".mobile-release",))
+            for bad in (Path(r"\\server\share\app"), Path(r"relative\app")):
+                with self.subTest(bad=bad), self.assertRaises(build_inputs.BuildInputError):
+                    build_inputs._StoreNamespace(bad, guard, include_store=False)
+
+    def test_delete_record_on_win32_closes_slot_before_exact_delete_and_verifies_absence(self) -> None:
+        events: list[str] = []
+        guard = DefaultCancellation(owned_process.ProcessCleanupError, "test del")
+        guard.depth = 1
+
+        fake_slot = types.SimpleNamespace(number=42, open_state="OPEN", close_state="NOT_ATTEMPTED")
+        record = build_files._FileRecord(
+            parent=10,
+            name="temp.bin",
+            slot=fake_slot,
+            identity={"device": 0x1234567890, "inode": 0xABCDEF1234, "uid": 0, "gid": 0, "mode": 0o666, "links": 1, "size": 5, "mtime": 1, "ctime": 1},
+        )
+        files = Mock()
+        files.guard = guard
+        files._close_slot = Mock(side_effect=lambda s: events.append("close_slot"))
+
+        def fake_delete(path: str, *, expected_identity=None) -> None:
+            events.append(f"delete:{path}:{expected_identity}")
+
+        deleter = build_files._DeleteRecord(files=files, original=record, directory=False)
+        with patch.object(build_files.sys, "platform", "win32"), \
+             patch.object(build_files, "_win_child_path", return_value=r"C:\proj\.mobile-release\work\temp.bin"), \
+             patch.object(win_ntfs, "delete_file_exact", side_effect=fake_delete), \
+             patch.object(win_ntfs, "path_entry_identity", return_value=None):
+            deleter.remove()
+
+        self.assertEqual(
+            events,
+            [
+                "close_slot",
+                f"delete:C:\\proj\\.mobile-release\\work\\temp.bin:({0x1234567890}, {0xABCDEF1234})",
+            ],
+        )
+        self.assertTrue(record.deleted)
+        self.assertEqual(deleter.state, "DELETED")
+
+
+def _find_windows_jdk() -> Path:
+    """Locate a real JDK installation containing java.exe, javac.exe, jar.exe, keytool.exe, jarsigner.exe."""
+    candidates: list[Path] = []
+    for env_key in ("JAVA_HOME", "JAVA_HOME_17_X64", "JAVA_HOME_21_X64"):
+        val = os.environ.get(env_key)
+        if val:
+            candidates.append(Path(val))
+    java_in_path = shutil.which("java.exe") or shutil.which("java")
+    if java_in_path:
+        candidates.append(Path(java_in_path).resolve().parent.parent)
+    required = ("java.exe", "javac.exe", "jar.exe", "keytool.exe", "jarsigner.exe")
+    for root in candidates:
+        bin_dir = root / "bin"
+        if all((bin_dir / exe).is_file() for exe in required):
+            return root
+    raise unittest.SkipTest("Real Windows JDK with java/javac/jar/keytool/jarsigner not found")
+
+
+def _create_windows_junction(link_dir: Path, target_dir: Path) -> None:
+    """Create a real NTFS directory junction using Win32 DeviceIoControl(FSCTL_SET_REPARSE_POINT); zero cmd.exe."""
+    import ctypes
+    from ctypes import wintypes
+
+    FSCTL_SET_REPARSE_POINT = 0x000900A4
+    IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+    GENERIC_WRITE = 0x40000000
+
+    link_dir.mkdir(parents=True, exist_ok=False)
+    subst = f"\\??\\{str(target_dir)}".encode("utf-16-le")
+    print_name = str(target_dir).encode("utf-16-le")
+    # MountPointReparseBuffer layout:
+    # SubstOffset (2), SubstLen (2), PrintOffset (2), PrintLen (2), PathBuffer (subst + \0\0 + print + \0\0)
+    path_buf = subst + b"\x00\x00" + print_name + b"\x00\x00"
+    data_len = 8 + len(path_buf)
+    header = struct.pack(
+        "<IHHHHHH",
+        IO_REPARSE_TAG_MOUNT_POINT,
+        data_len,
+        0,  # Reserved
+        0,  # SubstituteNameOffset
+        len(subst),
+        len(subst) + 2,  # PrintNameOffset
+        len(print_name),
+    )
+    payload = header + path_buf
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+    ]
+    k32.DeviceIoControl.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+
+    handle = int(
+        k32.CreateFileW(
+            str(link_dir),
+            GENERIC_WRITE,
+            win_ntfs.FILE_SHARE_ALL,
+            None,
+            win_ntfs.OPEN_EXISTING,
+            win_ntfs.FILE_FLAG_BACKUP_SEMANTICS | win_ntfs.FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+        or 0
+    )
+    invalid = ctypes.c_void_p(-1).value
+    if not handle or handle == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        returned = wintypes.DWORD(0)
+        buf = ctypes.create_string_buffer(payload, len(payload))
+        ok = k32.DeviceIoControl(
+            wintypes.HANDLE(handle),
+            FSCTL_SET_REPARSE_POINT,
+            ctypes.byref(buf),
+            len(payload),
+            None,
+            0,
+            ctypes.byref(returned),
+            None,
+        )
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(handle))
+
+
+_GRADLE_MAIN_JAVA = r"""
+package org.gradle.launcher;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+public final class GradleMain {
+    private static void addStored(ZipOutputStream zos, String name, byte[] data) throws Exception {
+        ZipEntry entry = new ZipEntry(name);
+        entry.setMethod(ZipEntry.STORED);
+        entry.setSize(data.length);
+        entry.setCompressedSize(data.length);
+        CRC32 crc = new CRC32();
+        crc.update(data);
+        entry.setCrc(crc.getValue());
+        zos.putNextEntry(entry);
+        zos.write(data);
+        zos.closeEntry();
+    }
+
+    public static void main(String[] args) throws Exception {
+        // Verify Gradle NEVER receives signing passwords in env.
+        if (System.getenv("MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD") != null
+                || System.getenv("MOBILE_RELEASE_ANDROID_KEY_PASSWORD") != null) {
+            System.err.println("SECRET LEAKED INTO GRADLE ENV");
+            System.exit(99);
+        }
+        if (!"false".equals(System.getenv("MOBILE_RELEASE_REQUIRE_SIGNING"))) {
+            System.err.println("Expected MOBILE_RELEASE_REQUIRE_SIGNING=false");
+            System.exit(98);
+        }
+        String gradleHome = System.getenv("GRADLE_USER_HOME");
+        if (gradleHome != null && !gradleHome.isEmpty()) {
+            Path marker = Path.of(gradleHome, "caches", "gradle-ran.txt");
+            Files.createDirectories(marker.getParent());
+            Files.writeString(marker, "ran-direct-jvm\n", StandardCharsets.UTF_8);
+        }
+        // Emit noisy stdout to prove capture=False redirects to DEVNULL and never corrupts NDJSON!
+        System.out.println("> Task :app:bundleRelease");
+        System.out.println("BUILD SUCCESSFUL in 1s");
+
+        byte[] bundleConfig = Base64.getDecoder().decode("__BUNDLE_CONFIG_B64__");
+        byte[] manifestPb = Base64.getDecoder().decode("__MANIFEST_PB_B64__");
+        byte[] dexBytes = new byte[40];
+        byte[] dexMagic = "dex\n035\0".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(dexMagic, 0, dexBytes, 0, dexMagic.length);
+        byte[] soBytes = new byte[32];
+        soBytes[0] = 0x7f; soBytes[1] = 'E'; soBytes[2] = 'L'; soBytes[3] = 'F';
+
+        Path outDir = Path.of("app", "build", "outputs", "bundle", "release");
+        Files.createDirectories(outDir);
+        Path aabPath = outDir.resolve("app-release.aab");
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(aabPath.toFile()))) {
+            addStored(zos, "BundleConfig.pb", bundleConfig);
+            addStored(zos, "base/manifest/AndroidManifest.xml", manifestPb);
+            addStored(zos, "base/dex/classes.dex", dexBytes);
+            addStored(zos, "base/lib/arm64-v8a/libapp.so", soBytes);
+        }
+    }
+}
+"""
+
+_MINI_BUNDLETOOL_JAVA = r"""
+import java.io.InputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+public final class MiniBundletool {
+    public static void main(String[] args) throws Exception {
+        String bundle = null;
+        for (String arg : args) {
+            if (arg.startsWith("--bundle=")) {
+                bundle = arg.substring("--bundle=".length());
+            }
+        }
+        if (bundle == null) {
+            System.exit(2);
+        }
+        try (ZipFile zf = new ZipFile(bundle)) {
+            ZipEntry entry = zf.getEntry("base/manifest/AndroidManifest.xml");
+            if (entry == null) {
+                System.exit(3);
+            }
+            try (InputStream is = zf.getInputStream(entry)) {
+                byte[] raw = is.readAllBytes();
+                if (raw.length == 0) {
+                    System.exit(4);
+                }
+            }
+        }
+        System.out.println(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            + "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" "
+            + "package=\"com.example.winlive\" android:versionCode=\"42\" android:versionName=\"1.2.3\">"
+            + "<application android:debuggable=\"false\"/></manifest>"
+        );
+    }
+}
+"""
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows live E2E")
+class WindowsLiveAndroidBuildAndSignE2ETests(unittest.TestCase):
+    """LIVE Windows end-to-end local Android build & upload-key signing through android_build_bootstrap.py."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.jdk_root = _find_windows_jdk()
+        cls.temp_dir_obj = tempfile.TemporaryDirectory(prefix="mrk-win-live-e2e-")
+        cls.base = Path(cls.temp_dir_obj.name)
+        cls.neutral_cwd = cls.base / "neutral-cwd"
+        cls.neutral_cwd.mkdir()
+
+        # Acquire real pinned bundletool.jar if available (env or GitHub), else compile offline fallback.
+        cls.bundletool_jar, cls.bundletool_sha256, cls.using_real_bundletool = cls._prepare_bundletool()
+        if cls.using_real_bundletool:
+            cls.core_src_dir = SRC_DIR
+        else:
+            cls.core_src_dir = cls.base / "core-src"
+            shutil.copytree(SRC_DIR / "mobile_release", cls.core_src_dir / "mobile_release")
+            tp = cls.core_src_dir / "mobile_release" / "toolchain_policy.py"
+            text = tp.read_text(encoding="utf-8")
+            text = text.replace(toolchain_policy.BUNDLETOOL_SHA256, cls.bundletool_sha256)
+            tp.write_text(text, encoding="utf-8")
+
+        # Build a real pinned Windows toolchain directory with copied JDK + compiled GradleMain JAR.
+        cls.toolchain_root = cls.base / "toolchain" / "win-live-v1"
+        cls.toolchain_manifest_sha256 = cls._build_toolchain(cls.toolchain_root)
+
+        # Generate a real PKCS#12 upload keystore via real keytool.exe.
+        cls.store_password = "WinLiveStoreSecret!987654321"
+        cls.key_password = "WinLiveKeySecret!123456789"
+        cls.key_alias = "win-live-upload"
+        cls.keystore_path = cls.base / "upload-keystore.p12"
+        cls.upload_cert_sha256 = cls._generate_upload_keystore()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if hasattr(cls, "temp_dir_obj"):
+            cls.temp_dir_obj.cleanup()
+
+    @classmethod
+    def _prepare_bundletool(cls) -> tuple[Path, str, bool]:
+        env_jar = os.environ.get("MOBILE_RELEASE_BUNDLETOOL_JAR")
+        if env_jar and Path(env_jar).is_file():
+            raw = Path(env_jar).read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if digest == toolchain_policy.BUNDLETOOL_SHA256:
+                return Path(env_jar), digest, True
+
+        downloaded = cls.base / "bundletool-all-1.18.3.jar"
+        url = (
+            f"https://github.com/google/bundletool/releases/download/"
+            f"{toolchain_policy.BUNDLETOOL_VERSION}/bundletool-all-{toolchain_policy.BUNDLETOOL_VERSION}.jar"
+        )
+        try:
+            with urllib.request.urlopen(url, timeout=45) as resp:
+                data = resp.read(toolchain_policy.BUNDLETOOL_MAX_BYTES + 1)
+            if len(data) <= toolchain_policy.BUNDLETOOL_MAX_BYTES:
+                digest = hashlib.sha256(data).hexdigest()
+                if digest == toolchain_policy.BUNDLETOOL_SHA256:
+                    downloaded.write_bytes(data)
+                    return downloaded, digest, True
+        except Exception:
+            pass
+
+        # Offline fallback: compile a real tiny Java bundletool.jar with javac.exe + jar.exe.
+        bt_build = cls.base / "mini-bt-build"
+        bt_build.mkdir()
+        (bt_build / "MiniBundletool.java").write_text(_MINI_BUNDLETOOL_JAVA, encoding="utf-8")
+        subprocess.run(
+            [str(cls.jdk_root / "bin" / "javac.exe"), str(bt_build / "MiniBundletool.java")],
+            check=True,
+            cwd=str(bt_build),
+        )
+        jar_out = cls.base / "mini-bundletool.jar"
+        subprocess.run(
+            [
+                str(cls.jdk_root / "bin" / "jar.exe"),
+                "cfe",
+                str(jar_out),
+                "MiniBundletool",
+                "-C",
+                str(bt_build),
+                "MiniBundletool.class",
+            ],
+            check=True,
+        )
+        digest = hashlib.sha256(jar_out.read_bytes()).hexdigest()
+        return jar_out, digest, False
+
+    @classmethod
+    def _compile_gradle_launcher_jar(cls, output_jar: Path) -> None:
+        import base64
+
+        build_dir = cls.base / "gradle-main-build"
+        if build_dir.exists():
+            shutil.rmtree(build_dir)
+        pkg_dir = build_dir / "org" / "gradle" / "launcher"
+        pkg_dir.mkdir(parents=True)
+        bundle_cfg_b64 = base64.b64encode(build_proto_bundle_config()).decode("ascii")
+        manifest_pb_b64 = base64.b64encode(
+            build_proto_android_manifest("com.example.winlive", 42, "1.2.3")
+        ).decode("ascii")
+        java_src = (
+            _GRADLE_MAIN_JAVA
+            .replace("__BUNDLE_CONFIG_B64__", bundle_cfg_b64)
+            .replace("__MANIFEST_PB_B64__", manifest_pb_b64)
+        )
+        java_file = pkg_dir / "GradleMain.java"
+        java_file.write_text(java_src, encoding="utf-8")
+        subprocess.run(
+            [str(cls.jdk_root / "bin" / "javac.exe"), str(java_file)],
+            check=True,
+            cwd=str(build_dir),
+        )
+        output_jar.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                str(cls.jdk_root / "bin" / "jar.exe"),
+                "cf",
+                str(output_jar),
+                "-C",
+                str(build_dir),
+                "org",
+            ],
+            check=True,
+        )
+
+    @classmethod
+    def _build_toolchain(cls, root: Path) -> str:
+        root.mkdir(parents=True, exist_ok=True)
+        # Copy required runtime subdirectories of the real JDK (skip huge jmods/demo/src.zip).
+        jdk_dst = root / "jdk"
+        jdk_dst.mkdir()
+        for sub in ("bin", "conf", "lib", "legal"):
+            src_sub = cls.jdk_root / sub
+            if src_sub.is_dir():
+                shutil.copytree(src_sub, jdk_dst / sub, symlinks=False)
+        release_file = cls.jdk_root / "release"
+        if release_file.is_file():
+            shutil.copy2(release_file, jdk_dst / "release")
+
+        # Real compiled org.gradle.launcher.GradleMain JAR.
+        launcher_rel = "gradle/lib/gradle-launcher-8.10.2.jar"
+        cls._compile_gradle_launcher_jar(root / Path(launcher_rel))
+
+        # Pinned aapt2.exe placeholder (non-empty) & sdk license file.
+        aapt2_path = root / Path(win_tools.AAPT2_PATH)
+        aapt2_path.parent.mkdir(parents=True, exist_ok=True)
+        aapt2_path.write_bytes(b"MZ" + b"\x00" * 62)
+
+        sdk_lic = root / "sdk" / "licenses" / "android-sdk-license"
+        sdk_lic.parent.mkdir(parents=True, exist_ok=True)
+        sdk_lic.write_text("24333f8a63b6825ea9c5514f83c2829b004d1fee\n", encoding="utf-8")
+
+        bt_dst = root / "bundletool" / "bundletool.jar"
+        bt_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cls.bundletool_jar, bt_dst)
+
+        files_entries: list[dict[str, object]] = []
+        for dirpath, _, filenames in os.walk(root):
+            for fname in filenames:
+                full = Path(dirpath) / fname
+                rel = full.relative_to(root).as_posix()
+                if rel == common_tools.MANIFEST_NAME:
+                    continue
+                data = full.read_bytes()
+                is_exec = rel.lower().endswith(".exe") or rel.lower().endswith(".dll")
+                files_entries.append({
+                    "path": rel,
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "mode": 0o555 if is_exec else 0o444,
+                })
+        files_entries.sort(key=lambda item: str(item["path"]))
+
+        manifest_doc = {
+            "schemaVersion": 1,
+            "profile": win_tools.PROFILE,
+            "target": win_tools.TARGET,
+            "instance": root.name,
+            "launchContract": win_tools.LAUNCH_CONTRACT,
+            "versions": {
+                "jdkVendor": "temurin",
+                "jdkVersion": "17.0.12",
+                "gradleVersion": "8.10.2",
+                "agpVersion": "8.7.2",
+                "sdkPlatform": "android-35",
+                "sdkPlatformRevision": "1",
+                "sdkBuildToolsVersion": "35.0.0",
+            },
+            "gradleDistribution": {
+                "url": "https://services.gradle.org/distributions/gradle-8.10.2-bin.zip",
+                "sha256": "b" * 64,
+            },
+            "bundletool": {
+                "version": toolchain_policy.BUNDLETOOL_VERSION,
+                "sha256": cls.bundletool_sha256,
+            },
+            "roles": {
+                **win_tools.TOOL_ROLES_FIXED,
+                "gradle": launcher_rel,
+            },
+            "files": files_entries,
+        }
+        raw_manifest = json.dumps(
+            manifest_doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        ).encode("ascii")
+        (root / common_tools.MANIFEST_NAME).write_bytes(raw_manifest)
+        return hashlib.sha256(raw_manifest).hexdigest()
+
+    @classmethod
+    def _generate_upload_keystore(cls) -> str:
+        keytool = str(cls.jdk_root / "bin" / "keytool.exe")
+        env = os.environ.copy()
+        env["MRK_TEST_STOREPASS"] = cls.store_password
+        env["MRK_TEST_KEYPASS"] = cls.key_password
+        subprocess.run(
+            [
+                keytool,
+                "-genkeypair",
+                "-v",
+                "-keystore",
+                str(cls.keystore_path),
+                "-storetype",
+                "PKCS12",
+                "-alias",
+                cls.key_alias,
+                "-keyalg",
+                "RSA",
+                "-keysize",
+                "2048",
+                "-validity",
+                "365",
+                "-dname",
+                "CN=WinLiveTest, OU=Eng, O=MobileReleaseKit, L=Seattle, ST=WA, C=US",
+                "-storepass:env",
+                "MRK_TEST_STOREPASS",
+                "-keypass:env",
+                "MRK_TEST_KEYPASS",
+            ],
+            check=True,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        listed = subprocess.run(
+            [
+                keytool,
+                "-list",
+                "-v",
+                "-keystore",
+                str(cls.keystore_path),
+                "-alias",
+                cls.key_alias,
+                "-storepass:env",
+                "MRK_TEST_STOREPASS",
+            ],
+            check=True,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        match = re.search(r"SHA256:\s*([0-9A-Fa-f:]{64,95})", listed.stdout)
+        if not match:
+            raise AssertionError(f"Could not extract SHA256 from keytool output: {listed.stdout}")
+        return match.group(1).replace(":", "").lower()
+
+    def _dir_root_identity(self, path: Path) -> dict[str, object]:
+        ident = win_ntfs.stat_path_nofollow_identity(str(path), directory=True, stable_contents=False)
+        return {
+            "device": str(ident[0]),
+            "inode": str(ident[1]),
+            "mode": ident[2],
+            "uid": 0,
+            "gid": 0,
+        }
+
+    def _create_project(self, name: str, *, include_upload_cert: bool) -> tuple[Path, bytes, bytes, dict]:
+        project = self.base / name
+        project.mkdir(parents=True)
+        (project / ".gitignore").write_text(".mobile-release/\n", encoding="utf-8")
+        (project / "release").mkdir()
+        (project / "gradle" / "wrapper").mkdir(parents=True)
+        (project / "app").mkdir()
+
+        config_data, config_raw, version_raw = build_project_config_and_version(
+            upload_cert_sha256=self.upload_cert_sha256 if include_upload_cert else None
+        )
+        (project / "release" / "mobile-release.json").write_bytes(config_raw)
+        (project / "release" / "version.properties").write_bytes(version_raw)
+
+        wrapper_text = (
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.10.2-bin.zip\r\n"
+            f"distributionSha256Sum={'b' * 64}\r\n"
+        )
+        (project / "gradle" / "wrapper" / "gradle-wrapper.properties").write_text(wrapper_text, encoding="ascii")
+        return project, config_raw, version_raw, config_data
+
+    def _build_request(
+        self,
+        project: Path,
+        config_raw: bytes,
+        version_raw: bytes,
+        config_data: dict,
+        *,
+        operation_id: str,
+        signed: bool,
+        toolchain_root: Path | None = None,
+        toolchain_sha: str | None = None,
+    ) -> dict:
+        tc_root = self.toolchain_root if toolchain_root is None else toolchain_root
+        tc_sha = self.toolchain_manifest_sha256 if toolchain_sha is None else toolchain_sha
+        context: dict[str, object] = {
+            "platform": "android",
+            "operation": "android-build-sign" if signed else "android-build-inspect",
+            "projectId": "win-live-project",
+            "draftRevision": 1,
+            "baselineGeneration": 1,
+            "savedConfig": {"bytes": len(config_raw), "sha256": hashlib.sha256(config_raw).hexdigest()},
+            "savedVersion": {
+                "source": "release/version.properties",
+                "bytes": len(version_raw),
+                "sha256": hashlib.sha256(version_raw).hexdigest(),
+                "name": "1.2.3",
+                "build": 42,
+            },
+            "artifactValidation": {
+                "mode": "upload-signature" if signed else "structure-and-version",
+                "uploadCertificateSha256": self.upload_cert_sha256 if signed else None,
+            },
+        }
+        if signed:
+            context["signing"] = {
+                "mode": "local-upload-key",
+                "assignments": [
+                    {
+                        "kind": "android-keystore",
+                        "recordId": "1" * 32,
+                        "recordRevision": 1,
+                        "contextRevision": 1,
+                    }
+                ],
+            }
+
+        native: dict[str, object] = {
+            "profile": wire.WINDOWS_PROFILE,
+            "projectRoot": str(project),
+            "rootIdentity": self._dir_root_identity(project),
+            "cwd": str(self.neutral_cwd),
+            "toolchain": {
+                "schemaVersion": 1,
+                "profile": win_tools.PROFILE,
+                "root": str(tc_root),
+                "rootIdentity": self._dir_root_identity(tc_root),
+                "inventorySha256": tc_sha,
+            },
+        }
+        if signed:
+            canonical = json.dumps(
+                config_data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+            native["signingContext"] = {
+                "bytes": len(canonical),
+                "sha256": hashlib.sha256(canonical).hexdigest(),
+            }
+        return {
+            "protocol": wire.PROTOCOL,
+            "operationId": operation_id,
+            "ownerGeneration": "f" * 32,
+            "context": context,
+            "native": native,
+        }
+
+    def _material_frame(self) -> bytes:
+        keystore_bytes = self.keystore_path.read_bytes()
+        parts = (
+            ("android-keystore", keystore_bytes),
+            ("store-password", self.store_password.encode("utf-8")),
+            ("key-alias", self.key_alias.encode("utf-8")),
+            ("key-password", self.key_password.encode("utf-8")),
+        )
+        header = json.dumps(
+            {
+                "schemaVersion": 1,
+                "files": [{"role": role, "bytes": len(data)} for role, data in parts],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("ascii") + b"\n"
+        return signing_material.PREFIX + header + b"".join(data for _, data in parts) + signing_material.SUFFIX
+
+    def _run_bootstrap(self, request_doc: dict, *, material: bytes | None = None) -> tuple[int, list[dict], bytes, bytes]:
+        request_line = json.dumps(
+            request_doc, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+        ).encode("ascii") + b"\n"
+
+        env = {
+            "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows"),
+            "WINDIR": os.environ.get("WINDIR", r"C:\Windows"),
+            "TEMP": str(self.base),
+            "TMP": str(self.base),
+        }
+        proc = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-B", str(BOOTSTRAP_PATH), str(self.core_src_dir)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(self.neutral_cwd),
+            env=env,
+        )
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        stderr_chunks: list[bytes] = []
+
+        def drain_stderr() -> None:
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                stderr_chunks.append(chunk)
+
+        err_thread = threading.Thread(target=drain_stderr, daemon=True)
+        err_thread.start()
+
+        frames: list[dict] = []
+        raw_stdout_lines: list[bytes] = []
+        try:
+            # Write request (+ private material for signed builds) and KEEP STDIN OPEN
+            # until the terminal frame arrives (closing stdin early signals STOP/EOF!).
+            proc.stdin.write(request_line)
+            if material is not None:
+                proc.stdin.write(material)
+            proc.stdin.flush()
+
+            while True:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                raw_stdout_lines.append(line)
+                frame = json.loads(line.decode("utf-8"))
+                frames.append(frame)
+                if frame.get("kind") == "terminal":
+                    break
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            exit_code = proc.wait(timeout=60)
+            err_thread.join(timeout=10)
+            try:
+                proc.stdout.close()
+                proc.stderr.close()
+            except OSError:
+                pass
+
+        return exit_code, frames, b"".join(raw_stdout_lines), b"".join(stderr_chunks)
+
+    def test_a_live_unsigned_android_build_completes_over_windows_pipes(self) -> None:
+        op_id = "11" * 16
+        project, cfg_raw, ver_raw, cfg_data = self._create_project("proj-unsigned", include_upload_cert=False)
+        req_doc = self._build_request(project, cfg_raw, ver_raw, cfg_data, operation_id=op_id, signed=False)
+        parsed = wire.parse_request(
+            json.dumps(req_doc, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
+        )
+
+        code, frames, raw_out, raw_err = self._run_bootstrap(req_doc)
+        self.assertEqual(code, 0, f"stderr={raw_err!r}, frames={frames!r}")
+        self.assertEqual(raw_err, b"")
+        self.assertGreaterEqual(len(frames), 2)
+        self.assertEqual(frames[0]["kind"], "accepted")
+        self.assertEqual(frames[-1]["kind"], "terminal")
+        for seq, frame in enumerate(frames):
+            self.assertEqual(frame["protocol"], wire.PROTOCOL)
+            self.assertEqual(frame["operationId"], op_id)
+            self.assertEqual(frame["sequence"], seq)
+
+        terminal = frames[-1]["payload"]
+        wire.validate_terminal(terminal, parsed)
+        self.assertEqual(terminal["outcome"], "complete")
+        self.assertEqual(terminal["reason"], "none")
+        self.assertEqual(terminal["disposition"], {"work": "removed", "artifacts": "retained-local-result"})
+        self.assertTrue(terminal["lifetime"]["complete"])
+        self.assertFalse(terminal["lifetime"]["fatal"])
+        self.assertTrue(terminal["lifetime"]["contained"])
+
+        op_root = project / ".mobile-release" / "desktop-android-build" / op_id
+        self.assertFalse((op_root / "work").exists())
+        aab = op_root / "artifacts" / "app-release.aab"
+        self.assertTrue(aab.is_file())
+        self.assertEqual(terminal["result"]["artifacts"][0]["sha256"], hashlib.sha256(aab.read_bytes()).hexdigest())
+        self.assertEqual(terminal["result"]["artifacts"][0]["architectures"], ["arm64-v8a"])
+
+    def test_b_and_c_live_signed_android_build_verifies_signature_and_leaks_zero_secrets(self) -> None:
+        op_id = "22" * 16
+        project, cfg_raw, ver_raw, cfg_data = self._create_project("proj-signed", include_upload_cert=True)
+        req_doc = self._build_request(project, cfg_raw, ver_raw, cfg_data, operation_id=op_id, signed=True)
+        parsed = wire.parse_request(
+            json.dumps(req_doc, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
+        )
+
+        code, frames, raw_out, raw_err = self._run_bootstrap(req_doc, material=self._material_frame())
+        self.assertEqual(code, 0, f"stderr={raw_err!r}, frames={frames!r}")
+        self.assertEqual(raw_err, b"")
+        self.assertEqual(frames[0]["kind"], "accepted")
+        self.assertEqual(frames[-1]["kind"], "terminal")
+        stages_seen = [f["payload"]["stage"] for f in frames if f["kind"] == "progress"]
+        self.assertEqual(stages_seen, list(wire.SIGNED_STAGES))
+
+        terminal = frames[-1]["payload"]
+        wire.validate_terminal(terminal, parsed)
+        self.assertEqual(terminal["outcome"], "complete")
+        self.assertEqual(terminal["reason"], "none")
+        self.assertEqual(terminal["disposition"], {"work": "removed", "artifacts": "retained-local-result"})
+        self.assertTrue(terminal["lifetime"]["buildInputsClosed"])
+        self.assertTrue(terminal["lifetime"]["materialRetired"])
+        self.assertEqual(terminal["result"]["assurances"]["signature"], "passed")
+        self.assertEqual(terminal["result"]["assurances"]["signer"], "matches-saved-upload-certificate")
+        self.assertEqual(terminal["result"]["assurances"]["toolkitSigning"], "local-upload-key-verified")
+
+        # Independent jarsigner.exe -verify -strict and keytool.exe -printcert -jarfile checks!
+        op_root = project / ".mobile-release" / "desktop-android-build" / op_id
+        aab = op_root / "artifacts" / "app-release.aab"
+        self.assertTrue(aab.is_file())
+        self.assertFalse((op_root / "work").exists())
+        self.assertFalse((project / ".mobile-release" / "build-inputs").exists())
+
+        aab_handle = win_ntfs.open_handle_nofollow(
+            str(aab), directory=False, read=True, write=False, create_new=False
+        )
+        try:
+            self.assertTrue(win_ntfs.verify_owner_only_dacl(aab_handle))
+        finally:
+            win_ntfs.close_handle(aab_handle)
+
+        verify_res = subprocess.run(
+            [str(self.jdk_root / "bin" / "jarsigner.exe"), "-verify", "-strict", str(aab)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertIn(verify_res.returncode, {0, 4}, verify_res.stdout + verify_res.stderr)
+        self.assertRegex(verify_res.stdout + verify_res.stderr, r"(?i)\bjar verified")
+
+        cert_res = subprocess.run(
+            [str(self.jdk_root / "bin" / "keytool.exe"), "-printcert", "-jarfile", str(aab)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        match = re.search(r"SHA256:\s*([0-9A-Fa-f:]{64,95})", cert_res.stdout)
+        self.assertIsNotNone(match, cert_res.stdout)
+        assert match is not None
+        self.assertEqual(match.group(1).replace(":", "").lower(), self.upload_cert_sha256)
+
+        # Zero secret passwords anywhere in stdout, stderr, or retained .mobile-release tree.
+        for secret in (self.store_password.encode("utf-8"), self.key_password.encode("utf-8")):
+            self.assertNotIn(secret, raw_out)
+            self.assertNotIn(secret, raw_err)
+            for dirpath, _, filenames in os.walk(project / ".mobile-release"):
+                for fname in filenames:
+                    self.assertNotIn(secret, (Path(dirpath) / fname).read_bytes())
+
+    def test_d_concurrent_lockfileex_project_conflict_fails_closed(self) -> None:
+        op_id = "33" * 16
+        project, cfg_raw, ver_raw, cfg_data = self._create_project("proj-locked", include_upload_cert=False)
+        req_doc = self._build_request(project, cfg_raw, ver_raw, cfg_data, operation_id=op_id, signed=False)
+
+        # Hold the real Win32 LockFileEx project lock in-process while spawning a concurrent worker!
+        with patch.dict(os.environ, {"TEMP": str(self.base), "TMP": str(self.base)}):
+            with build_inputs.invocation_custody(project, mode="build") as inv:
+                with inv.project(signing_lease=None):
+                    code, frames, _, raw_err = self._run_bootstrap(req_doc)
+
+        self.assertEqual(code, 0, f"stderr={raw_err!r}, frames={frames!r}")
+        self.assertEqual(frames[-1]["kind"], "terminal")
+        terminal = frames[-1]["payload"]
+        self.assertEqual(terminal["outcome"], "refused")
+        self.assertEqual(terminal["reason"], "project-admission-refused")
+        self.assertEqual(terminal["activity"]["command"]["outcome"], "not-dispatched")
+        self.assertEqual(terminal["lifetime"]["commands"], 0)
+        self.assertTrue(terminal["lifetime"]["complete"])
+        self.assertFalse(terminal["lifetime"]["fatal"])
+
+    def test_e_reparse_point_junction_in_toolchain_and_custody_fails_closed(self) -> None:
+        # 1. Direct NTFS custody refuses a real directory junction inside a private work dir.
+        real_target = self.base / "junction-target"
+        real_target.mkdir()
+        (real_target / "secret.txt").write_text("do-not-follow", encoding="utf-8")
+        priv_work = self.base / "private-work-reparse"
+        win_ntfs.create_private_dir(str(priv_work))
+        junction_path = priv_work / "injected-junction"
+        _create_windows_junction(junction_path, real_target)
+        try:
+            with self.assertRaises(PermissionError):
+                win_ntfs.open_handle_nofollow(
+                    str(junction_path), directory=True, read=True, write=False, create_new=False
+                )
+            with self.assertRaises(PermissionError):
+                win_ntfs.stat_path_nofollow_identity(str(junction_path), directory=True)
+            with self.assertRaises(PermissionError):
+                win_ntfs.path_entry_identity(str(junction_path))
+            # Verify target contents remain completely untouched.
+            self.assertEqual((real_target / "secret.txt").read_text(encoding="utf-8"), "do-not-follow")
+        finally:
+            os.rmdir(junction_path)
+            os.rmdir(priv_work)
+
+        # 2. Toolchain with an NTFS junction as its root fails closed before Gradle dispatch.
+        tc_junction = self.base / "toolchain-junction"
+        _create_windows_junction(tc_junction, self.toolchain_root)
+        try:
+            op_id = "44" * 16
+            project, cfg_raw, ver_raw, cfg_data = self._create_project("proj-reparse", include_upload_cert=False)
+            # Supply real toolchain_root identity so the failure is specifically the reparse-point check!
+            req_doc = self._build_request(
+                project, cfg_raw, ver_raw, cfg_data,
+                operation_id=op_id, signed=False,
+                toolchain_root=self.toolchain_root,
+                toolchain_sha=self.toolchain_manifest_sha256,
+            )
+            req_doc["native"]["toolchain"]["root"] = str(tc_junction)
+            code, frames, _, raw_err = self._run_bootstrap(req_doc)
+            self.assertEqual(code, 0, f"stderr={raw_err!r}, frames={frames!r}")
+            self.assertEqual(frames[-1]["kind"], "terminal")
+            terminal = frames[-1]["payload"]
+            self.assertEqual(terminal["outcome"], "refused")
+            self.assertIn(terminal["reason"], {"toolchain-unavailable", "toolchain-mismatch"})
+            self.assertEqual(terminal["activity"]["command"]["outcome"], "not-dispatched")
+            self.assertEqual(terminal["lifetime"]["commands"], 0)
+        finally:
+            os.rmdir(tc_junction)
+
+
+if __name__ == "__main__":
+    unittest.main()
