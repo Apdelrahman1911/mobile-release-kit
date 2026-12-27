@@ -828,7 +828,6 @@ mod tests {
             fresh: true,
         }
     }
-    // A live identity lease requires a POSIX project registration.
     #[cfg(unix)]
     fn ready() -> (Inbox, Arc<()>) {
         let document = Arc::new(());
@@ -838,14 +837,21 @@ mod tests {
     }
     #[cfg(windows)]
     #[test]
-    fn windows_paths_cannot_create_a_native_identity_lease() {
+    fn windows_identity_lease_accepts_canonical_drive_root_and_refuses_unsafe_shapes() {
         let document = Arc::new(());
         let inbox = Inbox::new(id(1));
         for (root, absolute) in [
-            (r"C:\inert\identity-fixture", true),
             (r"\\server\share\identity-fixture", true),
+            (r"\\.\C:\inert\identity-fixture", true),
             (r"\\?\C:\inert\identity-fixture", true),
+            (r"C:inert\identity-fixture", false),
             ("/inert/identity-fixture", false),
+            (r"C:\inert\..\escape", true),
+            (r"C:\inert\\double", true),
+            (r"C:\inert/\mixed", true),
+            (r"C:\inert\/mixed", true),
+            (r"C:\inert\ads:stream", true),
+            ("C:\\inert\\bad\x07ctrl", true),
         ] {
             let scope = scope(&document, root);
             assert_eq!(scope.root.is_absolute(), absolute, "{root}");
@@ -860,6 +866,10 @@ mod tests {
             inbox.submit(origin(30), input(4), &point()).err(),
             Some(Error::AccessDenied)
         );
+        let valid_scope = scope(&document, r"C:\inert\identity-fixture");
+        assert!(valid_scope.root.is_absolute());
+        inbox.allow(valid_scope).unwrap();
+        assert!(inbox.gui_status().unwrap().lease.enabled);
     }
     #[cfg(unix)]
     #[test]
