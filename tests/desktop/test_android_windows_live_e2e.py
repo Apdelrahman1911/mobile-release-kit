@@ -1879,27 +1879,28 @@ aUBMkYtWjTKzjA4pT21NPKLG
         self.assertTrue(methods["metadata.text.observe"])
         self.assertTrue(methods["release.version.observe"])
 
-        proj = self._temp_root / "proj-observe"
-        (proj / "release" / "metadata" / "android" / "en-US").mkdir(parents=True)
-        cfg_data, cfg_raw, ver_raw = build_project_config_and_version()
-        cfg_data["metadata"] = {"root": "release/metadata", "androidLocales": ["en-US"], "iosLocales": []}
-        cfg_bytes = json.dumps(cfg_data, indent=2).encode("utf-8")
-        (proj / "release" / "mobile-release.json").write_bytes(cfg_bytes)
-        (proj / "release" / "version.properties").write_bytes(ver_raw)
-        (proj / "release" / "metadata" / "android" / "en-US" / "title.txt").write_bytes(b"Live Windows Title")
+        with tempfile.TemporaryDirectory(prefix="mrk-win-observe-", ignore_cleanup_errors=True) as tmpdir:
+            proj = Path(tmpdir).resolve(strict=True) / "proj-observe"
+            (proj / "release" / "metadata" / "android" / "en-US").mkdir(parents=True)
+            cfg_data, cfg_raw, ver_raw = build_project_config_and_version()
+            cfg_data["metadata"] = {"root": "release/metadata", "androidLocales": ["en-US"], "iosLocales": []}
+            cfg_bytes = json.dumps(cfg_data, indent=2).encode("utf-8")
+            (proj / "release" / "mobile-release.json").write_bytes(cfg_bytes)
+            (proj / "release" / "version.properties").write_bytes(ver_raw)
+            (proj / "release" / "metadata" / "android" / "en-US" / "title.txt").write_bytes(b"Live Windows Title")
 
-        meta = api.execute("metadata.text.observe", {
-            "root": str(proj), "platform": "android", "locale": "en-US",
-        })
-        by_id = {row["id"]: row for row in meta["fields"]}
-        self.assertEqual(by_id["title.txt"]["state"], "present")
-        self.assertEqual(by_id["title.txt"]["text"], "Live Windows Title")
-        self.assertEqual(by_id["short_description.txt"]["state"], "absent")
+            meta = api.execute("metadata.text.observe", {
+                "root": str(proj), "platform": "android", "locale": "en-US",
+            })
+            by_id = {row["id"]: row for row in meta["fields"]}
+            self.assertEqual(by_id["title.txt"]["state"], "present")
+            self.assertEqual(by_id["title.txt"]["text"], "Live Windows Title")
+            self.assertEqual(by_id["short_description.txt"]["state"], "absent")
 
-        ver = api.execute("release.version.observe", {"root": str(proj)})
-        self.assertEqual(ver["version"], {"name": "1.2.3", "build": 42})
-        self.assertEqual(ver["savedConfig"]["bytes"], len(cfg_bytes))
-        self.assertEqual(ver["savedVersion"]["bytes"], len(ver_raw))
+            ver = api.execute("release.version.observe", {"root": str(proj)})
+            self.assertEqual(ver["version"], {"name": "1.2.3", "build": 42})
+            self.assertEqual(ver["savedConfig"]["bytes"], len(cfg_bytes))
+            self.assertEqual(ver["savedVersion"]["bytes"], len(ver_raw))
 
 
 if __name__ == "__main__":
