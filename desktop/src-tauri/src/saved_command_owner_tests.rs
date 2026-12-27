@@ -199,6 +199,7 @@ fn document_prepared_saved_domains_exclude_peers_and_retire_before_configuration
         assert_eq!(original.inner.qualified(None),
             (domain == SavedCommandDomain::OfflinePreflight && cfg!(feature = "custom-protocol")
                 && original.inner.runtime.offline_preflight_installed_profile_available())
+            || (domain == SavedCommandDomain::ProjectRecovery && original.inner.recovery_installed_selected())
             || (domain == SavedCommandDomain::ArtifactInspection && original.inner.artifact_installed_selected()));
         assert_eq!(document.offline_preflight_status().unwrap().availability, wire::Availability::Busy);
         assert_eq!(document.android_build_status().unwrap().availability, android_wire::Availability::Busy);
@@ -251,6 +252,7 @@ fn document_active_saved_domains_stop_before_writes_and_unknown_retains_status_a
         assert_eq!(application.inner.qualified(None),
             (domain == SavedCommandDomain::OfflinePreflight && cfg!(feature = "custom-protocol")
                 && application.inner.runtime.offline_preflight_installed_profile_available())
+            || (domain == SavedCommandDomain::ProjectRecovery && application.inner.recovery_installed_selected())
             || (domain == SavedCommandDomain::ArtifactInspection && application.inner.artifact_installed_selected()));
         // Real mutex contention keeps reconciliation observation-only while
         // exercising Active. There is NO synthetic JoinHandle/return receipt.
@@ -433,7 +435,7 @@ fn typed_consent_cannot_cross_domains_and_android_burns_before_any_custody() {
 #[test]
 fn recovery_uses_its_own_closed_domain_and_one_use_intent_without_opening_a_runtime() {
     let owner = application(SavedCommandDomain::ProjectRecovery);
-    assert_eq!(owner.inner.qualified(None), cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))
+    assert_eq!(owner.inner.qualified(None), cfg!(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))
         && owner.inner.recovery_installed_selected());
     assert_eq!(owner.inner.recovery_installed_selected(), cfg!(feature = "custom-protocol")
         && owner.inner.runtime.project_recovery_installed_profile_available());
@@ -941,7 +943,7 @@ async fn late_positive_memory_returns_cannot_retire_unknown_and_original_cutoff_
         let selected = match domain { SavedCommandDomain::GenerateUploadKey | SavedCommandDomain::AppleProvisioning | SavedCommandDomain::ToolAcquisition | SavedCommandDomain::LocalReleaseHistory | SavedCommandDomain::LocalStoreExecute | SavedCommandDomain::LocalStorePrepare | SavedCommandDomain::LocalStoreReconcile => panic!("local history, preparation and tool acquisition have their own closed consent fixtures"),
             SavedCommandDomain::OfflinePreflight => application.inner.offline_installed_selected(),
             SavedCommandDomain::AndroidBuild => false, // No original document/catalog selection was bound.
-            SavedCommandDomain::ProjectRecovery => cfg!(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")))
+            SavedCommandDomain::ProjectRecovery => cfg!(any(all(target_os = "macos", target_pointer_width = "64", any(target_arch = "aarch64", target_arch = "x86_64")), all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))
                 && application.inner.recovery_installed_selected(),
             SavedCommandDomain::IOSArchive => application.inner.ios_installed_selected(),
             SavedCommandDomain::ArtifactInspection => application.inner.artifact_installed_selected(),

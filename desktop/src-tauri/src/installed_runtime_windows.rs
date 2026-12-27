@@ -835,13 +835,11 @@ pub(crate) fn installed_runtime_root() -> PathBuf {
 
 /// Shared retained Windows NTFS runtime custody backing typed Wave 4.1 domain
 /// slots (`config_edit_bootstrap.py`, `environment_bootstrap.py`, etc.).
-#[allow(dead_code)] // Wired in Wave 4.1
 pub(crate) struct WindowsBootstrapInstalledRuntime {
     original: WindowsVersionBook,
     _profile: crate::runtime::PassiveInstalledProfile,
     claimed: bool,
 }
-#[allow(dead_code)] // Wired in Wave 4.1
 impl WindowsBootstrapInstalledRuntime {
     pub(crate) fn prepare_once(&mut self, end: Instant, stop: &watch::Receiver<bool>) -> Result<&crate::runtime::VerifiedRuntime> {
         if self.claimed { return Err(InspectionFailure::AlreadyUsed); }
@@ -862,12 +860,12 @@ impl WindowsBootstrapInstalledRuntime {
         if !self.ready() { return Err(InspectionFailure::AlreadyUsed); }
         self.claimed = true; Ok(())
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn check_after_use(&mut self, end: Instant) -> Result<()> {
         self.original.audit_after_use(end)
     }
 }
 
-#[allow(dead_code)] // Wired in Wave 4.1
 pub(crate) struct WindowsBootstrapRuntimeSlots {
     bootstrap: &'static str,
     inspection: Option<WindowsVersionBook>,
@@ -876,7 +874,6 @@ pub(crate) struct WindowsBootstrapRuntimeSlots {
     inspection_started: bool,
     settlement_started: bool,
 }
-#[allow(dead_code)] // Wired in Wave 4.1
 impl WindowsBootstrapRuntimeSlots {
     pub(crate) fn new(bootstrap: &'static str) -> Self {
         Self {
@@ -948,6 +945,7 @@ impl WindowsBootstrapRuntimeSlots {
         if self.settlement_started { return Err(InspectionFailure::AlreadyUsed); }
         self.acquisition.as_mut().ok_or(InspectionFailure::AlreadyUsed)
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn system_root(&self) -> Option<&Path> {
         if self.settlement_started { return None; }
         let book = match (&self.inspection, &self.acquisition) {
@@ -958,6 +956,7 @@ impl WindowsBootstrapRuntimeSlots {
         };
         book.loader.as_ref().map(|loader| Path::new(loader.system_root.as_str()))
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn check_before_spawn(&mut self, end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
         if self.settlement_started { return Err(InspectionFailure::AlreadyUsed); }
         if let Some(runtime) = self.acquisition.as_mut() {
@@ -1001,6 +1000,7 @@ impl WindowsBootstrapRuntimeSlots {
         if let Some(runtime) = &mut self.acquisition { count += 1; positive &= runtime.original.settle_originals() == CloseOutcome::Settled; }
         if count == 1 && positive && self.settled() { CloseOutcome::Settled } else { CloseOutcome::Unknown }
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn settle(&mut self) -> std::result::Result<(), crate::error::BridgeError> {
         if self.settle_originals() == CloseOutcome::Settled && self.settled() {
             Ok(())
@@ -1022,11 +1022,10 @@ impl WindowsBootstrapRuntimeSlots {
 macro_rules! windows_bootstrap_runtime_slots {
     ($(($name:ident, $bootstrap:literal)),* $(,)?) => {
         $(
-            #[allow(dead_code)] // Wired in Wave 4.1
             pub(crate) struct $name { inner: WindowsBootstrapRuntimeSlots }
-            #[allow(dead_code)] // Wired in Wave 4.1
             impl $name {
                 pub(crate) fn new() -> Self { Self { inner: WindowsBootstrapRuntimeSlots::new($bootstrap) } }
+                #[allow(dead_code)]
                 pub(crate) fn never_started(&self) -> bool { self.inner.never_started() }
                 pub(crate) fn inspect_once(
                     &mut self,
@@ -1038,7 +1037,9 @@ macro_rules! windows_bootstrap_runtime_slots {
                 }
                 pub(crate) fn transfer_once(&mut self) -> Result<()> { self.inner.transfer_once() }
                 pub(crate) fn capability(&mut self) -> Result<&mut WindowsBootstrapInstalledRuntime> { self.inner.capability() }
+                #[cfg_attr(not(test), allow(dead_code))]
                 pub(crate) fn system_root(&self) -> Option<&Path> { self.inner.system_root() }
+                #[cfg_attr(not(test), allow(dead_code))]
                 pub(crate) fn check_before_spawn(&mut self, end: Instant, stop: &watch::Receiver<bool>) -> Result<()> {
                     self.inner.check_before_spawn(end, stop)
                 }
@@ -1046,6 +1047,7 @@ macro_rules! windows_bootstrap_runtime_slots {
                 pub(crate) fn no_child_effect(&self) -> bool { self.inner.no_child_effect() }
                 pub(crate) fn mark_interrupted(&mut self) { self.inner.mark_interrupted(); }
                 pub(crate) fn settle_originals(&mut self) -> CloseOutcome { self.inner.settle_originals() }
+                #[cfg_attr(not(test), allow(dead_code))]
                 pub(crate) fn settle(&mut self) -> std::result::Result<(), crate::error::BridgeError> { self.inner.settle() }
                 pub(crate) fn settled(&self) -> bool { self.inner.settled() }
             }
