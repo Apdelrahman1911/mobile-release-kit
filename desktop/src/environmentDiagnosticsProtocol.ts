@@ -14,9 +14,10 @@ const notRun = ['invalid-draft', 'platform-disabled', 'host-mismatch', 'unsuppor
   'unsupported-installation', 'unselected-installation', 'full-xcode-not-selected', 'stopped'];
 const attempted = ['command-incomplete', 'binding-changed', 'cancelled', 'timed-out'];
 const completed = ['observed', 'nonzero-exit', 'version-unrecognized', 'selection-unrecognized'];
-const rosters: Record<'linux' | 'macos', Record<'android' | 'ios', readonly EnvironmentCheckId[]>> = {
+const rosters: Record<'linux' | 'macos' | 'windows', Record<'android' | 'ios', readonly EnvironmentCheckId[]>> = {
   linux: { android: ['git', 'java', 'javac'], ios: ['git', 'xcode'] },
   macos: { android: ['developer-selection', 'git', 'java', 'javac'], ios: ['developer-selection', 'git', 'xcode'] },
+  windows: { android: ['git', 'java', 'javac'], ios: ['git', 'xcode'] },
 };
 function record(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -149,17 +150,17 @@ function check(value: unknown, id: EnvironmentCheckId): value is EnvironmentChec
 function result(value: unknown, expected: EnvironmentDiagnosticsContext): value is EnvironmentDiagnosticsResult {
   if (!keys(value, ['schemaVersion', 'policyVersion', 'context', 'hostPlatform', 'outcome', 'checks', 'commandsAttempted', 'lifetime', 'assurance']) ||
       value.schemaVersion !== 1 || value.policyVersion !== 'environment-diagnostics-v1' || !context(value.context) || !sameDiagnosticsContext(value.context, expected) ||
-      !(value.hostPlatform === 'linux' || value.hostPlatform === 'macos') || !oneOf(value.outcome, outcomes) || !Array.isArray(value.checks)) return false;
+      !(value.hostPlatform === 'linux' || value.hostPlatform === 'macos' || value.hostPlatform === 'windows') || !oneOf(value.outcome, outcomes) || !Array.isArray(value.checks)) return false;
   const roles = rosters[value.hostPlatform][expected.platform];
   if (value.checks.length !== roles.length || !value.checks.every((row, index) => roles[index] !== undefined && check(row, roles[index]!))) return false;
   const checks = value.checks as EnvironmentCheck[];
   const attempts = value.commandsAttempted;
   if (!diagnosticsCounter(attempts) || attempts > 4 || attempts !== checks.filter((row) => row.state !== 'not-run').length) return false;
-  if (value.hostPlatform === 'linux' && expected.platform === 'ios' && (attempts !== 0 || checks.some((row) => row.state !== 'not-run'))) return false;
+  if ((value.hostPlatform === 'linux' || value.hostPlatform === 'windows') && expected.platform === 'ios' && (attempts !== 0 || checks.some((row) => row.state !== 'not-run'))) return false;
   for (const row of checks) {
     if (['invalid-draft', 'platform-disabled', 'host-mismatch', 'unsupported-host'].includes(row.reason) &&
         (attempts !== 0 || checks.some((other) => other.reason !== row.reason))) return false;
-    if (row.reason === 'host-mismatch' && !(value.hostPlatform === 'linux' && expected.platform === 'ios')) return false;
+    if (row.reason === 'host-mismatch' && !((value.hostPlatform === 'linux' || value.hostPlatform === 'windows') && expected.platform === 'ios')) return false;
   }
   const java = checks.find((row) => row.id === 'java'), javac = checks.find((row) => row.id === 'javac');
   if (java && javac && !sameDiagnosticsData(java.baseline, javac.baseline)) return false;

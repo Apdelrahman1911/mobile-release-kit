@@ -8,6 +8,7 @@ by this interface and no injected result establishes native finality.
 from __future__ import annotations
 
 import os
+import platform as host_platform
 import subprocess
 import sys
 import time
@@ -16,7 +17,8 @@ from typing import Any
 
 from ._desktop_environment_control import EnvironmentInput
 from ._desktop_environment_protocol import (CALL_SECONDS, OUTPUT_LIMIT, POLICY, PROFILES, ROSTERS,
-    EnvironmentRequest, ProtocolError, _json_bytes, assurance, integer, parse_version, require, row)
+    EnvironmentRequest, ProtocolError, _json_bytes, assurance, integer, parse_version, require, row,
+    windows_absolute_path)
 from .cancellation import DefaultCancellation
 from .config import ReleaseConfig, parse_config_text
 from .environment_diagnostics_tools import (BindingChanged, ToolBinding, ToolLookup, ToolUnavailable,
@@ -32,6 +34,16 @@ class DiagnosticsRun:
         self.request, self.guard, self.source = request, guard, source
         self.profile = request.native["profile"]
         self.host, self.architecture = PROFILES[self.profile]
+        self._windows_system_root: str | None = None
+        if self.host == "windows":
+            candidate = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT")
+            if type(candidate) is str:
+                try:
+                    self._windows_system_root = windows_absolute_path(candidate.rstrip("\\"))
+                except ProtocolError:
+                    self._windows_system_root = r"C:\Windows"
+            else:
+                self._windows_system_root = r"C:\Windows"
         self.lookup = ToolLookup(self.profile, request.native["projectRoot"], guard)
         self.checks = {role: row(role) for role in ROSTERS[(self.host, request.context["platform"])]}
         self.commands_attempted = 0
@@ -79,8 +91,11 @@ class DiagnosticsRun:
         argument = {"developer-selection": "-p", "git": "--version", "java": "-version",
                     "javac": "-version", "xcode": "-version"}[role]
         try:
+            environ = (tool_environment(self.profile, role, system_root=self._windows_system_root)
+                       if self.host == "windows"
+                       else tool_environment(self.profile, role, None if developer is None else developer.path))
             result = run_owned((binding.path, argument),
-                environ=tool_environment(self.profile, role, None if developer is None else developer.path),
+                environ=environ,
                 cwd=Path(self.request.native["cwd"]), timeout=timeout, capture=True, text=False,
                 output_limit=OUTPUT_LIMIT, cancellation=self.guard)
         except ProcessError:
@@ -100,7 +115,7 @@ class DiagnosticsRun:
         if result.returncode != 0:
             self.checks[role] = row(role, "completed", "nonzero-exit", returncode=result.returncode)
         else:
-            observed = parse_version(role, result.stdout, result.stderr)
+            observed = parse_version(role, result.stdout, result.stderr, host=self.host)
             self.checks[role] = (row(role, "completed", "version-unrecognized", returncode=0) if observed is None else
                 row(role, "completed", "observed", version=observed[0], build=observed[1], returncode=0))
         self.current = None
@@ -149,15 +164,29 @@ class DiagnosticsRun:
             self._unavailable("platform-disabled")
             return
         self._check()
-        actual_host = "linux" if sys.platform == "linux" else "macos" if sys.platform == "darwin" else "other"
-        if (os.name != "posix" or actual_host != self.host or os.uname().machine != self.architecture):
+        actual_host = ("linux" if sys.platform == "linux"
+                       else "macos" if sys.platform == "darwin"
+                       else "windows" if sys.platform == "win32"
+                       else "other")
+        if actual_host != self.host:
+            self._unavailable("unsupported-host")
+            return
+        if actual_host == "windows":
+            actual_arch = ("x86_64" if (os.name == "nt" and sys.maxsize == 2**63 - 1
+                                        and host_platform.machine().lower() in {"amd64", "x86_64"})
+                           else "other")
+        else:
+            actual_arch = os.uname().machine if os.name == "posix" else "other"
+        if actual_arch != self.architecture:
             self._unavailable("unsupported-host")
             return
         # The native gate must already have qualified this neutral directory.
         # This equality is not runtime qualification or a home/ACL inspection.
-        require(os.getcwd() == self.request.native["cwd"] and not overlaps(
+        cwd_matches = (os.getcwd().lower() == self.request.native["cwd"].lower()
+                       if self.host == "windows" else os.getcwd() == self.request.native["cwd"])
+        require(cwd_matches and not overlaps(
             self.request.native["cwd"], self.request.native["projectRoot"]))
-        if self.host == "linux" and self.request.context["platform"] == "ios":
+        if self.host in {"linux", "windows"} and self.request.context["platform"] == "ios":
             self._unavailable("host-mismatch")
             return
         developer = self._developer() if self.host == "macos" else None
@@ -166,7 +195,12 @@ class DiagnosticsRun:
             self.checks["git"] = row("git", reason="unselected-installation")
         else:
             try:
-                git = self.lookup.linux_git() if self.host == "linux" else self.lookup.mac_developer_tool(developer, "git")
+                if self.host == "linux":
+                    git = self.lookup.linux_git()
+                elif self.host == "windows":
+                    git = self.lookup.windows_git()
+                else:
+                    git = self.lookup.mac_developer_tool(developer, "git")
             except ToolUnavailable as error:
                 self.checks["git"] = row("git", reason=error.reason)
             else:
@@ -174,7 +208,12 @@ class DiagnosticsRun:
         self._check()
         if self.request.context["platform"] == "android":
             try:
-                java, javac = self.lookup.linux_jdk() if self.host == "linux" else self.lookup.mac_jdk()
+                if self.host == "linux":
+                    java, javac = self.lookup.linux_jdk()
+                elif self.host == "windows":
+                    java, javac = self.lookup.windows_jdk()
+                else:
+                    java, javac = self.lookup.mac_jdk()
             except ToolUnavailable as error:
                 reason = "unselected-installation" if self.host == "macos" else error.reason
                 self.checks["java"], self.checks["javac"] = row("java", reason=reason), row("javac", reason=reason)
