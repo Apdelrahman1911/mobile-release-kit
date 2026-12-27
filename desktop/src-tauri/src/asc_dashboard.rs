@@ -30,8 +30,9 @@
 //!    in the same change that activates the owner.
 //!
 //! The sealed runtime layout is fixed by [`SealedRuntime::new`]:
-//! ``<cwd>/python/bin/python3``, ``<cwd>/asc_dashboard_bootstrap.py`` and
-//! ``<cwd>/core.zip``. The installed owner's core must actually contain
+//! ``<cwd>/python/bin/python3`` (or ``<cwd>/python/python.exe`` on Windows),
+//! ``<cwd>/asc_dashboard_bootstrap.py`` and ``<cwd>/core.zip``. The installed
+//! owner's core must actually contain
 //! ``mobile_release._desktop_asc_dashboard_engine``; packaging that bootstrap
 //! and core remains the installed owner's release responsibility. There is no
 //! development or ambient fallback in this module.
@@ -121,11 +122,18 @@ pub(crate) struct SealedRuntime {
     cwd: PathBuf,
 }
 
+fn expected_python(cwd: &Path) -> PathBuf {
+    #[cfg(windows)]
+    { cwd.join("python").join("python.exe") }
+    #[cfg(not(windows))]
+    { cwd.join("python").join("bin").join("python3") }
+}
+
 impl SealedRuntime {
     pub(crate) fn new(python: PathBuf, bootstrap: PathBuf, core: PathBuf, cwd: PathBuf)
         -> Result<Self, BridgeError> {
         if !python.is_absolute() || !bootstrap.is_absolute() || !core.is_absolute() || !cwd.is_absolute()
-            || python != cwd.join("python").join("bin").join("python3")
+            || python != expected_python(&cwd)
             || bootstrap.file_name() != Some(OsStr::new("asc_dashboard_bootstrap.py"))
             || core.file_name() != Some(OsStr::new("core.zip"))
             || bootstrap.parent() != Some(cwd.as_path())
@@ -686,6 +694,16 @@ async fn run(runtime: &SealedRuntime, material: &Material, request: &Request)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            if Path::new(&system_root).is_absolute() {
+                command.env("SystemRoot", system_root);
+            }
+        }
+    }
     let certificate = runtime.cwd.join("github-ca.pem");
     let cert_facts = std::fs::symlink_metadata(&certificate).map_err(|_| failed())?;
     if !cert_facts.is_file() || cert_facts.len() == 0 || cert_facts.len() > 2 * 1024 * 1024 {
@@ -911,7 +929,7 @@ mod tests {
         assert_eq!(format!("{material:?}"), "Material(private)");
         assert!(Material::new("short".into(), "12345678-1234-1234-1234-123456789abc".into(), vec![1], [0;32]).is_err());
         let cwd = Path::new(crate::test_absolute_path!("/runtime"));
-        let runtime = SealedRuntime::new(cwd.join("python/bin/python3"),
+        let runtime = SealedRuntime::new(expected_python(cwd),
             cwd.join("asc_dashboard_bootstrap.py"), cwd.join("core.zip"), cwd.into()).unwrap();
         let arguments = worker_arguments(&runtime);
         assert!(!arguments.iter().any(|value| value.to_string_lossy().contains("synthetic private")));
@@ -923,13 +941,19 @@ mod tests {
     fn sealed_runtime_refuses_any_layout_but_the_installed_one() {
         let cwd = Path::new(crate::test_absolute_path!("/runtime"));
         let other = Path::new(crate::test_absolute_path!("/other"));
-        let python = cwd.join("python/bin/python3");
+        let python = expected_python(cwd);
+        let wrong_platform_python = if cfg!(windows) {
+            cwd.join("python/bin/python3")
+        } else {
+            cwd.join("python/python.exe")
+        };
         let bootstrap = cwd.join("asc_dashboard_bootstrap.py");
         let core = cwd.join("core.zip");
         assert!(SealedRuntime::new(python.clone(), bootstrap.clone(), core.clone(), cwd.into()).is_ok());
         for (python, bootstrap, core, cwd) in [
             ("relative/python".into(), bootstrap.clone(), core.clone(), cwd),
-            (other.join("python/bin/python3"), bootstrap.clone(), core.clone(), cwd),
+            (expected_python(other), bootstrap.clone(), core.clone(), cwd),
+            (wrong_platform_python, bootstrap.clone(), core.clone(), cwd),
             (python.clone(), cwd.join("bootstrap.py"), core.clone(), cwd),
             (python.clone(), bootstrap.clone(), cwd.join("other.zip"), cwd),
             (python, bootstrap, core, other),

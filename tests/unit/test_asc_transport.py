@@ -664,7 +664,7 @@ class WorkerEngineTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(completed.stderr, b"")
-        if sys.platform != "darwin":
+        if sys.platform not in {"darwin", "linux", "win32"}:
             self.assertEqual(completed.returncode, 78)
             self.assertEqual(completed.stdout, b"")
             return

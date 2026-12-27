@@ -71,6 +71,24 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(wire.ProtocolError):
             wire.parse_request(b'{"protocol":"one","protocol":"two"}\n')
 
+    def test_windows_profile_accepts_local_drive_paths_and_refuses_unsafe_paths(self):
+        for action in ("inspect", "recover"):
+            data = request_data(action)
+            data["native"].update(
+                profile="windows-msvc-x86_64",
+                projectRoot=r"C:\inert\project",
+                cwd=r"C:\inert\cwd",
+                rootIdentity={"device": "7", "inode": "88", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+            )
+            parsed = wire.parse_request(json.dumps(data).encode("ascii") + b"\n")
+            self.assertEqual(parsed.native["profile"], "windows-msvc-x86_64")
+            self.assertEqual(parsed.native["projectRoot"], r"C:\inert\project")
+        for bad in ("/inert/project", r"\\server\share\p", r"C:\inert\..\p", r"C:\inert\NUL"):
+            data = request_data("inspect")
+            data["native"].update(profile="windows-msvc-x86_64", projectRoot=bad, cwd=r"C:\inert\cwd")
+            with self.subTest(bad=bad), self.assertRaises(wire.ProtocolError):
+                wire.parse_request(json.dumps(data).encode("ascii") + b"\n")
+
     def test_recovery_domain_cannot_dispatch_commands_or_borrow_sources(self):
         source = ProjectRecoveryInput(100)
         self.assertIs(shared.source_domain(source), shared.SavedCommandDomain.ProjectRecovery)
@@ -331,6 +349,36 @@ class ServiceTests(_InertCase):
         terminal = operation.terminal()
         self.assertEqual((terminal["outcome"], terminal["reason"]), ("unknown", "cleanup-unknown"))
         self.assertFalse(terminal["lifetime"]["resourcesClosed"])
+
+    def test_windows_host_profile_dispatch_in_project_recovery_run(self):
+        data = request_data("inspect")
+        data["native"].update(
+            profile="windows-msvc-x86_64",
+            projectRoot=r"C:\inert\project",
+            cwd=r"C:\inert\cwd",
+            rootIdentity={"device": "7", "inode": "88", "mode": stat.S_IFDIR | 0o777, "uid": 0, "gid": 0},
+        )
+        win_req = wire.parse_request(json.dumps(data).encode("ascii") + b"\n")
+        self.patch(service.os, "getcwd", return_value=r"C:\inert\cwd")
+        self.patch(service.sys, "platform", new="win32")
+        self.patch(service.time, "monotonic", return_value=110.0)
+        guard = DefaultCancellation(ProcessCleanupError, "inert original")
+        source = ProjectRecoveryInput(100)
+        source.acquired = source.active = source.request_returned = True
+        guard._install_project_recovery_source(source)
+        self.patch(guard, "check", return_value=None)
+        operation = service.ProjectRecoveryRun(win_req, guard, source)
+        inspect = self.patch(service, "_desktop_inspect_build_inputs", return_value=core._DesktopRecoveryInspection(
+            "pending", SESSION, ("android-services",), "original", STAMP))
+        operation.run()
+        inspect.assert_called_once_with(
+            Path(r"C:\inert\project"),
+            expected_root=(7, 88, stat.S_IFDIR | 0o777, 0, 0),
+            cancellation=guard,
+        )
+        terminal = self.terminal_data(operation, guard, source)
+        self.assertEqual(terminal["outcome"], "complete")
+        self.assertEqual(terminal["reviewStamp"], STAMP)
 
 
 if __name__ == "__main__":

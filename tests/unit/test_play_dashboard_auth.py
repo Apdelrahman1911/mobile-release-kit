@@ -629,6 +629,28 @@ class WorkerFrameTests(unittest.TestCase):
             with self.subTest(value=value[:20]), self.assertRaises(cli.PlayDashboardError):
                 cli._material(value, "vault")
 
+    def test_fixed_play_bootstrap_loads_isolated_prepare_reply(self):
+        import sys
+        root = Path(__file__).resolve().parents[2]
+        req = json.dumps({
+            "action": "prepareReply",
+            "packageName": PACKAGE,
+            "authMode": "vault",
+            "reviewId": "gp:abc",
+            "text": "Thanks!",
+        }, separators=(",", ":")).encode("ascii") + b"\n"
+        completed = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(root / "desktop/play_dashboard_bootstrap.py"),
+             str(root / "src")],
+            input=req, capture_output=True, timeout=30, check=False,
+        )
+        self.assertEqual(completed.stderr, b"")
+        self.assertEqual(completed.returncode, 0)
+        self.assertEqual(
+            json.loads(completed.stdout),
+            {"packageName": PACKAGE, "reviewId": "gp:abc", "text": "Thanks!"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

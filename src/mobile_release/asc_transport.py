@@ -34,6 +34,7 @@ import re
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -491,6 +492,12 @@ def _spki_from_point(point: tuple[int, int]) -> bytes:
 
 
 def _openssl_public_der(private_pem: bytes) -> bytes:
+    if sys.platform == "win32":
+        from . import _windows_libcrypto as win_crypto
+        try:
+            return win_crypto.extract_p256_public_der(private_pem)
+        except (win_crypto.WindowsLibcryptoError, OSError, ValueError):
+            raise AscCredentialError("The selected App Store Connect key is not a valid P-256 key.") from None
     code, output = _run_openssl(
         (OPENSSL, "pkey", "-in", "@FD@", "-pubout", "-outform", "DER"),
         (private_pem,), b"")
@@ -573,6 +580,12 @@ def sign_es256(private: bytes | str, message: bytes) -> bytes:
         raise AscInvalidRequestError("An ES256 message is required.")
     label, raw = _pem_body(private)
     private_pem = _canonical_pem(label, raw)
+    if sys.platform == "win32":
+        from . import _windows_libcrypto as win_crypto
+        try:
+            return win_crypto.sign_es256_p1363(private_pem, message)
+        except (win_crypto.WindowsLibcryptoError, OSError, ValueError):
+            raise AscCredentialError("The selected App Store Connect key could not sign the request.") from None
     code, output = _run_openssl(
         (OPENSSL, "dgst", "-sha256", "-sign", "@FD@"), (private_pem,), message)
     if code != 0:
@@ -588,11 +601,14 @@ def verify_es256(public_point: tuple[int, int], message: bytes, signature: bytes
     try:
         public_der = _spki_from_point(public_point)
         der_signature = _jose_signature_to_der(signature)
+        if sys.platform == "win32":
+            from . import _windows_libcrypto as win_crypto
+            return win_crypto.verify_es256_der(public_der, message, der_signature)
         code, _ = _run_openssl(
             (OPENSSL, "dgst", "-sha256", "-verify", "@FD@", "-keyform", "DER",
              "-signature", "@FD@"),
             (public_der, der_signature), message)
-    except (AscCredentialError, ValueError, TypeError):
+    except (AscCredentialError, OSError, ValueError, TypeError, RuntimeError):
         return False
     return code == 0
 

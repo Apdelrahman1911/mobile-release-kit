@@ -44,6 +44,47 @@ fn native_preflight_request_refuses_windows_identity_before_posix_dto() {
 }
 
 #[test]
+fn native_preflight_request_accepts_windows_profile_and_refuses_cross_platform_identity_or_paths() {
+    use crate::asset_source::{DirectoryIdentity, ProjectIdentity};
+    let win_root = RegisteredRoot {
+        path: r"C:\inert\project".into(),
+        identity: ProjectIdentity::Windows { volume: 42, file_id: [7; 16] },
+    };
+    let bytes = request(
+        &"a".repeat(32), &"b".repeat(32), &context(), Profile::WindowsX64,
+        &win_root, Path::new(r"C:\inert\runtime"),
+    ).unwrap();
+    let parsed = strict_json(&bytes[..bytes.len() - 1]).unwrap();
+    assert_eq!(parsed["native"]["profile"], "windows-msvc-x86_64");
+    assert_eq!(parsed["native"]["projectRoot"], r"C:\inert\project");
+    assert_eq!(parsed["native"]["cwd"], r"C:\inert\runtime");
+    assert_eq!(parsed["native"]["rootIdentity"]["device"], "42");
+    assert_eq!(parsed["native"]["rootIdentity"]["mode"], 0o040777);
+    assert_eq!(parsed["native"]["rootIdentity"]["uid"], 0);
+    assert_eq!(parsed["native"]["rootIdentity"]["gid"], 0);
+    // Zero NTFS file_id, POSIX identity, POSIX paths, UNC and reserved names are refused.
+    let zero_id = RegisteredRoot {
+        path: r"C:\inert\project".into(),
+        identity: ProjectIdentity::Windows { volume: 42, file_id: [0; 16] },
+    };
+    assert!(request(&"a".repeat(32), &"b".repeat(32), &context(), Profile::WindowsX64,
+        &zero_id, Path::new(r"C:\inert\runtime")).is_err());
+    let posix_root = RegisteredRoot {
+        path: r"C:\inert\project".into(),
+        identity: ProjectIdentity::Posix(DirectoryIdentity::synthetic_evidence_identity()),
+    };
+    assert!(request(&"a".repeat(32), &"b".repeat(32), &context(), Profile::WindowsX64,
+        &posix_root, Path::new(r"C:\inert\runtime")).is_err());
+    for bad in ["/inert/project", r"\\server\share\project", r"C:\inert\..\project", r"C:\inert\CON"] {
+        let bad_root = RegisteredRoot { path: bad.into(), identity: win_root.identity };
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &context(), Profile::WindowsX64,
+            &bad_root, Path::new(r"C:\inert\runtime")).is_err(), "{bad}");
+        assert!(request(&"a".repeat(32), &"b".repeat(32), &context(), Profile::WindowsX64,
+            &win_root, Path::new(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn tauri_command_allowlist_keeps_saved_preflight_local_and_explicit() {
     // Actual declarative permission configuration, without source-spelling checks.
     let capability: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
