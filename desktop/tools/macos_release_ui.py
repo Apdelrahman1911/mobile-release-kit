@@ -895,7 +895,7 @@ def observe(work, action, media, suite):
         await_status("Create a new encrypted vault?")
         assert_no_header()
         ui.click("Discard review", category="button", region="Explicit private-input review")
-        await_status("Storage closed")
+        await_status("Not opened yet")
         ui.node("discard", category="statictext", region="Private-input operation action")
         ui.node("known", category="statictext", region="Private-input operation settlement")
         assert_no_header()
@@ -913,7 +913,7 @@ def observe(work, action, media, suite):
         need(read_vault_state() == initial, "cancelled-lock-changed-vault")
         ui.click("Lock vault…", category="button")
         ui.click("Lock vault", category="button", region="Confirm private-input lock")
-        await_status("Storage closed")
+        await_status("Not opened yet")
         need(read_vault_state() == initial, "lock-changed-vault-identity")
         facts["lockPreservedExactVault"] = True
         ui.click("Open encrypted vault", category="button")

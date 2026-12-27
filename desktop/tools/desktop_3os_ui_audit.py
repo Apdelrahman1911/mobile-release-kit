@@ -824,16 +824,19 @@ def run_audit(work: Path, action_dir: Path, target: str, cli_path: Path | None) 
             screen_w = int(screen_info.get("width") or 1440)
             screen_h = int(screen_info.get("height") or 900)
             for label, w, h in (("compact-920x640", 920, 640), ("default-1280x840", 1280, 840), ("wide-1440x900", 1440, 900)):
+                # On Linux X11 (Openbox), a decorated window receives a ~40px titlebar frame;
+                # clamp requested client height so the bottom edge stays visible on 1440x900 Xvfb.
+                req_h = min(h, max(480, screen_h - 48)) if target == "linux" else h
                 pos_x = 0 if w >= screen_w - 40 else 20
-                pos_y = 0 if h >= screen_h - 60 else 40
-                res = call_cmd(client, "windows.move_resize", id=wid, x=pos_x, y=pos_y, width=w, height=h)
+                pos_y = 0 if req_h >= screen_h - 60 else 40
+                res = call_cmd(client, "windows.move_resize", id=wid, x=pos_x, y=pos_y, width=w, height=req_h)
                 time.sleep(0.5)
                 actual_win = find_app_window(client)
                 report["resizes"][label] = {
                     "resizeOk": bool(res.get("ok")),
-                    "requested": {"x": pos_x, "y": pos_y, "width": w, "height": h},
+                    "requested": {"x": pos_x, "y": pos_y, "width": w, "height": req_h},
                     "actualBounds": actual_win.get("bounds") if isinstance(actual_win, dict) else None,
-                    "clampedByDisplay": w > screen_w or h > screen_h,
+                    "clampedByDisplay": w > screen_w or req_h > screen_h,
                     "screenshot": capture_screen(client, evidence, f"{target}-size-{label}"),
                 }
 
