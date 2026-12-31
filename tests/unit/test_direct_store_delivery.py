@@ -1876,6 +1876,41 @@ class SealedDirectDeliveryWorkerTests(unittest.TestCase):
                 self.assertFalse(res_bad_rp["ok"])
                 self.assertEqual(res_bad_rp["error"]["code"], "unsafe-replay-store")
 
+            # ReplayFence rejects symlinked or reparse-point parent directories (mocked across all OSes + real symlink on POSIX)
+            import types
+            from mobile_release.direct_store_delivery import ReplayFence
+            fake_sym_stat = types.SimpleNamespace(
+                st_mode=stat.S_IFLNK | 0o777,
+                st_uid=1000,
+                st_file_attributes=0,
+            )
+            fake_reparse_stat = types.SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o700,
+                st_uid=1000,
+                st_file_attributes=0x400,
+            )
+            real_lstat = os.lstat
+            sym_parent = Path(tmp) / "sym-parent"
+            for injected_stat in (fake_sym_stat, fake_reparse_stat):
+                with mock.patch(
+                    "mobile_release.direct_store_delivery.os.lstat",
+                    side_effect=lambda p, _s=injected_stat: _s if Path(p) == sym_parent else real_lstat(p),
+                ):
+                    with self.assertRaises(DirectDeliveryError) as ctx_sym_parent:
+                        ReplayFence(sym_parent / "replay.json").claim(plan.confirmation_digest, provider="app-store-connect")
+                    self.assertEqual(ctx_sym_parent.exception.code, "unsafe-replay-store")
+            if os.name == "posix":
+                real_dir = Path(tmp) / "real-replay-dir"
+                real_dir.mkdir()
+                link_dir = Path(tmp) / "link-replay-dir"
+                os.symlink(real_dir, link_dir)
+                with self.assertRaises(DirectDeliveryError) as ctx_real_sym:
+                    ReplayFence(link_dir / "replay.json").claim(plan.confirmation_digest, provider="app-store-connect")
+                self.assertEqual(ctx_real_sym.exception.code, "unsafe-replay-store")
+                with self.assertRaises(DirectDeliveryError) as ctx_nested_sym:
+                    ReplayFence(link_dir / "nested" / "replay.json").claim(plan.confirmation_digest, provider="app-store-connect")
+                self.assertEqual(ctx_nested_sym.exception.code, "unsafe-replay-store")
+
             # Reconcile succeeds even when trustedStoreUploadsEnabled=False
             rec_env = {
                 "provider": "app-store-connect",

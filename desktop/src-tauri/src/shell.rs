@@ -459,6 +459,12 @@ async fn direct_store_delivery(
     let store_uploads_enabled = crate::capability_preferences::Capability::StoreUploads
         .enabled(&root)
         .unwrap_or(false);
+    if request.get("phase").and_then(Value::as_str) == Some("execute") && !store_uploads_enabled {
+        return Err(BridgeError::new(
+            "capability_disabled",
+            "This action is restricted in Settings.",
+        ));
+    }
     let needs_play_guard = request.get("provider").and_then(Value::as_str) == Some("google-play")
         && matches!(
             request.get("phase").and_then(Value::as_str),

@@ -610,14 +610,69 @@ class ReplayFence:
             "Invalid confirmation digest",
             provider=provider,
         )
+        _need(
+            self._path.is_absolute()
+            and ".." not in self._path.parts
+            and bool(self._path.name)
+            and self._path.name not in (".", ".."),
+            "unsafe-replay-store",
+            "Replay fence path must be absolute without parent traversal",
+            provider=provider,
+        )
         parent = self._path.parent
-        parent.mkdir(parents=True, exist_ok=True)
+        parent_parts = parent.parts
+        cur = Path(parent.anchor) if parent.anchor else Path(".")
+        rel_parent_parts = parent_parts[1:] if parent.anchor else parent_parts
+        tail_parts: tuple[str, ...] = ()
+        for idx, part in enumerate(rel_parent_parts):
+            cur = cur / part
+            try:
+                st = os.lstat(cur)
+            except FileNotFoundError:
+                tail_parts = rel_parent_parts[idx + 1:]
+                break
+            except OSError:
+                raise DirectDeliveryError("unsafe-replay-store", "Replay fence parent could not be inspected", provider=provider) from None
+            if _is_symlink_or_reparse(st):
+                alias_dest = _is_checked_darwin_root_alias(cur, st) if stat.S_ISLNK(st.st_mode) else None
+                if alias_dest is not None:
+                    cur = alias_dest
+                    continue
+                raise DirectDeliveryError(
+                    "unsafe-replay-store",
+                    "Replay fence parent must not traverse symbolic links or reparse points",
+                    provider=provider,
+                )
+            if not stat.S_ISDIR(st.st_mode):
+                raise DirectDeliveryError(
+                    "unsafe-replay-store",
+                    "Replay fence parent component must be a directory",
+                    provider=provider,
+                )
+        resolved_parent = cur.joinpath(*tail_parts) if tail_parts else cur
         try:
-            os.chmod(parent, 0o700)
+            resolved_parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            raise DirectDeliveryError("unsafe-replay-store", "Replay fence directory could not be created safely", provider=provider) from None
+        safe_parent = _reject_ancestor_symlinks_path(
+            resolved_parent,
+            provider=provider,
+            symlink_code="unsafe-replay-store",
+            missing_code="unsafe-replay-store",
+        )
+        try:
+            safe_parent_st = os.lstat(safe_parent)
+        except OSError:
+            raise DirectDeliveryError("unsafe-replay-store", "Replay fence directory could not be verified", provider=provider) from None
+        if _is_symlink_or_reparse(safe_parent_st) or not stat.S_ISDIR(safe_parent_st.st_mode):
+            raise DirectDeliveryError("unsafe-replay-store", "Replay fence parent must be a real directory", provider=provider)
+        try:
+            os.chmod(safe_parent, 0o700)
         except OSError:
             pass
 
-        lock_path = parent / f"{self._path.name}.lock"
+        target_path = safe_parent / self._path.name
+        lock_path = safe_parent / f"{self._path.name}.lock"
         lock_lstat = _lstat_not_symlink_or_reparse(lock_path, provider=provider, code="unsafe-replay-store")
         lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         try:
@@ -648,15 +703,15 @@ class ReplayFence:
                 locked = True
 
             digests: list[str] = []
-            path_lstat = _lstat_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
+            path_lstat = _lstat_not_symlink_or_reparse(target_path, provider=provider, code="unsafe-replay-store")
             read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
             read_fd: int | None = None
             try:
-                read_fd = os.open(str(self._path), read_flags)
+                read_fd = os.open(str(target_path), read_flags)
             except FileNotFoundError:
                 read_fd = None
             except OSError as exc:
-                if self._path.is_symlink() or exc.errno == errno.ELOOP:
+                if target_path.is_symlink() or exc.errno == errno.ELOOP:
                     raise DirectDeliveryError("unsafe-replay-store", "Replay fence path must not be a symlink", provider=provider) from None
                 raise DirectDeliveryError("corrupt-replay-store", "Direct delivery replay fence is unreadable or corrupt", provider=provider) from None
 
@@ -671,7 +726,7 @@ class ReplayFence:
                         os.close(read_fd)
                         read_fd = None
                         raise DirectDeliveryError("unsafe-replay-store", "Replay fence path changed while opening", provider=provider)
-                    post_lstat = _lstat_not_symlink_or_reparse(self._path, provider=provider, code="unsafe-replay-store")
+                    post_lstat = _lstat_not_symlink_or_reparse(target_path, provider=provider, code="unsafe-replay-store")
                     if post_lstat is None or not os.path.samestat(post_lstat, st):
                         os.close(read_fd)
                         read_fd = None
@@ -714,7 +769,7 @@ class ReplayFence:
             if len(digests) > self.MAX_DIGESTS:
                 digests = digests[-self.MAX_DIGESTS:]
             payload = _canonical_json({"schemaVersion": 1, "consumed": digests})
-            fd, tmp_name = tempfile.mkstemp(prefix=".mrk-replay-", dir=str(parent))
+            fd, tmp_name = tempfile.mkstemp(prefix=".mrk-replay-", dir=str(safe_parent))
             try:
                 with os.fdopen(fd, "wb") as handle:
                     if hasattr(os, "fchmod"):
@@ -730,7 +785,7 @@ class ReplayFence:
                     handle.write(payload)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(tmp_name, self._path)
+                os.replace(tmp_name, target_path)
             except OSError:
                 try:
                     os.unlink(tmp_name)
@@ -1578,7 +1633,7 @@ class AscDirectDelivery:
         _need(
             type(jwt_token) is str and 1 <= len(jwt_token) <= 8192 and "\r" not in jwt_token and "\n" not in jwt_token and "\x00" not in jwt_token,
             "invalid-jwt",
-            "Vault JWT provider returned an invalid bearer token",
+            "Vault JWT provider returned an invalid token",
             provider=self.PROVIDER,
         )
         return {

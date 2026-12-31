@@ -10,7 +10,7 @@ on:
         description: Draft or published GitHub release tag supplying installed 3-OS packages (fallback when run IDs are empty)
         type: string
         required: false
-        default: desktop-v0.2.15
+        default: desktop-v0.2.16
       macos_run_id:
         description: Optional Actions run ID supplying fresh macos-install-image-linux / macos-release-frozen artifact
         type: string
@@ -157,10 +157,10 @@ jobs:
           if [[ -n "$MACOS_RUN_ID" ]]; then
             [[ "$MACOS_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid macos_run_id: $MACOS_RUN_ID"; exit 1; }
             gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-release-frozen-*" --dir "$dl" || true
-            dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+            dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | python3 -B -c 'import re, sys; paths = [l.strip() for l in sys.stdin if l.strip()]; print(max(paths, key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", p)]) if paths else "")')"
             if [[ -z "$dmg" || ! -f "$dmg" ]]; then
               gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-install-image-linux" --dir "$dl"
-              dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+              dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | python3 -B -c 'import re, sys; paths = [l.strip() for l in sys.stdin if l.strip()]; print(max(paths, key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", p)]) if paths else "")')"
             fi
             [[ -n "$dmg" && -f "$dmg" ]] || { echo "No macOS Install DMG found in run $MACOS_RUN_ID"; exit 1; }
             dmg_dir="$(dirname "$dmg")"
@@ -181,10 +181,18 @@ jobs:
               --pattern "MobileReleaseKit-*-macos-arm64-Install.dmg" \
               --pattern "SHA256SUMS" \
               --dir "$dl"
-            cd "$dl"
-            dmgs=(MobileReleaseKit-*-macos-arm64-Install.dmg)
-            dmg="$dl/${dmgs[0]}"
-            grep -F "  ${dmgs[0]}" SHA256SUMS | shasum -a 256 -c -
+            dmg="$(find "$dl" -maxdepth 1 -type f -name 'MobileReleaseKit-*-macos-arm64-Install.dmg' | python3 -B -c 'import re, sys; paths = [l.strip() for l in sys.stdin if l.strip()]; print(max(paths, key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", p)]) if paths else "")')"
+            [[ -n "$dmg" && -f "$dmg" ]] || { echo "No macOS Install DMG found in release $RELEASE_TAG"; exit 1; }
+            dmg_name="$(basename "$dmg")"
+            (
+              cd "$dl"
+              awk -v name="$dmg_name" 'NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == name { print $1 "  " $2 }' SHA256SUMS > dmg.sha256
+              [[ "$(wc -l < dmg.sha256)" -eq 1 ]] || { echo "Expected exact SHA256SUMS entry for $dmg_name"; exit 1; }
+              shasum -a 256 -c dmg.sha256
+            )
+            /usr/bin/codesign --verify --strict "$dmg"
+            /usr/bin/xcrun stapler validate "$dmg"
+            /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
           fi
           plist="$RUNNER_TEMP/attach.plist"
           mnt=""

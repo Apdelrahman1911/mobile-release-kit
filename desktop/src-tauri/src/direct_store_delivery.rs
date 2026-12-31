@@ -20,9 +20,11 @@
 //!   target, and release mode; replay fails closed.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+#[cfg(test)]
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,10 +39,15 @@ const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_MAPPING_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ZIP_CD_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_IPA_INFO_PLIST_BYTES: u64 = 1024 * 1024;
+#[cfg(test)]
 const MAX_UPLOAD_OPERATIONS: usize = 10_000;
+#[cfg(test)]
 const MAX_UPLOAD_CHUNK_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(test)]
 const MAX_UPLOAD_CHUNK_RETRIES: usize = 2;
+#[cfg(test)]
 const MAX_RETRY_BACKOFF_SECS: u64 = 60;
+#[cfg(test)]
 const UPLOAD_CHUNK_TIMEOUT_SECS: u64 = 300;
 const DEFAULT_UPLOAD_DEADLINE_SECS: u64 = 3600;
 
@@ -58,12 +65,16 @@ const DIRECT_DELIVERY_PLAY_MAGIC: &[u8] = b"MRK-DIRECT-DELIVERY-PLAY/1\n";
 const DIRECT_DELIVERY_MATERIAL_MAGIC: &[u8] = b"MRK-DIRECT-DELIVERY-MATERIAL/1\n";
 const DIGEST_PREFIX: &[u8] = b"mrk-direct-store-delivery/v1\0";
 
+#[cfg(test)]
 const ASC_API_BASE: &str = "https://api.appstoreconnect.apple.com/v1";
+#[cfg(test)]
 const ASC_HOST: &str = "api.appstoreconnect.apple.com";
+#[cfg(test)]
 const PLAY_HOST: &str = "androidpublisher.googleapis.com";
 const ASC_BUILD_UPLOAD_VERIFICATION_STATUS: &str = "unverified_until_live_64";
 const PLAY_VERIFICATION_STATUS: &str = "cross-platform-rest-ready-awaiting-live-64";
 
+#[cfg(test)]
 const ASC_ALLOWED_UPLOAD_HOST_SUFFIXES: &[&str] = &[
     ".blobstore.apple.com",
     ".apple.com",
@@ -74,6 +85,7 @@ const ASC_ALLOWED_UPLOAD_HOST_SUFFIXES: &[&str] = &[
     ".amazonaws.com",
 ];
 
+#[cfg(test)]
 const FORBIDDEN_UPLOAD_HEADERS: &[&str] = &[
     "authorization",
     "host",
@@ -165,6 +177,7 @@ struct PreparedPlan {
     target: String,
     release_mode: String,
     artifact_sha256: Option<String>,
+    #[cfg(test)]
     artifact_md5: Option<String>,
     artifact_bytes: u64,
     artifact_path: Option<PathBuf>,
@@ -204,6 +217,7 @@ pub(crate) struct DirectDeliveryState {
     in_flight: Arc<Mutex<()>>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct WireResponse {
     pub(crate) status: u16,
@@ -211,6 +225,7 @@ pub(crate) struct WireResponse {
     pub(crate) body: Vec<u8>,
 }
 
+#[cfg(test)]
 pub(crate) trait StoreHttpTransport {
     fn send(
         &self,
@@ -222,6 +237,7 @@ pub(crate) trait StoreHttpTransport {
     ) -> Result<WireResponse, BridgeError>;
 }
 
+#[cfg(test)]
 pub(crate) struct AscExecutionContext<'a> {
     pub(crate) asc_transport: &'a dyn StoreHttpTransport,
     pub(crate) upload_transport: &'a dyn StoreHttpTransport,
@@ -424,22 +440,26 @@ fn valid_ipa_filename(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+#[cfg(test)]
 fn valid_header_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+#[cfg(test)]
 fn valid_header_value(value: &str) -> bool {
     value.len() <= 8192 && !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
 }
 
+#[cfg(test)]
 fn valid_jwt(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 8192
         && !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
 }
 
+#[cfg(test)]
 fn validate_asc_control_url(url: &str) -> Result<(), BridgeError> {
     if url.is_empty()
         || url.len() > 8192
@@ -480,6 +500,7 @@ fn validate_asc_control_url(url: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn validate_presigned_upload_url(url: &str) -> Result<(), BridgeError> {
     if url.is_empty()
         || url.len() > 8192
@@ -572,6 +593,7 @@ pub(crate) fn validate_presigned_upload_url(url: &str) -> Result<(), BridgeError
     Ok(())
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 struct AscUploadOp {
     url: String,
@@ -580,6 +602,7 @@ struct AscUploadOp {
     headers: Vec<(String, String)>,
 }
 
+#[cfg(test)]
 fn validate_upload_operations(
     raw_ops: Option<&Value>,
     file_size: u64,
@@ -1649,6 +1672,7 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(test)]
 fn sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
@@ -1839,6 +1863,7 @@ fn join_stream_reader(
 
 fn validate_replay_store_path(path: &Path) -> Result<String, BridgeError> {
     if !path.is_absolute()
+        || path.file_name().is_none()
         || path
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir))
@@ -1848,7 +1873,65 @@ fn validate_replay_store_path(path: &Path) -> Result<String, BridgeError> {
             "Replay protection store path must be absolute without parent traversal.",
         ));
     }
-    let text = path.to_str().ok_or_else(|| {
+    let components: Vec<std::path::Component<'_>> = path.components().collect();
+    let last_idx = components.len().saturating_sub(1);
+    let mut current = PathBuf::new();
+    let mut saw_missing = false;
+    for (idx, component) in components.iter().enumerate() {
+        current.push(component);
+        if saw_missing
+            || matches!(
+                component,
+                std::path::Component::Prefix(_) | std::path::Component::RootDir
+            )
+        {
+            continue;
+        }
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                let is_ancestor = idx < last_idx;
+                if meta.file_type().is_symlink() {
+                    #[cfg(target_os = "macos")]
+                    if is_ancestor {
+                        if let Some(alias_dest) = checked_darwin_root_alias(&current, &meta) {
+                            current = alias_dest;
+                            continue;
+                        }
+                    }
+                    return Err(BridgeError::new(
+                        "direct_delivery_replay_store_error",
+                        "Replay protection store path must not traverse symbolic links.",
+                    ));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x0400 != 0 {
+                        return Err(BridgeError::new(
+                            "direct_delivery_replay_store_error",
+                            "Replay protection store path must not traverse reparse points.",
+                        ));
+                    }
+                }
+                if is_ancestor && !meta.is_dir() {
+                    return Err(BridgeError::new(
+                        "direct_delivery_replay_store_error",
+                        "Replay protection store parent must be a directory.",
+                    ));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                saw_missing = true;
+            }
+            Err(_) => {
+                return Err(BridgeError::new(
+                    "direct_delivery_replay_store_error",
+                    "Replay protection store path could not be inspected.",
+                ));
+            }
+        }
+    }
+    let text = current.to_str().ok_or_else(|| {
         BridgeError::new(
             "direct_delivery_replay_store_error",
             "Replay protection store path must be valid UTF-8.",
@@ -1945,7 +2028,7 @@ fn map_worker_error(code: Option<&str>) -> BridgeError {
             "store_request_rejected",
             "Store API rejected the request.",
         ),
-        Some("auth-failed") => BridgeError::new(
+        Some("auth-failed" | "invalid-jwt") => BridgeError::new(
             "direct_delivery_auth_failed",
             "Store credential exchange failed. Verify your assigned credentials in Signing & accounts.",
         ),
@@ -2042,6 +2125,9 @@ struct SealedWorkerSpec<'a> {
     max_material_bytes: usize,
     expected_provider: &'a str,
     expected_phase: &'a str,
+    expected_app_identifier: Option<&'a str>,
+    expected_operation: Option<&'a str>,
+    expected_confirmation_digest: Option<&'a str>,
     timeout: Duration,
 }
 
@@ -2204,17 +2290,30 @@ fn run_sealed_worker(
         Some(true) => {
             if outer.len() != 3
                 || outer.get("phase").and_then(Value::as_str) != Some(spec.expected_phase)
-                || !outer.get("data").is_some_and(Value::is_object)
             {
                 return Err(BridgeError::protocol());
             }
-            if outer
+            let data = outer
                 .get("data")
-                .and_then(|d| d.get("provider"))
-                .and_then(Value::as_str)
-                != Some(spec.expected_provider)
-            {
+                .and_then(Value::as_object)
+                .ok_or_else(BridgeError::protocol)?;
+            if data.get("provider").and_then(Value::as_str) != Some(spec.expected_provider) {
                 return Err(BridgeError::protocol());
+            }
+            if let Some(expected_app) = spec.expected_app_identifier {
+                if data.get("appIdentifier").and_then(Value::as_str) != Some(expected_app) {
+                    return Err(BridgeError::protocol());
+                }
+            }
+            if let Some(expected_op) = spec.expected_operation {
+                if data.get("operation").and_then(Value::as_str) != Some(expected_op) {
+                    return Err(BridgeError::protocol());
+                }
+            }
+            if let Some(expected_digest) = spec.expected_confirmation_digest {
+                if data.get("confirmationDigest").and_then(Value::as_str) != Some(expected_digest) {
+                    return Err(BridgeError::protocol());
+                }
             }
             Ok(value)
         }
@@ -2230,6 +2329,7 @@ fn run_sealed_worker(
     }
 }
 
+#[cfg(test)]
 fn retry_backoff_duration(attempt: usize, retry_after: Option<&str>, remaining: Duration) -> Duration {
     let parsed_ra = retry_after
         .map(str::trim)
@@ -2242,6 +2342,7 @@ fn retry_backoff_duration(attempt: usize, retry_after: Option<&str>, remaining: 
     desired.min(remaining)
 }
 
+#[cfg(test)]
 fn check_upload_limits(
     cancel_check: Option<&dyn Fn() -> bool>,
     deadline: Instant,
@@ -2261,6 +2362,7 @@ fn check_upload_limits(
     Ok(())
 }
 
+#[cfg(test)]
 fn asc_json_request(
     transport: &dyn StoreHttpTransport,
     asc_jwt: &str,
@@ -2303,6 +2405,7 @@ fn asc_json_request(
         .map_err(|_| BridgeError::new("invalid_response", "ASC returned malformed JSON."))
 }
 
+#[cfg(test)]
 fn execute_asc_ipa_build_upload(
     plan: &PreparedPlan,
     ctx: &AscExecutionContext<'_>,
@@ -2725,6 +2828,7 @@ fn execute_asc_ipa_build_upload(
     }))
 }
 
+#[cfg(test)]
 fn reconcile_asc_build_upload(
     build_upload_id: &str,
     ctx: &AscExecutionContext<'_>,
@@ -2789,14 +2893,34 @@ pub(crate) fn handle_request_with_owner(
     store_uploads_enabled: bool,
     owner: Option<&dyn LiveDeliveryOwner>,
 ) -> Result<Value, BridgeError> {
-    handle_request_inner(state, request, store_uploads_enabled, None, owner)
+    #[cfg(test)]
+    {
+        handle_request_inner(state, request, store_uploads_enabled, None, owner)
+    }
+    #[cfg(not(test))]
+    {
+        handle_request_inner(state, request, store_uploads_enabled, owner)
+    }
+}
+
+fn try_lock_in_flight(
+    state: &DirectDeliveryState,
+) -> Result<std::sync::MutexGuard<'_, ()>, BridgeError> {
+    match state.in_flight.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(std::sync::TryLockError::WouldBlock) => Err(BridgeError::new(
+            "direct_delivery_busy",
+            "Another direct Store delivery request is already running.",
+        )),
+        Err(std::sync::TryLockError::Poisoned(_)) => Err(BridgeError::protocol()),
+    }
 }
 
 fn handle_request_inner(
     state: &DirectDeliveryState,
     request: &Value,
     store_uploads_enabled: bool,
-    asc_ctx: Option<&AscExecutionContext<'_>>,
+    #[cfg(test)] asc_ctx: Option<&AscExecutionContext<'_>>,
     owner: Option<&dyn LiveDeliveryOwner>,
 ) -> Result<Value, BridgeError> {
     let obj = request.as_object().ok_or_else(BridgeError::invalid)?;
@@ -2815,12 +2939,7 @@ fn handle_request_inner(
                 "This action is restricted in Settings.",
             ));
         }
-        let _in_flight_guard = state.in_flight.try_lock().map_err(|_| {
-            BridgeError::new(
-                "direct_delivery_busy",
-                "Another direct Store delivery request is already running.",
-            )
-        })?;
+        let _in_flight_guard = try_lock_in_flight(state)?;
         let expected = obj.get("confirmationDigest").and_then(Value::as_str).unwrap_or("");
         let explicit = obj.get("explicitConfirm") == Some(&Value::Bool(true));
         let prod_confirm = obj.get("productionConfirm") == Some(&Value::Bool(true));
@@ -2859,6 +2978,7 @@ fn handle_request_inner(
             ));
         }
 
+        #[cfg(test)]
         if plan.provider == "app-store-connect" && plan.operation == "ipa-build-upload" {
             if let Some(ctx) = asc_ctx {
                 return execute_asc_ipa_build_upload(&plan, ctx);
@@ -2942,6 +3062,9 @@ fn handle_request_inner(
                         max_material_bytes: max_limit,
                         expected_provider: "google-play",
                         expected_phase: "execute",
+                        expected_app_identifier: Some(&plan.app_identifier),
+                        expected_operation: Some(&plan.operation),
+                        expected_confirmation_digest: Some(&plan.confirmation_digest),
                         timeout: Duration::from_secs(WORKER_UPLOAD_TIMEOUT_SECS),
                     },
                     &Value::Object(env),
@@ -3018,6 +3141,9 @@ fn handle_request_inner(
                     max_material_bytes: ASC_PRIVATE_KEY_LIMIT,
                     expected_provider: "app-store-connect",
                     expected_phase: "execute",
+                    expected_app_identifier: Some(&plan.app_identifier),
+                    expected_operation: Some(&plan.operation),
+                    expected_confirmation_digest: Some(&plan.confirmation_digest),
                     timeout,
                 },
                 &Value::Object(env),
@@ -3058,12 +3184,7 @@ fn handle_request_inner(
         let parsed_auth_mode = parse_play_auth_mode(obj);
 
         if phase == "reconcile" {
-            let _in_flight_guard = state.in_flight.try_lock().map_err(|_| {
-                BridgeError::new(
-                    "direct_delivery_busy",
-                    "Another direct Store delivery request is already running.",
-                )
-            })?;
+            let _in_flight_guard = try_lock_in_flight(state)?;
             let mut rec_blockers: Vec<&'static str> = Vec::new();
             if !valid_package(package_name) {
                 rec_blockers.push("invalid-package-name");
@@ -3116,6 +3237,9 @@ fn handle_request_inner(
                         max_material_bytes: max_limit,
                         expected_provider: "google-play",
                         expected_phase: "reconcile",
+                        expected_app_identifier: Some(package_name),
+                        expected_operation: None,
+                        expected_confirmation_digest: None,
                         timeout: Duration::from_secs(WORKER_FAST_TIMEOUT_SECS),
                     },
                     &env,
@@ -3264,6 +3388,7 @@ fn handle_request_inner(
                 target: target.clone(),
                 release_mode: release_status.into(),
                 artifact_sha256: Some(info.sha256),
+                #[cfg(test)]
                 artifact_md5: Some(info.md5),
                 artifact_bytes: info.size,
                 artifact_path: Some(info.safe_path),
@@ -3322,12 +3447,7 @@ fn handle_request_inner(
         let allow_unverified = obj.get("allowUnverifiedBuildUploadsApi") == Some(&Value::Bool(true));
 
         if phase == "reconcile" {
-            let _in_flight_guard = state.in_flight.try_lock().map_err(|_| {
-                BridgeError::new(
-                    "direct_delivery_busy",
-                    "Another direct Store delivery request is already running.",
-                )
-            })?;
+            let _in_flight_guard = try_lock_in_flight(state)?;
             if let Some(app_val) = obj.get("appId").filter(|v| !v.is_null()) {
                 if !app_val.as_str().is_some_and(valid_asc_id) {
                     return Err(BridgeError::new(
@@ -3382,6 +3502,7 @@ fn handle_request_inner(
                 None
             };
 
+            #[cfg(test)]
             if let (Some(id), Some(ctx)) = (build_upload_id, asc_ctx) {
                 return reconcile_asc_build_upload(id, ctx);
             }
@@ -3407,6 +3528,7 @@ fn handle_request_inner(
                 } else if let Some(id) = build_id {
                     env.insert("buildId".into(), json!(id));
                 }
+                let expected_reconcile_id = build_upload_id.or(app_store_version_id).or(build_id);
                 let key_bytes = Zeroizing::new(material.private_key().to_vec());
                 drop(material);
                 return run_sealed_worker(
@@ -3416,6 +3538,9 @@ fn handle_request_inner(
                         max_material_bytes: ASC_PRIVATE_KEY_LIMIT,
                         expected_provider: "app-store-connect",
                         expected_phase: "reconcile",
+                        expected_app_identifier: expected_reconcile_id,
+                        expected_operation: None,
+                        expected_confirmation_digest: None,
                         timeout: Duration::from_secs(WORKER_FAST_TIMEOUT_SECS),
                     },
                     &Value::Object(env),
@@ -3651,6 +3776,7 @@ fn handle_request_inner(
                 target: target.clone(),
                 release_mode: "MANUAL".into(),
                 artifact_sha256: artifact_info.as_ref().map(|i| i.sha256.clone()),
+                #[cfg(test)]
                 artifact_md5: artifact_info.as_ref().map(|i| i.md5.clone()),
                 artifact_bytes: artifact_info.as_ref().map_or(0, |i| i.size),
                 artifact_path,
@@ -5267,6 +5393,9 @@ mod tests {
                 max_material_bytes: ASC_PRIVATE_KEY_LIMIT,
                 expected_provider: "app-store-connect",
                 expected_phase: "reconcile",
+                expected_app_identifier: None,
+                expected_operation: None,
+                expected_confirmation_digest: None,
                 timeout: Duration::from_secs(5),
             },
             &json!({"provider":"app-store-connect","phase":"reconcile"}),
@@ -5274,6 +5403,40 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(bad_worker.code, "runtime_unavailable");
+
+        // validate_replay_store_path rejects relative, parent-traversal, non-directory parent, and symlinked parent
+        assert_eq!(
+            validate_replay_store_path(Path::new("relative/replay.json")).unwrap_err().code,
+            "direct_delivery_replay_store_error"
+        );
+        let rp_root = std::env::temp_dir().join(format!(
+            "mrk-rp-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&rp_root);
+        let file_parent = rp_root.join("not-a-dir");
+        std::fs::write(&file_parent, b"x").unwrap();
+        assert_eq!(
+            validate_replay_store_path(&file_parent.join("replay.json")).unwrap_err().code,
+            "direct_delivery_replay_store_error"
+        );
+        #[cfg(unix)]
+        {
+            let real_dir = rp_root.join("real-dir");
+            let sym_dir = rp_root.join("sym-dir");
+            let _ = std::fs::create_dir_all(&real_dir);
+            let _ = std::fs::remove_file(&sym_dir);
+            std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
+            assert_eq!(
+                validate_replay_store_path(&sym_dir.join("replay.json")).unwrap_err().code,
+                "direct_delivery_replay_store_error"
+            );
+            assert_eq!(
+                validate_replay_store_path(&sym_dir.join("nested").join("replay.json")).unwrap_err().code,
+                "direct_delivery_replay_store_error"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&rp_root);
 
         // Defense-in-depth egress scrub refuses credential keys and tokens
         for leaky in [
@@ -5299,6 +5462,7 @@ mod tests {
         assert!(rl.retryable);
         assert_eq!(map_worker_error(Some("redirect-refused")).code, "redirect_refused");
         assert_eq!(map_worker_error(Some("auth-failed")).code, "direct_delivery_auth_failed");
+        assert_eq!(map_worker_error(Some("invalid-jwt")).code, "direct_delivery_auth_failed");
         assert_eq!(map_worker_error(Some("invalid-credentials")).code, "direct_delivery_credentials_required");
         assert_eq!(map_worker_error(Some("opaque-upstream-leak")).code, "direct_delivery_worker_failed");
     }

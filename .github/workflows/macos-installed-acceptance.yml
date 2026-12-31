@@ -71,10 +71,10 @@ jobs:
           if [[ -n "$MACOS_RUN_ID" ]]; then
             [[ "$MACOS_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid macos_run_id: $MACOS_RUN_ID"; exit 1; }
             gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-release-frozen-*" --dir "$dl" || true
-            dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+            dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | python3 -B -c 'import re, sys; paths = [l.strip() for l in sys.stdin if l.strip()]; print(max(paths, key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", p)]) if paths else "")')"
             if [[ -z "$dmg" || ! -f "$dmg" ]]; then
               gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-install-image-linux" --dir "$dl"
-              dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+              dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | python3 -B -c 'import re, sys; paths = [l.strip() for l in sys.stdin if l.strip()]; print(max(paths, key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", p)]) if paths else "")')"
             fi
             [[ -n "$dmg" && -f "$dmg" ]] || { echo "No macOS Install DMG found in run $MACOS_RUN_ID"; exit 1; }
             dmg_dir="$(dirname "$dmg")"
@@ -122,7 +122,7 @@ jobs:
             if [[ -z "$INPUT_INSTALLED_RELEASE" && -f "$dl/RELEASE-MANIFEST.json" ]]; then
               installed_release="$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["release"])' "$dl/RELEASE-MANIFEST.json")"
             fi
-            dmg="$(find "$dl" -maxdepth 1 -type f -name 'MobileReleaseKit-*-macos-arm64-Install.dmg' | sort | sed -n '1p')"
+            dmg="$(find "$dl" -maxdepth 1 -type f -name 'MobileReleaseKit-*-macos-arm64-Install.dmg' | python3 -B -c 'import re, sys; paths = [l.strip() for l in sys.stdin if l.strip()]; print(max(paths, key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", p)]) if paths else "")')"
             [[ -n "$dmg" && -f "$dmg" ]] || { echo "No macOS Install DMG found in release $RELEASE_TAG"; exit 1; }
             dmg_name="$(basename "$dmg")"
             (
@@ -137,6 +137,7 @@ jobs:
             echo "Verified release $RELEASE_TAG DMG: $dmg_name (expected release=$installed_release)"
           fi
 
+          [[ "$installed_release" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid installed_release: $installed_release"; exit 1; }
           printf 'INSTALLED_RELEASE=%s\n' "$installed_release" >> "$GITHUB_ENV"
           printf 'MRK_DMG_PATH=%s\n' "$dmg" >> "$GITHUB_ENV"
 

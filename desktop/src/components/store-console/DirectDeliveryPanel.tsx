@@ -647,7 +647,6 @@ export function DirectDeliveryPanel({
     return {
       provider,
       phase: 'reconcile',
-      appId: appId.trim() || null,
       buildUploadId: ascReconcileKind === 'buildUploadId' ? (reconcileBuildUploadId.trim() || null) : null,
       appStoreVersionId: ascReconcileKind === 'appStoreVersionId' ? (reconcileAppStoreVersionId.trim() || null) : null,
       expectedVersionString: ascReconcileKind === 'appStoreVersionId' ? reconcileExpectedVersion.trim() : null,
