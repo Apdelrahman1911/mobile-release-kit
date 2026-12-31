@@ -113,14 +113,23 @@ class UpdateCheckSelectionTests(unittest.TestCase):
         match = re.search(r"(?m)^\s*previous\s*=\s*(\{.*?\})\s*$", workflow, re.DOTALL)
         self.assertIsNotNone(match, "live-media previous selection not found in macos-release-linux.yml")
         workflow_previous = ast.literal_eval(match.group(1))
-        self.assertEqual(workflow_previous["releaseTag"], f"desktop-v{latest['packageVersion']}")
+        matching = [row for row in accepted if row["release"] == workflow_previous["release"]]
+        self.assertEqual(
+            len(matching),
+            1,
+            f"live-media previous release {workflow_previous['release']} not enrolled in producer-history.json",
+        )
+        enrolled_previous = matching[0]
+        enrolled_version = tuple(int(part) for part in enrolled_previous["packageVersion"].split("."))
+        self.assertLess(enrolled_version, current_version)
+        self.assertEqual(workflow_previous["releaseTag"], f"desktop-v{enrolled_previous['packageVersion']}")
         self.assertEqual(
             workflow_previous["imageName"],
-            f"MobileReleaseKit-{latest['packageVersion']}-macos-arm64-Install.dmg",
+            f"MobileReleaseKit-{enrolled_previous['packageVersion']}-macos-arm64-Install.dmg",
         )
-        self.assertEqual(workflow_previous["release"], latest["release"])
-        self.assertEqual(workflow_previous["packageVersion"], latest["packageVersion"])
-        self.assertEqual(workflow_previous["packageSha256"], latest["packageSha256"])
+        self.assertEqual(workflow_previous["release"], enrolled_previous["release"])
+        self.assertEqual(workflow_previous["packageVersion"], enrolled_previous["packageVersion"])
+        self.assertEqual(workflow_previous["packageSha256"], enrolled_previous["packageSha256"])
 
 
 class LaunchSmokeSourceTests(unittest.TestCase):
