@@ -179,8 +179,31 @@ def main(*, started: float | None = None, transport=None, clock=None) -> int:
     started = time.monotonic() if started is None else started
     material = None
     try:
-        request_raw, rest = _read_payload(sys.stdin.buffer)
-        request = parse_request(request_raw)
+        play_magic = b"MRK-DIRECT-DELIVERY-PLAY/1\n"
+        dashboard_limit = REQUEST_LIMIT + MATERIAL_HEADER + MATERIAL_LIMIT + len(MATERIAL_MAGIC)
+        sealed_limit = (
+            len(play_magic)
+            + REQUEST_LIMIT
+            + 1
+            + len(b"MRK-DIRECT-DELIVERY-MATERIAL/1\n")
+            + MATERIAL_HEADER
+            + MATERIAL_LIMIT
+        )
+        raw = sys.stdin.buffer.read(max(dashboard_limit, sealed_limit) + 1)
+        if type(raw) is bytes and raw.startswith(play_magic):
+            from ._desktop_direct_store_delivery_engine import main_play_sealed
+            wire_transport = transport if (transport is not None and hasattr(transport, "send")) else None
+            return main_play_sealed(
+                raw[len(play_magic):],
+                started=started,
+                transport=wire_transport,
+            )
+        if type(raw) is not bytes or len(raw) > dashboard_limit or b"\n" not in raw:
+            raise WorkerRefused("The Play dashboard request was refused")
+        line, rest = raw.split(b"\n", 1)
+        if not line or len(line) + 1 > REQUEST_LIMIT:
+            raise WorkerRefused("The Play dashboard request was refused")
+        request = parse_request(line + b"\n")
         material = _material(rest, request["authMode"])
         result = run_request(request, material=material, transport=transport,
                              clock=clock, started=started)

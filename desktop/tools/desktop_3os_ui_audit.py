@@ -592,21 +592,157 @@ $info = [MrkAuditProcessIntegrity]::Query($proc.Id)
         return {"ok": False, "error": f"invalid-json:{exc}:{proc.stdout.strip()[:200]}"}
 
 
+def _run_cli_probe(argv: list[str]) -> tuple[subprocess.CompletedProcess[str], float]:
+    t0 = time.monotonic()
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+    elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
+    return proc, elapsed_ms
+
+
+def _parse_json_object(raw: str, label: str) -> dict[str, object]:
+    try:
+        parsed = json.loads(raw)
+    except Exception as exc:
+        raise RuntimeError(f"cli-{label}-invalid-json:{exc}:{raw.strip()[:200]}") from exc
+    require(isinstance(parsed, dict), f"cli-{label}-json-not-object:{type(parsed).__name__}")
+    return parsed
+
+
 def probe_cli(cli_path: Path | None) -> dict:
     if cli_path is None:
         return {"checked": False, "reason": "cli-not-provided"}
     require(cli_path.is_file(), f"cli-missing:{cli_path}")
     out: dict[str, object] = {"checked": True, "path": str(cli_path)}
-    for label, argv in (("version", [str(cli_path), "--version"]), ("capabilities", [str(cli_path), "capabilities"])):
-        t0 = time.monotonic()
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
-        out[label] = {
-            "returncode": proc.returncode,
-            "elapsedMs": round((time.monotonic() - t0) * 1000, 1),
-            "stdoutHead": proc.stdout.strip()[:400],
-            "stderrHead": proc.stderr.strip()[:200],
-        }
-        require(proc.returncode == 0, f"cli-{label}-failed:{proc.returncode}:{proc.stderr.strip()[:200]}")
+
+    # 1. mrk --version
+    proc, elapsed_ms = _run_cli_probe([str(cli_path), "--version"])
+    out["version"] = {
+        "returncode": proc.returncode,
+        "elapsedMs": elapsed_ms,
+        "stdoutHead": proc.stdout.strip()[:400],
+        "stderrHead": proc.stderr.strip()[:200],
+    }
+    require(proc.returncode == 0, f"cli-version-failed:{proc.returncode}:{proc.stderr.strip()[:200]}")
+    require("mrk" in proc.stdout.lower(), f"cli-version-missing-mrk:{proc.stdout.strip()[:200]}")
+
+    # 2. mrk --help
+    proc, elapsed_ms = _run_cli_probe([str(cli_path), "--help"])
+    required_help_tokens = ("--version", "capabilities", "remove-data", "store-prepare", "store-start")
+    missing_help = [token for token in required_help_tokens if token not in proc.stdout]
+    out["help"] = {
+        "returncode": proc.returncode,
+        "elapsedMs": elapsed_ms,
+        "stdoutBytes": len(proc.stdout.encode("utf-8")),
+        "missingTokens": missing_help,
+        "stderrHead": proc.stderr.strip()[:200],
+    }
+    require(proc.returncode == 0, f"cli-help-failed:{proc.returncode}:{proc.stderr.strip()[:200]}")
+    require(not missing_help, f"cli-help-missing-tokens:{','.join(missing_help)}")
+
+    # 3. mrk capabilities (human-readable)
+    proc, elapsed_ms = _run_cli_probe([str(cli_path), "capabilities"])
+    out["capabilities"] = {
+        "returncode": proc.returncode,
+        "elapsedMs": elapsed_ms,
+        "stdoutHead": proc.stdout.strip()[:400],
+        "stderrHead": proc.stderr.strip()[:200],
+    }
+    require(proc.returncode == 0, f"cli-capabilities-failed:{proc.returncode}:{proc.stderr.strip()[:200]}")
+    require(bool(proc.stdout.strip()), "cli-capabilities-empty")
+
+    # 4. mrk capabilities --json
+    proc, elapsed_ms = _run_cli_probe([str(cli_path), "capabilities", "--json"])
+    require(proc.returncode == 0, f"cli-capabilities-json-failed:{proc.returncode}:{proc.stderr.strip()[:200]}")
+    caps = _parse_json_object(proc.stdout, "capabilities-json")
+    proto_ver = caps.get("protocolVersion")
+    read_commands = [
+        item["command"]
+        for item in (caps.get("commands") if isinstance(caps.get("commands"), list) else [])
+        if isinstance(item, dict) and isinstance(item.get("command"), str)
+    ]
+    store_obj = caps.get("store") if isinstance(caps.get("store"), dict) else {}
+    store_commands = [
+        cmd
+        for cmd in (store_obj.get("commands") if isinstance(store_obj.get("commands"), list) else [])
+        if isinstance(cmd, str)
+    ]
+    out["capabilitiesJson"] = {
+        "returncode": proc.returncode,
+        "elapsedMs": elapsed_ms,
+        "protocolVersion": proto_ver,
+        "scope": caps.get("scope"),
+        "readCommands": read_commands,
+        "storeCommands": store_commands,
+        "localBuildPlatforms": caps.get("localBuildPlatforms"),
+        "stderrHead": proc.stderr.strip()[:200],
+    }
+    require(proto_ver == 1, f"cli-capabilities-json-unexpected-version:{proto_ver!r}")
+    missing_read = [cmd for cmd in ("status", "projects") if cmd not in read_commands]
+    require(not missing_read, f"cli-capabilities-json-missing-read-commands:{','.join(missing_read)}")
+    missing_store = [cmd for cmd in ("store-prepare", "store-start") if cmd not in store_commands]
+    require(not missing_store, f"cli-capabilities-json-missing-store-commands:{','.join(missing_store)}")
+
+    # 5. mrk status --json (Desktop IPC read access is off by default -> exit 0, 3, or 4 with versioned JSON)
+    proc, elapsed_ms = _run_cli_probe([str(cli_path), "status", "--json"])
+    status_data = _parse_json_object(proc.stdout, "status-json")
+    out["statusJson"] = {
+        "returncode": proc.returncode,
+        "elapsedMs": elapsed_ms,
+        "version": status_data.get("version"),
+        "ok": status_data.get("ok"),
+        "error": status_data.get("error"),
+        "stdoutHead": proc.stdout.strip()[:400],
+        "stderrHead": proc.stderr.strip()[:200],
+    }
+    require(status_data.get("version") == 1, f"cli-status-json-unexpected-version:{status_data.get('version')!r}")
+    require(
+        proc.returncode in (0, 3, 4),
+        f"cli-status-json-unexpected-exit:{proc.returncode}:{proc.stdout.strip()[:200]}",
+    )
+    if proc.returncode == 0:
+        require(isinstance(status_data.get("response"), dict), "cli-status-json-missing-response")
+    else:
+        require(
+            status_data.get("ok") is False
+            and status_data.get("error") in ("unavailable", "access_denied", "expired"),
+            f"cli-status-json-unexpected-error:{status_data!r}",
+        )
+
+    # 6. mrk remove-data --json (non-destructive dry-run preview without --confirm)
+    proc, elapsed_ms = _run_cli_probe([str(cli_path), "remove-data", "--json"])
+    require(proc.returncode == 0, f"cli-remove-data-failed:{proc.returncode}:{proc.stderr.strip()[:200]}")
+    rd = _parse_json_object(proc.stdout, "remove-data-json")
+    present_list = rd.get("present")
+    removed_list = rd.get("removed")
+    home_raw = os.environ.get("USERPROFILE") if os.name == "nt" else os.environ.get("HOME")
+    missing_after_preview: list[str] = []
+    if home_raw and isinstance(present_list, list):
+        home_dir = Path(home_raw)
+        for rel in present_list:
+            if not isinstance(rel, str) or rel.endswith(".lock"):
+                continue
+            target_path = Path(rel) if Path(rel).is_absolute() else home_dir / rel
+            if not target_path.exists():
+                missing_after_preview.append(rel)
+    out["removeDataPreview"] = {
+        "returncode": proc.returncode,
+        "elapsedMs": elapsed_ms,
+        "mode": rd.get("mode"),
+        "status": rd.get("status"),
+        "credentialStore": rd.get("credentialStore"),
+        "presentCount": len(present_list) if isinstance(present_list, list) else None,
+        "removed": removed_list,
+        "credentialsChecked": rd.get("credentialsChecked"),
+        "missingAfterPreview": missing_after_preview,
+        "stderrHead": proc.stderr.strip()[:200],
+    }
+    require(rd.get("mode") == "dry-run", f"cli-remove-data-unexpected-mode:{rd.get('mode')!r}")
+    require(rd.get("status") == "complete", f"cli-remove-data-unexpected-status:{rd.get('status')!r}")
+    require(removed_list == [], f"cli-remove-data-removed-nonempty:{removed_list!r}")
+    require(rd.get("credentialsChecked") is False, f"cli-remove-data-checked-credentials:{rd.get('credentialsChecked')!r}")
+    require(isinstance(present_list, list), f"cli-remove-data-present-invalid:{present_list!r}")
+    require(not missing_after_preview, f"cli-remove-data-deleted-files:{missing_after_preview!r}")
+
     return out
 
 

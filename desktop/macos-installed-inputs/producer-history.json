@@ -5,19 +5,6 @@
       "acceptedPredecessors": [
         {
           "bundleIdentifier": "dev.mobile-release-kit.desktop",
-          "inventorySha256": "eeed7b104fc6a8dea4b175a61c914765a0496e47db08952627d631fce92c5927",
-          "packageIdentifier": "dev.mobile-release-kit.desktop.installed",
-          "packageSha256": "db9d76b1b3c137ba398cda6fb234ddf702219fbb89cff3d2d1c1bf0ef6926111",
-          "packageVersion": "0.2.0",
-          "profile": "fixed-macos26-arm64-maintenance-v2",
-          "protocolSha256": "083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5",
-          "release": "macos26-arm64-desktop-06",
-          "runtimeManifestSha256": "c7cdb05ba77543841b0118e06aead5607e7bbd742f9df8997d27739b0333f386",
-          "signingPolicySha256": "c33cb173b7cb29c3ee82d6265e2c2eb720e3b9e2de0e4da0c173150734fedacb",
-          "sourceCommit": "a45a4581625ec6a2999b561392f8d4d31a6f5ef3"
-        },
-        {
-          "bundleIdentifier": "dev.mobile-release-kit.desktop",
           "inventorySha256": "f7f08032265b5ad97b438fe0e893378f17b3a700c3caf992a7d375f658a93713",
           "packageIdentifier": "dev.mobile-release-kit.desktop.installed",
           "packageSha256": "3cc29dda7841022c993bea447ec1090a105caa43cfd647da66d3a586ff8bac8b",
@@ -158,6 +145,19 @@
           "runtimeManifestSha256": "d62ba707c3423afe3d1cd565e565d6bd304c7c891df940792e2e31f079de65d8",
           "signingPolicySha256": "c33cb173b7cb29c3ee82d6265e2c2eb720e3b9e2de0e4da0c173150734fedacb",
           "sourceCommit": "97e2aad17fb587b67a4e69aa02a391bc78f0f192"
+        },
+        {
+          "bundleIdentifier": "dev.mobile-release-kit.desktop",
+          "inventorySha256": "f79c63f6f40efe6a6821f00c03eddf31f67d497de1ba2b805cf2bf2ea452ec73",
+          "packageIdentifier": "dev.mobile-release-kit.desktop.installed",
+          "packageSha256": "97c6df801e2e88ee5b37943c799e20ff6110d79a71c0cc4f90f4bef85381cac8",
+          "packageVersion": "0.2.15",
+          "profile": "fixed-macos26-arm64-maintenance-v2",
+          "protocolSha256": "083e6afae3e329c4e0d81bad00dd0c9920f77491b38ce0d23aa602996f4c4bf5",
+          "release": "macos26-arm64-desktop-21",
+          "runtimeManifestSha256": "90230add4923e58f54ec2208b1703eda4aa7cc5bbbad0b99f49c2568c7d12214",
+          "signingPolicySha256": "c33cb173b7cb29c3ee82d6265e2c2eb720e3b9e2de0e4da0c173150734fedacb",
+          "sourceCommit": "31bc8df76318f2d02c951b7a3c4ed74cd7a6c450"
         }
       ],
       "signingPolicies": [

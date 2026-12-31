@@ -112,6 +112,8 @@ Usage:\n\
   mrk tool-setup-submit PROJECT_ID SERVICE_INSTANCE GRANT_ID REVIEW_ID --reviewed [--json]\n\
   mrk tool-setup-status PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
   mrk tool-setup-cancel PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
+  mrk store-prepare PROJECT_ID SERVICE_INSTANCE GRANT_ID REVIEW_ID --reviewed [--json]\n\
+  mrk store-start PROJECT_ID SERVICE_INSTANCE REQUEST_ID GRANT_ID REVIEW_ID --reviewed [--json]\n\
   mrk store-submit PROJECT_ID SERVICE_INSTANCE GRANT_ID REVIEW_ID --reviewed [--json]\n\
   mrk store-status PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
   mrk store-cancel PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
@@ -174,6 +176,7 @@ Usage:\n\
   mrk ios-archive-status PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
   mrk ios-archive-cancel PROJECT_ID SERVICE_INSTANCE REQUEST_ID [--json]\n\
   mrk serve-history --project ABSOLUTE_PATH --allow-history-read-seconds 1..3600\n\
+  mrk --version\n\
   mrk --help\n\n\
 Capabilities describe this CLI without opening Desktop or reading project data.\n\
 Client commands normally need Desktop agent read access. On macOS, explicit foreground serve-history also serves status/projects/observe/operations/operation, always stale and read-only.\n\
@@ -802,6 +805,16 @@ mod tests {
     #[test]
     fn installed_cli_has_only_closed_read_verbs_and_stable_json_errors() {
         assert!(matches!(parse(args(&["--help"])).unwrap(), Parsed::Help));
+        assert!(matches!(parse(args(&["--version"])).unwrap(), Parsed::Version));
+        for expected in [
+            "mrk --version",
+            "mrk capabilities [--json]",
+            "mrk remove-data",
+            "mrk store-prepare PROJECT_ID SERVICE_INSTANCE GRANT_ID REVIEW_ID --reviewed [--json]",
+            "mrk store-start PROJECT_ID SERVICE_INSTANCE REQUEST_ID GRANT_ID REVIEW_ID --reviewed [--json]",
+        ] {
+            assert!(HELP.contains(expected), "HELP missing {expected}");
+        }
         assert!(matches!(parse(args(&["projects", "--json"])).unwrap(), Parsed::Request(_)));
         assert!(matches!(parse(args(&["capabilities"])).unwrap(), Parsed::Capabilities { json: false }));
         assert!(matches!(parse(args(&["capabilities", "--json"])).unwrap(), Parsed::Capabilities { json: true }));

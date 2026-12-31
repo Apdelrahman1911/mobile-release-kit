@@ -102,6 +102,10 @@ impl Material {
         }
         Ok(Self { key_id, issuer_id, selection, private_key: Zeroizing::new(private_key) })
     }
+
+    pub(crate) fn key_id(&self) -> &str { &self.key_id }
+    pub(crate) fn issuer_id(&self) -> &str { &self.issuer_id }
+    pub(crate) fn private_key(&self) -> &[u8] { self.private_key.as_slice() }
 }
 
 impl std::fmt::Debug for Material {
@@ -142,6 +146,15 @@ impl SealedRuntime {
             return Err(unavailable());
         }
         Ok(Self { python, bootstrap, core, cwd })
+    }
+
+    pub(crate) fn to_verified_runtime(&self) -> crate::runtime::VerifiedRuntime {
+        crate::runtime::VerifiedRuntime {
+            python: self.python.clone(),
+            bootstrap: self.bootstrap.clone(),
+            core: self.core.clone(),
+            cwd: self.cwd.clone(),
+        }
     }
 
     #[cfg(test)]

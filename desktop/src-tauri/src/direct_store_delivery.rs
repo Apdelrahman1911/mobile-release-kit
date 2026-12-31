@@ -20,37 +20,61 @@
 //!   target, and release mode; replay fails closed.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::collections::HashSet;
 use std::fs::OpenOptions;
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+#[cfg(test)]
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 use crate::error::BridgeError;
+use crate::runtime::VerifiedRuntime;
 
 const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_MAPPING_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ZIP_CD_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_IPA_INFO_PLIST_BYTES: u64 = 1024 * 1024;
+#[cfg(test)]
 const MAX_UPLOAD_OPERATIONS: usize = 10_000;
+#[cfg(test)]
 const MAX_UPLOAD_CHUNK_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(test)]
 const MAX_UPLOAD_CHUNK_RETRIES: usize = 2;
+#[cfg(test)]
 const MAX_RETRY_BACKOFF_SECS: u64 = 60;
+#[cfg(test)]
 const UPLOAD_CHUNK_TIMEOUT_SECS: u64 = 300;
-#[cfg(feature = "desktop-shell")]
 const DEFAULT_UPLOAD_DEADLINE_SECS: u64 = 3600;
-#[cfg(feature = "desktop-shell")]
-const MAX_HTTP_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
-#[cfg(feature = "desktop-shell")]
-const ASC_DEFAULT_TIMEOUT_SECS: u64 = 60;
 
+const ASC_PRIVATE_KEY_LIMIT: usize = 16 * 1024;
+const PLAY_SERVICE_ACCOUNT_LIMIT: usize = 16 * 1024;
+const PLAY_ADC_LIMIT: usize = 64 * 1024;
+const WORKER_JSON_LIMIT: usize = 64 * 1024;
+const WORKER_STDOUT_LIMIT: usize = 4 * 1024 * 1024;
+const WORKER_STDERR_LIMIT: usize = 64 * 1024;
+const TRUST_LIMIT: u64 = 512 * 1024;
+const WORKER_FAST_TIMEOUT_SECS: u64 = 150;
+const WORKER_UPLOAD_TIMEOUT_SECS: u64 = DEFAULT_UPLOAD_DEADLINE_SECS + 60;
+const DIRECT_DELIVERY_ASC_MAGIC: &[u8] = b"MRK-DIRECT-DELIVERY-ASC/1\n";
+const DIRECT_DELIVERY_PLAY_MAGIC: &[u8] = b"MRK-DIRECT-DELIVERY-PLAY/1\n";
+const DIRECT_DELIVERY_MATERIAL_MAGIC: &[u8] = b"MRK-DIRECT-DELIVERY-MATERIAL/1\n";
+const DIGEST_PREFIX: &[u8] = b"mrk-direct-store-delivery/v1\0";
+
+#[cfg(test)]
 const ASC_API_BASE: &str = "https://api.appstoreconnect.apple.com/v1";
+#[cfg(test)]
 const ASC_HOST: &str = "api.appstoreconnect.apple.com";
+#[cfg(test)]
 const PLAY_HOST: &str = "androidpublisher.googleapis.com";
 const ASC_BUILD_UPLOAD_VERIFICATION_STATUS: &str = "unverified_until_live_64";
 const PLAY_VERIFICATION_STATUS: &str = "cross-platform-rest-ready-awaiting-live-64";
 
+#[cfg(test)]
 const ASC_ALLOWED_UPLOAD_HOST_SUFFIXES: &[&str] = &[
     ".blobstore.apple.com",
     ".apple.com",
@@ -61,6 +85,7 @@ const ASC_ALLOWED_UPLOAD_HOST_SUFFIXES: &[&str] = &[
     ".amazonaws.com",
 ];
 
+#[cfg(test)]
 const FORBIDDEN_UPLOAD_HEADERS: &[&str] = &[
     "authorization",
     "host",
@@ -88,11 +113,60 @@ struct ArtifactFileId {
 
 #[derive(Clone, Debug)]
 struct ArtifactInfo {
+    safe_path: PathBuf,
     sha256: String,
     md5: String,
     size: u64,
     file_id: ArtifactFileId,
     cf_bundle_version: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct MappingInfo {
+    safe_path: PathBuf,
+    sha256: String,
+    file_id: ArtifactFileId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlayAuthMode {
+    Vault,
+    Adc,
+}
+
+impl PlayAuthMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Vault => "vault",
+            Self::Adc => "adc",
+        }
+    }
+}
+
+pub(crate) enum PlayCredentialMaterial {
+    Vault(Zeroizing<Vec<u8>>),
+    Adc(Zeroizing<Vec<u8>>),
+}
+
+impl PlayCredentialMaterial {
+    fn into_bytes_and_limit(self) -> (Zeroizing<Vec<u8>>, usize) {
+        match self {
+            Self::Vault(bytes) => (bytes, PLAY_SERVICE_ACCOUNT_LIMIT),
+            Self::Adc(bytes) => (bytes, PLAY_ADC_LIMIT),
+        }
+    }
+}
+
+pub(crate) trait LiveDeliveryOwner: Send + Sync {
+    fn asc_runtime(&self) -> Result<VerifiedRuntime, BridgeError>;
+    fn play_runtime(&self) -> Result<VerifiedRuntime, BridgeError>;
+    fn asc_material(&self) -> Result<crate::asc_dashboard::Material, BridgeError>;
+    fn play_material(
+        &self,
+        package_name: &str,
+        auth_mode: PlayAuthMode,
+    ) -> Result<PlayCredentialMaterial, BridgeError>;
+    fn replay_store_path(&self) -> PathBuf;
 }
 
 #[derive(Clone, Debug)]
@@ -103,14 +177,35 @@ struct PreparedPlan {
     target: String,
     release_mode: String,
     artifact_sha256: Option<String>,
+    #[cfg(test)]
     artifact_md5: Option<String>,
     artifact_bytes: u64,
     artifact_path: Option<PathBuf>,
     artifact_file_id: Option<ArtifactFileId>,
+    // Google Play prepared fields (immutable once prepared)
+    play_artifact_kind: Option<String>,
+    play_track: Option<String>,
+    play_user_fraction: Option<f64>,
+    play_allow_replace_production_draft: bool,
+    play_release_name: Option<String>,
+    play_release_notes: Vec<(String, String)>,
+    play_mapping_path: Option<PathBuf>,
+    play_mapping_file_id: Option<ArtifactFileId>,
+    play_mapping_sha256: Option<String>,
+    play_deobfuscation_type: String,
+    play_changes_not_sent_for_review: bool,
+    play_auth_mode: PlayAuthMode,
+    // App Store Connect prepared fields (immutable once prepared)
     version_string: Option<String>,
     build_version: Option<String>,
     platform_name: Option<String>,
+    beta_localization_id: Option<String>,
+    whats_new: Option<String>,
+    beta_group_id: Option<String>,
+    build_id: Option<String>,
     ipa_filename: Option<String>,
+    allow_unverified_build_uploads_api: bool,
+    // Confirmation & metadata
     confirmation_digest: String,
     requires_production_confirm: bool,
     verification_status: String,
@@ -119,8 +214,10 @@ struct PreparedPlan {
 #[derive(Clone, Default)]
 pub(crate) struct DirectDeliveryState {
     pending: Arc<Mutex<Option<PreparedPlan>>>,
+    in_flight: Arc<Mutex<()>>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct WireResponse {
     pub(crate) status: u16,
@@ -128,6 +225,7 @@ pub(crate) struct WireResponse {
     pub(crate) body: Vec<u8>,
 }
 
+#[cfg(test)]
 pub(crate) trait StoreHttpTransport {
     fn send(
         &self,
@@ -139,6 +237,7 @@ pub(crate) trait StoreHttpTransport {
     ) -> Result<WireResponse, BridgeError>;
 }
 
+#[cfg(test)]
 pub(crate) struct AscExecutionContext<'a> {
     pub(crate) asc_transport: &'a dyn StoreHttpTransport,
     pub(crate) upload_transport: &'a dyn StoreHttpTransport,
@@ -146,97 +245,6 @@ pub(crate) struct AscExecutionContext<'a> {
     pub(crate) cancel_check: Option<&'a dyn Fn() -> bool>,
     pub(crate) upload_timeout: Duration,
     pub(crate) sleeper: Option<&'a dyn Fn(Duration)>,
-}
-
-#[cfg(feature = "desktop-shell")]
-struct ReqwestStoreTransport {
-    client: reqwest::blocking::Client,
-    presigned_only: bool,
-}
-
-#[cfg(feature = "desktop-shell")]
-impl ReqwestStoreTransport {
-    fn new(timeout_secs: u64, presigned_only: bool) -> Result<Self, BridgeError> {
-        let client = reqwest::blocking::Client::builder()
-            .user_agent("Mobile-Release-Kit")
-            .https_only(true)
-            .no_proxy()
-            .timeout(Duration::from_secs(timeout_secs))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| BridgeError::new("network_error", "Failed to initialize hardened HTTPS transport."))?;
-        Ok(Self { client, presigned_only })
-    }
-}
-
-#[cfg(feature = "desktop-shell")]
-impl StoreHttpTransport for ReqwestStoreTransport {
-    fn send(
-        &self,
-        method: &str,
-        url: &str,
-        headers: &[(String, String)],
-        body: Vec<u8>,
-        timeout: Option<Duration>,
-    ) -> Result<WireResponse, BridgeError> {
-        if self.presigned_only {
-            validate_presigned_upload_url(url)?;
-            if headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")) {
-                return Err(BridgeError::new(
-                    "direct_delivery_invalid_upload_operation",
-                    "Refused to send Authorization header to presigned storage origin.",
-                ));
-            }
-        } else {
-            validate_asc_control_url(url)?;
-        }
-        let req_method = reqwest::Method::from_bytes(method.as_bytes())
-            .map_err(|_| BridgeError::new("direct_delivery_invalid_method", "Unsupported HTTP method."))?;
-        let mut builder = self.client.request(req_method, url);
-        if let Some(req_timeout) = timeout {
-            builder = builder.timeout(req_timeout);
-        }
-        for (name, value) in headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
-        if !body.is_empty() || matches!(method, "POST" | "PUT" | "PATCH") {
-            builder = builder.body(body);
-        }
-        let response = builder
-            .send()
-            .map_err(|_| BridgeError::new("network_error", "HTTPS request to Store origin failed."))?;
-        let status = response.status().as_u16();
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        if (300..400).contains(&status) {
-            return Err(BridgeError::new(
-                "redirect_refused",
-                "Store HTTP redirects are refused to protect credentials.",
-            ));
-        }
-        let mut raw = Vec::new();
-        response
-            .take((MAX_HTTP_RESPONSE_BYTES + 1) as u64)
-            .read_to_end(&mut raw)
-            .map_err(|_| BridgeError::new("network_error", "Failed reading Store HTTP response body."))?;
-        if raw.len() > MAX_HTTP_RESPONSE_BYTES {
-            return Err(BridgeError::new(
-                "response_too_large",
-                "Store HTTP response exceeded maximum allowed bound.",
-            ));
-        }
-        Ok(WireResponse { status, retry_after, body: raw })
-    }
-}
-
-#[cfg(feature = "desktop-shell")]
-fn resolve_vault_asc_jwt() -> Option<zeroize::Zeroizing<String>> {
-    // Vault-backed ASC ES256 JWT minting is gated on live account verification (#64).
-    // Credentials are never accepted from renderer IPC JSON.
-    None
 }
 
 /// Pure safe RFC 1321 MD5 implementation (used strictly for Apple ASC
@@ -432,22 +440,26 @@ fn valid_ipa_filename(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+#[cfg(test)]
 fn valid_header_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+#[cfg(test)]
 fn valid_header_value(value: &str) -> bool {
     value.len() <= 8192 && !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
 }
 
+#[cfg(test)]
 fn valid_jwt(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 8192
         && !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
 }
 
+#[cfg(test)]
 fn validate_asc_control_url(url: &str) -> Result<(), BridgeError> {
     if url.is_empty()
         || url.len() > 8192
@@ -488,6 +500,7 @@ fn validate_asc_control_url(url: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn validate_presigned_upload_url(url: &str) -> Result<(), BridgeError> {
     if url.is_empty()
         || url.len() > 8192
@@ -580,6 +593,7 @@ pub(crate) fn validate_presigned_upload_url(url: &str) -> Result<(), BridgeError
     Ok(())
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 struct AscUploadOp {
     url: String,
@@ -588,6 +602,7 @@ struct AscUploadOp {
     headers: Vec<(String, String)>,
 }
 
+#[cfg(test)]
 fn validate_upload_operations(
     raw_ops: Option<&Value>,
     file_size: u64,
@@ -1495,12 +1510,156 @@ fn hash_artifact_file(path_str: &str, expected_ext: &str) -> Result<ArtifactInfo
         ));
     }
     Ok(ArtifactInfo {
+        safe_path,
         sha256: hex_lower(&sha_hasher.finalize()),
         md5: hex_lower(&md5_hasher.finalize()),
         size: total,
         file_id,
         cf_bundle_version,
     })
+}
+
+fn hash_mapping_file(path_str: &str) -> Result<MappingInfo, BridgeError> {
+    if path_str.is_empty() || path_str.trim().is_empty() || path_str.contains('\0') {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_artifact",
+            "Mapping path is invalid.",
+        ));
+    }
+    let path = Path::new(path_str);
+    if !path.is_absolute() {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_artifact",
+            "Mapping path must be absolute.",
+        ));
+    }
+    let safe_path = reject_ancestor_symlinks(path)?;
+    let mut file = open_regular_no_follow(&safe_path)?;
+    let meta_before = file.metadata().map_err(|_| {
+        BridgeError::new("direct_delivery_missing_artifact", "Mapping metadata could not be read.")
+    })?;
+    let file_id = file_identity(&meta_before);
+    let size = meta_before.len();
+    if size == 0 || size > MAX_MAPPING_BYTES {
+        return Err(BridgeError::new(
+            "direct_delivery_invalid_artifact",
+            "Mapping file size is outside supported bounds.",
+        ));
+    }
+    let mut sha_hasher = Sha256::new();
+    let mut buf = [0u8; 256 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file.read(&mut buf).map_err(|_| {
+            BridgeError::new("direct_delivery_missing_artifact", "Failed reading mapping bytes.")
+        })?;
+        if n == 0 {
+            break;
+        }
+        sha_hasher.update(&buf[..n]);
+        total = total.saturating_add(n as u64);
+        if total > MAX_MAPPING_BYTES {
+            return Err(BridgeError::new(
+                "direct_delivery_invalid_artifact",
+                "Mapping file grew past maximum allowed size.",
+            ));
+        }
+    }
+    let meta_after = file.metadata().map_err(|_| {
+        BridgeError::new("direct_delivery_missing_artifact", "Mapping metadata could not be re-verified.")
+    })?;
+    if file_identity(&meta_after) != file_id || total == 0 || total != file_id.size {
+        return Err(BridgeError::new(
+            "direct_delivery_artifact_modified",
+            "Mapping file changed on disk while preparing.",
+        ));
+    }
+    Ok(MappingInfo {
+        safe_path,
+        sha256: hex_lower(&sha_hasher.finalize()),
+        file_id,
+    })
+}
+
+fn verify_file_identity(path: &Path, expected: ArtifactFileId) -> Result<(), BridgeError> {
+    let safe_path = reject_ancestor_symlinks(path)?;
+    let file = open_regular_no_follow(&safe_path)?;
+    let meta = file.metadata().map_err(|_| {
+        BridgeError::new(
+            "direct_delivery_missing_artifact",
+            "Could not inspect prepared file before execute.",
+        )
+    })?;
+    if file_identity(&meta) != expected {
+        return Err(BridgeError::new(
+            "direct_delivery_artifact_modified",
+            "Prepared file changed on disk between prepare and execute.",
+        ));
+    }
+    Ok(())
+}
+
+fn valid_locale(value: &str) -> bool {
+    let mut parts = value.split('-');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if !(2..=3).contains(&first.len()) || !first.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    parts.all(|seg| {
+        (2..=8).contains(&seg.len()) && seg.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+fn parse_optional_bool(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<bool, BridgeError> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(BridgeError::new("direct_delivery_blocked", "invalid-flag")),
+    }
+}
+
+fn parse_play_auth_mode(obj: &serde_json::Map<String, Value>) -> Option<PlayAuthMode> {
+    match obj.get("authMode") {
+        None | Some(Value::Null) => Some(PlayAuthMode::Vault),
+        Some(Value::String(s)) if s == "vault" => Some(PlayAuthMode::Vault),
+        Some(Value::String(s)) if s == "adc" => Some(PlayAuthMode::Adc),
+        Some(_) => None,
+    }
+}
+
+fn parse_release_notes(
+    obj: &serde_json::Map<String, Value>,
+) -> Result<Vec<(String, String)>, BridgeError> {
+    let Some(raw) = obj.get("releaseNotes").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let map = raw.as_object().ok_or_else(|| {
+        BridgeError::new("direct_delivery_blocked", "invalid-release-notes")
+    })?;
+    if map.len() > 64 {
+        return Err(BridgeError::new("direct_delivery_blocked", "invalid-release-notes"));
+    }
+    let mut rows = Vec::with_capacity(map.len());
+    for (lang, val) in map {
+        if !valid_locale(lang) {
+            return Err(BridgeError::new("direct_delivery_blocked", "invalid-locale"));
+        }
+        let text = val.as_str().ok_or_else(|| {
+            BridgeError::new("direct_delivery_blocked", "invalid-release-notes")
+        })?;
+        let count = text.chars().count();
+        if !(1..=500).contains(&count) {
+            return Err(BridgeError::new("direct_delivery_blocked", "invalid-release-notes"));
+        }
+        rows.push((lang.clone(), text.to_owned()));
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(rows)
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -1513,44 +1672,664 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(test)]
 fn sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
     hex_lower(&hasher.finalize())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn compute_confirmation_digest(
-    provider: &str,
-    operation: &str,
-    app_id: &str,
-    target: &str,
-    release_mode: &str,
-    artifact_sha256: Option<&str>,
-    build_version: Option<&str>,
-    ipa_filename: Option<&str>,
-    user_fraction: Option<f64>,
-) -> String {
-    let mut map = serde_json::Map::new();
-    map.insert("appIdentifier".into(), json!(app_id));
-    map.insert("artifactSha256".into(), json!(artifact_sha256));
-    if let Some(bv) = build_version {
-        map.insert("buildVersion".into(), json!(bv));
+fn write_json_string_ascii(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if ('\x20'..='\x7e').contains(&c) => out.push(c),
+            c => {
+                let code = u32::from(c);
+                if code <= 0xFFFF {
+                    out.push_str(&format!("\\u{code:04x}"));
+                } else {
+                    let adj = code - 0x1_0000;
+                    let high = 0xD800 + (adj >> 10);
+                    let low = 0xDC00 + (adj & 0x3FF);
+                    out.push_str(&format!("\\u{high:04x}\\u{low:04x}"));
+                }
+            }
+        }
     }
-    if let Some(fname) = ipa_filename {
-        map.insert("ipaFilename".into(), json!(fname));
-    }
-    map.insert("operation".into(), json!(operation));
-    map.insert("provider".into(), json!(provider));
-    map.insert("releaseMode".into(), json!(release_mode));
-    map.insert("target".into(), json!(target));
-    if let Some(frac) = user_fraction {
-        map.insert("userFraction".into(), json!(frac));
-    }
-    let canonical = Value::Object(map);
-    sha256_hex(canonical.to_string().as_bytes())
+    out.push('"');
 }
 
+fn format_python_float(f: f64, out: &mut String) {
+    if f == 0.0 {
+        if f.is_sign_negative() {
+            out.push_str("-0.0");
+        } else {
+            out.push_str("0.0");
+        }
+        return;
+    }
+    let sci = format!("{f:e}");
+    let Some((mantissa_part, exp_part)) = sci.split_once('e') else {
+        out.push_str(&sci);
+        return;
+    };
+    let Ok(exp) = exp_part.parse::<i32>() else {
+        out.push_str(&sci);
+        return;
+    };
+    let (neg, mantissa) = match mantissa_part.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, mantissa_part),
+    };
+    let digits: String = mantissa.chars().filter(|&c| c != '.').collect();
+    if digits.is_empty() {
+        out.push_str("0.0");
+        return;
+    }
+    if neg {
+        out.push('-');
+    }
+    if exp <= -5 || exp >= 16 {
+        let mut chars = digits.chars();
+        if let Some(first) = chars.next() {
+            out.push(first);
+            let rest: String = chars.collect();
+            if !rest.is_empty() {
+                out.push('.');
+                out.push_str(&rest);
+            }
+        }
+        if exp < 0 {
+            let mag = exp.unsigned_abs();
+            out.push_str(&format!("e-{mag:02}"));
+        } else {
+            out.push_str(&format!("e+{exp:02}"));
+        }
+    } else if exp < 0 {
+        out.push_str("0.");
+        let zeros = usize::try_from(-exp - 1).unwrap_or(0);
+        for _ in 0..zeros {
+            out.push('0');
+        }
+        out.push_str(&digits);
+    } else {
+        let int_len = usize::try_from(exp).unwrap_or(0).saturating_add(1);
+        if int_len >= digits.len() {
+            out.push_str(&digits);
+            for _ in 0..(int_len - digits.len()) {
+                out.push('0');
+            }
+            out.push_str(".0");
+        } else {
+            out.push_str(&digits[..int_len]);
+            out.push('.');
+            out.push_str(&digits[int_len..]);
+        }
+    }
+}
+
+fn write_canonical_json_ascii(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(true) => out.push_str("true"),
+        Value::Bool(false) => out.push_str("false"),
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                out.push_str(&u.to_string());
+            } else if let Some(i) = n.as_i64() {
+                out.push_str(&i.to_string());
+            } else if let Some(f) = n.as_f64() {
+                format_python_float(f, out);
+            }
+        }
+        Value::String(s) => write_json_string_ascii(s, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_canonical_json_ascii(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            out.push('{');
+            let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            for (idx, key) in keys.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_json_string_ascii(key, out);
+                out.push(':');
+                if let Some(v) = map.get(*key) {
+                    write_canonical_json_ascii(v, out);
+                }
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn canonical_json_ascii(value: &Value) -> String {
+    let mut out = String::new();
+    write_canonical_json_ascii(value, &mut out);
+    out
+}
+
+fn compute_prefixed_confirmation_digest(digest_input: &Value) -> String {
+    let canonical = canonical_json_ascii(digest_input);
+    let mut hasher = Sha256::new();
+    hasher.update(DIGEST_PREFIX);
+    hasher.update(canonical.as_bytes());
+    hex_lower(&hasher.finalize())
+}
+
+fn read_bounded_stream(mut reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut block = [0u8; 8192];
+    loop {
+        let count = reader.read(&mut block)?;
+        if count == 0 {
+            return Ok(output);
+        }
+        if output.len().saturating_add(count) > limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "worker stream exceeded bound",
+            ));
+        }
+        output.extend_from_slice(&block[..count]);
+    }
+}
+
+fn join_stream_reader(
+    handle: std::thread::JoinHandle<std::io::Result<Vec<u8>>>,
+) -> Result<Vec<u8>, BridgeError> {
+    handle
+        .join()
+        .map_err(|_| BridgeError::protocol())?
+        .map_err(|_| BridgeError::protocol())
+}
+
+fn validate_replay_store_path(path: &Path) -> Result<String, BridgeError> {
+    if !path.is_absolute()
+        || path.file_name().is_none()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(BridgeError::new(
+            "direct_delivery_replay_store_error",
+            "Replay protection store path must be absolute without parent traversal.",
+        ));
+    }
+    let components: Vec<std::path::Component<'_>> = path.components().collect();
+    let last_idx = components.len().saturating_sub(1);
+    let mut current = PathBuf::new();
+    let mut saw_missing = false;
+    for (idx, component) in components.iter().enumerate() {
+        current.push(component);
+        if saw_missing
+            || matches!(
+                component,
+                std::path::Component::Prefix(_) | std::path::Component::RootDir
+            )
+        {
+            continue;
+        }
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                let is_ancestor = idx < last_idx;
+                if meta.file_type().is_symlink() {
+                    #[cfg(target_os = "macos")]
+                    if is_ancestor {
+                        if let Some(alias_dest) = checked_darwin_root_alias(&current, &meta) {
+                            current = alias_dest;
+                            continue;
+                        }
+                    }
+                    return Err(BridgeError::new(
+                        "direct_delivery_replay_store_error",
+                        "Replay protection store path must not traverse symbolic links.",
+                    ));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x0400 != 0 {
+                        return Err(BridgeError::new(
+                            "direct_delivery_replay_store_error",
+                            "Replay protection store path must not traverse reparse points.",
+                        ));
+                    }
+                }
+                if is_ancestor && !meta.is_dir() {
+                    return Err(BridgeError::new(
+                        "direct_delivery_replay_store_error",
+                        "Replay protection store parent must be a directory.",
+                    ));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                saw_missing = true;
+            }
+            Err(_) => {
+                return Err(BridgeError::new(
+                    "direct_delivery_replay_store_error",
+                    "Replay protection store path could not be inspected.",
+                ));
+            }
+        }
+    }
+    let text = current.to_str().ok_or_else(|| {
+        BridgeError::new(
+            "direct_delivery_replay_store_error",
+            "Replay protection store path must be valid UTF-8.",
+        )
+    })?;
+    if text.is_empty() || text.len() > 4096 || text.contains('\0') {
+        return Err(BridgeError::new(
+            "direct_delivery_replay_store_error",
+            "Replay protection store path is invalid.",
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+fn map_worker_error(code: Option<&str>) -> BridgeError {
+    match code {
+        Some("plan-consumed") => BridgeError::new(
+            "direct_delivery_plan_consumed",
+            "This confirmation digest has already been executed. Prepare a new plan before retrying.",
+        ),
+        Some("track-conflict:existing-in-progress-rollout") => BridgeError::new(
+            "direct_delivery_track_conflict_rollout",
+            "Target Google Play track already has an active in-progress rollout. Update or halt it in Google Play Console before replacing.",
+        ),
+        Some("track-conflict:existing-production-draft") => BridgeError::new(
+            "direct_delivery_track_conflict_production_draft",
+            "Production track already has a draft release. Enable replacing an existing production draft and prepare a new plan.",
+        ),
+        Some("commit-outcome-ambiguous") => BridgeError::new(
+            "commit_outcome_ambiguous",
+            "Store commit outcome is ambiguous. Run Reconcile to verify live Store state before retrying.",
+        ),
+        Some("duplicate-version-code") => BridgeError::new(
+            "direct_delivery_duplicate_version_code",
+            "Target Google Play track already contains this version code.",
+        ),
+        Some("unauthorized") => BridgeError::new(
+            "auth_expired",
+            "Store API rejected authentication. Verify your assigned credentials in Signing & accounts.",
+        ),
+        Some("forbidden") => BridgeError::new(
+            "forbidden",
+            "Store API denied access to this resource. Check account permissions in Signing & accounts.",
+        ),
+        Some("not-found") => BridgeError::new(
+            "direct_delivery_not_found",
+            "The requested Store resource was not found.",
+        ),
+        Some("conflict") => BridgeError::new(
+            "direct_delivery_conflict",
+            "Store API reported a resource conflict.",
+        ),
+        Some("rate-limited") => {
+            let mut err = BridgeError::new(
+                "rate_limited",
+                "Store API rate limit exceeded. Wait briefly and try again.",
+            );
+            err.retryable = true;
+            err
+        }
+        Some("redirect-refused") => BridgeError::new(
+            "redirect_refused",
+            "Store HTTP redirect was refused to protect credentials.",
+        ),
+        Some("server-error") => {
+            let mut err = BridgeError::new(
+                "server_error",
+                "Store API returned a temporary server error.",
+            );
+            err.retryable = true;
+            err
+        }
+        Some("network-error") => {
+            let mut err = BridgeError::new(
+                "network_error",
+                "HTTPS request to Store origin failed.",
+            );
+            err.retryable = true;
+            err
+        }
+        Some("tls-trust-unavailable") => BridgeError::new(
+            "direct_delivery_tls_unavailable",
+            "TLS trust store is unavailable in the desktop runtime.",
+        ),
+        Some("response-too-large") => BridgeError::new(
+            "response_too_large",
+            "Store API response exceeded maximum allowed bound.",
+        ),
+        Some("invalid-response") => BridgeError::new(
+            "invalid_response",
+            "Store API returned a malformed response.",
+        ),
+        Some("http-error") => BridgeError::new(
+            "store_request_rejected",
+            "Store API rejected the request.",
+        ),
+        Some("auth-failed" | "invalid-jwt") => BridgeError::new(
+            "direct_delivery_auth_failed",
+            "Store credential exchange failed. Verify your assigned credentials in Signing & accounts.",
+        ),
+        Some("invalid-credentials" | "credentials-required") => BridgeError::new(
+            "direct_delivery_credentials_required",
+            "Assigned Store credentials are missing or invalid. Check Signing & accounts.",
+        ),
+        Some("capability-disabled") => BridgeError::new(
+            "capability_disabled",
+            "This action is restricted in Settings.",
+        ),
+        Some("confirmation-required" | "confirmation-digest-mismatch") => BridgeError::new(
+            "direct_delivery_confirmation_mismatch",
+            "Explicit confirmation matching the prepared digest is required.",
+        ),
+        Some("production-confirmation-required") => BridgeError::new(
+            "direct_delivery_production_confirm_required",
+            "Production draft execution requires separate confirmation echoing the exact target.",
+        ),
+        Some("artifact-modified-during-prepare" | "artifact-modified-during-upload") => {
+            BridgeError::new(
+                "direct_delivery_artifact_modified",
+                "Prepared artifact changed on disk between prepare and execute.",
+            )
+        }
+        Some("missing-artifact" | "missing-artifactPath" | "missing-mappingPath" | "unsafe-artifact-path") => {
+            BridgeError::new(
+                "direct_delivery_missing_artifact",
+                "Selected artifact or mapping file is missing or inaccessible.",
+            )
+        }
+        Some("artifact-digest-mismatch" | "missing-upload-digest" | "checksum-mismatch") => {
+            BridgeError::new(
+                "checksum_mismatch",
+                "Store readback checksum did not match the local artifact.",
+            )
+        }
+        Some("chunk-upload-failed") => BridgeError::new(
+            "chunk_upload_failed",
+            "Presigned IPA chunk upload failed.",
+        ),
+        Some("upload-timeout") => BridgeError::new(
+            "direct_delivery_upload_timeout",
+            "Store upload exceeded its overall deadline.",
+        ),
+        Some("upload-cancelled") => BridgeError::new(
+            "direct_delivery_upload_cancelled",
+            "Store upload was cancelled.",
+        ),
+        Some("build-upload-file-failed") => BridgeError::new(
+            "build_upload_file_failed",
+            "App Store Connect buildUploadFile delivery failed after commit.",
+        ),
+        Some("build-upload-file-incomplete") => BridgeError::new(
+            "build_upload_file_incomplete",
+            "App Store Connect buildUploadFile did not reach complete state.",
+        ),
+        Some("build-upload-failed") => BridgeError::new(
+            "build_upload_failed",
+            "App Store Connect buildUpload entered failed state.",
+        ),
+        Some("build-upload-incomplete") => BridgeError::new(
+            "build_upload_incomplete",
+            "App Store Connect buildUpload did not reach processing or complete state.",
+        ),
+        Some("auto-notify-not-disabled") => BridgeError::new(
+            "direct_delivery_auto_notify_refused",
+            "App Store Connect refused to disable TestFlight auto-notify before group assignment.",
+        ),
+        Some("unsafe-replay-store" | "corrupt-replay-store" | "replay-store-error") => {
+            BridgeError::new(
+                "direct_delivery_replay_store_error",
+                "Direct delivery replay protection store could not be verified.",
+            )
+        }
+        Some("missing-reconcile-target") => {
+            BridgeError::new("direct_delivery_blocked", "missing-reconcile-target")
+        }
+        Some("ambiguous-reconcile-target") => {
+            BridgeError::new("direct_delivery_blocked", "ambiguous-reconcile-target")
+        }
+        Some("invalid-build-upload-id" | "invalid-version-id" | "invalid-build-id") => {
+            BridgeError::new("direct_delivery_invalid_id", "Invalid App Store Connect resource id.")
+        }
+        _ => BridgeError::new(
+            "direct_delivery_worker_failed",
+            "Direct Store delivery worker did not complete.",
+        ),
+    }
+}
+
+struct SealedWorkerSpec<'a> {
+    magic: &'a [u8],
+    max_material_bytes: usize,
+    expected_provider: &'a str,
+    expected_phase: &'a str,
+    expected_app_identifier: Option<&'a str>,
+    expected_operation: Option<&'a str>,
+    expected_confirmation_digest: Option<&'a str>,
+    timeout: Duration,
+}
+
+fn run_sealed_worker(
+    runtime: &VerifiedRuntime,
+    spec: &SealedWorkerSpec<'_>,
+    envelope: &Value,
+    material: Zeroizing<Vec<u8>>,
+) -> Result<Value, BridgeError> {
+    if !runtime.python.is_absolute()
+        || !runtime.bootstrap.is_absolute()
+        || !runtime.core.is_absolute()
+        || !runtime.cwd.is_absolute()
+    {
+        return Err(BridgeError::unavailable(
+            "The direct Store delivery runtime is unavailable.",
+        ));
+    }
+    let trust = runtime.cwd.join("github-ca.pem");
+    let trust_facts = std::fs::symlink_metadata(&trust).map_err(|_| {
+        BridgeError::unavailable("The direct Store delivery TLS trust store is unavailable.")
+    })?;
+    if !trust_facts.is_file() || trust_facts.len() == 0 || trust_facts.len() > TRUST_LIMIT {
+        return Err(BridgeError::unavailable(
+            "The direct Store delivery TLS trust store is unavailable.",
+        ));
+    }
+    let payload = serde_json::to_vec(envelope).map_err(|_| BridgeError::invalid())?;
+    if payload.is_empty() || payload.len() > WORKER_JSON_LIMIT || payload.contains(&b'\n') {
+        return Err(BridgeError::invalid());
+    }
+    if material.is_empty() || material.len() > spec.max_material_bytes {
+        return Err(BridgeError::new(
+            "direct_delivery_credentials_required",
+            "Assigned Store credentials are missing or invalid.",
+        ));
+    }
+    let material_len = u32::try_from(material.len()).map_err(|_| BridgeError::invalid())?;
+
+    let mut command = Command::new(&runtime.python);
+    command
+        .args(["-I", "-S", "-B"])
+        .arg(&runtime.bootstrap)
+        .arg(&runtime.core)
+        .current_dir(&runtime.cwd)
+        .env_clear()
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("SSL_CERT_FILE", &trust)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            if Path::new(&system_root).is_absolute() {
+                command.env("SystemRoot", system_root);
+            }
+        }
+    }
+    #[cfg(all(
+        target_os = "macos",
+        target_pointer_width = "64",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    {
+        let uid = mrk_macos_installed_native::real_user().map_err(|_| {
+            BridgeError::unavailable("The direct Store delivery runtime is unavailable.")
+        })?;
+        command.env("__CF_USER_TEXT_ENCODING", format!("0x{uid:X}:0:0"));
+    }
+
+    let mut child = command.spawn().map_err(|_| {
+        BridgeError::unavailable("The direct Store delivery worker could not start.")
+    })?;
+    let stdout = child.stdout.take().ok_or_else(BridgeError::protocol)?;
+    let stderr = child.stderr.take().ok_or_else(BridgeError::protocol)?;
+    let mut stdin = child.stdin.take().ok_or_else(BridgeError::protocol)?;
+
+    let stdout_reader = std::thread::spawn(move || read_bounded_stream(stdout, WORKER_STDOUT_LIMIT));
+    let stderr_reader = std::thread::spawn(move || read_bounded_stream(stderr, WORKER_STDERR_LIMIT));
+    let magic_owned = spec.magic.to_vec();
+    let writer = std::thread::spawn(move || -> std::io::Result<()> {
+        let material = material;
+        stdin.write_all(&magic_owned)?;
+        stdin.write_all(&payload)?;
+        stdin.write_all(b"\n")?;
+        stdin.write_all(DIRECT_DELIVERY_MATERIAL_MAGIC)?;
+        stdin.write_all(&material_len.to_be_bytes())?;
+        stdin.write_all(&material)?;
+        stdin.flush()?;
+        drop(stdin);
+        drop(material);
+        Ok(())
+    });
+
+    let deadline = Instant::now() + spec.timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(BridgeError::new(
+                    "direct_delivery_timeout",
+                    "Direct Store delivery worker exceeded its bounded time.",
+                ));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(BridgeError::protocol());
+            }
+        }
+    };
+
+    let write_result = writer.join().map_err(|_| BridgeError::protocol())?;
+    let output = join_stream_reader(stdout_reader)?;
+    let error_output = join_stream_reader(stderr_reader)?;
+    if let Err(io_err) = write_result {
+        if io_err.kind() != std::io::ErrorKind::BrokenPipe || status.success() {
+            return Err(BridgeError::protocol());
+        }
+    }
+    if !status.success()
+        || !error_output.is_empty()
+        || output.is_empty()
+        || output.len() > WORKER_STDOUT_LIMIT
+        || output.last() != Some(&b'\n')
+        || output[..output.len() - 1].contains(&b'\n')
+    {
+        return Err(BridgeError::new(
+            "direct_delivery_worker_failed",
+            "Direct Store delivery worker did not complete.",
+        ));
+    }
+
+    let value = crate::protocol::strict_json_with_limits(
+        &output[..output.len() - 1],
+        200_000,
+        32,
+    )
+    .map_err(|_| BridgeError::protocol())?;
+    crate::dashboard_boundary::inspect(&value, 0)?;
+    let outer = value.as_object().ok_or_else(BridgeError::protocol)?;
+    match outer.get("ok").and_then(Value::as_bool) {
+        Some(true) => {
+            if outer.len() != 3
+                || outer.get("phase").and_then(Value::as_str) != Some(spec.expected_phase)
+            {
+                return Err(BridgeError::protocol());
+            }
+            let data = outer
+                .get("data")
+                .and_then(Value::as_object)
+                .ok_or_else(BridgeError::protocol)?;
+            if data.get("provider").and_then(Value::as_str) != Some(spec.expected_provider) {
+                return Err(BridgeError::protocol());
+            }
+            if let Some(expected_app) = spec.expected_app_identifier {
+                if data.get("appIdentifier").and_then(Value::as_str) != Some(expected_app) {
+                    return Err(BridgeError::protocol());
+                }
+            }
+            if let Some(expected_op) = spec.expected_operation {
+                if data.get("operation").and_then(Value::as_str) != Some(expected_op) {
+                    return Err(BridgeError::protocol());
+                }
+            }
+            if let Some(expected_digest) = spec.expected_confirmation_digest {
+                if data.get("confirmationDigest").and_then(Value::as_str) != Some(expected_digest) {
+                    return Err(BridgeError::protocol());
+                }
+            }
+            Ok(value)
+        }
+        Some(false) => {
+            let code = outer
+                .get("error")
+                .and_then(Value::as_object)
+                .and_then(|e| e.get("code"))
+                .and_then(Value::as_str);
+            Err(map_worker_error(code))
+        }
+        None => Err(BridgeError::protocol()),
+    }
+}
+
+#[cfg(test)]
 fn retry_backoff_duration(attempt: usize, retry_after: Option<&str>, remaining: Duration) -> Duration {
     let parsed_ra = retry_after
         .map(str::trim)
@@ -1563,6 +2342,7 @@ fn retry_backoff_duration(attempt: usize, retry_after: Option<&str>, remaining: 
     desired.min(remaining)
 }
 
+#[cfg(test)]
 fn check_upload_limits(
     cancel_check: Option<&dyn Fn() -> bool>,
     deadline: Instant,
@@ -1582,6 +2362,7 @@ fn check_upload_limits(
     Ok(())
 }
 
+#[cfg(test)]
 fn asc_json_request(
     transport: &dyn StoreHttpTransport,
     asc_jwt: &str,
@@ -1624,6 +2405,7 @@ fn asc_json_request(
         .map_err(|_| BridgeError::new("invalid_response", "ASC returned malformed JSON."))
 }
 
+#[cfg(test)]
 fn execute_asc_ipa_build_upload(
     plan: &PreparedPlan,
     ctx: &AscExecutionContext<'_>,
@@ -2046,6 +2828,7 @@ fn execute_asc_ipa_build_upload(
     }))
 }
 
+#[cfg(test)]
 fn reconcile_asc_build_upload(
     build_upload_id: &str,
     ctx: &AscExecutionContext<'_>,
@@ -2085,19 +2868,60 @@ fn reconcile_asc_build_upload(
     }))
 }
 
+#[cfg(test)]
 pub(crate) fn handle_request(
     state: &DirectDeliveryState,
     request: &Value,
     store_uploads_enabled: bool,
 ) -> Result<Value, BridgeError> {
-    handle_request_with_asc_context(state, request, store_uploads_enabled, None)
+    handle_request_with_owner(state, request, store_uploads_enabled, None)
 }
 
+#[cfg(test)]
 pub(crate) fn handle_request_with_asc_context(
     state: &DirectDeliveryState,
     request: &Value,
     store_uploads_enabled: bool,
     asc_ctx: Option<&AscExecutionContext<'_>>,
+) -> Result<Value, BridgeError> {
+    handle_request_inner(state, request, store_uploads_enabled, asc_ctx, None)
+}
+
+pub(crate) fn handle_request_with_owner(
+    state: &DirectDeliveryState,
+    request: &Value,
+    store_uploads_enabled: bool,
+    owner: Option<&dyn LiveDeliveryOwner>,
+) -> Result<Value, BridgeError> {
+    #[cfg(test)]
+    {
+        handle_request_inner(state, request, store_uploads_enabled, None, owner)
+    }
+    #[cfg(not(test))]
+    {
+        handle_request_inner(state, request, store_uploads_enabled, owner)
+    }
+}
+
+fn try_lock_in_flight(
+    state: &DirectDeliveryState,
+) -> Result<std::sync::MutexGuard<'_, ()>, BridgeError> {
+    match state.in_flight.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(std::sync::TryLockError::WouldBlock) => Err(BridgeError::new(
+            "direct_delivery_busy",
+            "Another direct Store delivery request is already running.",
+        )),
+        Err(std::sync::TryLockError::Poisoned(_)) => Err(BridgeError::protocol()),
+    }
+}
+
+fn handle_request_inner(
+    state: &DirectDeliveryState,
+    request: &Value,
+    store_uploads_enabled: bool,
+    #[cfg(test)] asc_ctx: Option<&AscExecutionContext<'_>>,
+    owner: Option<&dyn LiveDeliveryOwner>,
 ) -> Result<Value, BridgeError> {
     let obj = request.as_object().ok_or_else(BridgeError::invalid)?;
     let provider = obj.get("provider").and_then(Value::as_str).ok_or_else(BridgeError::invalid)?;
@@ -2108,6 +2932,231 @@ pub(crate) fn handle_request_with_asc_context(
         return Err(BridgeError::invalid());
     }
 
+    if phase == "execute" {
+        if !store_uploads_enabled {
+            return Err(BridgeError::new(
+                "capability_disabled",
+                "This action is restricted in Settings.",
+            ));
+        }
+        let _in_flight_guard = try_lock_in_flight(state)?;
+        let expected = obj.get("confirmationDigest").and_then(Value::as_str).unwrap_or("");
+        let explicit = obj.get("explicitConfirm") == Some(&Value::Bool(true));
+        let prod_confirm = obj.get("productionConfirm") == Some(&Value::Bool(true));
+        let prod_echo = obj.get("productionTargetEcho").and_then(Value::as_str).unwrap_or("");
+
+        let mut slot = state.pending.lock().map_err(|_| BridgeError::protocol())?;
+        let plan = slot.take().ok_or_else(|| {
+            BridgeError::new(
+                "direct_delivery_unprepared",
+                "Prepare a direct delivery plan before executing.",
+            )
+        })?;
+        drop(slot);
+
+        let req_app_id = if provider == "google-play" {
+            obj.get("packageName").and_then(Value::as_str).unwrap_or("")
+        } else {
+            obj.get("appId").and_then(Value::as_str).unwrap_or("")
+        };
+        if plan.provider != provider || plan.app_identifier != req_app_id {
+            return Err(BridgeError::new(
+                "direct_delivery_confirmation_mismatch",
+                "Prepared delivery plan does not match the active app or provider.",
+            ));
+        }
+        if !explicit || expected != plan.confirmation_digest {
+            return Err(BridgeError::new(
+                "direct_delivery_confirmation_mismatch",
+                "Explicit confirmation matching the prepared digest is required.",
+            ));
+        }
+        if plan.requires_production_confirm && (!prod_confirm || prod_echo != plan.target) {
+            return Err(BridgeError::new(
+                "direct_delivery_production_confirm_required",
+                "Production draft execution requires separate confirmation echoing the exact target.",
+            ));
+        }
+
+        #[cfg(test)]
+        if plan.provider == "app-store-connect" && plan.operation == "ipa-build-upload" {
+            if let Some(ctx) = asc_ctx {
+                return execute_asc_ipa_build_upload(&plan, ctx);
+            }
+        }
+
+        if let Some(live_owner) = owner {
+            // Pre-flight TOCTOU check on prepared files BEFORE touching runtime or credentials.
+            if let (Some(art_path), Some(art_id)) = (&plan.artifact_path, plan.artifact_file_id) {
+                verify_file_identity(art_path, art_id)?;
+            }
+            if let (Some(map_path), Some(map_id)) = (&plan.play_mapping_path, plan.play_mapping_file_id) {
+                verify_file_identity(map_path, map_id)?;
+            }
+            let replay_store_str = validate_replay_store_path(&live_owner.replay_store_path())?;
+
+            if plan.provider == "google-play" {
+                let artifact_path = plan.artifact_path.as_deref().and_then(Path::to_str).ok_or_else(|| {
+                    BridgeError::new("direct_delivery_missing_artifact", "Prepared Google Play artifact path is unavailable.")
+                })?;
+                let play_track = plan.play_track.as_deref().ok_or_else(BridgeError::protocol)?;
+                let play_kind = plan.play_artifact_kind.as_deref().ok_or_else(BridgeError::protocol)?;
+                let mapping_path = match &plan.play_mapping_path {
+                    Some(p) => Some(p.to_str().ok_or_else(BridgeError::invalid)?),
+                    None => None,
+                };
+                // Obtain verified runtime BEFORE borrowing credentials.
+                let runtime = live_owner.play_runtime()?;
+                let (material_bytes, max_limit) = live_owner
+                    .play_material(&plan.app_identifier, plan.play_auth_mode)?
+                    .into_bytes_and_limit();
+
+                let mut env = serde_json::Map::new();
+                env.insert("provider".into(), json!("google-play"));
+                env.insert("phase".into(), json!("execute"));
+                env.insert("authMode".into(), json!(plan.play_auth_mode.as_str()));
+                env.insert("trustedStoreUploadsEnabled".into(), json!(store_uploads_enabled));
+                env.insert("replayStorePath".into(), json!(replay_store_str));
+                env.insert("packageName".into(), json!(plan.app_identifier));
+                env.insert("track".into(), json!(play_track));
+                env.insert("releaseStatus".into(), json!(plan.release_mode));
+                if let Some(frac) = plan.play_user_fraction {
+                    env.insert("userFraction".into(), json!(frac));
+                }
+                env.insert(
+                    "allowReplaceProductionDraft".into(),
+                    json!(plan.play_allow_replace_production_draft),
+                );
+                if let Some(name) = &plan.play_release_name {
+                    env.insert("releaseName".into(), json!(name));
+                }
+                if !plan.play_release_notes.is_empty() {
+                    let mut notes_map = serde_json::Map::new();
+                    for (lang, text) in &plan.play_release_notes {
+                        notes_map.insert(lang.clone(), Value::String(text.clone()));
+                    }
+                    env.insert("releaseNotes".into(), Value::Object(notes_map));
+                }
+                env.insert("artifactKind".into(), json!(play_kind));
+                env.insert("artifactPath".into(), json!(artifact_path));
+                if let Some(mp) = mapping_path {
+                    env.insert("mappingPath".into(), json!(mp));
+                }
+                env.insert("deobfuscationType".into(), json!(plan.play_deobfuscation_type));
+                env.insert("changesInReviewBehavior".into(), json!("ERROR_IF_IN_REVIEW"));
+                env.insert(
+                    "changesNotSentForReview".into(),
+                    json!(plan.play_changes_not_sent_for_review),
+                );
+                env.insert("confirmationDigest".into(), json!(plan.confirmation_digest));
+                env.insert("explicitConfirm".into(), json!(true));
+                env.insert("productionConfirm".into(), json!(plan.requires_production_confirm));
+                if plan.requires_production_confirm {
+                    env.insert("productionTargetEcho".into(), json!(plan.target));
+                }
+
+                return run_sealed_worker(
+                    &runtime,
+                    &SealedWorkerSpec {
+                        magic: DIRECT_DELIVERY_PLAY_MAGIC,
+                        max_material_bytes: max_limit,
+                        expected_provider: "google-play",
+                        expected_phase: "execute",
+                        expected_app_identifier: Some(&plan.app_identifier),
+                        expected_operation: Some(&plan.operation),
+                        expected_confirmation_digest: Some(&plan.confirmation_digest),
+                        timeout: Duration::from_secs(WORKER_UPLOAD_TIMEOUT_SECS),
+                    },
+                    &Value::Object(env),
+                    material_bytes,
+                );
+            }
+
+            // App Store Connect execute via sealed Python worker
+            let artifact_path_str = match &plan.artifact_path {
+                Some(p) => Some(p.to_str().ok_or_else(BridgeError::invalid)?),
+                None => None,
+            };
+            // Obtain verified runtime BEFORE borrowing credentials.
+            let runtime = live_owner.asc_runtime()?;
+            let material = live_owner.asc_material()?;
+            let mut env = serde_json::Map::new();
+            env.insert("provider".into(), json!("app-store-connect"));
+            env.insert("phase".into(), json!("execute"));
+            env.insert("keyId".into(), json!(material.key_id()));
+            env.insert("issuerId".into(), json!(material.issuer_id()));
+            env.insert("trustedStoreUploadsEnabled".into(), json!(store_uploads_enabled));
+            env.insert("replayStorePath".into(), json!(replay_store_str));
+            env.insert("operation".into(), json!(plan.operation));
+            env.insert("appId".into(), json!(plan.app_identifier));
+            env.insert("releaseType".into(), json!("MANUAL"));
+            if let Some(v) = &plan.version_string {
+                env.insert("versionString".into(), json!(v));
+            }
+            if let Some(bv) = &plan.build_version {
+                env.insert("buildVersion".into(), json!(bv));
+            }
+            if let Some(plat) = &plan.platform_name {
+                env.insert("platformName".into(), json!(plat));
+            }
+            if let Some(loc) = &plan.beta_localization_id {
+                env.insert("betaLocalizationId".into(), json!(loc));
+            }
+            if let Some(wn) = &plan.whats_new {
+                env.insert("whatsNew".into(), json!(wn));
+            }
+            if let Some(grp) = &plan.beta_group_id {
+                env.insert("betaGroupId".into(), json!(grp));
+            }
+            if let Some(bld) = &plan.build_id {
+                env.insert("buildId".into(), json!(bld));
+            }
+            if let Some(path_str) = artifact_path_str {
+                env.insert("artifactPath".into(), json!(path_str));
+            }
+            if let Some(fname) = &plan.ipa_filename {
+                env.insert("ipaFilename".into(), json!(fname));
+            }
+            env.insert(
+                "allowUnverifiedBuildUploadsApi".into(),
+                json!(plan.allow_unverified_build_uploads_api),
+            );
+            env.insert("confirmationDigest".into(), json!(plan.confirmation_digest));
+            env.insert("explicitConfirm".into(), json!(true));
+            env.insert("productionConfirm".into(), json!(plan.requires_production_confirm));
+            if plan.requires_production_confirm {
+                env.insert("productionTargetEcho".into(), json!(plan.target));
+            }
+            let key_bytes = Zeroizing::new(material.private_key().to_vec());
+            drop(material);
+            let timeout = if plan.operation == "ipa-build-upload" {
+                Duration::from_secs(WORKER_UPLOAD_TIMEOUT_SECS)
+            } else {
+                Duration::from_secs(WORKER_FAST_TIMEOUT_SECS)
+            };
+            return run_sealed_worker(
+                &runtime,
+                &SealedWorkerSpec {
+                    magic: DIRECT_DELIVERY_ASC_MAGIC,
+                    max_material_bytes: ASC_PRIVATE_KEY_LIMIT,
+                    expected_provider: "app-store-connect",
+                    expected_phase: "execute",
+                    expected_app_identifier: Some(&plan.app_identifier),
+                    expected_operation: Some(&plan.operation),
+                    expected_confirmation_digest: Some(&plan.confirmation_digest),
+                    timeout,
+                },
+                &Value::Object(env),
+                key_bytes,
+            );
+        }
+
+        return Err(BridgeError::new(
+            "direct_delivery_credentials_required",
+            "Live Store upload requires assigned Store credentials from Signing & accounts.",
+        ));
+    }
+
     let mut blockers: Vec<&'static str> = Vec::new();
     let mut warnings: Vec<&'static str> = Vec::new();
     if !store_uploads_enabled {
@@ -2116,22 +3165,86 @@ pub(crate) fn handle_request_with_asc_context(
 
     if provider == "google-play" {
         let package_name = obj.get("packageName").and_then(Value::as_str).unwrap_or("");
-        let track = obj.get("track").and_then(Value::as_str).unwrap_or("internal");
-        let release_status = obj.get("releaseStatus").and_then(Value::as_str).unwrap_or("draft");
-        let review_behavior = obj.get("changesInReviewBehavior").and_then(Value::as_str).unwrap_or("ERROR_IF_IN_REVIEW");
-        let artifact_kind = obj.get("artifactKind").and_then(Value::as_str).unwrap_or("aab");
+        let track = match obj.get("track") {
+            None | Some(Value::Null) => "internal",
+            Some(v) => v.as_str().unwrap_or(""),
+        };
+        let release_status = match obj.get("releaseStatus") {
+            None | Some(Value::Null) => "draft",
+            Some(v) => v.as_str().unwrap_or(""),
+        };
+        let review_behavior = match obj.get("changesInReviewBehavior") {
+            None | Some(Value::Null) => "ERROR_IF_IN_REVIEW",
+            Some(v) => v.as_str().unwrap_or(""),
+        };
+        let artifact_kind = match obj.get("artifactKind") {
+            None | Some(Value::Null) => "aab",
+            Some(v) => v.as_str().unwrap_or(""),
+        };
+        let parsed_auth_mode = parse_play_auth_mode(obj);
 
         if phase == "reconcile" {
+            let _in_flight_guard = try_lock_in_flight(state)?;
             let mut rec_blockers: Vec<&'static str> = Vec::new();
-            if !valid_package(package_name) { rec_blockers.push("invalid-package-name"); }
-            if !valid_track(track) { rec_blockers.push("invalid-track"); }
-            if let Some(code_val) = obj.get("expectedVersionCode").filter(|v| !v.is_null()) {
-                if !code_val.as_u64().is_some_and(|v| v > 0) {
-                    rec_blockers.push("invalid-version-code");
-                }
+            if !valid_package(package_name) {
+                rec_blockers.push("invalid-package-name");
+            }
+            if !valid_track(track) {
+                rec_blockers.push("invalid-track");
+            }
+            if !matches!(release_status, "draft" | "completed" | "inProgress" | "halted") {
+                rec_blockers.push("invalid-release-status");
+            }
+            let expected_version_code = obj
+                .get("expectedVersionCode")
+                .and_then(Value::as_u64)
+                .filter(|&v| v > 0);
+            if expected_version_code.is_none() {
+                rec_blockers.push("invalid-version-code");
+            }
+            if parsed_auth_mode.is_none() {
+                rec_blockers.push("invalid-auth-mode");
             }
             if !rec_blockers.is_empty() {
                 return Err(BridgeError::new("direct_delivery_blocked", &rec_blockers.join(", ")));
+            }
+            let Some(expected_version_code) = expected_version_code else {
+                return Err(BridgeError::new("direct_delivery_blocked", "invalid-version-code"));
+            };
+            let Some(auth_mode) = parsed_auth_mode else {
+                return Err(BridgeError::new("direct_delivery_blocked", "invalid-auth-mode"));
+            };
+            if let Some(live_owner) = owner {
+                let runtime = live_owner.play_runtime()?;
+                let (material_bytes, max_limit) = live_owner
+                    .play_material(package_name, auth_mode)?
+                    .into_bytes_and_limit();
+                let canonical_track = normalize_play_track(track);
+                let env = json!({
+                    "provider": "google-play",
+                    "phase": "reconcile",
+                    "authMode": auth_mode.as_str(),
+                    "trustedStoreUploadsEnabled": store_uploads_enabled,
+                    "packageName": package_name,
+                    "track": canonical_track,
+                    "releaseStatus": release_status,
+                    "expectedVersionCode": expected_version_code,
+                });
+                return run_sealed_worker(
+                    &runtime,
+                    &SealedWorkerSpec {
+                        magic: DIRECT_DELIVERY_PLAY_MAGIC,
+                        max_material_bytes: max_limit,
+                        expected_provider: "google-play",
+                        expected_phase: "reconcile",
+                        expected_app_identifier: Some(package_name),
+                        expected_operation: None,
+                        expected_confirmation_digest: None,
+                        timeout: Duration::from_secs(WORKER_FAST_TIMEOUT_SECS),
+                    },
+                    &env,
+                    material_bytes,
+                );
             }
             return Err(BridgeError::new(
                 "direct_delivery_credentials_required",
@@ -2164,6 +3277,9 @@ pub(crate) fn handle_request_with_asc_context(
         if !matches!(artifact_kind, "aab" | "apk") {
             blockers.push("invalid-artifact-kind");
         }
+        if parsed_auth_mode.is_none() {
+            blockers.push("invalid-auth-mode");
+        }
         if is_production_track(track) {
             warnings.push("production-track-draft-only:requires-separate-production-confirmation");
         }
@@ -2187,39 +3303,118 @@ pub(crate) fn handle_request_with_asc_context(
         }
 
         if phase == "prepare" {
+            let Some(auth_mode) = parsed_auth_mode else {
+                return Err(BridgeError::new("direct_delivery_blocked", "invalid-auth-mode"));
+            };
+            let allow_replace_production_draft =
+                parse_optional_bool(obj, "allowReplaceProductionDraft")?;
+            let changes_not_sent_for_review =
+                parse_optional_bool(obj, "changesNotSentForReview")?;
+            let deobfuscation_type = match obj.get("deobfuscationType") {
+                None | Some(Value::Null) => "proguard",
+                Some(v) => v
+                    .as_str()
+                    .filter(|s| matches!(*s, "proguard" | "nativeCode"))
+                    .ok_or_else(|| {
+                        BridgeError::new("direct_delivery_blocked", "invalid-deobfuscation-type")
+                    })?,
+            };
+            let release_name = match obj.get("releaseName") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let s = v.as_str().ok_or_else(|| {
+                        BridgeError::new("direct_delivery_blocked", "invalid-release-name")
+                    })?;
+                    if !(1..=100).contains(&s.chars().count()) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_blocked",
+                            "invalid-release-name",
+                        ));
+                    }
+                    Some(s.to_owned())
+                }
+            };
+            let release_notes = parse_release_notes(obj)?;
             let info = match obj.get("artifactPath").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 Some(path) => hash_artifact_file(path, artifact_kind)?,
                 None => return Err(BridgeError::new("direct_delivery_missing_artifact", "Select a local .aab or .apk file before preparing.")),
             };
+            let mapping_info = match obj.get("mappingPath") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let p = v.as_str().ok_or_else(|| {
+                        BridgeError::new("direct_delivery_invalid_artifact", "Mapping path must be a string.")
+                    })?;
+                    Some(hash_mapping_file(p)?)
+                }
+            };
+
             let canonical_track = normalize_play_track(track);
             let target = format!("track:{canonical_track}");
-            let digest = compute_confirmation_digest(
-                provider,
-                "play-bundle-upload",
-                package_name,
-                &target,
-                release_status,
-                Some(&info.sha256),
-                None,
-                None,
-                parsed_user_fraction,
+            let operation = format!("play-{artifact_kind}-upload");
+            let notes_json: Vec<Value> = release_notes
+                .iter()
+                .map(|(lang, text)| json!({"language": lang, "text": text}))
+                .collect();
+            let mut digest_map = serde_json::Map::new();
+            digest_map.insert("provider".into(), json!(provider));
+            digest_map.insert("operation".into(), json!(operation));
+            digest_map.insert("packageName".into(), json!(package_name));
+            digest_map.insert("track".into(), json!(canonical_track));
+            digest_map.insert("target".into(), json!(target));
+            digest_map.insert("releaseStatus".into(), json!(release_status));
+            digest_map.insert("releaseName".into(), json!(release_name));
+            digest_map.insert("releaseNotes".into(), Value::Array(notes_json));
+            digest_map.insert("artifactSha256".into(), json!(info.sha256));
+            digest_map.insert("artifactBytes".into(), json!(info.size));
+            digest_map.insert(
+                "mappingSha256".into(),
+                json!(mapping_info.as_ref().map(|m| m.sha256.as_str())),
             );
+            digest_map.insert("deobfuscationType".into(), json!(deobfuscation_type));
+            digest_map.insert("changesInReviewBehavior".into(), json!("ERROR_IF_IN_REVIEW"));
+            digest_map.insert("changesNotSentForReview".into(), json!(changes_not_sent_for_review));
+            if let Some(frac) = parsed_user_fraction {
+                digest_map.insert("userFraction".into(), json!(frac));
+            }
+            if allow_replace_production_draft {
+                digest_map.insert("allowReplaceProductionDraft".into(), json!(true));
+            }
+            let digest = compute_prefixed_confirmation_digest(&Value::Object(digest_map));
             let plan = PreparedPlan {
                 provider: provider.into(),
-                operation: "play-bundle-upload".into(),
+                operation,
                 app_identifier: package_name.into(),
                 target: target.clone(),
                 release_mode: release_status.into(),
-                artifact_sha256: Some(info.sha256.clone()),
+                artifact_sha256: Some(info.sha256),
+                #[cfg(test)]
                 artifact_md5: Some(info.md5),
                 artifact_bytes: info.size,
-                artifact_path: obj.get("artifactPath").and_then(Value::as_str).map(PathBuf::from),
+                artifact_path: Some(info.safe_path),
                 artifact_file_id: Some(info.file_id),
+                play_artifact_kind: Some(artifact_kind.into()),
+                play_track: Some(canonical_track.clone()),
+                play_user_fraction: parsed_user_fraction,
+                play_allow_replace_production_draft: allow_replace_production_draft,
+                play_release_name: release_name,
+                play_release_notes: release_notes,
+                play_mapping_path: mapping_info.as_ref().map(|m| m.safe_path.clone()),
+                play_mapping_file_id: mapping_info.as_ref().map(|m| m.file_id),
+                play_mapping_sha256: mapping_info.map(|m| m.sha256),
+                play_deobfuscation_type: deobfuscation_type.into(),
+                play_changes_not_sent_for_review: changes_not_sent_for_review,
+                play_auth_mode: auth_mode,
                 version_string: None,
                 build_version: None,
                 platform_name: None,
+                beta_localization_id: None,
+                whats_new: None,
+                beta_group_id: None,
+                build_id: None,
                 ipa_filename: None,
-                confirmation_digest: digest.clone(),
+                allow_unverified_build_uploads_api: false,
+                confirmation_digest: digest,
                 requires_production_confirm: is_production_track(&canonical_track),
                 verification_status: PLAY_VERIFICATION_STATUS.into(),
             };
@@ -2235,6 +3430,7 @@ pub(crate) fn handle_request_with_asc_context(
                     "releaseMode": plan.release_mode,
                     "artifactSha256": plan.artifact_sha256,
                     "artifactBytes": plan.artifact_bytes,
+                    "mappingSha256": plan.play_mapping_sha256,
                     "confirmationDigest": plan.confirmation_digest,
                     "requiresProductionConfirm": plan.requires_production_confirm,
                     "verificationStatus": plan.verification_status,
@@ -2244,43 +3440,112 @@ pub(crate) fn handle_request_with_asc_context(
     } else {
         let operation = obj.get("operation").and_then(Value::as_str).unwrap_or("");
         let app_id = obj.get("appId").and_then(Value::as_str).unwrap_or("");
-        let release_type = obj.get("releaseType").and_then(Value::as_str).unwrap_or("MANUAL");
-        let allow_unverified = obj.get("allowUnverifiedBuildUploadsApi").and_then(Value::as_bool).unwrap_or(false);
+        let release_type = match obj.get("releaseType") {
+            None | Some(Value::Null) => "MANUAL",
+            Some(v) => v.as_str().unwrap_or(""),
+        };
+        let allow_unverified = obj.get("allowUnverifiedBuildUploadsApi") == Some(&Value::Bool(true));
 
         if phase == "reconcile" {
-            if let Some(build_upload_val) = obj.get("buildUploadId").filter(|v| !v.is_null()) {
-                let build_upload_id = build_upload_val
-                    .as_str()
-                    .filter(|s| valid_asc_id(s))
-                    .ok_or_else(|| BridgeError::new("direct_delivery_invalid_id", "Invalid buildUpload id."))?;
-                if let Some(ctx) = asc_ctx {
-                    return reconcile_asc_build_upload(build_upload_id, ctx);
+            let _in_flight_guard = try_lock_in_flight(state)?;
+            if let Some(app_val) = obj.get("appId").filter(|v| !v.is_null()) {
+                if !app_val.as_str().is_some_and(valid_asc_id) {
+                    return Err(BridgeError::new(
+                        "direct_delivery_invalid_id",
+                        "Invalid App Store Connect app id.",
+                    ));
                 }
-                #[cfg(feature = "desktop-shell")]
-                if let Some(jwt) = resolve_vault_asc_jwt() {
-                    let asc_http = ReqwestStoreTransport::new(ASC_DEFAULT_TIMEOUT_SECS, false)?;
-                    let upload_http = ReqwestStoreTransport::new(UPLOAD_CHUNK_TIMEOUT_SECS, true)?;
-                    let live_ctx = AscExecutionContext {
-                        asc_transport: &asc_http,
-                        upload_transport: &upload_http,
-                        asc_jwt: jwt.as_str(),
-                        cancel_check: None,
-                        upload_timeout: Duration::from_secs(DEFAULT_UPLOAD_DEADLINE_SECS),
-                        sleeper: None,
-                    };
-                    return reconcile_asc_build_upload(build_upload_id, &live_ctx);
+            }
+            let parse_target = |key: &str| -> Result<Option<&str>, BridgeError> {
+                match obj.get(key) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => v
+                        .as_str()
+                        .filter(|s| valid_asc_id(s))
+                        .map(Some)
+                        .ok_or_else(|| {
+                            BridgeError::new(
+                                "direct_delivery_invalid_id",
+                                "Invalid App Store Connect resource id.",
+                            )
+                        }),
                 }
+            };
+            let build_upload_id = parse_target("buildUploadId")?;
+            let app_store_version_id = parse_target("appStoreVersionId")?;
+            let build_id = parse_target("buildId")?;
+            let target_count = usize::from(build_upload_id.is_some())
+                + usize::from(app_store_version_id.is_some())
+                + usize::from(build_id.is_some());
+            if target_count == 0 {
                 return Err(BridgeError::new(
-                    "direct_delivery_credentials_required",
-                    "Live Store reconciliation requires assigned Store credentials from Signing & accounts.",
+                    "direct_delivery_blocked",
+                    "missing-reconcile-target",
                 ));
             }
-            for key in ["appStoreVersionId", "buildId"] {
-                if let Some(val) = obj.get(key).filter(|v| !v.is_null()) {
-                    if !val.as_str().is_some_and(valid_asc_id) {
-                        return Err(BridgeError::new("direct_delivery_invalid_id", "Invalid App Store Connect resource id."));
+            if target_count > 1 {
+                return Err(BridgeError::new(
+                    "direct_delivery_blocked",
+                    "ambiguous-reconcile-target",
+                ));
+            }
+            let expected_version_string = if app_store_version_id.is_some() {
+                let ver = obj
+                    .get("expectedVersionString")
+                    .and_then(Value::as_str)
+                    .filter(|s| valid_version_string(s, 64))
+                    .ok_or_else(|| {
+                        BridgeError::new("direct_delivery_blocked", "invalid-version-string")
+                    })?;
+                Some(ver)
+            } else {
+                None
+            };
+
+            #[cfg(test)]
+            if let (Some(id), Some(ctx)) = (build_upload_id, asc_ctx) {
+                return reconcile_asc_build_upload(id, ctx);
+            }
+            if let Some(live_owner) = owner {
+                let runtime = live_owner.asc_runtime()?;
+                let material = live_owner.asc_material()?;
+                let mut env = serde_json::Map::new();
+                env.insert("provider".into(), json!("app-store-connect"));
+                env.insert("phase".into(), json!("reconcile"));
+                env.insert("keyId".into(), json!(material.key_id()));
+                env.insert("issuerId".into(), json!(material.issuer_id()));
+                env.insert(
+                    "trustedStoreUploadsEnabled".into(),
+                    json!(store_uploads_enabled),
+                );
+                if let Some(id) = build_upload_id {
+                    env.insert("buildUploadId".into(), json!(id));
+                } else if let Some(id) = app_store_version_id {
+                    env.insert("appStoreVersionId".into(), json!(id));
+                    if let Some(ver) = expected_version_string {
+                        env.insert("expectedVersionString".into(), json!(ver));
                     }
+                } else if let Some(id) = build_id {
+                    env.insert("buildId".into(), json!(id));
                 }
+                let expected_reconcile_id = build_upload_id.or(app_store_version_id).or(build_id);
+                let key_bytes = Zeroizing::new(material.private_key().to_vec());
+                drop(material);
+                return run_sealed_worker(
+                    &runtime,
+                    &SealedWorkerSpec {
+                        magic: DIRECT_DELIVERY_ASC_MAGIC,
+                        max_material_bytes: ASC_PRIVATE_KEY_LIMIT,
+                        expected_provider: "app-store-connect",
+                        expected_phase: "reconcile",
+                        expected_app_identifier: expected_reconcile_id,
+                        expected_operation: None,
+                        expected_confirmation_digest: None,
+                        timeout: Duration::from_secs(WORKER_FAST_TIMEOUT_SECS),
+                    },
+                    &Value::Object(env),
+                    key_bytes,
+                );
             }
             return Err(BridgeError::new(
                 "direct_delivery_credentials_required",
@@ -2333,100 +3598,177 @@ pub(crate) fn handle_request_with_asc_context(
                     BridgeError::new("direct_delivery_blocked", "invalid-version-string")
                 })?),
             };
-            let version_string = version_string_opt.unwrap_or("1.0.0");
             let mut artifact_info: Option<ArtifactInfo> = None;
             let mut artifact_path: Option<PathBuf> = None;
             let mut ipa_filename: Option<String> = None;
             let mut build_version: Option<String> = None;
+            let mut stored_version_string: Option<String> = None;
+            let mut stored_platform_name: Option<String> = None;
+            let mut beta_localization_id: Option<String> = None;
+            let mut whats_new: Option<String> = None;
+            let mut beta_group_id: Option<String> = None;
+            let mut build_id: Option<String> = None;
 
-            if matches!(operation, "app-store-version-manual-draft" | "ipa-build-upload") {
-                if !matches!(platform_name, "IOS" | "MAC_OS" | "TV_OS" | "VISION_OS") {
-                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-platform"));
-                }
-                let req_ver = version_string_opt.ok_or_else(|| {
-                    BridgeError::new("direct_delivery_blocked", "invalid-version-string")
-                })?;
-                if !valid_version_string(req_ver, 64) {
-                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-version-string"));
-                }
-            }
-
-            if operation == "ipa-build-upload" {
-                let path_str = obj.get("artifactPath").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| {
-                    BridgeError::new("direct_delivery_missing_artifact", "Select a local .ipa file before preparing.")
-                })?;
-                let info = hash_artifact_file(path_str, "ipa")?;
-                let explicit_bv = match obj.get("buildVersion") {
-                    None | Some(Value::Null) => None,
-                    Some(v) => {
-                        let s = v.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-                            BridgeError::new("direct_delivery_blocked", "invalid-build-version")
-                        })?;
-                        Some(s)
-                    }
-                };
-                let bv_owned = match explicit_bv {
-                    Some(s) => s.to_owned(),
-                    None => info
-                        .cf_bundle_version
-                        .clone()
-                        .unwrap_or_else(|| version_string.to_owned()),
-                };
-                if !valid_version_string(&bv_owned, 18) {
-                    return Err(BridgeError::new("direct_delivery_blocked", "invalid-build-version"));
-                }
-                build_version = Some(bv_owned);
-                let fname = match obj.get("ipaFilename") {
-                    None | Some(Value::Null) => Path::new(path_str)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .map(str::to_owned)
-                        .unwrap_or_default(),
-                    Some(v) => v.as_str().map(str::to_owned).unwrap_or_default(),
-                };
-                if !valid_ipa_filename(&fname) {
-                    return Err(BridgeError::new("direct_delivery_invalid_artifact", "Invalid .ipa filename."));
-                }
-                artifact_info = Some(info);
-                artifact_path = Some(PathBuf::from(path_str));
-                ipa_filename = Some(fname);
-            }
+            let mut params = serde_json::Map::new();
+            params.insert("operation".into(), json!(operation));
+            params.insert("appId".into(), json!(app_id));
+            params.insert("releaseType".into(), json!("MANUAL"));
 
             let target = match operation {
-                "app-store-version-manual-draft" => format!("app-store-version:{platform_name}:{version_string}"),
                 "testflight-beta-notes" => {
-                    let loc_id = match obj.get("betaLocalizationId") {
-                        None | Some(Value::Null) => "pending",
-                        Some(v) => v.as_str().filter(|s| valid_asc_id(s)).ok_or_else(|| {
-                            BridgeError::new("direct_delivery_blocked", "invalid-beta-localization-id")
-                        })?,
-                    };
+                    let loc_id = obj
+                        .get("betaLocalizationId")
+                        .and_then(Value::as_str)
+                        .filter(|s| valid_asc_id(s))
+                        .ok_or_else(|| {
+                            BridgeError::new(
+                                "direct_delivery_blocked",
+                                "invalid-beta-localization-id",
+                            )
+                        })?;
+                    let notes = obj
+                        .get("whatsNew")
+                        .and_then(Value::as_str)
+                        .filter(|s| (1..=4000).contains(&s.chars().count()))
+                        .ok_or_else(|| {
+                            BridgeError::new("direct_delivery_blocked", "invalid-whats-new")
+                        })?;
+                    beta_localization_id = Some(loc_id.to_owned());
+                    whats_new = Some(notes.to_owned());
+                    params.insert("betaLocalizationId".into(), json!(loc_id));
+                    params.insert("whatsNew".into(), json!(notes));
                     format!("testflight-localization:{loc_id}")
                 }
                 "testflight-group-assign" => {
-                    let grp_id = match obj.get("betaGroupId") {
-                        None | Some(Value::Null) => "pending",
-                        Some(v) => v.as_str().filter(|s| valid_asc_id(s)).ok_or_else(|| {
+                    let grp_id = obj
+                        .get("betaGroupId")
+                        .and_then(Value::as_str)
+                        .filter(|s| valid_asc_id(s))
+                        .ok_or_else(|| {
                             BridgeError::new("direct_delivery_blocked", "invalid-beta-group-id")
-                        })?,
-                    };
+                        })?;
+                    let bld_id = obj
+                        .get("buildId")
+                        .and_then(Value::as_str)
+                        .filter(|s| valid_asc_id(s))
+                        .ok_or_else(|| {
+                            BridgeError::new("direct_delivery_blocked", "invalid-build-id")
+                        })?;
+                    beta_group_id = Some(grp_id.to_owned());
+                    build_id = Some(bld_id.to_owned());
+                    params.insert("betaGroupId".into(), json!(grp_id));
+                    params.insert("buildId".into(), json!(bld_id));
                     format!("testflight-group:{grp_id}")
                 }
-                _ => format!("build-upload:{platform_name}:{version_string}"),
+                "app-store-version-manual-draft" => {
+                    if !matches!(platform_name, "IOS" | "MAC_OS" | "TV_OS" | "VISION_OS") {
+                        return Err(BridgeError::new("direct_delivery_blocked", "invalid-platform"));
+                    }
+                    let req_ver = version_string_opt.ok_or_else(|| {
+                        BridgeError::new("direct_delivery_blocked", "invalid-version-string")
+                    })?;
+                    if !valid_version_string(req_ver, 64) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_blocked",
+                            "invalid-version-string",
+                        ));
+                    }
+                    stored_version_string = Some(req_ver.to_owned());
+                    stored_platform_name = Some(platform_name.to_owned());
+                    params.insert("versionString".into(), json!(req_ver));
+                    params.insert("platform".into(), json!(platform_name));
+                    format!("app-store-version:{platform_name}:{req_ver}")
+                }
+                "ipa-build-upload" => {
+                    if !matches!(platform_name, "IOS" | "MAC_OS" | "TV_OS" | "VISION_OS") {
+                        return Err(BridgeError::new("direct_delivery_blocked", "invalid-platform"));
+                    }
+                    let req_ver = version_string_opt.ok_or_else(|| {
+                        BridgeError::new("direct_delivery_blocked", "invalid-version-string")
+                    })?;
+                    if !valid_version_string(req_ver, 64) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_blocked",
+                            "invalid-version-string",
+                        ));
+                    }
+                    let path_str = obj
+                        .get("artifactPath")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| {
+                            BridgeError::new(
+                                "direct_delivery_missing_artifact",
+                                "Select a local .ipa file before preparing.",
+                            )
+                        })?;
+                    let info = hash_artifact_file(path_str, "ipa")?;
+                    let explicit_bv = match obj.get("buildVersion") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => {
+                            let s = v.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                                BridgeError::new("direct_delivery_blocked", "invalid-build-version")
+                            })?;
+                            Some(s)
+                        }
+                    };
+                    let bv_owned = match explicit_bv {
+                        Some(s) => s.to_owned(),
+                        None => info
+                            .cf_bundle_version
+                            .clone()
+                            .unwrap_or_else(|| req_ver.to_owned()),
+                    };
+                    if !valid_version_string(&bv_owned, 18) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_blocked",
+                            "invalid-build-version",
+                        ));
+                    }
+                    let fname = match obj.get("ipaFilename") {
+                        None | Some(Value::Null) => Path::new(path_str)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(str::to_owned)
+                            .unwrap_or_default(),
+                        Some(v) => v.as_str().map(str::to_owned).unwrap_or_default(),
+                    };
+                    if !valid_ipa_filename(&fname) {
+                        return Err(BridgeError::new(
+                            "direct_delivery_invalid_artifact",
+                            "Invalid .ipa filename.",
+                        ));
+                    }
+                    stored_version_string = Some(req_ver.to_owned());
+                    stored_platform_name = Some(platform_name.to_owned());
+                    build_version = Some(bv_owned.clone());
+                    ipa_filename = Some(fname.clone());
+                    artifact_path = Some(info.safe_path.clone());
+                    params.insert("versionString".into(), json!(req_ver));
+                    params.insert("cfBundleVersion".into(), json!(bv_owned));
+                    params.insert("platform".into(), json!(platform_name));
+                    params.insert("ipaFilename".into(), json!(fname));
+                    params.insert("ipaSha256".into(), json!(info.sha256));
+                    params.insert("ipaMd5".into(), json!(info.md5));
+                    artifact_info = Some(info);
+                    format!("build-upload:{platform_name}:{req_ver}")
+                }
+                _ => return Err(BridgeError::new("direct_delivery_blocked", "invalid-operation")),
             };
+
             let requires_prod = operation == "app-store-version-manual-draft";
-            let sha_ref = artifact_info.as_ref().map(|i| i.sha256.as_str());
-            let digest = compute_confirmation_digest(
-                provider,
-                operation,
-                app_id,
-                &target,
-                "MANUAL",
-                sha_ref,
-                build_version.as_deref(),
-                ipa_filename.as_deref(),
-                None,
-            );
+            let digest_input = json!({
+                "provider": provider,
+                "operation": operation,
+                "appId": app_id,
+                "target": target,
+                "releaseType": "MANUAL",
+                "artifactSha256": artifact_info.as_ref().map(|i| i.sha256.as_str()),
+                "artifactBytes": artifact_info.as_ref().map_or(0u64, |i| i.size),
+                "verificationStatus": verification_status,
+                "params": Value::Object(params),
+            });
+            let digest = compute_prefixed_confirmation_digest(&digest_input);
             let plan = PreparedPlan {
                 provider: provider.into(),
                 operation: operation.into(),
@@ -2434,15 +3776,33 @@ pub(crate) fn handle_request_with_asc_context(
                 target: target.clone(),
                 release_mode: "MANUAL".into(),
                 artifact_sha256: artifact_info.as_ref().map(|i| i.sha256.clone()),
+                #[cfg(test)]
                 artifact_md5: artifact_info.as_ref().map(|i| i.md5.clone()),
                 artifact_bytes: artifact_info.as_ref().map_or(0, |i| i.size),
                 artifact_path,
                 artifact_file_id: artifact_info.as_ref().map(|i| i.file_id),
-                version_string: Some(version_string.to_owned()),
+                play_artifact_kind: None,
+                play_track: None,
+                play_user_fraction: None,
+                play_allow_replace_production_draft: false,
+                play_release_name: None,
+                play_release_notes: Vec::new(),
+                play_mapping_path: None,
+                play_mapping_file_id: None,
+                play_mapping_sha256: None,
+                play_deobfuscation_type: String::new(),
+                play_changes_not_sent_for_review: false,
+                play_auth_mode: PlayAuthMode::Vault,
+                version_string: stored_version_string,
                 build_version,
-                platform_name: Some(platform_name.to_owned()),
+                platform_name: stored_platform_name,
+                beta_localization_id,
+                whats_new,
+                beta_group_id,
+                build_id,
                 ipa_filename,
-                confirmation_digest: digest.clone(),
+                allow_unverified_build_uploads_api: allow_unverified,
+                confirmation_digest: digest,
                 requires_production_confirm: requires_prod,
                 verification_status: verification_status.into(),
             };
@@ -2464,62 +3824,6 @@ pub(crate) fn handle_request_with_asc_context(
                 }
             }));
         }
-    }
-
-    if phase == "execute" {
-        if !store_uploads_enabled {
-            return Err(BridgeError::new("capability_disabled", "This action is restricted in Settings."));
-        }
-        let expected = obj.get("confirmationDigest").and_then(Value::as_str).unwrap_or("");
-        let explicit = obj.get("explicitConfirm").and_then(Value::as_bool).unwrap_or(false);
-        let prod_confirm = obj.get("productionConfirm").and_then(Value::as_bool).unwrap_or(false);
-        let prod_echo = obj.get("productionTargetEcho").and_then(Value::as_str).unwrap_or("");
-
-        let mut slot = state.pending.lock().map_err(|_| BridgeError::protocol())?;
-        let plan = slot.take().ok_or_else(|| {
-            BridgeError::new("direct_delivery_unprepared", "Prepare a direct delivery plan before executing.")
-        })?;
-        drop(slot);
-
-        let req_app_id = if provider == "google-play" {
-            obj.get("packageName").and_then(Value::as_str).unwrap_or("")
-        } else {
-            obj.get("appId").and_then(Value::as_str).unwrap_or("")
-        };
-        if plan.provider != provider || plan.app_identifier != req_app_id {
-            return Err(BridgeError::new("direct_delivery_confirmation_mismatch", "Prepared delivery plan does not match the active app or provider."));
-        }
-        if !explicit || expected != plan.confirmation_digest {
-            return Err(BridgeError::new("direct_delivery_confirmation_mismatch", "Explicit confirmation matching the prepared digest is required."));
-        }
-        if plan.requires_production_confirm && (!prod_confirm || prod_echo != plan.target) {
-            return Err(BridgeError::new("direct_delivery_production_confirm_required", "Production draft execution requires separate confirmation echoing the exact target."));
-        }
-
-        if plan.provider == "app-store-connect" && plan.operation == "ipa-build-upload" {
-            if let Some(ctx) = asc_ctx {
-                return execute_asc_ipa_build_upload(&plan, ctx);
-            }
-            #[cfg(feature = "desktop-shell")]
-            if let Some(jwt) = resolve_vault_asc_jwt() {
-                let asc_http = ReqwestStoreTransport::new(ASC_DEFAULT_TIMEOUT_SECS, false)?;
-                let upload_http = ReqwestStoreTransport::new(UPLOAD_CHUNK_TIMEOUT_SECS, true)?;
-                let live_ctx = AscExecutionContext {
-                    asc_transport: &asc_http,
-                    upload_transport: &upload_http,
-                    asc_jwt: jwt.as_str(),
-                    cancel_check: None,
-                    upload_timeout: Duration::from_secs(DEFAULT_UPLOAD_DEADLINE_SECS),
-                    sleeper: None,
-                };
-                return execute_asc_ipa_build_upload(&plan, &live_ctx);
-            }
-        }
-
-        return Err(BridgeError::new(
-            "direct_delivery_credentials_required",
-            "Live Store upload requires assigned Store credentials from Signing & accounts (verified against a real account in #64). Run mobile-release deliver with --credentials-stdin for direct CLI upload.",
-        ));
     }
 
     Err(BridgeError::invalid())
@@ -2931,7 +4235,8 @@ mod tests {
             "phase": "prepare",
             "operation": "testflight-beta-notes",
             "appId": "123456789",
-            "betaLocalizationId": "loc-1"
+            "betaLocalizationId": "loc-1",
+            "whatsNew": "Smoke test notes"
         }), true).unwrap();
         let digest = prep["data"]["confirmationDigest"].as_str().unwrap().to_string();
         assert_eq!(digest.len(), 64);
@@ -3322,6 +4627,7 @@ mod tests {
             "releaseStatus": "draft",
             "artifactPath": aab.path.to_str().unwrap()
         }), true).unwrap();
+        assert_eq!(prep["data"]["operation"], "play-aab-upload");
         assert_eq!(prep["data"]["target"], "track:production");
         assert_eq!(prep["data"]["requiresProductionConfirm"], true);
 
@@ -3454,7 +4760,8 @@ mod tests {
             "provider": "google-play",
             "phase": "reconcile",
             "packageName": "com.example.app",
-            "track": "production"
+            "track": "production",
+            "expectedVersionCode": 108
         }), false).unwrap_err();
         assert_eq!(play_rec.code, "direct_delivery_credentials_required");
 
@@ -3714,5 +5021,449 @@ mod tests {
         drop(f);
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(extracted.as_deref(), Some("4209"));
+    }
+
+    #[test]
+    fn canonical_json_ascii_and_rust_python_confirmation_digest_parity() {
+        assert_eq!(canonical_json_ascii(&json!({"b": 1, "a": "Café 日本語 🚀 \"q\" \\s\n\t\x7f\x00"})),
+            "{\"a\":\"Caf\\u00e9 \\u65e5\\u672c\\u8a9e \\ud83d\\ude80 \\\"q\\\" \\\\s\\n\\t\\u007f\\u0000\",\"b\":1}");
+        assert_eq!(canonical_json_ascii(&json!(0.1)), "0.1");
+        assert_eq!(canonical_json_ascii(&json!(0.25)), "0.25");
+        assert_eq!(canonical_json_ascii(&json!(0.5)), "0.5");
+        assert_eq!(canonical_json_ascii(&json!(0.0001)), "0.0001");
+        assert_eq!(canonical_json_ascii(&json!(0.00009)), "9e-05");
+        assert_eq!(canonical_json_ascii(&json!(1e-5)), "1e-05");
+        assert_eq!(canonical_json_ascii(&json!(1.5e-6)), "1.5e-06");
+
+        let state = DirectDeliveryState::default();
+        let aab = TempAab::create("parity");
+        let mapping_path = aab.dir.join("mapping.txt");
+        std::fs::write(&mapping_path, b"com.example.A -> a:\n").unwrap();
+
+        // Vector p1: Play AAB beta inProgress 0.25 + releaseName + Unicode releaseNotes + mapping + changesNotSentForReview
+        let p1 = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "prepare",
+            "packageName": "com.example.app",
+            "artifactKind": "aab",
+            "artifactPath": aab.path.to_str().unwrap(),
+            "mappingPath": mapping_path.to_str().unwrap(),
+            "deobfuscationType": "proguard",
+            "track": "beta",
+            "releaseStatus": "inProgress",
+            "userFraction": 0.25,
+            "releaseName": "1.2.4 (108)",
+            "releaseNotes": {"ja-JP": "修正 🚀", "en-US": "Fixes & \"polish\"\nline2"},
+            "changesNotSentForReview": true
+        }), true).unwrap();
+        assert_eq!(p1["data"]["operation"], "play-aab-upload");
+        assert_eq!(
+            p1["data"]["confirmationDigest"],
+            "374fdb9f68dccb08f071a76716ecbfc09a273e2c3297eeaf58e13d86c1de21fb"
+        );
+
+        // Vector p2: Play AAB PRODUCTION draft + allowReplaceProductionDraft=true
+        let p2 = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "prepare",
+            "packageName": "com.example.app",
+            "artifactKind": "aab",
+            "artifactPath": aab.path.to_str().unwrap(),
+            "track": "PRODUCTION",
+            "releaseStatus": "draft",
+            "allowReplaceProductionDraft": true
+        }), true).unwrap();
+        assert_eq!(
+            p2["data"]["confirmationDigest"],
+            "10951b324a00d0e079d76dd5691fe978d69320d92d475b4fce980b7a1542b401"
+        );
+
+        // Vector p3: Play AAB beta inProgress 1e-5 (Python scientific float parity)
+        let p3 = handle_request(&state, &json!({
+            "provider": "google-play",
+            "phase": "prepare",
+            "packageName": "com.example.app",
+            "artifactKind": "aab",
+            "artifactPath": aab.path.to_str().unwrap(),
+            "track": "beta",
+            "releaseStatus": "inProgress",
+            "userFraction": 1e-5
+        }), true).unwrap();
+        assert_eq!(
+            p3["data"]["confirmationDigest"],
+            "d0a9b02878548d67da783efe03983b8ccf4c580da552ab39bad25275f8dec256"
+        );
+
+        // Vector a1: ASC testflight-beta-notes with Unicode + emoji + escapes
+        let a1 = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-beta-notes",
+            "appId": "123456789",
+            "betaLocalizationId": "loc-1",
+            "whatsNew": "Café 日本語 🚀 \"quote\" \\slash\nline2"
+        }), true).unwrap();
+        assert_eq!(
+            a1["data"]["confirmationDigest"],
+            "e87d8e8e3fb5d68c7f4bc79ab6a1c9d1c8ded0ce6bece79c89e3dcb0e15da027"
+        );
+
+        // Vector a2: ASC testflight-group-assign
+        let a2 = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-group-assign",
+            "appId": "123456789",
+            "betaGroupId": "grp-42",
+            "buildId": "bld-77"
+        }), true).unwrap();
+        assert_eq!(
+            a2["data"]["confirmationDigest"],
+            "8154506a7f50838a4e6c41ee15c0ab79e55418417cef90bf7aedb5924bb1fb14"
+        );
+
+        // Vector a3: ASC app-store-version-manual-draft MAC_OS
+        let a3 = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "app-store-version-manual-draft",
+            "appId": "123456789",
+            "versionString": "2.1.0",
+            "platformName": "MAC_OS"
+        }), true).unwrap();
+        assert_eq!(
+            a3["data"]["confirmationDigest"],
+            "1089861dd2674088ef2431793752ac6a90ed3f0dea09bee7f243a4a2e7cd46ea"
+        );
+
+        // Vector a4: ASC ipa-build-upload
+        let ipa = TempIpa::create("parity-ipa");
+        let a4 = handle_request(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "ipa-build-upload",
+            "appId": "123456789",
+            "versionString": "1.2.4",
+            "buildVersion": "108",
+            "platformName": "IOS",
+            "ipaFilename": "Demo.ipa",
+            "artifactPath": ipa.path.to_str().unwrap(),
+            "allowUnverifiedBuildUploadsApi": true
+        }), true).unwrap();
+        assert_eq!(
+            a4["data"]["confirmationDigest"],
+            "beb4c679e8ea8133dbb54a50ded2ecfc37a54bab99d2b9abd82b9e5f25ce044c"
+        );
+    }
+
+    #[test]
+    fn strict_prepare_and_reconcile_validation_fails_closed_before_owner() {
+        struct PanicOwner;
+        impl LiveDeliveryOwner for PanicOwner {
+            fn asc_runtime(&self) -> Result<VerifiedRuntime, BridgeError> {
+                panic!("runtime must not be reached on invalid input")
+            }
+            fn play_runtime(&self) -> Result<VerifiedRuntime, BridgeError> {
+                panic!("runtime must not be reached on invalid input")
+            }
+            fn asc_material(&self) -> Result<crate::asc_dashboard::Material, BridgeError> {
+                panic!("material must not be reached on invalid input")
+            }
+            fn play_material(
+                &self,
+                _package_name: &str,
+                _auth_mode: PlayAuthMode,
+            ) -> Result<PlayCredentialMaterial, BridgeError> {
+                panic!("material must not be reached on invalid input")
+            }
+            fn replay_store_path(&self) -> PathBuf {
+                PathBuf::from(crate::test_absolute_path!("/tmp/replay.json"))
+            }
+        }
+
+        let state = DirectDeliveryState::default();
+        let owner = PanicOwner;
+
+        // TestFlight beta notes requires valid betaLocalizationId and non-empty whatsNew
+        let err_missing_loc = handle_request_with_owner(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-beta-notes",
+            "appId": "123456789",
+            "whatsNew": "Hello"
+        }), true, Some(&owner)).unwrap_err();
+        assert_eq!(err_missing_loc.code, "direct_delivery_blocked");
+        assert!(err_missing_loc.message.contains("invalid-beta-localization-id"));
+
+        let err_missing_wn = handle_request_with_owner(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-beta-notes",
+            "appId": "123456789",
+            "betaLocalizationId": "loc-1"
+        }), true, Some(&owner)).unwrap_err();
+        assert_eq!(err_missing_wn.code, "direct_delivery_blocked");
+        assert!(err_missing_wn.message.contains("invalid-whats-new"));
+
+        // TestFlight group assign requires valid betaGroupId and buildId
+        let err_missing_grp = handle_request_with_owner(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-group-assign",
+            "appId": "123456789",
+            "buildId": "bld-1"
+        }), true, Some(&owner)).unwrap_err();
+        assert_eq!(err_missing_grp.code, "direct_delivery_blocked");
+        assert!(err_missing_grp.message.contains("invalid-beta-group-id"));
+
+        let err_missing_bld = handle_request_with_owner(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "prepare",
+            "operation": "testflight-group-assign",
+            "appId": "123456789",
+            "betaGroupId": "grp-1"
+        }), true, Some(&owner)).unwrap_err();
+        assert_eq!(err_missing_bld.code, "direct_delivery_blocked");
+        assert!(err_missing_bld.message.contains("invalid-build-id"));
+
+        // Play prepare optional field validation
+        let aab = TempAab::create("opts");
+        for (bad_req, expected_fragment) in [
+            (json!({"provider":"google-play","phase":"prepare","packageName":"com.example.app","artifactPath":aab.path.to_str().unwrap(),"authMode":"path"}), "invalid-auth-mode"),
+            (json!({"provider":"google-play","phase":"prepare","packageName":"com.example.app","artifactPath":aab.path.to_str().unwrap(),"allowReplaceProductionDraft":"true"}), "invalid-flag"),
+            (json!({"provider":"google-play","phase":"prepare","packageName":"com.example.app","artifactPath":aab.path.to_str().unwrap(),"changesNotSentForReview":1}), "invalid-flag"),
+            (json!({"provider":"google-play","phase":"prepare","packageName":"com.example.app","artifactPath":aab.path.to_str().unwrap(),"deobfuscationType":"other"}), "invalid-deobfuscation-type"),
+            (json!({"provider":"google-play","phase":"prepare","packageName":"com.example.app","artifactPath":aab.path.to_str().unwrap(),"releaseName":""}), "invalid-release-name"),
+            (json!({"provider":"google-play","phase":"prepare","packageName":"com.example.app","artifactPath":aab.path.to_str().unwrap(),"releaseNotes":{"bad_locale":"hi"}}), "invalid-locale"),
+            (json!({"provider":"google-play","phase":"prepare","packageName":"com.example.app","artifactPath":aab.path.to_str().unwrap(),"releaseNotes":{"en-US":""}}), "invalid-release-notes"),
+        ] {
+            let err = handle_request_with_owner(&state, &bad_req, true, Some(&owner)).unwrap_err();
+            assert_eq!(err.code, "direct_delivery_blocked", "{bad_req}");
+            assert!(err.message.contains(expected_fragment), "expected {expected_fragment} in {}", err.message);
+        }
+
+        // Play reconcile fails closed BEFORE owner on missing/invalid versionCode, status, authMode
+        for bad_rec in [
+            json!({"provider":"google-play","phase":"reconcile","packageName":"com.example.app","track":"internal"}),
+            json!({"provider":"google-play","phase":"reconcile","packageName":"com.example.app","track":"internal","expectedVersionCode":0}),
+            json!({"provider":"google-play","phase":"reconcile","packageName":"com.example.app","track":"internal","expectedVersionCode":true}),
+            json!({"provider":"google-play","phase":"reconcile","packageName":"com.example.app","track":"internal","expectedVersionCode":10,"releaseStatus":"bogus"}),
+            json!({"provider":"google-play","phase":"reconcile","packageName":"com.example.app","track":"internal","expectedVersionCode":10,"authMode":"env"}),
+        ] {
+            let err = handle_request_with_owner(&state, &bad_rec, false, Some(&owner)).unwrap_err();
+            assert_eq!(err.code, "direct_delivery_blocked", "{bad_rec}");
+        }
+
+        // ASC reconcile fails closed BEFORE owner on absent, ambiguous, or incomplete targets
+        let err_none = handle_request_with_owner(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "reconcile"
+        }), false, Some(&owner)).unwrap_err();
+        assert_eq!(err_none.code, "direct_delivery_blocked");
+        assert!(err_none.message.contains("missing-reconcile-target"));
+
+        let err_ambig = handle_request_with_owner(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "reconcile",
+            "buildUploadId": "bu-1",
+            "buildId": "bld-1"
+        }), false, Some(&owner)).unwrap_err();
+        assert_eq!(err_ambig.code, "direct_delivery_blocked");
+        assert!(err_ambig.message.contains("ambiguous-reconcile-target"));
+
+        let err_ver_missing = handle_request_with_owner(&state, &json!({
+            "provider": "app-store-connect",
+            "phase": "reconcile",
+            "appStoreVersionId": "ver-1"
+        }), false, Some(&owner)).unwrap_err();
+        assert_eq!(err_ver_missing.code, "direct_delivery_blocked");
+        assert!(err_ver_missing.message.contains("invalid-version-string"));
+    }
+
+    #[test]
+    fn live_delivery_owner_ordering_in_flight_toctou_egress_and_error_map() {
+        struct RuntimeUnavailableOwner {
+            material_called: AtomicBool,
+        }
+        impl LiveDeliveryOwner for RuntimeUnavailableOwner {
+            fn asc_runtime(&self) -> Result<VerifiedRuntime, BridgeError> {
+                Err(crate::asc_dashboard::unavailable())
+            }
+            fn play_runtime(&self) -> Result<VerifiedRuntime, BridgeError> {
+                Err(crate::play_dashboard::unavailable())
+            }
+            fn asc_material(&self) -> Result<crate::asc_dashboard::Material, BridgeError> {
+                self.material_called.store(true, Ordering::SeqCst);
+                crate::asc_dashboard::Material::new(
+                    "ABCDEFGHIJ".into(),
+                    "12345678-1234-1234-1234-123456789abc".into(),
+                    b"synthetic".to_vec(),
+                    [0; 32],
+                )
+            }
+            fn play_material(
+                &self,
+                _package_name: &str,
+                auth_mode: PlayAuthMode,
+            ) -> Result<PlayCredentialMaterial, BridgeError> {
+                self.material_called.store(true, Ordering::SeqCst);
+                Ok(match auth_mode {
+                    PlayAuthMode::Vault => PlayCredentialMaterial::Vault(Zeroizing::new(b"{}".to_vec())),
+                    PlayAuthMode::Adc => PlayCredentialMaterial::Adc(Zeroizing::new(b"{}".to_vec())),
+                })
+            }
+            fn replay_store_path(&self) -> PathBuf {
+                PathBuf::from(crate::test_absolute_path!("/tmp/direct-delivery-replay.json"))
+            }
+        }
+
+        // Exercise SealedRuntime::to_verified_runtime and Material read-only accessors
+        let cwd = Path::new(crate::test_absolute_path!("/runtime"));
+        #[cfg(windows)]
+        let py = cwd.join("python").join("python.exe");
+        #[cfg(not(windows))]
+        let py = cwd.join("python").join("bin").join("python3");
+        let sealed = crate::asc_dashboard::SealedRuntime::new(
+            py.clone(),
+            cwd.join("asc_dashboard_bootstrap.py"),
+            cwd.join("core.zip"),
+            cwd.into(),
+        )
+        .unwrap();
+        let verified = sealed.to_verified_runtime();
+        assert_eq!(verified.python, py);
+        assert_eq!(verified.cwd, cwd);
+
+        // Runtime unavailable fails BEFORE borrowing Vault material on both reconcile and execute
+        let state = DirectDeliveryState::default();
+        let owner = RuntimeUnavailableOwner { material_called: AtomicBool::new(false) };
+        let rec_err = handle_request_with_owner(&state, &json!({
+            "provider": "google-play",
+            "phase": "reconcile",
+            "packageName": "com.example.app",
+            "track": "internal",
+            "expectedVersionCode": 42,
+            "authMode": "adc"
+        }), false, Some(&owner)).unwrap_err();
+        assert_eq!(rec_err.code, "runtime_unavailable");
+        assert!(!owner.material_called.load(Ordering::SeqCst));
+
+        // Pre-flight TOCTOU fails BEFORE runtime or credentials on Play execute
+        let aab = TempAab::create("toctou-owner");
+        let prep = handle_request_with_owner(&state, &json!({
+            "provider": "google-play",
+            "phase": "prepare",
+            "packageName": "com.example.app",
+            "artifactPath": aab.path.to_str().unwrap(),
+            "authMode": "vault"
+        }), true, Some(&owner)).unwrap();
+        let digest = prep["data"]["confirmationDigest"].as_str().unwrap().to_owned();
+
+        // While in_flight is held, execute fails with direct_delivery_busy and preserves prepared plan
+        let held = state.in_flight.lock().unwrap();
+        let busy_err = handle_request_with_owner(&state, &json!({
+            "provider": "google-play",
+            "phase": "execute",
+            "packageName": "com.example.app",
+            "confirmationDigest": digest,
+            "explicitConfirm": true
+        }), true, Some(&owner)).unwrap_err();
+        assert_eq!(busy_err.code, "direct_delivery_busy");
+        drop(held);
+
+        // Mutate AAB on disk -> pre-flight TOCTOU catches it before touching runtime/credentials
+        let mut bytes = std::fs::read(&aab.path).unwrap();
+        bytes.push(0x00);
+        std::fs::write(&aab.path, &bytes).unwrap();
+        let toctou_err = handle_request_with_owner(&state, &json!({
+            "provider": "google-play",
+            "phase": "execute",
+            "packageName": "com.example.app",
+            "confirmationDigest": digest,
+            "explicitConfirm": true
+        }), true, Some(&owner)).unwrap_err();
+        assert_eq!(toctou_err.code, "direct_delivery_artifact_modified");
+        assert!(!owner.material_called.load(Ordering::SeqCst));
+
+        // Missing trust store fails closed before spawning worker
+        let bad_worker = run_sealed_worker(
+            &verified,
+            &SealedWorkerSpec {
+                magic: DIRECT_DELIVERY_ASC_MAGIC,
+                max_material_bytes: ASC_PRIVATE_KEY_LIMIT,
+                expected_provider: "app-store-connect",
+                expected_phase: "reconcile",
+                expected_app_identifier: None,
+                expected_operation: None,
+                expected_confirmation_digest: None,
+                timeout: Duration::from_secs(5),
+            },
+            &json!({"provider":"app-store-connect","phase":"reconcile"}),
+            Zeroizing::new(b"key".to_vec()),
+        )
+        .unwrap_err();
+        assert_eq!(bad_worker.code, "runtime_unavailable");
+
+        // validate_replay_store_path rejects relative, parent-traversal, non-directory parent, and symlinked parent
+        assert_eq!(
+            validate_replay_store_path(Path::new("relative/replay.json")).unwrap_err().code,
+            "direct_delivery_replay_store_error"
+        );
+        let rp_root = std::env::temp_dir().join(format!(
+            "mrk-rp-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&rp_root);
+        let file_parent = rp_root.join("not-a-dir");
+        std::fs::write(&file_parent, b"x").unwrap();
+        assert_eq!(
+            validate_replay_store_path(&file_parent.join("replay.json")).unwrap_err().code,
+            "direct_delivery_replay_store_error"
+        );
+        #[cfg(unix)]
+        {
+            let real_dir = rp_root.join("real-dir");
+            let sym_dir = rp_root.join("sym-dir");
+            let _ = std::fs::create_dir_all(&real_dir);
+            let _ = std::fs::remove_file(&sym_dir);
+            std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
+            assert_eq!(
+                validate_replay_store_path(&sym_dir.join("replay.json")).unwrap_err().code,
+                "direct_delivery_replay_store_error"
+            );
+            assert_eq!(
+                validate_replay_store_path(&sym_dir.join("nested").join("replay.json")).unwrap_err().code,
+                "direct_delivery_replay_store_error"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&rp_root);
+
+        // Defense-in-depth egress scrub refuses credential keys and tokens
+        for leaky in [
+            json!({"ok":true,"phase":"reconcile","data":{"provider":"google-play","accessToken":"secret"}}),
+            json!({"ok":true,"phase":"reconcile","data":{"provider":"google-play","note":"Bearer ya29.secret"}}),
+            json!({"ok":true,"phase":"reconcile","data":{"provider":"app-store-connect","note":"eyJabc.def.ghi"}}),
+            json!({"ok":true,"phase":"reconcile","data":{"provider":"app-store-connect","note":"-----BEGIN PRIVATE KEY-----"}}),
+        ] {
+            assert!(crate::dashboard_boundary::inspect(&leaky, 0).is_err(), "should refuse {leaky}");
+        }
+
+        // Closed allowlist error mapping
+        assert_eq!(map_worker_error(Some("plan-consumed")).code, "direct_delivery_plan_consumed");
+        assert_eq!(map_worker_error(Some("track-conflict:existing-in-progress-rollout")).code, "direct_delivery_track_conflict_rollout");
+        assert_eq!(map_worker_error(Some("track-conflict:existing-production-draft")).code, "direct_delivery_track_conflict_production_draft");
+        assert_eq!(map_worker_error(Some("commit-outcome-ambiguous")).code, "commit_outcome_ambiguous");
+        assert_eq!(map_worker_error(Some("duplicate-version-code")).code, "direct_delivery_duplicate_version_code");
+        assert_eq!(map_worker_error(Some("unauthorized")).code, "auth_expired");
+        assert_eq!(map_worker_error(Some("forbidden")).code, "forbidden");
+        assert_eq!(map_worker_error(Some("not-found")).code, "direct_delivery_not_found");
+        let rl = map_worker_error(Some("rate-limited"));
+        assert_eq!(rl.code, "rate_limited");
+        assert!(rl.retryable);
+        assert_eq!(map_worker_error(Some("redirect-refused")).code, "redirect_refused");
+        assert_eq!(map_worker_error(Some("auth-failed")).code, "direct_delivery_auth_failed");
+        assert_eq!(map_worker_error(Some("invalid-jwt")).code, "direct_delivery_auth_failed");
+        assert_eq!(map_worker_error(Some("invalid-credentials")).code, "direct_delivery_credentials_required");
+        assert_eq!(map_worker_error(Some("opaque-upstream-leak")).code, "direct_delivery_worker_failed");
     }
 }

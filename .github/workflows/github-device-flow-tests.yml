@@ -79,5 +79,67 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --no-default-features \
-            --features desktop-shell,custom-protocol -- github_account github_device 2>&1 | tee "$RUNNER_TEMP/device-flow-tests.log"
+            --features desktop-shell,custom-protocol --no-run --message-format=json \
+            > "$RUNNER_TEMP/device-flow-build.jsonl"
+          python -B - "$RUNNER_TEMP/device-flow-build.jsonl" "$RUNNER_TEMP/device-flow-tests.log" <<'PY'
+          import json
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+
+          build_log, out_log = sys.argv[1], sys.argv[2]
+          exe = ""
+          for raw in pathlib.Path(build_log).read_text(encoding="utf-8").splitlines():
+              raw = raw.strip()
+              if not raw.startswith("{"):
+                  continue
+              msg = json.loads(raw)
+              target = msg.get("target") or {}
+              if (
+                  msg.get("reason") == "compiler-artifact"
+                  and target.get("name") == "mobile_release_desktop"
+                  and "lib" in (target.get("kind") or [])
+                  and (msg.get("profile") or {}).get("test")
+                  and msg.get("executable")
+              ):
+                  exe = msg["executable"]
+          if not exe or not pathlib.Path(exe).is_file():
+              raise SystemExit(f"libtest executable not found in {build_log}: {exe!r}")
+
+          # desktop-shell enables mrk-windows-installed-native/desktop-ui-dialogs
+          # (comctl32.dll!TaskDialogIndirect), which requires Common Controls v6.
+          # embed-resource links OUT_DIR/resource.lib into Cargo bins only, so
+          # place a Common Controls v6 side-by-side manifest next to the libtest
+          # binary and bump its mtime to refresh Windows' SxS activation cache.
+          manifest_path = pathlib.Path(f"{exe}.manifest")
+          manifest_path.write_text(
+              '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+              '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">'
+              '<dependency><dependentAssembly>'
+              '<assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" '
+              'version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />'
+              '</dependentAssembly></dependency></assembly>\n',
+              encoding="utf-8",
+          )
+          os.utime(exe, None)
+
+          proc = subprocess.run(
+              [exe, "github_account", "github_device"],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              text=True,
+              encoding="utf-8",
+              errors="replace",
+          )
+          sys.stdout.write(proc.stdout)
+          pathlib.Path(out_log).write_text(proc.stdout, encoding="utf-8")
+          if proc.returncode != 0:
+              readobj = shutil.which("llvm-readobj")
+              if readobj:
+                  subprocess.run([readobj, "--coff-imports", exe], check=False)
+              raise SystemExit(proc.returncode)
+          PY
           grep -q 'default_registered_client_id_cancel_expiry_and_restart_recovery ... ok' "$RUNNER_TEMP/device-flow-tests.log"
+          grep -q 'pending_reports_code_expiry_not_poll_cooldown_and_check_honors_interval ... ok' "$RUNNER_TEMP/device-flow-tests.log"
