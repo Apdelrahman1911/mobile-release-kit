@@ -7,10 +7,13 @@ import { orderGroupedCommands } from '../src/ui/command-palette.tsx';
 import { formatCountdown, GITHUB_ACCOUNT_MESSAGES, GitHubAccountPanel } from '../src/githubAccount.tsx';
 import {
   BLOCKER_LABELS,
+  DeliveryReceiptCard,
   DirectDeliveryPanel,
+  ReconcileReportCard,
   evaluatePreviewDelivery,
   exampleArtifactPath,
   humanizeDeliveryCode,
+  parsePositiveVersionCode,
   sanitizeDirectDeliveryError,
 } from '../src/components/store-console/DirectDeliveryPanel.tsx';
 import { appMonogram } from '../src/components/store-console/appleStoreDashboardHelpers.ts';
@@ -156,7 +159,7 @@ test('DirectDeliveryPanel gates unverified_until_live_64 behind technical-only a
   const tsx = readFileSync(new URL('../src/components/store-console/DirectDeliveryPanel.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(tsx, /Acknowledge <code>unverified_until_live_64<\/code>/);
   assert.match(tsx, /className="technical-only">\s*\(unverified_until_live_64/);
-  assert.match(tsx, /build-upload:IOS:\$\{versionString\}/);
+  assert.match(tsx, /build-upload:\$\{platformName\}:\$\{versionString\}/);
   assert.match(tsx, /className="direct-delivery-form"/);
   assert.doesNotMatch(tsx, /direct-delivery-field--full/);
   const css = readFileSync(new URL('../src/components/store-console/store-console.css', import.meta.url), 'utf8');
@@ -242,8 +245,8 @@ test('DirectDeliveryPanel maps all Rust/Python blocker and warning codes, uses r
   assert.ok(upperProd.preflight.blockers.includes('production-requires-draft-only'));
   assert.equal(upperProd.prepared, null);
 
-  // Preview prepare emits TestFlight targets matching Rust
-  const tfNotesPending = evaluatePreviewDelivery({
+  // Preview prepare enforces required TestFlight fields (matching Rust & Python fail-closed parity)
+  const tfNotesMissing = evaluatePreviewDelivery({
     provider: 'app-store-connect',
     packageName: '',
     track: 'internal',
@@ -253,10 +256,48 @@ test('DirectDeliveryPanel maps all Rust/Python blocker and warning codes, uses r
     ascOperation: 'testflight-beta-notes',
     versionString: '1.0.0',
     betaLocalizationId: '',
+    whatsNew: '',
     betaGroupId: '',
     allowUnverifiedIpa: false,
   }, 'prepare');
-  assert.equal(tfNotesPending.prepared?.target, 'testflight-localization:pending');
+  assert.equal(tfNotesMissing.preflight.ready, false);
+  assert.ok(tfNotesMissing.preflight.blockers.includes('invalid-beta-localization-id'));
+  assert.ok(tfNotesMissing.preflight.blockers.includes('invalid-whats-new'));
+  assert.equal(tfNotesMissing.prepared, null);
+
+  const tfNotesValid = evaluatePreviewDelivery({
+    provider: 'app-store-connect',
+    packageName: '',
+    track: 'internal',
+    releaseStatus: 'draft',
+    userFraction: '0.1',
+    appId: '1234567890',
+    ascOperation: 'testflight-beta-notes',
+    versionString: '1.0.0',
+    betaLocalizationId: 'loc-42',
+    whatsNew: 'Bug fixes for beta testers',
+    betaGroupId: '',
+    allowUnverifiedIpa: false,
+  }, 'prepare');
+  assert.equal(tfNotesValid.prepared?.target, 'testflight-localization:loc-42');
+
+  const tfGroupMissingBuild = evaluatePreviewDelivery({
+    provider: 'app-store-connect',
+    packageName: '',
+    track: 'internal',
+    releaseStatus: 'draft',
+    userFraction: '0.1',
+    appId: '1234567890',
+    ascOperation: 'testflight-group-assign',
+    versionString: '1.0.0',
+    betaLocalizationId: '',
+    betaGroupId: 'grp-42',
+    buildId: '',
+    allowUnverifiedIpa: false,
+  }, 'prepare');
+  assert.equal(tfGroupMissingBuild.preflight.ready, false);
+  assert.ok(tfGroupMissingBuild.preflight.blockers.includes('invalid-build-id'));
+  assert.equal(tfGroupMissingBuild.prepared, null);
 
   const tfGroup = evaluatePreviewDelivery({
     provider: 'app-store-connect',
@@ -269,17 +310,123 @@ test('DirectDeliveryPanel maps all Rust/Python blocker and warning codes, uses r
     versionString: '1.0.0',
     betaLocalizationId: '',
     betaGroupId: 'grp-42',
+    buildId: 'bld-99',
     allowUnverifiedIpa: false,
   }, 'prepare');
   assert.equal(tfGroup.prepared?.target, 'testflight-group:grp-42');
 
+  const playApkPrep = evaluatePreviewDelivery({
+    provider: 'google-play',
+    packageName: 'com.example.app',
+    playAuthMode: 'adc',
+    track: 'production',
+    releaseStatus: 'draft',
+    userFraction: '0.1',
+    artifactKind: 'apk',
+    allowReplaceProductionDraft: true,
+    appId: '',
+    ascOperation: 'testflight-beta-notes',
+    versionString: '1.0.0',
+    betaLocalizationId: '',
+    betaGroupId: '',
+    allowUnverifiedIpa: false,
+  }, 'prepare');
+  assert.equal(playApkPrep.prepared?.operation, 'play-apk-upload');
+  assert.equal(playApkPrep.prepared?.requiresProductionConfirm, true);
+
+  const ascIpaMac = evaluatePreviewDelivery({
+    provider: 'app-store-connect',
+    packageName: '',
+    track: 'internal',
+    releaseStatus: 'draft',
+    userFraction: '0.1',
+    appId: '1234567890',
+    ascOperation: 'ipa-build-upload',
+    platformName: 'MAC_OS',
+    versionString: '2.0.0',
+    buildVersion: '205',
+    betaLocalizationId: '',
+    betaGroupId: '',
+    allowUnverifiedIpa: true,
+  }, 'prepare');
+  assert.equal(ascIpaMac.prepared?.target, 'build-upload:MAC_OS:2.0.0');
+
   const tsx = readFileSync(new URL('../src/components/store-console/DirectDeliveryPanel.tsx', import.meta.url), 'utf8');
   assert.match(tsx, /prevAndroidIdRef/);
   assert.match(tsx, /prevIosAppIdRef/);
+  assert.match(tsx, /prevPlayAuthModeRef/);
   assert.doesNotMatch(tsx, /\[androidApplicationId,\s*packageName\]/);
   assert.doesNotMatch(tsx, /\[iosAppStoreAppId,\s*appId\]/);
   assert.match(tsx, /function resetReview\(\)\s*\{\s*setPreflight\(null\);/);
   assert.match(tsx, /\{!isProductionTrack && <option value="halted">halted<\/option>\}/);
   assert.match(tsx, /playArtifactPath/);
   assert.match(tsx, /ascArtifactPath/);
+  assert.match(tsx, /allowReplaceProductionDraft/);
+  assert.match(tsx, /authMode:\s*playAuthMode/);
+  assert.doesNotMatch(tsx, /style=\{\{/);
+});
+
+test('DirectDeliveryPanel renders Play authMode, Reconcile section, DeliveryReceiptCard, and ReconcileReportCard (#217)', () => {
+  const panelHtml = render(h(DirectDeliveryPanel, {
+    androidApplicationId: 'com.example.live',
+    iosBundleId: 'com.example.live',
+    iosAppStoreAppId: '9876543210',
+    initialPlayAuthMode: 'adc',
+    preview: true,
+    onOpenAccounts: () => {},
+  }));
+  assert.match(panelHtml, /Authentication source/);
+  assert.match(panelHtml, /Application Default Credentials \(ADC\)/);
+  assert.match(panelHtml, /Reconcile live Store state/);
+  assert.match(panelHtml, /Expected version code/);
+  assert.match(panelHtml, /Live Store reconciliation requires the installed desktop app/);
+  assert.equal(parsePositiveVersionCode('108'), 108);
+  assert.equal(parsePositiveVersionCode('0'), null);
+  assert.equal(parsePositiveVersionCode('-5'), null);
+  assert.equal(parsePositiveVersionCode('12.5'), null);
+
+  const receiptHtml = render(h(DeliveryReceiptCard, {
+    receipt: {
+      provider: 'google-play',
+      operation: 'play-aab-upload',
+      appIdentifier: 'com.example.live',
+      target: 'track:internal',
+      releaseMode: 'draft',
+      confirmationDigest: 'a'.repeat(64),
+      verificationStatus: 'cross-platform-rest-ready-awaiting-live-64',
+      outcome: { versionCode: 108, editId: 'edit-9', committed: true, preservedReleases: 1 },
+    },
+  }));
+  assert.match(receiptHtml, /Delivery receipt/);
+  assert.match(receiptHtml, /play-aab-upload/);
+  assert.match(receiptHtml, /108/);
+  assert.match(receiptHtml, /edit-9/);
+
+  const matchedHtml = render(h(ReconcileReportCard, {
+    report: {
+      provider: 'app-store-connect',
+      appIdentifier: 'bu-101',
+      target: 'build-upload:bu-101',
+      matched: true,
+      observed: { id: 'bu-101', state: 'COMPLETE', cfBundleVersion: '108', platform: 'IOS' },
+    },
+  }));
+  assert.match(matchedHtml, /Matched/);
+  assert.match(matchedHtml, /COMPLETE/);
+  assert.match(matchedHtml, /bu-101/);
+
+  const unmatchedHtml = render(h(ReconcileReportCard, {
+    report: {
+      provider: 'google-play',
+      appIdentifier: 'com.example.live',
+      target: 'track:internal',
+      matched: false,
+      observed: { track: 'internal', releases: [{ status: 'draft', versionCodes: ['107'] }] },
+    },
+  }));
+  assert.match(unmatchedHtml, /Not yet matched/);
+  assert.match(unmatchedHtml, /107/);
+
+  const consoleSrc = readFileSync(new URL('../src/pages/StoreConsole.tsx', import.meta.url), 'utf8');
+  assert.match(consoleSrc, /initialPlayAuthMode=\{activePlayAuthMode\}/);
 });

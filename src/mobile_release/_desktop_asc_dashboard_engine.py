@@ -157,9 +157,15 @@ def encode_response(value: dict) -> bytes:
 def main(*, started: float) -> int:
     # The process clock is not a provider deadline here; the Rust owner enforces
     # the process timeout. ``started`` remains part of the fixed entry shape.
-    del started
     try:
         raw = sys.stdin.buffer.read(REQUEST_LIMIT + 1)
+        if raw.startswith(b"MRK-DIRECT-DELIVERY-ASC/1\n"):
+            from ._desktop_direct_store_delivery_engine import (
+                DIRECT_DELIVERY_ASC_MAGIC,
+                main_asc_sealed,
+            )
+            return main_asc_sealed(raw[len(DIRECT_DELIVERY_ASC_MAGIC):], started=started)
+        del started
         response = encode_response(dispatch(raw))
         if len(response) > RESPONSE_LIMIT:
             return 70

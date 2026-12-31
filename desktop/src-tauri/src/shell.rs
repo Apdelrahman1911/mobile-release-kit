@@ -371,10 +371,87 @@ async fn retained_data_remove(webview: Webview, confirm_token: String) -> Result
         .map_err(|_| BridgeError::protocol())
 }
 
+struct ShellDirectDeliveryOwner {
+    bridge: Arc<DesktopBridge>,
+    document: DocumentBinding,
+    replay_store: std::path::PathBuf,
+}
+
+impl crate::direct_store_delivery::LiveDeliveryOwner for ShellDirectDeliveryOwner {
+    fn asc_runtime(&self) -> Result<crate::runtime::VerifiedRuntime, BridgeError> {
+        self.bridge
+            .asc_dashboard_runtime()
+            .map(|r| r.to_verified_runtime())
+    }
+
+    fn play_runtime(&self) -> Result<crate::runtime::VerifiedRuntime, BridgeError> {
+        self.bridge.play_dashboard_runtime()
+    }
+
+    fn asc_material(&self) -> Result<crate::asc_dashboard::Material, BridgeError> {
+        crate::runtime::RuntimeConfig::installed_store_dashboard_root()
+            .ok_or_else(crate::asc_dashboard::unavailable)?;
+        self.document.asc_dashboard_material().map_err(|_| {
+            BridgeError::new(
+                "direct_delivery_credentials_required",
+                "Live App Store Connect delivery requires an assigned App Store Connect API key (.p8) in Signing & accounts.",
+            )
+        })
+    }
+
+    fn play_material(
+        &self,
+        package_name: &str,
+        auth_mode: crate::direct_store_delivery::PlayAuthMode,
+    ) -> Result<crate::direct_store_delivery::PlayCredentialMaterial, BridgeError> {
+        match auth_mode {
+            crate::direct_store_delivery::PlayAuthMode::Vault => {
+                let (_fingerprint, bytes) = self
+                    .document
+                    .play_dashboard_service_account(package_name, false)
+                    .map_err(|_| {
+                        BridgeError::new(
+                            "direct_delivery_credentials_required",
+                            "Live Google Play delivery requires an assigned Google Play service account for this package in Signing & accounts.",
+                        )
+                    })?;
+                let bytes = bytes.ok_or_else(|| {
+                    BridgeError::new(
+                        "direct_delivery_credentials_required",
+                        "Live Google Play delivery requires an assigned Google Play service account for this package in Signing & accounts.",
+                    )
+                })?;
+                Ok(crate::direct_store_delivery::PlayCredentialMaterial::Vault(bytes))
+            }
+            crate::direct_store_delivery::PlayAuthMode::Adc => {
+                let bytes = crate::play_dashboard::adc_material()
+                    .map_err(|_| {
+                        BridgeError::new(
+                            "direct_delivery_credentials_required",
+                            "Google Application Default Credentials (ADC) could not be read safely (must be an owner-only regular JSON file).",
+                        )
+                    })?
+                    .ok_or_else(|| {
+                        BridgeError::new(
+                            "direct_delivery_credentials_required",
+                            "Google Application Default Credentials (ADC) were not found. Run gcloud auth application-default login or switch to Vault credentials.",
+                        )
+                    })?;
+                Ok(crate::direct_store_delivery::PlayCredentialMaterial::Adc(bytes))
+            }
+        }
+    }
+
+    fn replay_store_path(&self) -> std::path::PathBuf {
+        self.replay_store.clone()
+    }
+}
+
 #[tauri::command]
 async fn direct_store_delivery(
     webview: Webview,
     request: Value,
+    state: State<'_, ShellState>,
     delivery_state: State<'_, crate::direct_store_delivery::DirectDeliveryState>,
 ) -> Result<Value, BridgeError> {
     if webview.label() != MAIN_WINDOW { return Err(BridgeError::invalid()); }
@@ -382,9 +459,30 @@ async fn direct_store_delivery(
     let store_uploads_enabled = crate::capability_preferences::Capability::StoreUploads
         .enabled(&root)
         .unwrap_or(false);
+    let needs_play_guard = request.get("provider").and_then(Value::as_str) == Some("google-play")
+        && matches!(
+            request.get("phase").and_then(Value::as_str),
+            Some("execute" | "reconcile")
+        );
+    let play_guard = if needs_play_guard {
+        Some(state.bridge.play_dashboard_guard()?)
+    } else {
+        None
+    };
+    let owner = ShellDirectDeliveryOwner {
+        bridge: state.bridge.clone(),
+        document: state.document.clone(),
+        replay_store: root.join("direct-delivery-replay.json"),
+    };
     let state_handle = delivery_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::direct_store_delivery::handle_request(&state_handle, &request, store_uploads_enabled)
+        let _play_guard = play_guard;
+        crate::direct_store_delivery::handle_request_with_owner(
+            &state_handle,
+            &request,
+            store_uploads_enabled,
+            Some(&owner),
+        )
     })
     .await
     .map_err(|_| BridgeError::protocol())?

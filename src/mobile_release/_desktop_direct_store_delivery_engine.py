@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import stat
 import sys
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .direct_store_delivery import (
     AscDirectDelivery,
@@ -27,6 +27,29 @@ from .direct_store_delivery import (
 
 MAX_STDIN_BYTES = 128 * 1024
 _READ_CHUNK_BYTES = 1024 * 1024
+
+DIRECT_DELIVERY_ASC_MAGIC = b"MRK-DIRECT-DELIVERY-ASC/1\n"
+DIRECT_DELIVERY_PLAY_MAGIC = b"MRK-DIRECT-DELIVERY-PLAY/1\n"
+DIRECT_DELIVERY_MATERIAL_MAGIC = b"MRK-DIRECT-DELIVERY-MATERIAL/1\n"
+SEALED_JSON_LIMIT = 64 * 1024
+SEALED_ASC_MATERIAL_LIMIT = 16 * 1024
+SEALED_RESPONSE_LIMIT = 4 * 1024 * 1024
+
+_FORBIDDEN_ENVELOPE_KEYS = frozenset({
+    "accesstoken",
+    "token",
+    "bearertoken",
+    "jwt",
+    "privatekey",
+    "privatekeybase64",
+    "serviceaccount",
+    "credentials",
+    "clientsecret",
+    "refreshtoken",
+    "password",
+    "secret",
+    "authorization",
+})
 
 
 def _default_replay_store() -> Path:
@@ -96,14 +119,14 @@ def _read_optional_file(
         os.close(fd)
 
 
-def dispatch(
+def _dispatch_core(
     envelope: Mapping[str, Any],
     *,
+    token_provider: Callable[[], str],
     transport: WireTransport | None = None,
-    trusted_capability: CapabilityContext | None = None,
+    capability: CapabilityContext,
     replay_store: Path | None = None,
 ) -> dict[str, Any]:
-    """Execute one bounded direct-delivery request and return a sanitized dict."""
     if not isinstance(envelope, Mapping):
         return {"ok": False, "error": {"code": "invalid-request", "message": "Request must be a JSON object"}}
     provider = envelope.get("provider")
@@ -113,33 +136,12 @@ def dispatch(
     if phase not in ("preflight", "prepare", "execute", "reconcile"):
         return {"ok": False, "error": {"code": "invalid-phase", "message": "Phase must be preflight, prepare, execute, or reconcile"}}
 
-    if trusted_capability is not None:
-        capability = trusted_capability
-    else:
-        host_allowed = os.environ.get("MRK_ALLOW_STORE_UPLOADS") == "1"
-        capability = CapabilityContext(
-            store_uploads_enabled=host_allowed and (envelope.get("storeUploadsEnabled") is True),
-            platform_os=sys.platform,
-        )
-    effective_replay_store = replay_store if replay_store is not None else (_default_replay_store() if phase == "execute" else None)
-    token = envelope.get("accessToken")
-    token_str = token if isinstance(token, str) and token.strip() else None
-
-    def _token_provider() -> str:
-        if not token_str:
-            raise DirectDeliveryError(
-                "credentials-required",
-                "Store access credential is required for live execution or reconciliation",
-                provider=provider,
-            )
-        return token_str
-
     try:
         if provider == "google-play":
             client = PlayDirectDelivery(
-                token_provider=_token_provider,
+                token_provider=token_provider,
                 transport=transport,
-                replay_store=effective_replay_store,
+                replay_store=replay_store,
             )
             package_name = envelope.get("packageName", "")
             track = envelope.get("track") or "internal"
@@ -230,9 +232,9 @@ def dispatch(
 
         # App Store Connect
         client = AscDirectDelivery(
-            token_provider=_token_provider,
+            token_provider=token_provider,
             transport=transport,
-            replay_store=effective_replay_store,
+            replay_store=replay_store,
         )
         operation = str(envelope.get("operation") or "")
         app_id = envelope.get("appId", "")
@@ -254,6 +256,11 @@ def dispatch(
             return {"ok": True, "phase": "preflight", "data": report.as_dict()}
 
         if phase == "reconcile":
+            targets = [k for k in ("appStoreVersionId", "buildUploadId", "buildId") if envelope.get(k)]
+            if len(targets) == 0:
+                raise DirectDeliveryError("missing-reconcile-target", "appStoreVersionId, buildUploadId, or buildId required", provider=provider)
+            if len(targets) > 1:
+                raise DirectDeliveryError("ambiguous-reconcile-target", "Specify exactly one of appStoreVersionId, buildUploadId, or buildId", provider=provider)
             if envelope.get("appStoreVersionId"):
                 rec = client.reconcile_version(
                     app_store_version_id=str(envelope["appStoreVersionId"]),
@@ -261,10 +268,8 @@ def dispatch(
                 )
             elif envelope.get("buildUploadId"):
                 rec = client.reconcile_build_upload(build_upload_id=str(envelope["buildUploadId"]))
-            elif envelope.get("buildId"):
-                rec = client.reconcile_build(build_id=str(envelope["buildId"]))
             else:
-                raise DirectDeliveryError("missing-reconcile-target", "appStoreVersionId, buildUploadId, or buildId required", provider=provider)
+                rec = client.reconcile_build(build_id=str(envelope["buildId"]))
             return {"ok": True, "phase": "reconcile", "data": rec.as_dict()}
 
         ipa_path = None
@@ -311,6 +316,361 @@ def dispatch(
         return {"ok": True, "phase": "execute", "data": receipt.as_dict()}
     except DirectDeliveryError as exc:
         return {"ok": False, "error": exc.as_dict()}
+
+
+def dispatch(
+    envelope: Mapping[str, Any],
+    *,
+    transport: WireTransport | None = None,
+    trusted_capability: CapabilityContext | None = None,
+    replay_store: Path | None = None,
+) -> dict[str, Any]:
+    """Execute one bounded direct-delivery request and return a sanitized dict."""
+    if not isinstance(envelope, Mapping):
+        return {"ok": False, "error": {"code": "invalid-request", "message": "Request must be a JSON object"}}
+    provider = envelope.get("provider")
+    phase = envelope.get("phase")
+    if provider not in ("google-play", "app-store-connect"):
+        return {"ok": False, "error": {"code": "invalid-provider", "message": "Provider must be google-play or app-store-connect"}}
+    if phase not in ("preflight", "prepare", "execute", "reconcile"):
+        return {"ok": False, "error": {"code": "invalid-phase", "message": "Phase must be preflight, prepare, execute, or reconcile"}}
+
+    if trusted_capability is not None:
+        capability = trusted_capability
+    else:
+        host_allowed = os.environ.get("MRK_ALLOW_STORE_UPLOADS") == "1"
+        capability = CapabilityContext(
+            store_uploads_enabled=host_allowed and (envelope.get("storeUploadsEnabled") is True),
+            platform_os=sys.platform,
+        )
+    effective_replay_store = replay_store if replay_store is not None else (_default_replay_store() if phase == "execute" else None)
+    token = envelope.get("accessToken")
+    token_str = token if isinstance(token, str) and token.strip() else None
+
+    def _token_provider() -> str:
+        if not token_str:
+            raise DirectDeliveryError(
+                "credentials-required",
+                "Store access credential is required for live execution or reconciliation",
+                provider=provider,
+            )
+        return token_str
+
+    return _dispatch_core(
+        envelope,
+        token_provider=_token_provider,
+        transport=transport,
+        capability=capability,
+        replay_store=effective_replay_store,
+    )
+
+
+def _has_forbidden_secret_key(value: Any, *, depth: int = 0) -> bool:
+    if depth > 32:
+        return True
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                return True
+            normalized = "".join(ch for ch in key.lower() if ch.isalnum())
+            if normalized in _FORBIDDEN_ENVELOPE_KEYS:
+                return True
+            if _has_forbidden_secret_key(child, depth=depth + 1):
+                return True
+    elif isinstance(value, list):
+        for child in value:
+            if _has_forbidden_secret_key(child, depth=depth + 1):
+                return True
+    return False
+
+
+def _parse_sealed_frame(
+    body: bytes,
+    *,
+    max_material_bytes: int,
+    provider: str,
+) -> tuple[dict[str, Any], bytes]:
+    if type(body) is not bytes or b"\n" not in body:
+        raise DirectDeliveryError("invalid-request", "Sealed delivery frame is malformed", provider=provider)
+    json_line, rest = body.split(b"\n", 1)
+    if not json_line or len(json_line) > SEALED_JSON_LIMIT:
+        raise DirectDeliveryError("invalid-request", "Sealed delivery JSON header exceeded bound", provider=provider)
+    envelope = _safe_json_loads(json_line, provider=provider)
+    if type(envelope) is not dict:
+        raise DirectDeliveryError("invalid-request", "Sealed delivery header must be a JSON object", provider=provider)
+    if _has_forbidden_secret_key(envelope):
+        raise DirectDeliveryError("invalid-request", "Sealed delivery envelope must not carry secret fields", provider=provider)
+    if not rest.startswith(DIRECT_DELIVERY_MATERIAL_MAGIC):
+        raise DirectDeliveryError("invalid-credentials", "Sealed delivery material trailer is missing or invalid", provider=provider)
+    after_magic = rest[len(DIRECT_DELIVERY_MATERIAL_MAGIC):]
+    if len(after_magic) < 4:
+        raise DirectDeliveryError("invalid-credentials", "Sealed delivery material header is truncated", provider=provider)
+    mat_len = int.from_bytes(after_magic[:4], "big")
+    material = after_magic[4:]
+    if not (0 < mat_len <= max_material_bytes) or len(material) != mat_len:
+        raise DirectDeliveryError("invalid-credentials", "Sealed delivery material length is invalid", provider=provider)
+    return envelope, material
+
+
+def _validate_sealed_replay_path(raw: Any, *, provider: str) -> Path:
+    if type(raw) is not str or not raw or len(raw) > 4096 or "\x00" in raw:
+        raise DirectDeliveryError("unsafe-replay-store", "Explicit absolute replayStorePath is required", provider=provider)
+    path = Path(raw)
+    if not path.is_absolute() or ".." in path.parts:
+        raise DirectDeliveryError("unsafe-replay-store", "Explicit absolute replayStorePath is required", provider=provider)
+    return path
+
+
+def _encode_sealed_response(payload: dict[str, Any]) -> bytes:
+    try:
+        encoded = (
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+            + b"\n"
+        )
+    except (TypeError, ValueError, UnicodeError):
+        return b'{"ok":false,"error":{"code":"internal-error","message":"Direct Store delivery response could not be encoded"}}\n'
+    if len(encoded) > SEALED_RESPONSE_LIMIT:
+        return b'{"ok":false,"error":{"code":"response-too-large","message":"Direct Store delivery response exceeded bound"}}\n'
+    return encoded
+
+
+def main_asc_sealed(
+    body: bytes,
+    *,
+    started: float,
+    token_provider_factory: Callable[[str, str, bytes], Callable[[], str]] | None = None,
+    transport: WireTransport | None = None,
+) -> int:
+    """Sealed App Store Connect direct-delivery worker entry point."""
+    del started
+    material: bytes | None = None
+    asc_transport = None
+    try:
+        from .asc_transport import AscCredentialError, AscCredentials, AscTransport, AscTransportError
+
+        envelope, material = _parse_sealed_frame(
+            body,
+            max_material_bytes=SEALED_ASC_MATERIAL_LIMIT,
+            provider="app-store-connect",
+        )
+        if envelope.get("provider") != "app-store-connect" or envelope.get("phase") not in ("execute", "reconcile"):
+            raise DirectDeliveryError(
+                "invalid-request",
+                "Sealed ASC delivery accepts app-store-connect execute or reconcile only",
+                provider="app-store-connect",
+            )
+        key_id = envelope.get("keyId")
+        issuer_id = envelope.get("issuerId")
+        if type(key_id) is not str or type(issuer_id) is not str or not key_id or not issuer_id:
+            raise DirectDeliveryError(
+                "invalid-credentials",
+                "App Store Connect Key ID and Issuer ID are required",
+                provider="app-store-connect",
+            )
+        replay_path = (
+            _validate_sealed_replay_path(envelope.get("replayStorePath"), provider="app-store-connect")
+            if envelope["phase"] == "execute"
+            else None
+        )
+        capability = CapabilityContext(
+            store_uploads_enabled=(envelope.get("trustedStoreUploadsEnabled") is True),
+            platform_os=sys.platform,
+        )
+        try:
+            if token_provider_factory is not None:
+                raw_provider = token_provider_factory(key_id, issuer_id, material)
+            else:
+                creds = AscCredentials(key_id, issuer_id, material)
+                asc_transport = AscTransport(creds)
+                raw_provider = asc_transport.bearer_token
+        except AscCredentialError:
+            raise DirectDeliveryError(
+                "invalid-credentials",
+                "App Store Connect credentials were refused",
+                provider="app-store-connect",
+            ) from None
+        except AscTransportError:
+            raise DirectDeliveryError(
+                "auth-failed",
+                "App Store Connect authentication setup failed",
+                provider="app-store-connect",
+            ) from None
+
+        def _token_provider() -> str:
+            try:
+                return raw_provider()
+            except AscCredentialError:
+                raise DirectDeliveryError(
+                    "invalid-credentials",
+                    "App Store Connect credentials were refused",
+                    provider="app-store-connect",
+                ) from None
+            except AscTransportError:
+                raise DirectDeliveryError(
+                    "auth-failed",
+                    "App Store Connect token signing failed",
+                    provider="app-store-connect",
+                ) from None
+
+        result = _dispatch_core(
+            envelope,
+            token_provider=_token_provider,
+            transport=transport,
+            capability=capability,
+            replay_store=replay_path,
+        )
+    except DirectDeliveryError as exc:
+        result = {"ok": False, "error": exc.as_dict()}
+    except Exception:
+        result = {
+            "ok": False,
+            "error": {
+                "code": "internal-error",
+                "message": "App Store Connect direct delivery worker failed",
+                "provider": "app-store-connect",
+            },
+        }
+    finally:
+        material = None
+        if asc_transport is not None:
+            close_fn = getattr(asc_transport, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+        asc_transport = None
+    encoded = _encode_sealed_response(result)
+    sys.stdout.buffer.write(encoded)
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def main_play_sealed(
+    body: bytes,
+    *,
+    started: float,
+    token_provider_factory: Callable[[str, bytes], Callable[[], str]] | None = None,
+    transport: WireTransport | None = None,
+) -> int:
+    """Sealed Google Play direct-delivery worker entry point."""
+    del started
+    material: bytes | None = None
+    provider_obj = None
+    try:
+        from .play_dashboard_auth import (
+            ADC_LIMIT,
+            PLAY_SCOPE,
+            AuthError as PlayAuthError,
+            PlayDashboardError,
+            ProtocolError as PlayProtocolError,
+            SERVICE_ACCOUNT_LIMIT,
+            build_token_provider,
+        )
+
+        envelope, material = _parse_sealed_frame(
+            body,
+            max_material_bytes=max(SERVICE_ACCOUNT_LIMIT, ADC_LIMIT),
+            provider="google-play",
+        )
+        if envelope.get("provider") != "google-play" or envelope.get("phase") not in ("execute", "reconcile"):
+            raise DirectDeliveryError(
+                "invalid-request",
+                "Sealed Google Play delivery accepts google-play execute or reconcile only",
+                provider="google-play",
+            )
+        auth_mode = envelope.get("authMode")
+        if auth_mode not in ("vault", "adc"):
+            raise DirectDeliveryError(
+                "invalid-credentials",
+                "Google Play authMode must be vault or adc",
+                provider="google-play",
+            )
+        if auth_mode == "vault" and len(material) > SERVICE_ACCOUNT_LIMIT:
+            raise DirectDeliveryError(
+                "invalid-credentials",
+                "Google Play vault credential material exceeded bound",
+                provider="google-play",
+            )
+        if auth_mode == "adc" and len(material) > ADC_LIMIT:
+            raise DirectDeliveryError(
+                "invalid-credentials",
+                "Google Play ADC credential material exceeded bound",
+                provider="google-play",
+            )
+        replay_path = (
+            _validate_sealed_replay_path(envelope.get("replayStorePath"), provider="google-play")
+            if envelope["phase"] == "execute"
+            else None
+        )
+        capability = CapabilityContext(
+            store_uploads_enabled=(envelope.get("trustedStoreUploadsEnabled") is True),
+            platform_os=sys.platform,
+        )
+        try:
+            if token_provider_factory is not None:
+                raw_provider = token_provider_factory(auth_mode, material)
+            else:
+                provider_obj = build_token_provider(
+                    auth_mode,
+                    vault_material=material if auth_mode == "vault" else None,
+                    adc_credentials=material if auth_mode == "adc" else None,
+                )
+                raw_provider = lambda: provider_obj.provider((PLAY_SCOPE,))
+        except PlayProtocolError:
+            raise DirectDeliveryError(
+                "invalid-credentials",
+                "Google Play credentials were refused",
+                provider="google-play",
+            ) from None
+        except (PlayAuthError, PlayDashboardError):
+            raise DirectDeliveryError(
+                "auth-failed",
+                "Google Play authentication setup failed",
+                provider="google-play",
+            ) from None
+
+        def _token_provider() -> str:
+            try:
+                return raw_provider()
+            except PlayProtocolError:
+                raise DirectDeliveryError(
+                    "invalid-credentials",
+                    "Google Play credentials were refused",
+                    provider="google-play",
+                ) from None
+            except (PlayAuthError, PlayDashboardError):
+                raise DirectDeliveryError(
+                    "auth-failed",
+                    "Google Play token exchange failed",
+                    provider="google-play",
+                ) from None
+
+        result = _dispatch_core(
+            envelope,
+            token_provider=_token_provider,
+            transport=transport,
+            capability=capability,
+            replay_store=replay_path,
+        )
+    except DirectDeliveryError as exc:
+        result = {"ok": False, "error": exc.as_dict()}
+    except Exception:
+        result = {
+            "ok": False,
+            "error": {
+                "code": "internal-error",
+                "message": "Google Play direct delivery worker failed",
+                "provider": "google-play",
+            },
+        }
+    finally:
+        material = None
+        provider_obj = None
+    encoded = _encode_sealed_response(result)
+    sys.stdout.buffer.write(encoded)
+    sys.stdout.buffer.flush()
+    return 0
 
 
 def main() -> int:

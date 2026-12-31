@@ -155,6 +155,10 @@ export function StoreConsole(props: StoreConsoleProps) {
     consoleRoot.current?.querySelector<HTMLButtonElement>(`[role="tab"][data-value="${tab}"]`)?.focus();
   };
 
+  const activePlayAuthMode: PlayAuthMode =
+    playState.packages.find((pkg) => pkg.packageName === (playState.selectedPackageName ?? effectiveAndroidId))?.authMode
+    ?? (preview ? 'adc' : playAuthModeRef.current);
+
   const openAccounts = (_provider: StoreProvider) => onNavigate('credentials');
 
   return (
@@ -230,6 +234,7 @@ export function StoreConsole(props: StoreConsoleProps) {
               androidApplicationId={effectiveAndroidId}
               iosBundleId={effectiveIosBundleId}
               iosAppStoreAppId={iosAppStoreAppId}
+              initialPlayAuthMode={activePlayAuthMode}
               preview={preview}
               onOpenAccounts={() => onNavigate('credentials')}
             />

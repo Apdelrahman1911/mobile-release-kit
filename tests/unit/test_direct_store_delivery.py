@@ -1739,5 +1739,479 @@ class DirectStoreDeliveryEngineAndCliTests(unittest.TestCase):
             self.assertEqual(bad_asc_explicit["error"]["code"], "confirmation-required")
 
 
+class SealedDirectDeliveryWorkerTests(unittest.TestCase):
+    @staticmethod
+    def _build_sealed_body(envelope: dict, material: bytes) -> bytes:
+        from mobile_release._desktop_direct_store_delivery_engine import DIRECT_DELIVERY_MATERIAL_MAGIC
+
+        header = json.dumps(envelope, separators=(",", ":"), ensure_ascii=True).encode("ascii") + b"\n"
+        return header + DIRECT_DELIVERY_MATERIAL_MAGIC + len(material).to_bytes(4, "big") + material
+
+    def test_sealed_frame_parser_bounds_and_secret_key_refusal(self):
+        from mobile_release._desktop_direct_store_delivery_engine import (
+            DIRECT_DELIVERY_MATERIAL_MAGIC,
+            _parse_sealed_frame,
+        )
+
+        body = self._build_sealed_body({"provider": "google-play", "phase": "reconcile"}, b"material-bytes")
+        env, mat = _parse_sealed_frame(body, max_material_bytes=1024, provider="google-play")
+        self.assertEqual(env["provider"], "google-play")
+        self.assertEqual(mat, b"material-bytes")
+
+        # Secret keys in JSON envelope must be refused (top-level and nested)
+        for bad_env in (
+            {"provider": "google-play", "accessToken": "ya29.secret"},
+            {"provider": "app-store-connect", "privateKey": "-----BEGIN PRIVATE KEY-----"},
+            {"provider": "google-play", "nested": {"client_secret": "xyz"}},
+            {"provider": "google-play", "items": [{"authorization": "Bearer x"}]},
+        ):
+            with self.assertRaises(DirectDeliveryError) as ctx:
+                _parse_sealed_frame(self._build_sealed_body(bad_env, b"ok"), max_material_bytes=1024, provider="google-play")
+            self.assertEqual(ctx.exception.code, "invalid-request")
+
+        # Missing/corrupt material framing and length mismatch refused
+        for bad_raw in (
+            b"no-newline",
+            b"{}\nWRONG-MAGIC\x00\x00\x00\x02ok",
+            b"{}\n" + DIRECT_DELIVERY_MATERIAL_MAGIC + b"\x00\x00",
+            b"{}\n" + DIRECT_DELIVERY_MATERIAL_MAGIC + (0).to_bytes(4, "big"),
+            b"{}\n" + DIRECT_DELIVERY_MATERIAL_MAGIC + (6).to_bytes(4, "big") + b"short",
+            b"{}\n" + DIRECT_DELIVERY_MATERIAL_MAGIC + (4).to_bytes(4, "big") + b"short",
+            b"{}\n" + DIRECT_DELIVERY_MATERIAL_MAGIC + (2000).to_bytes(4, "big") + b"x" * 2000,
+        ):
+            with self.assertRaises(DirectDeliveryError):
+                _parse_sealed_frame(bad_raw, max_material_bytes=1024, provider="google-play")
+
+    def test_main_asc_sealed_execute_reconcile_replay_and_auth_sanitization(self):
+        from mobile_release._desktop_direct_store_delivery_engine import main_asc_sealed
+        from mobile_release.asc_transport import AscCredentialError, AscTransportError
+
+        class _BufOut:
+            def __init__(self):
+                self.buffer = io.BytesIO()
+
+        def run_asc(body: bytes, *, factory=None, transport=None):
+            fake_out = _BufOut()
+            with mock.patch("mobile_release._desktop_direct_store_delivery_engine.sys.stdout", fake_out):
+                rc = main_asc_sealed(body, started=0.0, token_provider_factory=factory, transport=transport)
+            raw = fake_out.buffer.getvalue()
+            self.assertEqual(rc, 0)
+            self.assertTrue(raw.endswith(b"\n"))
+            self.assertNotIn(b"\n", raw[:-1])
+            return json.loads(raw.decode("ascii"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            replay_path = Path(tmp) / "direct-delivery-replay.json"
+            asc = AscDirectDelivery(token_provider=lambda: SECRET_ASC_JWT)
+            plan = asc.prepare(
+                capability=CapabilityContext(store_uploads_enabled=True, platform_os="linux"),
+                operation="testflight-beta-notes",
+                app_id="123456789",
+                beta_localization_id="loc-1",
+                whats_new="Sealed TestFlight notes",
+            )
+
+            seen_material: list[tuple[str, str, bytes]] = []
+
+            def fake_factory(key_id: str, issuer_id: str, p8: bytes):
+                seen_material.append((key_id, issuer_id, p8))
+                return lambda: SECRET_ASC_JWT
+
+            def asc_handler(method, url, headers, body):
+                self.assertEqual(headers["Authorization"], f"Bearer {SECRET_ASC_JWT}")
+                if method == "PATCH" and url.endswith("/v1/betaBuildLocalizations/loc-1"):
+                    return WireResponse(200, {}, json.dumps({"data": {"id": "loc-1"}}).encode())
+                if method == "GET" and url.endswith("/v1/buildUploads/bu-55"):
+                    return WireResponse(200, {}, json.dumps({
+                        "data": {"id": "bu-55", "attributes": {"state": {"state": "COMPLETE"}}}
+                    }).encode())
+                raise AssertionError(f"Unexpected: {method} {url}")
+
+            exec_env = {
+                "provider": "app-store-connect",
+                "phase": "execute",
+                "keyId": "ABCDEFGHIJ",
+                "issuerId": "12345678-1234-1234-1234-123456789abc",
+                "trustedStoreUploadsEnabled": True,
+                "replayStorePath": str(replay_path),
+                "operation": "testflight-beta-notes",
+                "appId": "123456789",
+                "releaseType": "MANUAL",
+                "betaLocalizationId": "loc-1",
+                "whatsNew": "Sealed TestFlight notes",
+                "confirmationDigest": plan.confirmation_digest,
+                "explicitConfirm": True,
+            }
+            p8_bytes = b"SYNTHETIC-P8-SECRET-MATERIAL"
+            res = run_asc(
+                self._build_sealed_body(exec_env, p8_bytes),
+                factory=fake_factory,
+                transport=_FakeTransport(asc_handler),
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["phase"], "execute")
+            self.assertTrue(res["data"]["outcome"]["updated"])
+            self.assertEqual(seen_material, [("ABCDEFGHIJ", "12345678-1234-1234-1234-123456789abc", p8_bytes)])
+            self.assertNotIn(SECRET_ASC_JWT, json.dumps(res))
+            self.assertNotIn("SYNTHETIC-P8-SECRET-MATERIAL", json.dumps(res))
+
+            # Replay against the same replayStorePath fails closed
+            res_replay = run_asc(
+                self._build_sealed_body(exec_env, p8_bytes),
+                factory=fake_factory,
+                transport=_FakeTransport(asc_handler),
+            )
+            self.assertFalse(res_replay["ok"])
+            self.assertEqual(res_replay["error"]["code"], "plan-consumed")
+
+            # Missing or relative replayStorePath fails closed
+            for bad_replay in (None, "relative/replay.json", "/tmp/../escape.json"):
+                bad_env = dict(exec_env)
+                bad_env["replayStorePath"] = bad_replay
+                res_bad_rp = run_asc(
+                    self._build_sealed_body(bad_env, p8_bytes),
+                    factory=fake_factory,
+                    transport=_FakeTransport(asc_handler),
+                )
+                self.assertFalse(res_bad_rp["ok"])
+                self.assertEqual(res_bad_rp["error"]["code"], "unsafe-replay-store")
+
+            # Reconcile succeeds even when trustedStoreUploadsEnabled=False
+            rec_env = {
+                "provider": "app-store-connect",
+                "phase": "reconcile",
+                "keyId": "ABCDEFGHIJ",
+                "issuerId": "12345678-1234-1234-1234-123456789abc",
+                "trustedStoreUploadsEnabled": False,
+                "buildUploadId": "bu-55",
+            }
+            res_rec = run_asc(
+                self._build_sealed_body(rec_env, p8_bytes),
+                factory=fake_factory,
+                transport=_FakeTransport(asc_handler),
+            )
+            self.assertTrue(res_rec["ok"])
+            self.assertEqual(res_rec["phase"], "reconcile")
+            self.assertTrue(res_rec["data"]["matched"])
+
+            # Auth errors from AscCredentials / AscTransport are sanitized (no secret echo)
+            res_cred_err = run_asc(
+                self._build_sealed_body(rec_env, p8_bytes),
+                factory=lambda *_: (_ for _ in ()).throw(AscCredentialError("SECRET-KEY-DETAIL")),
+                transport=_FakeTransport(asc_handler),
+            )
+            self.assertFalse(res_cred_err["ok"])
+            self.assertEqual(res_cred_err["error"]["code"], "invalid-credentials")
+            self.assertNotIn("SECRET-KEY-DETAIL", json.dumps(res_cred_err))
+
+            res_auth_err = run_asc(
+                self._build_sealed_body(rec_env, p8_bytes),
+                factory=lambda *_: (lambda: (_ for _ in ()).throw(AscTransportError("SECRET-SIGN-DETAIL"))),
+                transport=_FakeTransport(asc_handler),
+            )
+            self.assertFalse(res_auth_err["ok"])
+            self.assertEqual(res_auth_err["error"]["code"], "auth-failed")
+            self.assertNotIn("SECRET-SIGN-DETAIL", json.dumps(res_auth_err))
+
+    def test_main_play_sealed_vault_execute_adc_reconcile_and_auth_sanitization(self):
+        from mobile_release._desktop_direct_store_delivery_engine import main_play_sealed
+        from mobile_release.play_dashboard_auth import AuthError, ProtocolError
+
+        class _BufOut:
+            def __init__(self):
+                self.buffer = io.BytesIO()
+
+        def run_play(body: bytes, *, factory=None, transport=None):
+            fake_out = _BufOut()
+            with mock.patch("mobile_release._desktop_direct_store_delivery_engine.sys.stdout", fake_out):
+                rc = main_play_sealed(body, started=0.0, token_provider_factory=factory, transport=transport)
+            raw = fake_out.buffer.getvalue()
+            self.assertEqual(rc, 0)
+            self.assertTrue(raw.endswith(b"\n"))
+            self.assertNotIn(b"\n", raw[:-1])
+            return json.loads(raw.decode("ascii"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            aab_path = Path(tmp) / "app-release.aab"
+            aab_path.write_bytes(VALID_AAB)
+            replay_path = Path(tmp) / "direct-delivery-replay.json"
+
+            play = PlayDirectDelivery(token_provider=lambda: SECRET_PLAY_TOKEN)
+            plan = play.prepare(
+                capability=CapabilityContext(store_uploads_enabled=True, platform_os="linux"),
+                package_name="com.example.app",
+                artifact_bytes=VALID_AAB,
+                artifact_kind="aab",
+                track="internal",
+                release_status="draft",
+            )
+
+            def play_handler(method, url, headers, body):
+                self.assertEqual(headers["Authorization"], f"Bearer {SECRET_PLAY_TOKEN}")
+                if method == "POST" and url.endswith("/edits"):
+                    return WireResponse(200, {}, json.dumps({"id": "edit-sealed"}).encode())
+                if method == "POST" and "/bundles?uploadType=media" in url:
+                    return WireResponse(200, {}, json.dumps({"versionCode": 301, "sha256": VALID_AAB_SHA256}).encode())
+                if method == "GET" and "/tracks/internal" in url:
+                    return WireResponse(200, {}, json.dumps({"track": "internal", "releases": [{"status": "draft", "versionCodes": ["301"]}]}).encode())
+                if method == "PUT" and "/tracks/internal" in url:
+                    return WireResponse(200, {}, body)
+                if method == "POST" and ":validate" in url:
+                    return WireResponse(200, {}, json.dumps({"id": "edit-sealed"}).encode())
+                if method == "POST" and ":commit?" in url:
+                    return WireResponse(200, {}, json.dumps({"id": "edit-sealed"}).encode())
+                if method == "DELETE" and url.endswith("/edits/edit-sealed"):
+                    return WireResponse(204, {}, b"")
+                raise AssertionError(f"Unexpected: {method} {url}")
+
+            # First GET returns empty track so execute doesn't see duplicate 301; reconcile sees 301
+            track_calls = 0
+
+            def stateful_handler(method, url, headers, body):
+                nonlocal track_calls
+                if method == "GET" and "/tracks/internal" in url:
+                    track_calls += 1
+                    if track_calls == 1:
+                        return WireResponse(200, {}, json.dumps({"track": "internal", "releases": []}).encode())
+                return play_handler(method, url, headers, body)
+
+            exec_env = {
+                "provider": "google-play",
+                "phase": "execute",
+                "authMode": "vault",
+                "trustedStoreUploadsEnabled": True,
+                "replayStorePath": str(replay_path),
+                "packageName": "com.example.app",
+                "track": "internal",
+                "releaseStatus": "draft",
+                "artifactKind": "aab",
+                "artifactPath": str(aab_path),
+                "changesInReviewBehavior": "ERROR_IF_IN_REVIEW",
+                "confirmationDigest": plan.confirmation_digest,
+                "explicitConfirm": True,
+            }
+            sa_bytes = b'{"type":"service_account","secret":"DO-NOT-ECHO"}'
+            res_exec = run_play(
+                self._build_sealed_body(exec_env, sa_bytes),
+                factory=lambda mode, mat: (self.assertEqual(mode, "vault"), self.assertEqual(mat, sa_bytes), (lambda: SECRET_PLAY_TOKEN))[2],
+                transport=_FakeTransport(stateful_handler),
+            )
+            self.assertTrue(res_exec["ok"])
+            self.assertEqual(res_exec["data"]["outcome"]["versionCode"], 301)
+            self.assertNotIn(SECRET_PLAY_TOKEN, json.dumps(res_exec))
+            self.assertNotIn("DO-NOT-ECHO", json.dumps(res_exec))
+
+            # ADC reconcile succeeds even when trustedStoreUploadsEnabled=False
+            rec_env = {
+                "provider": "google-play",
+                "phase": "reconcile",
+                "authMode": "adc",
+                "trustedStoreUploadsEnabled": False,
+                "packageName": "com.example.app",
+                "track": "internal",
+                "releaseStatus": "draft",
+                "expectedVersionCode": 301,
+            }
+            adc_bytes = b'{"type":"authorized_user","refresh_token":"DO-NOT-ECHO"}'
+            res_rec = run_play(
+                self._build_sealed_body(rec_env, adc_bytes),
+                factory=lambda mode, mat: (self.assertEqual(mode, "adc"), self.assertEqual(mat, adc_bytes), (lambda: SECRET_PLAY_TOKEN))[2],
+                transport=_FakeTransport(stateful_handler),
+            )
+            self.assertTrue(res_rec["ok"])
+            self.assertTrue(res_rec["data"]["matched"])
+
+            # Play auth errors are sanitized
+            res_proto = run_play(
+                self._build_sealed_body(rec_env, adc_bytes),
+                factory=lambda *_: (_ for _ in ()).throw(ProtocolError("SECRET-PROTO")),
+                transport=_FakeTransport(stateful_handler),
+            )
+            self.assertFalse(res_proto["ok"])
+            self.assertEqual(res_proto["error"]["code"], "invalid-credentials")
+            self.assertNotIn("SECRET-PROTO", json.dumps(res_proto))
+
+            res_auth = run_play(
+                self._build_sealed_body(rec_env, adc_bytes),
+                factory=lambda *_: (lambda: (_ for _ in ()).throw(AuthError("SECRET-AUTH"))),
+                transport=_FakeTransport(stateful_handler),
+            )
+            self.assertFalse(res_auth["ok"])
+            self.assertEqual(res_auth["error"]["code"], "auth-failed")
+            self.assertNotIn("SECRET-AUTH", json.dumps(res_auth))
+
+    def test_isolated_bootstraps_dispatch_sealed_direct_delivery_frames(self):
+        import subprocess
+        import sys
+        from mobile_release._desktop_direct_store_delivery_engine import (
+            DIRECT_DELIVERY_ASC_MAGIC,
+            DIRECT_DELIVERY_PLAY_MAGIC,
+        )
+
+        root = Path(__file__).resolve().parents[2]
+
+        # 1. ASC bootstrap dispatches DIRECT_DELIVERY_ASC_MAGIC into main_asc_sealed cleanly
+        asc_frame = DIRECT_DELIVERY_ASC_MAGIC + self._build_sealed_body(
+            {
+                "provider": "app-store-connect",
+                "phase": "reconcile",
+                "keyId": "ABCDEFGHIJ",
+                "issuerId": "12345678-1234-1234-1234-123456789abc",
+                "trustedStoreUploadsEnabled": False,
+                "buildUploadId": "bu-1",
+            },
+            b"NOT-A-VALID-P8-SECRET-SENTINEL",
+        )
+        asc_proc = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(root / "desktop/asc_dashboard_bootstrap.py"), str(root / "src")],
+            input=asc_frame,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(asc_proc.returncode, 0)
+        self.assertEqual(asc_proc.stderr, b"")
+        asc_out = json.loads(asc_proc.stdout.decode("ascii"))
+        self.assertFalse(asc_out["ok"])
+        self.assertEqual(asc_out["error"]["code"], "invalid-credentials")
+        self.assertNotIn("SECRET-SENTINEL", asc_proc.stdout.decode("ascii"))
+
+        # 2. Play bootstrap dispatches DIRECT_DELIVERY_PLAY_MAGIC into main_play_sealed cleanly
+        play_frame = DIRECT_DELIVERY_PLAY_MAGIC + self._build_sealed_body(
+            {
+                "provider": "google-play",
+                "phase": "reconcile",
+                "authMode": "vault",
+                "trustedStoreUploadsEnabled": False,
+                "packageName": "com.example.app",
+                "track": "internal",
+                "releaseStatus": "draft",
+                "expectedVersionCode": 108,
+            },
+            b'{"not":"valid","secret":"PLAY-SECRET-SENTINEL"}',
+        )
+        play_proc = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(root / "desktop/play_dashboard_bootstrap.py"), str(root / "src")],
+            input=play_frame,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(play_proc.returncode, 0)
+        self.assertEqual(play_proc.stderr, b"")
+        play_out = json.loads(play_proc.stdout.decode("ascii"))
+        self.assertFalse(play_out["ok"])
+        self.assertEqual(play_out["error"]["code"], "invalid-credentials")
+        self.assertNotIn("PLAY-SECRET-SENTINEL", play_proc.stdout.decode("ascii"))
+
+    def test_rust_python_confirmation_digest_exact_parity_vectors(self):
+        import struct
+
+        def make_stored_zip(entries):
+            out = bytearray()
+            central = bytearray()
+            for name, data in entries:
+                local_offset = len(out)
+                name_bytes = name.encode("utf-8")
+                size = len(data)
+                out += b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 0, 0, 0, 0, 0, size, size, len(name_bytes), 0) + name_bytes + data
+                central += b"PK\x01\x02" + struct.pack("<HHHHHHIIIHHHHHII", 20, 20, 0, 0, 0, 0, 0, size, size, len(name_bytes), 0, 0, 0, 0, 0, local_offset) + name_bytes
+            cd_offset = len(out)
+            cd_size = len(central)
+            out += central
+            out += b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, len(entries), len(entries), cd_size, cd_offset, 0)
+            return bytes(out)
+
+        aab = make_stored_zip([
+            ("BundleConfig.pb", b"\x08\x01"),
+            ("base/manifest/AndroidManifest.xml", b"\x00"),
+        ])
+        ipa = make_stored_zip([
+            ("Payload/Demo.app/Info.plist", b"bplist00-demo-payload-1234567890"),
+            ("Payload/Demo.app/Demo", b"binary-slice-data-abcdefghijklmnopqrstuvwxyz"),
+        ])
+        cap = CapabilityContext(store_uploads_enabled=True, platform_os="linux")
+        play = PlayDirectDelivery(token_provider=lambda: SECRET_PLAY_TOKEN)
+        asc = AscDirectDelivery(token_provider=lambda: SECRET_ASC_JWT)
+
+        p1 = play.prepare(
+            capability=cap,
+            package_name="com.example.app",
+            artifact_bytes=aab,
+            artifact_kind="aab",
+            track="beta",
+            release_status="inProgress",
+            user_fraction=0.25,
+            release_name="1.2.4 (108)",
+            release_notes={"ja-JP": "修正 🚀", "en-US": 'Fixes & "polish"\nline2'},
+            mapping_bytes=b"com.example.A -> a:\n",
+            deobfuscation_type="proguard",
+            changes_not_sent_for_review=True,
+        )
+        self.assertEqual(p1.confirmation_digest, "374fdb9f68dccb08f071a76716ecbfc09a273e2c3297eeaf58e13d86c1de21fb")
+
+        p2 = play.prepare(
+            capability=cap,
+            package_name="com.example.app",
+            artifact_bytes=aab,
+            artifact_kind="aab",
+            track="PRODUCTION",
+            release_status="draft",
+            allow_replace_production_draft=True,
+        )
+        self.assertEqual(p2.confirmation_digest, "10951b324a00d0e079d76dd5691fe978d69320d92d475b4fce980b7a1542b401")
+
+        p3 = play.prepare(
+            capability=cap,
+            package_name="com.example.app",
+            artifact_bytes=aab,
+            artifact_kind="aab",
+            track="beta",
+            release_status="inProgress",
+            user_fraction=1e-5,
+        )
+        self.assertEqual(p3.confirmation_digest, "d0a9b02878548d67da783efe03983b8ccf4c580da552ab39bad25275f8dec256")
+
+        a1 = asc.prepare(
+            capability=cap,
+            operation="testflight-beta-notes",
+            app_id="123456789",
+            beta_localization_id="loc-1",
+            whats_new='Café 日本語 🚀 "quote" \\slash\nline2',
+        )
+        self.assertEqual(a1.confirmation_digest, "e87d8e8e3fb5d68c7f4bc79ab6a1c9d1c8ded0ce6bece79c89e3dcb0e15da027")
+
+        a2 = asc.prepare(
+            capability=cap,
+            operation="testflight-group-assign",
+            app_id="123456789",
+            beta_group_id="grp-42",
+            build_id="bld-77",
+        )
+        self.assertEqual(a2.confirmation_digest, "8154506a7f50838a4e6c41ee15c0ab79e55418417cef90bf7aedb5924bb1fb14")
+
+        a3 = asc.prepare(
+            capability=cap,
+            operation="app-store-version-manual-draft",
+            app_id="123456789",
+            version_string="2.1.0",
+            platform_name="MAC_OS",
+        )
+        self.assertEqual(a3.confirmation_digest, "1089861dd2674088ef2431793752ac6a90ed3f0dea09bee7f243a4a2e7cd46ea")
+
+        a4 = asc.prepare(
+            capability=cap,
+            operation="ipa-build-upload",
+            app_id="123456789",
+            version_string="1.2.4",
+            build_version="108",
+            platform_name="IOS",
+            ipa_filename="Demo.ipa",
+            ipa_bytes=ipa,
+            allow_unverified_build_uploads_api=True,
+        )
+        self.assertEqual(a4.confirmation_digest, "beb4c679e8ea8133dbb54a50ded2ecfc37a54bab99d2b9abd82b9e5f25ce044c")
+
+
 if __name__ == "__main__":
     unittest.main()
