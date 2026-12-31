@@ -155,9 +155,26 @@ jobs:
           dl="$RUNNER_TEMP/macos-release"
           mkdir -p "$dl"
           if [[ -n "$MACOS_RUN_ID" ]]; then
-            gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-*" --dir "$dl"
-            dmg="$(find "$dl" -type f -name 'MobileReleaseKit-*-macos-*-Install.dmg' | head -n 1)"
-            [[ -f "$dmg" ]] || { echo "No macOS Install DMG found in run $MACOS_RUN_ID"; exit 1; }
+            [[ "$MACOS_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid macos_run_id: $MACOS_RUN_ID"; exit 1; }
+            gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-release-frozen-*" --dir "$dl" || true
+            dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+            if [[ -z "$dmg" || ! -f "$dmg" ]]; then
+              gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-install-image-linux" --dir "$dl"
+              dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+            fi
+            [[ -n "$dmg" && -f "$dmg" ]] || { echo "No macOS Install DMG found in run $MACOS_RUN_ID"; exit 1; }
+            dmg_dir="$(dirname "$dmg")"
+            dmg_name="$(basename "$dmg")"
+            [[ -f "$dmg_dir/SHA256SUMS" ]] || { echo "Missing SHA256SUMS next to $dmg"; exit 1; }
+            (
+              cd "$dmg_dir"
+              awk -v name="$dmg_name" 'NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == name { print $1 "  " $2 }' SHA256SUMS > dmg.sha256
+              [[ "$(wc -l < dmg.sha256)" -eq 1 ]] || { echo "Expected exact SHA256SUMS entry for $dmg_name"; exit 1; }
+              shasum -a 256 -c dmg.sha256
+            )
+            /usr/bin/codesign --verify --strict "$dmg"
+            /usr/bin/xcrun stapler validate "$dmg"
+            /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
           else
             gh release download "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \

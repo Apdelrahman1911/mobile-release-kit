@@ -4,7 +4,7 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { Dialog, DialogContent, DialogTitle } from '../src/ui/dialog.tsx';
 import { orderGroupedCommands } from '../src/ui/command-palette.tsx';
-import { GITHUB_ACCOUNT_MESSAGES } from '../src/githubAccount.tsx';
+import { formatCountdown, GITHUB_ACCOUNT_MESSAGES, GitHubAccountPanel } from '../src/githubAccount.tsx';
 import {
   BLOCKER_LABELS,
   DirectDeliveryPanel,
@@ -62,6 +62,63 @@ test('GitHubAccount allowlist includes all native messages and removes dead clie
     assert.ok(GITHUB_ACCOUNT_MESSAGES.has(expected), `missing ${expected}`);
   }
   assert.equal(GITHUB_ACCOUNT_MESSAGES.has('The publisher has not configured the GitHub App client ID.'), false);
+});
+
+test('GitHubAccountPanel hides Sign out during signedOut/pending and renders pending countdown & Cancel sign-in (#218)', () => {
+  assert.equal(formatCountdown(900), '15m 00s');
+  assert.equal(formatCountdown(895), '14m 55s');
+  assert.equal(formatCountdown(59), '59s');
+  assert.equal(formatCountdown(0), '0s');
+  assert.equal(formatCountdown(-5), '0s');
+
+  const baseProps = {
+    busy: false,
+    error: '',
+    copyStatus: 'idle',
+    projectId: 'project-1',
+    repository: 'owner/app',
+    canConnect: true,
+    onAction: () => {},
+    onCopyCode: () => {},
+  };
+
+  for (const view of [null, { state: 'signedOut' }]) {
+    const html = render(h(GitHubAccountPanel, { ...baseProps, view, remainingSeconds: 0 }));
+    assert.match(html, /Sign in with GitHub/);
+    assert.doesNotMatch(html, /Sign out and remove saved credential/);
+    assert.doesNotMatch(html, /Cancel sign-in/);
+  }
+
+  const pendingHtml = render(h(GitHubAccountPanel, {
+    ...baseProps,
+    view: { state: 'pending', code: 'ABCD-1234', seconds: 900 },
+    remainingSeconds: 895,
+  }));
+  assert.match(pendingHtml, /ABCD-1234/);
+  assert.match(pendingHtml, /expires in 14m 55s/);
+  assert.match(pendingHtml, /Check authorization/);
+  assert.match(pendingHtml, /Cancel sign-in/);
+  assert.doesNotMatch(pendingHtml, /Sign out and remove saved credential/);
+
+  const expiredHtml = render(h(GitHubAccountPanel, {
+    ...baseProps,
+    view: { state: 'pending', code: 'ABCD-1234', seconds: 0 },
+    remainingSeconds: 0,
+  }));
+  assert.match(expiredHtml, /code expired — request a new code/);
+  assert.match(expiredHtml, /Cancel sign-in/);
+  assert.doesNotMatch(expiredHtml, /Sign out and remove saved credential/);
+
+  const signedInHtml = render(h(GitHubAccountPanel, {
+    ...baseProps,
+    view: { state: 'signedIn', login: 'octocat', scopes: ['repo'] },
+    remainingSeconds: 0,
+  }));
+  assert.match(signedInHtml, /Signed in as <strong>octocat<\/strong>/);
+  assert.match(signedInHtml, /Sign out and remove saved credential/);
+
+  const src = readFileSync(new URL('../src/githubAccount.tsx', import.meta.url), 'utf8');
+  assert.equal((src.match(/Sign out and remove saved credential/g) ?? []).length, 1);
 });
 
 test('CommandPalette orderGroupedCommands aligns keyboard index order with rendered visual groups', () => {

@@ -2,6 +2,22 @@ name: macOS Installed Acceptance (#17 & #62)
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_run_id:
+        description: Optional Actions run ID from macos-release-linux.yml (macos-release-frozen-* or macos-install-image-linux)
+        type: string
+        required: false
+        default: ''
+      release_tag:
+        description: Fallback published GitHub release tag when macos_run_id is empty
+        type: string
+        required: false
+        default: desktop-v0.2.14
+      installed_release:
+        description: Expected installed release ID (auto-resolved when empty)
+        type: string
+        required: false
+        default: ''
   pull_request:
     paths:
       - '.github/workflows/macos-installed-acceptance.yml'
@@ -9,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: macos-installed-acceptance-${{ github.ref }}
@@ -16,41 +33,114 @@ concurrency:
 
 jobs:
   macos-acceptance:
-    name: "Installed desktop-v0.2.14 acceptance on macos-26 (#17 Git timing & #62 Android journey)"
+    name: "Installed macOS acceptance on macos-26 (#17 Git timing, #62 Android journey & CLI probes)"
     runs-on: macos-26
     timeout-minutes: 30
     env:
-      RELEASE_TAG: desktop-v0.2.14
-      DMG_NAME: MobileReleaseKit-0.2.14-macos-arm64-Install.dmg
-      DMG_SHA256: 36ca7629f2ea6023d97688fac35c01c963ae44c8891c5519f9a63e08981256af
+      MACOS_RUN_ID: ${{ inputs.macos_run_id }}
+      RELEASE_TAG: ${{ inputs.release_tag || 'desktop-v0.2.14' }}
+      INPUT_INSTALLED_RELEASE: ${{ inputs.installed_release }}
+      PINNED_0214_DMG_NAME: MobileReleaseKit-0.2.14-macos-arm64-Install.dmg
+      PINNED_0214_DMG_SHA256: 36ca7629f2ea6023d97688fac35c01c963ae44c8891c5519f9a63e08981256af
       GRADLE_VERSION: 8.14.5
       GRADLE_SHA256: 6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854
-      INSTALLED_RELEASE: macos26-arm64-desktop-20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Download and verify published desktop-v0.2.14 Install DMG against SHA256SUMS
+      - name: Download and verify signed macOS Install DMG (from run ID or release)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          dl="$RUNNER_TEMP/release-0214"
+          dl="$RUNNER_TEMP/macos-release"
           mkdir -p "$dl"
-          gh release download "$RELEASE_TAG" \
-            --repo Apdelrahman1911/mobile-release-kit \
-            --pattern "$DMG_NAME" \
-            --pattern SHA256SUMS \
-            --dir "$dl"
-          cd "$dl"
-          grep -F "  $DMG_NAME" SHA256SUMS > dmg.sha256
-          shasum -a 256 -c dmg.sha256
-          actual="$(shasum -a 256 "$DMG_NAME" | awk '{print $1}')"
-          [ "$actual" = "$DMG_SHA256" ]
-          echo "Verified $DMG_NAME sha256=$actual"
 
-      - name: Install desktop-v0.2.14 on macos-26 and verify installed CLI and GUI launch
+          if [[ -n "$INPUT_INSTALLED_RELEASE" ]]; then
+            installed_release="$INPUT_INSTALLED_RELEASE"
+          elif [[ -n "$MACOS_RUN_ID" ]]; then
+            installed_release="$(python3 -B -c 'import json; print(json.load(open("desktop/macos-installed-inputs/build-release.json"))["release"])')"
+          elif [[ "$RELEASE_TAG" == "desktop-v0.2.14" ]]; then
+            installed_release="macos26-arm64-desktop-20"
+          else
+            installed_release="$(python3 -B -c 'import json; print(json.load(open("desktop/macos-installed-inputs/build-release.json"))["release"])')"
+          fi
+          [[ -n "$installed_release" ]] || { echo "Unable to resolve expected installed release"; exit 1; }
+
+          if [[ -n "$MACOS_RUN_ID" ]]; then
+            [[ "$MACOS_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid macos_run_id: $MACOS_RUN_ID"; exit 1; }
+            gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-release-frozen-*" --dir "$dl" || true
+            dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+            if [[ -z "$dmg" || ! -f "$dmg" ]]; then
+              gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "macos-install-image-linux" --dir "$dl"
+              dmg="$(find "$dl" -type f \( -name 'MobileReleaseKit-*-macos-*-Install.dmg' -o -name 'MobileReleaseKit.dmg' \) ! -name '*-Remove.dmg' | sort | sed -n '1p')"
+            fi
+            [[ -n "$dmg" && -f "$dmg" ]] || { echo "No macOS Install DMG found in run $MACOS_RUN_ID"; exit 1; }
+            dmg_dir="$(dirname "$dmg")"
+            dmg_name="$(basename "$dmg")"
+            [[ -f "$dmg_dir/SHA256SUMS" ]] || { echo "Missing SHA256SUMS next to $dmg"; exit 1; }
+            (
+              cd "$dmg_dir"
+              awk -v name="$dmg_name" 'NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == name { print $1 "  " $2 }' SHA256SUMS > dmg.sha256
+              [[ "$(wc -l < dmg.sha256)" -eq 1 ]] || { echo "Expected exact SHA256SUMS entry for $dmg_name"; exit 1; }
+              shasum -a 256 -c dmg.sha256
+            )
+            if [[ -f "$dmg_dir/RELEASE-MANIFEST.json" ]]; then
+              manifest_release="$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["release"])' "$dmg_dir/RELEASE-MANIFEST.json")"
+              [[ "$manifest_release" == "$installed_release" ]] || { echo "RELEASE-MANIFEST release mismatch: got=$manifest_release expected=$installed_release"; exit 1; }
+            fi
+            /usr/bin/codesign --verify --strict "$dmg"
+            /usr/bin/xcrun stapler validate "$dmg"
+            /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
+            echo "Verified run $MACOS_RUN_ID DMG: $dmg_name (expected release=$installed_release)"
+          elif [[ "$RELEASE_TAG" == "desktop-v0.2.14" ]]; then
+            gh release download "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "$PINNED_0214_DMG_NAME" \
+              --pattern SHA256SUMS \
+              --dir "$dl"
+            dmg="$dl/$PINNED_0214_DMG_NAME"
+            (
+              cd "$dl"
+              grep -F "  $PINNED_0214_DMG_NAME" SHA256SUMS > dmg.sha256
+              shasum -a 256 -c dmg.sha256
+              actual="$(shasum -a 256 "$PINNED_0214_DMG_NAME" | awk '{print $1}')"
+              [[ "$actual" == "$PINNED_0214_DMG_SHA256" ]]
+              echo "Verified $PINNED_0214_DMG_NAME sha256=$actual"
+            )
+          else
+            gh release download "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "MobileReleaseKit-*-macos-arm64-Install.dmg" \
+              --pattern "SHA256SUMS" \
+              --dir "$dl"
+            gh release download "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "RELEASE-MANIFEST.json" \
+              --dir "$dl" || true
+            if [[ -z "$INPUT_INSTALLED_RELEASE" && -f "$dl/RELEASE-MANIFEST.json" ]]; then
+              installed_release="$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["release"])' "$dl/RELEASE-MANIFEST.json")"
+            fi
+            dmg="$(find "$dl" -maxdepth 1 -type f -name 'MobileReleaseKit-*-macos-arm64-Install.dmg' | sort | sed -n '1p')"
+            [[ -n "$dmg" && -f "$dmg" ]] || { echo "No macOS Install DMG found in release $RELEASE_TAG"; exit 1; }
+            dmg_name="$(basename "$dmg")"
+            (
+              cd "$dl"
+              awk -v name="$dmg_name" 'NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == name { print $1 "  " $2 }' SHA256SUMS > dmg.sha256
+              [[ "$(wc -l < dmg.sha256)" -eq 1 ]] || { echo "Expected exact SHA256SUMS entry for $dmg_name"; exit 1; }
+              shasum -a 256 -c dmg.sha256
+            )
+            /usr/bin/codesign --verify --strict "$dmg"
+            /usr/bin/xcrun stapler validate "$dmg"
+            /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
+            echo "Verified release $RELEASE_TAG DMG: $dmg_name (expected release=$installed_release)"
+          fi
+
+          printf 'INSTALLED_RELEASE=%s\n' "$installed_release" >> "$GITHUB_ENV"
+          printf 'MRK_DMG_PATH=%s\n' "$dmg" >> "$GITHUB_ENV"
+
+      - name: Install package on macos-26 and verify installed release, CLI probes and GUI launch
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/evidence"
@@ -68,8 +158,8 @@ jobs:
           }
           trap cleanup_dmg EXIT
           /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -plist \
-            "$RUNNER_TEMP/release-0214/$DMG_NAME" > "$plist"
-          mnt="$(python3 -c 'import plistlib, sys; d=plistlib.load(open(sys.argv[1], "rb")); print([e["mount-point"] for e in d["system-entities"] if e.get("mount-point")][0])' "$plist")"
+            "$MRK_DMG_PATH" > "$plist"
+          mnt="$(python3 -B -c 'import plistlib, sys; d=plistlib.load(open(sys.argv[1], "rb")); print([e["mount-point"] for e in d["system-entities"] if e.get("mount-point")][0])' "$plist")"
           echo "Mounted DMG at $mnt"
           pkg="$mnt/Install.pkg"
           [ -f "$pkg" ]
@@ -78,10 +168,76 @@ jobs:
           /usr/bin/hdiutil detach "$mnt" -force || true
           mnt=""
 
+          /usr/bin/codesign --verify --strict "/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app"
+          /usr/bin/codesign --verify --strict "/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app/Contents/MacOS/mrk"
+          rt="/Library/Application Support/MobileReleaseKit/versions/$INSTALLED_RELEASE/runtime"
+          if [ ! -x "$rt/python/bin/python3" ] || [ ! -f "$rt/core.zip" ]; then
+            echo "Expected installed release $INSTALLED_RELEASE not found under /Library/Application Support/MobileReleaseKit/versions"
+            ls -la "/Library/Application Support/MobileReleaseKit/versions" || true
+            exit 1
+          fi
+
           mrk="/Library/Application Support/MobileReleaseKit/Mobile Release Kit.app/Contents/MacOS/mrk"
           [ -x "$mrk" ]
           "$mrk" --version | tee "$out/mrk-version.txt"
-          "$mrk" capabilities | tee "$out/mrk-capabilities.json"
+          grep -q "mrk" "$out/mrk-version.txt"
+
+          "$mrk" --help > "$out/mrk-help.txt"
+          grep -q "Usage:" "$out/mrk-help.txt"
+          grep -q "mrk capabilities \[--json\]" "$out/mrk-help.txt"
+          if [[ -n "$MACOS_RUN_ID" || "$RELEASE_TAG" != "desktop-v0.2.14" ]]; then
+            for tok in "--version" "remove-data" "store-prepare" "store-start"; do
+              grep -Fq "$tok" "$out/mrk-help.txt" || { echo "mrk --help missing expected token: $tok"; exit 1; }
+            done
+          fi
+
+          "$mrk" capabilities --json | tee "$out/mrk-capabilities.json"
+          python3 -B -m json.tool "$out/mrk-capabilities.json" > /dev/null
+          python3 -B - "$out/mrk-capabilities.json" <<'PY'
+          import json, sys
+          caps = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert isinstance(caps, dict), f"expected JSON object, got {type(caps)}"
+          assert caps.get("protocolVersion") == 1, f"unexpected protocolVersion: {caps.get('protocolVersion')!r}"
+          read_cmds = {c.get("command") for c in caps.get("commands", []) if isinstance(c, dict)}
+          assert {"status", "projects"}.issubset(read_cmds), f"missing read commands: {read_cmds!r}"
+          store_cmds = set((caps.get("store") or {}).get("commands") or [])
+          assert {"store-prepare", "store-start"}.issubset(store_cmds), f"missing store commands: {store_cmds!r}"
+          PY
+
+          set +e
+          "$mrk" status --json > "$out/mrk-status.json"
+          status_rc=$?
+          set -e
+          python3 -B -m json.tool "$out/mrk-status.json" > /dev/null
+          python3 -B - "$out/mrk-status.json" "$status_rc" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          rc = int(sys.argv[2])
+          assert isinstance(data, dict), f"expected JSON object, got {type(data)}"
+          assert data.get("version") == 1, f"unexpected status version: {data!r}"
+          assert rc in (0, 3, 4), f"unexpected mrk status --json exit code {rc}: {data!r}"
+          if rc == 0:
+              assert isinstance(data.get("response"), dict), f"missing response: {data!r}"
+          else:
+              assert data.get("ok") is False and data.get("error") in ("unavailable", "access_denied", "expired"), f"unexpected status error: {data!r}"
+          PY
+
+          if [[ -n "$MACOS_RUN_ID" || "$RELEASE_TAG" != "desktop-v0.2.14" ]] || grep -q "remove-data" "$out/mrk-help.txt"; then
+            "$mrk" remove-data --json | tee "$out/mrk-remove-data-preview.json"
+            python3 -B -m json.tool "$out/mrk-remove-data-preview.json" > /dev/null
+            python3 -B - "$out/mrk-remove-data-preview.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert isinstance(data, dict), f"expected JSON object, got {type(data)}"
+          assert data.get("mode") == "dry-run", f"expected dry-run preview mode, got {data!r}"
+          assert data.get("status") == "complete", f"expected complete status, got {data!r}"
+          assert data.get("removed") == [], f"preview must not remove files: {data!r}"
+          assert data.get("credentialsChecked") is False, f"preview must not touch credentials: {data!r}"
+          assert isinstance(data.get("present"), list), f"present must be a list: {data!r}"
+          PY
+          else
+            printf '{"skipped":true,"reason":"desktop-v0.2.14 predates mrk remove-data (#83)"}\n' > "$out/mrk-remove-data-preview.json"
+          fi
 
           # Launch installed app briefly and capture a live window screenshot
           open -a "/Applications/Mobile Release Kit.app"
@@ -101,7 +257,7 @@ jobs:
             sleep 0.5
           done
 
-      - name: "Issue #17 — Re-measure GitLocalRepository (GitCli Checked) timing using installed 0.2.14 runtime"
+      - name: "Issue #17 — Re-measure GitLocalRepository (GitCli Checked) timing using installed runtime"
         run: |
           set -euo pipefail
           rt="/Library/Application Support/MobileReleaseKit/versions/$INSTALLED_RELEASE/runtime"
@@ -152,7 +308,9 @@ jobs:
         if: always()
         run: |
           {
-            echo "## macOS Installed Acceptance (desktop-v0.2.14 on macos-26)"
+            source_label="${MACOS_RUN_ID:+run $MACOS_RUN_ID}"
+            source_label="${source_label:-$RELEASE_TAG}"
+            echo "## macOS Installed Acceptance ($source_label / ${INSTALLED_RELEASE:-unknown} on macos-26)"
             if [ -f "$RUNNER_TEMP/evidence/git-timing-result.json" ]; then
               echo "### Issue #17 — Git timing"
               echo '```json'

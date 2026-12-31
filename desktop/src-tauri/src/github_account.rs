@@ -170,7 +170,7 @@ fn begin(client_id: &str, now: Instant) -> Result<Device> {
 
 impl Device {
     fn pending(&self) -> View {
-        let remaining = self.next.saturating_duration_since(Instant::now());
+        let remaining = self.expires.saturating_duration_since(Instant::now());
         let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
         View::Pending { code: self.code.clone(), seconds }
     }
@@ -384,5 +384,94 @@ mod tests {
         let granted: Poll = serde_json::from_str(r#"{"access_token":"gho_secret","token_type":"bearer"}"#).unwrap();
         assert_eq!(granted.access_token.as_deref().map(String::as_str), Some("gho_secret"));
         assert_eq!(granted.token_type.as_deref(), Some("bearer"));
+    }
+
+    #[test]
+    fn pending_reports_code_expiry_not_poll_cooldown_and_check_honors_interval() {
+        struct ExpiringMock {
+            polls: Cell<u8>,
+            outcome: Cell<Option<&'static str>>,
+        }
+        impl Provider for ExpiringMock {
+            fn identify(&self, token: &str) -> Result<View> {
+                if token != "private-test-value" { return Err(REAUTH); }
+                Ok(View::SignedIn { login: "fixture".into(), scopes: Some(vec![]) })
+            }
+            fn begin(&self, now: Instant) -> Result<Device> {
+                Ok(Device {
+                    secret: Zeroizing::new("test-device".into()),
+                    code: "ABCD-1234".into(),
+                    expires: now + Duration::from_secs(900),
+                    next: now + Duration::from_secs(5),
+                    interval: Duration::from_secs(5),
+                })
+            }
+            fn poll(&self, code: &str) -> Result<Poll> {
+                assert_eq!(code, "test-device");
+                self.polls.set(self.polls.get() + 1);
+                Ok(Poll {
+                    access_token: None,
+                    token_type: None,
+                    error: self.outcome.get().map(str::to_owned),
+                    interval: None,
+                })
+            }
+        }
+
+        let vault = Vault::default();
+        let mock = ExpiringMock {
+            polls: Cell::new(0),
+            outcome: Cell::new(Some("authorization_pending")),
+        };
+        let mut device = None;
+
+        // `begin` must report actual code expiry (~900s), not the 5s poll cooldown.
+        let view = update(&mut device, &vault, &mock, "begin", None, || Ok(())).unwrap();
+        let View::Pending { code, seconds } = view else {
+            panic!("expected pending view");
+        };
+        assert_eq!(code, "ABCD-1234");
+        assert!(
+            (890..=900).contains(&seconds),
+            "expected expiry countdown near 900s, got {seconds}s"
+        );
+
+        // Immediate `check` before `next` must skip polling (honoring 5s interval)
+        // while still reporting actual code expiry remaining.
+        let cooldown_view = update(&mut device, &vault, &mock, "check", Some("ABCD-1234"), || Ok(())).unwrap();
+        assert_eq!(mock.polls.get(), 0, "poll cooldown must still be enforced");
+        let View::Pending { seconds: cooldown_secs, .. } = cooldown_view else {
+            panic!("expected pending view during cooldown");
+        };
+        assert!(
+            (890..=900).contains(&cooldown_secs),
+            "expected expiry countdown near 900s during cooldown, got {cooldown_secs}s"
+        );
+
+        // Once `next` elapses, `check` polls GitHub and still reports code expiry.
+        device.as_mut().unwrap().next = Instant::now();
+        let polled_view = update(&mut device, &vault, &mock, "check", Some("ABCD-1234"), || Ok(())).unwrap();
+        assert_eq!(mock.polls.get(), 1);
+        let View::Pending { seconds: polled_secs, .. } = polled_view else {
+            panic!("expected pending view after authorization_pending");
+        };
+        assert!(
+            (890..=900).contains(&polled_secs),
+            "expected expiry countdown near 900s after poll, got {polled_secs}s"
+        );
+
+        // `slow_down` increases poll interval to 10s while still reporting code expiry.
+        mock.outcome.set(Some("slow_down"));
+        device.as_mut().unwrap().next = Instant::now();
+        let slow_view = update(&mut device, &vault, &mock, "check", Some("ABCD-1234"), || Ok(())).unwrap();
+        assert_eq!(mock.polls.get(), 2);
+        assert_eq!(device.as_ref().unwrap().interval, Duration::from_secs(10));
+        let View::Pending { seconds: slow_secs, .. } = slow_view else {
+            panic!("expected pending view after slow_down");
+        };
+        assert!(
+            (890..=900).contains(&slow_secs),
+            "expected expiry countdown near 900s after slow_down, got {slow_secs}s"
+        );
     }
 }
