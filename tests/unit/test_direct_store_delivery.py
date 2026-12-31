@@ -1890,7 +1890,7 @@ class SealedDirectDeliveryWorkerTests(unittest.TestCase):
                 st_file_attributes=0x400,
             )
             real_lstat = os.lstat
-            sym_parent = Path(tmp) / "sym-parent"
+            sym_parent = Path(tmp).resolve() / "sym-parent"
             for injected_stat in (fake_sym_stat, fake_reparse_stat):
                 with mock.patch(
                     "mobile_release.direct_store_delivery.os.lstat",
